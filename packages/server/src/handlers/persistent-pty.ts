@@ -1,3 +1,4 @@
+import { ServerHandoff } from "@opencode/core/codemode/handoff-signal"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { PtyTicket } from "@opencode/core/pty/ticket"
 import {
@@ -22,11 +23,13 @@ import { authorizedRequest, singleSearchParam } from "../middleware/authorizatio
 import { makeArtifact } from "./artifact"
 import { makeAttention } from "./attention"
 import { makeAutoUpdate } from "./auto-update"
-import { makeBlobGet } from "./blob"
+import { makeBlob } from "./blob"
 import { makeBrowserTunnel } from "./experimental/browser-tunnel"
 import { makeAutomation } from "./automation"
+import { makeEnvSecret } from "./env-secret"
 import { makeJob } from "./job"
 import { makeMachine, makeMachineLink } from "./machine"
+import { makePersistentPtyHandoff } from "./persistent-pty-handoff"
 import { makeMediaGet } from "./media"
 import { makePacer } from "./pacer"
 import { makePacerNotices } from "./pacer-notices"
@@ -42,11 +45,13 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
     const cors = yield* CorsConfig
     const auth = yield* ServerAuth.Config
     const pty = yield* PersistentPty.Service
+    const signal = yield* ServerHandoff.Service
+    const endpoint = yield* makePersistentPtyHandoff({ pty, handoff: signal })
     const artifact = yield* makeArtifact
     const job = yield* makeJob
     const space = yield* makeSpace
     const mediaGet = yield* makeMediaGet
-    const blobGet = yield* makeBlobGet
+    const blob = yield* makeBlob
     const automation = yield* makeAutomation
     const service = yield* makeService
     const attention = yield* makeAttention
@@ -58,11 +63,17 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
     const machineLink = yield* makeMachineLink
     const browserTunnel = yield* makeBrowserTunnel
     const push = yield* makePush
+    const envSecret = yield* makeEnvSecret
 
     return (
       handlers
         .handleRaw("media.get", (ctx) => mediaGet(ctx.params.hash, ctx.request))
-        .handleRaw("blob.get", (ctx) => blobGet(ctx.params.id, ctx.request))
+        .handle("blob.list", (ctx) => blob.list(ctx.query))
+        .handleRaw("blob.create", (ctx) => blob.create(ctx.query, ctx.request))
+        .handle("blob.get", (ctx) => blob.get(ctx.params.blobID))
+        .handleRaw("blob.content", (ctx) => blob.content(ctx.params.blobID, ctx.request))
+        .handle("blob.update", (ctx) => blob.update(ctx.params.blobID, ctx.payload))
+        .handle("blob.remove", (ctx) => blob.remove(ctx.params.blobID))
         .handleRaw("browser.tunnel", (ctx) => browserTunnel(ctx.request))
         .handle("job.list", (ctx) => job.list(ctx.query))
         .handle("job.cancel", (ctx) => job.cancel(ctx.params.id))
@@ -72,6 +83,10 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("machine.command", (ctx) => machine.command(ctx.payload))
         .handle("machine.worker", (ctx) => machine.worker(ctx.params.name, ctx.query.service))
         .handle("machine.remove", (ctx) => machine.remove(ctx.params.name))
+        .handle("machine.update", (ctx) => machine.update(ctx.params.name, ctx.payload))
+        .handle("machine.file.ticket", (ctx) => machine.fileTicket(ctx.query.path))
+        .handleRaw("machine.file.read", (ctx) => machine.fileRead(ctx.query.path, ctx.request, ctx.query.ticket))
+        .handle("machine.file.list", (ctx) => machine.fileList(ctx.query.path))
         .handle("push.get", () => push.get())
         .handle("push.device.register", (ctx) => push.register(ctx.params.deviceID, ctx.payload))
         .handle("push.device.remove", (ctx) => push.remove(ctx.params.deviceID))
@@ -88,6 +103,9 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("space.subscribe", (ctx) => space.subscribe(ctx.payload))
         .handle("space.unsubscribe", (ctx) => space.unsubscribe(ctx.payload))
         .handle("space.reset", () => space.reset())
+        .handle("secret.list", (ctx) => envSecret.list(ctx.query, ctx.request))
+        .handle("secret.set", (ctx) => envSecret.set(ctx.payload, ctx.request))
+        .handle("secret.remove", (ctx) => envSecret.remove(ctx.query, ctx.request))
         .handle("artifacts.providers", (ctx) => artifact.providers(ctx.query, ctx.request))
         .handle("artifacts.list", (ctx) => artifact.list(ctx.query, ctx.request))
         .handle("artifacts.create", (ctx) => artifact.create(ctx.query, ctx.payload, ctx.request))
@@ -102,6 +120,7 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("automation.get", (ctx) => automation.get(ctx.params.automationID))
         .handle("automation.pause", (ctx) => automation.pause(ctx.params.automationID))
         .handle("automation.resume", (ctx) => automation.resume(ctx.params.automationID))
+        .handle("automation.run", (ctx) => automation.run(ctx.params.automationID))
         .handle("automation.delete", (ctx) => automation.remove(ctx.params.automationID))
         .handle("service.status", () => service.status)
         .handle("service.environment", () => service.environment)
@@ -302,19 +321,19 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         )
         .handle(
           "persistentPty.read",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             return { data: yield* pty.read(ctx.params.sessionID, ctx.query.lines).pipe(mapUnavailable) }
           }),
         )
         .handle(
           "persistentPty.list",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             return { data: yield* pty.list(ctx.params.sessionID).pipe(mapUnavailable) }
           }),
         )
         .handle(
           "persistentPty.create",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             return {
               data: yield* pty
                 .create(ctx.params.sessionID, {
@@ -338,26 +357,27 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         )
         .handle(
           "persistentPty.shutdown",
-          Effect.fn(function* () {
+          Effect.fnUntraced(function* () {
+            yield* endpoint.shutdown
             yield* pty.shutdown().pipe(mapUnavailable)
             return HttpApiSchema.NoContent.make()
           }),
         )
         .handle(
           "persistentPty.handoff",
-          Effect.fn(function* () {
-            return { handoff: yield* pty.handoff().pipe(mapUnavailable) }
+          Effect.fnUntraced(function* () {
+            return yield* endpoint.handoff.pipe(mapUnavailable)
           }),
         )
         .handle(
           "persistentPty.get",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             return { data: yield* pty.get(ctx.params.ptyID).pipe(mapTerminalError) }
           }),
         )
         .handle(
           "persistentPty.update",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             if (ctx.payload.size)
               yield* pty
                 .resize(ctx.params.ptyID, ctx.payload.size.cols, ctx.payload.size.rows, ctx.payload.attachmentID)
@@ -369,20 +389,20 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         )
         .handle(
           "persistentPty.snapshot",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             return { data: yield* pty.snapshot(ctx.params.ptyID).pipe(mapTerminalError) }
           }),
         )
         .handle(
           "persistentPty.remove",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             yield* pty.remove(ctx.params.ptyID).pipe(mapTerminalError)
             return HttpApiSchema.NoContent.make()
           }),
         )
         .handle(
           "persistentPty.connectToken",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             const request = yield* HttpServerRequest.HttpServerRequest
             if (
               request.headers[PTY_CONNECT_TOKEN_HEADER] !== PTY_CONNECT_TOKEN_HEADER_VALUE ||

@@ -137,6 +137,7 @@ export const service = (
         RipgrepBinary.Service,
         RipgrepBinary.Service.of({
           filepath: rg ? Effect.succeed(rg) : Effect.fail(new Error("no ripgrep on this computer's PATH")),
+          installed: Effect.succeed(rg),
         }),
       ),
     ),

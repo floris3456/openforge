@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { createConnection } from "node:net"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { it } from "../../core/test/lib/effect"
+import { ServerAuth } from "../src/auth"
 import { ServerProcess } from "../src/process"
 
 it.live("authenticates API requests behind the frontend transform while allowing browser preflight", () =>
@@ -176,6 +177,8 @@ it.live("pairing links sign in browsers with a cookie and API clients with a tok
       password: "secret",
       app: { version: "test-version" },
       database: { path: ":memory:" },
+      // Pairing reads managed policy, which loads config.
+      models: { fetch: false },
     })
     const base = HttpServer.formatAddress(server.address)
     const request = (pathname: string, init?: RequestInit) =>
@@ -206,6 +209,7 @@ it.live("pairing links sign in browsers with a cookie and API clients with a tok
     expect(setCookie).toContain(`opencode_session_${new URL(base).port}=`)
     expect(setCookie).toContain("HttpOnly")
     expect(setCookie).toContain("SameSite=Lax")
+    expect(setCookie).toContain(`Max-Age=${ServerAuth.SESSION_COOKIE_SECONDS}`)
     const cookie = setCookie.split(";")[0]
 
     const reused = yield* request(`/auth/connect/${browser.code}`, { headers: { accept: "text/html" } })
@@ -291,6 +295,16 @@ it.live("rejects raw path-traversal ticket smuggling, //api cross-site bypass, a
     const port = Number(new URL(HttpServer.formatAddress(server.address)).port)
     const auth = `Authorization: Basic ${btoa("opencode:secret")}\r\n`
 
+    expect(
+      yield* Effect.promise(() =>
+        rawHttpStatus(port, "/api/experimental/machine/file/read;path=gpu%3A%2Fetc%2Fpasswd&a=/../read?ticket=1"),
+      ),
+    ).toBe(401)
+    expect(
+      yield* Effect.promise(() =>
+        rawHttpStatus(port, "/x/%2e%2e/api/experimental/machine/file/read?path=gpu%3A%2Fetc%2Fpasswd&ticket=1"),
+      ),
+    ).toBe(401)
     const upgrade =
       "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nConnection: Upgrade\r\n"
     for (const target of [

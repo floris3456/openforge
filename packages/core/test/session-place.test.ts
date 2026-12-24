@@ -8,7 +8,7 @@ import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
-import { Environments } from "@opencode/core/environment/environments"
+import { Environments } from "@opencode/core/environments"
 import { Environment } from "@opencode/core/environment/index"
 import { EnvironmentPath } from "@opencode/core/environment/path"
 import { FileAccess } from "@opencode/core/file-access"
@@ -44,6 +44,7 @@ import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionTable } from "@opencode/core/session/sql"
 import { toSessionError } from "@opencode/core/session/to-session-error"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Skill } from "@opencode/core/skill"
@@ -320,6 +321,7 @@ const toolPlugins = makeLocationNode({
     Session.node,
     SessionInstructions.node,
     Shell.node,
+    RipgrepBinary.node,
     ShellSelect.node,
     SessionContinuity.node,
     Skill.node,

@@ -20,6 +20,7 @@ import { createStore, reconcile } from "solid-js/store"
 import { useData } from "../../context/data"
 import { SplitBorder } from "../../ui/border"
 import { useSessionLinks } from "../../ui/session-link"
+import { useInlineMath } from "../../ui/inline-math"
 import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { Spinner, SPINNER_FRAMES } from "../../component/spinner"
 import { PatchDiff } from "../../component/patch-diff"
@@ -99,7 +100,7 @@ import { useToast } from "../../ui/toast"
 import stripAnsi from "strip-ansi"
 import { usePromptRef } from "../../context/prompt"
 import { usePromptRestore } from "../../prompt/restore"
-import { appendToSessionPrompt } from "../../component/prompt/draft-stash"
+import { appendToSessionPrompt, clearRestoredSessionPrompt } from "../../component/prompt/draft-stash"
 import type { ProjectedPrompt } from "../../prompt/codec"
 import { deduplicateVisibleImages } from "../../prompt/attachment"
 import { useEpilogue } from "../../context/epilogue"
@@ -109,6 +110,11 @@ import { FormPrompt } from "./form"
 import { DialogExportOptions } from "../../ui/dialog-export-options"
 import { DialogExportResult } from "../../ui/dialog-export-result"
 import { useConfig, useNewDesigns, useSessionFindExperiment } from "../../config"
+import { useRichMedia } from "../../config/flag"
+import { useMedia } from "../../context/media"
+import { serverFileExists } from "../../component/media/file"
+import { viewerMedia } from "../../component/media/model"
+import { useMediaSources } from "../../component/media/source"
 import { useClipboard } from "../../context/clipboard"
 import { nextThinkingMode, type ThinkingMode } from "../../context/thinking"
 import { getScrollAcceleration } from "../../util/scroll"
@@ -148,10 +154,19 @@ import { isRecord } from "../../util/record"
 import { parseTodos } from "../../util/todo"
 import { createHistoryPrepend } from "./history"
 import { context, use, type PendingAction, type StayingCalls } from "./render-context"
-import { INLINE_TOOL_ICON_WIDTH, InlineToolRow, ReasoningPart, TextPart, ToolTag, toolDisplay } from "./message-parts"
+import {
+  INLINE_TOOL_ICON_WIDTH,
+  InlineToolRow,
+  ReasoningPart,
+  SessionMedia,
+  TextPart,
+  ToolTag,
+  toolDisplay,
+} from "./message-parts"
 import { NoticeLine } from "./notice-view"
 import { defaultVerbosity, type GroupKind, type SessionEntry } from "./grouping/session"
-import { SessionGroupView } from "./group-view"
+import { SessionGroupView, type ToolRef } from "./group-view"
+import { createSessionGallery, galleryMessages, inPart } from "./gallery"
 import { explorationLabel } from "./activity-summary"
 import { useEntryAnchor } from "./anchor-view"
 import { containsAnchor, createTimelineAnchors, groupID } from "./anchors"
@@ -225,6 +240,8 @@ export function Session(props: {
   }
   const currentLocation = useLocation()
   const location = createMemo(() => session()?.location ?? currentLocation.ref)
+  const richMedia = useRichMedia()
+  const media = useMedia()
 
   createEffect(() => currentLocation.set(location()))
 
@@ -242,7 +259,11 @@ export function Session(props: {
       (sessionID) => data.session.permission.list(sessionID) ?? [],
     )
   })
-  const promptedPermissions = createMemo(() => (local.permission.mode === "autoaccept" ? [] : permissions()))
+  const promptedPermissions = createMemo(() =>
+    local.permission.mode === "autoaccept"
+      ? permissions().filter((request) => request.metadata?.required === true)
+      : permissions(),
+  )
   // The shown request stays until it is answered, so a newer one can't take its place under the cursor.
   const promptedPermission = createMemo((previous?: PermissionRequest) => {
     const requests = promptedPermissions()
@@ -283,6 +304,17 @@ export function Session(props: {
     ),
   )
   const openingTab = () => busyTab(busyCounts({ data, sessionID: route.sessionID, location: location() }))
+  const mediaSources = useMediaSources()
+  const client = useClient()
+  const visible = createMemo(() =>
+    galleryMessages(messages(), richMedia(), session()?.revert?.messageID, queuedPrompts()),
+  )
+  const gallery = createSessionGallery(visible, () => session()?.location, {
+    localServer: mediaSources.localServer,
+    home: mediaSources.localServer ? paths.home : undefined,
+    exists: (file, location) => serverFileExists(file, location, mediaSources),
+    connected: () => client.connection.status() === "connected",
+  })
   // openforge (workspace spec `docs/specs/nested-agents.md`, section 3): a chat reached by going up from a subagent opens
   // with its subagent list, and a subagent's chat shows its message box in place of the list once ↑ on the list's top
   // row asked for it (`prompt`).
@@ -304,6 +336,9 @@ export function Session(props: {
   const disabled = createMemo(() => promptedPermissions().length > 0 || forms().length > 0)
 
   const renderer = useRenderer()
+  // Registered before useTerminalDimensions, so off-screen rows unmount before anything reads the new size.
+  renderer.on("resize", windowTranscript)
+  onCleanup(() => renderer.off("resize", windowTranscript))
   const dimensions = useTerminalDimensions()
   const thinkingMode = createMemo<ThinkingMode>(() => config.session?.thinking ?? "hide")
   const showScrollbar = createMemo(() => config.session?.scrollbar ?? false)
@@ -337,7 +372,6 @@ export function Session(props: {
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
   const toast = useToast()
   const restorePrompt = usePromptRestore()
-  const client = useClient()
   const autoApproved = new Set<string>()
   // openforge: the notifications read the same chats, so a permission accepted here raises none.
   const autoReplied = createMemo(() =>
@@ -348,7 +382,7 @@ export function Session(props: {
     const replied = autoReplied()
     permissions().forEach((request) => {
       if (!replied.includes(request.sessionID)) return
-      if (autoApproved.has(request.id)) return
+      if (request.metadata?.required === true || autoApproved.has(request.id)) return
       autoApproved.add(request.id)
       void data.session.permission
         .reply({
@@ -602,6 +636,33 @@ export function Session(props: {
     })
   }
 
+  /**
+   * A resize re-wraps and re-lays out every mounted row. Backfill and message navigation can leave the
+   * whole transcript mounted, so a reader away from the bottom keeps only the rows around the viewport,
+   * the same window a restored scroll position mounts. At the bottom only the tail is mounted already.
+   */
+  function windowTranscript() {
+    if (!scroll || scroll.isDestroyed || !isAwayFromBottom()) return
+    if (revealingOlderRows || revealingNewerRows || ensureAllRowsPending || firstJump()) return
+    // Find counts matches in every mounted part, and unmounting a selected row would drop the selection.
+    if (findActivePattern() || renderer.getSelection()) return
+    const offset = scroll.getChildren().findIndex((node) => node.height > 0 && node.y + node.height > scroll.viewport.y)
+    if (offset === -1 || offset >= visibleRows().length) return
+    const index = hidden() + offset
+    const start = Math.max(hidden(), rowsBefore(weights(), index, TRANSCRIPT_BACKFILL_CHUNK))
+    // Every entry is at least a line tall, so the rows below fill the viewport at any new height.
+    const end = Math.min(
+      visibleEnd(),
+      rowsAfter(weights(), index, TRANSCRIPT_BACKFILL_CHUNK + Math.max(renderer.height, scroll.viewport.height)),
+    )
+    if (start === hidden() && end === visibleEnd()) return
+    pinAbove()
+    batch(() => {
+      setHiddenRows(start)
+      setVisibleRowsEnd(end === rows.length ? undefined : end)
+    })
+  }
+
   function isAwayFromBottom() {
     if (
       revealingOlderRows ||
@@ -739,13 +800,13 @@ export function Session(props: {
   onCleanup(() => {
     sessionDisposed = true
   })
-  // Restore the prompt when the free allowance or an OpenCode Go limit stops it, and offer OpenCode Go on the first free
-  // allowance hit in a day.
+  // Restore the prompt when the free allowance, an OpenCode Go limit or Go's standing stops it, and offer OpenCode Go on
+  // the first free allowance hit in a day.
   onCleanup(
     data.on("session.step.failed", async (event) => {
       const type = event.data.error.type
       if (event.data.sessionID !== route.sessionID) return
-      if (type !== "provider.free-limit" && type !== "provider.go-limit") return
+      if (type !== "provider.free-limit" && type !== "provider.go-limit" && type !== "provider.go-access") return
       if (handledLimits.has(event.data.assistantMessageID)) return
       handledLimits.add(event.data.assistantMessageID)
       const empty = (ref: PromptRef | undefined): ref is PromptRef =>
@@ -775,7 +836,7 @@ export function Session(props: {
       const current = prompt()
       if (!empty(current) || current.mode !== "normal") return
       if (restored) current.set(restored)
-      if (type === "provider.go-limit" || dialog.stack.length > 0) return
+      if (type !== "provider.free-limit" || dialog.stack.length > 0) return
       if (goUpsell.dontShow || goUpsellMemory.dontShow) return
       const now = Date.now()
       const seen = Math.max(goUpsell.lastSeenAt ?? 0, goUpsellMemory.lastSeenAt ?? 0)
@@ -879,7 +940,7 @@ export function Session(props: {
     runPendingAction(inboxID, async () => {
       const restored = await restorePrompt(message)
       if (!(await requestPending("cancel", inboxID, failureLabel))) return
-      return { composer: appendToSessionPrompt(sessionID, restored, renderer.widthMethod) }
+      return { composer: appendToSessionPrompt(sessionID, restored, renderer.widthMethod, { redoable: false }) }
     })
   const openQueuedPrompts = () =>
     dialog.replace(() => (
@@ -1409,11 +1470,12 @@ export function Session(props: {
       slash: { name: "redo" },
       run: () => {
         void (async () => {
-          const error = await client.api.session.revert.clear({ sessionID: route.sessionID }).then(
+          const error = await client.api.session.revert.clear({ sessionID }).then(
             () => undefined,
             (error) => error,
           )
           if (error) toast.show({ message: errorMessage(error), variant: "error", duration: 5000 })
+          if (!error) clearRestoredSessionPrompt(sessionID, renderer.widthMethod)
           dialog.clear()
         })()
       },
@@ -1669,6 +1731,17 @@ export function Session(props: {
       },
     },
     {
+      title: "View media",
+      id: "session.media.view",
+      group: "Session",
+      enabled: gallery().length > 0,
+      run: () => {
+        dialog.clear()
+        const view = viewerMedia(gallery())
+        media.openViewer(view.items, view.index)
+      },
+    },
+    {
       title: "View queued prompts",
       id: "session.queued_prompts",
       group: "Prompt",
@@ -1728,6 +1801,12 @@ export function Session(props: {
   Keymap.createLayer(() => ({
     mode: "global",
     commands: commands(),
+  }))
+
+  // Scrolling stays off while the media viewer covers the transcript.
+  Keymap.createLayer(() => ({
+    mode: "global",
+    enabled: () => !media.viewer(),
     bindings: globalCommands.map((command) => command.id),
   }))
 
@@ -1822,6 +1901,7 @@ export function Session(props: {
             if (seek && sameFindMatch(seek, match)) afterLayout(() => locateFind(seek))
           },
         },
+        media: gallery,
       }}
     >
       <box flexDirection="row" flexGrow={1} minHeight={0}>
@@ -2026,7 +2106,7 @@ function SessionRowView(props: SessionRowViewProps) {
               row={row()}
               message={props.message}
               entry={(entry, images) => <SessionEntryView row={entry} message={props.message} images={images} />}
-              images={(parts) => <ToolImages parts={parts} />}
+              images={(tools) => <ToolImages tools={tools()} />}
             />
           )}
         </Match>
@@ -2290,6 +2370,7 @@ function SessionMessageView(props: { message: SessionMessageInfo }) {
         <Show when={props.message.type === "skill"} fallback={<SessionNoticeMessageV2 message={props.message} />}>
           <SessionSkillMessage message={props.message as Extract<SessionMessageInfo, { type: "skill" }>} />
         </Show>
+        <SessionMedia match={(item) => item.id === `${props.message.id}:generated`} />
       </Match>
       <Match when={props.message.type === "compaction"}>
         <CompactionMessage message={props.message as Extract<SessionMessageInfo, { type: "compaction" }>} />
@@ -2341,7 +2422,11 @@ function SessionPartView(props: {
             />
           </Match>
           <Match when={item().type === "tool"}>
-            <ToolPart part={item() as SessionMessageAssistantTool} images={props.images} />
+            <ToolPart
+              part={item() as SessionMessageAssistantTool}
+              messageID={props.partRef.messageID}
+              images={props.images}
+            />
           </Match>
         </Switch>
       )}
@@ -2564,6 +2649,7 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
   )
   const content = createMemo(() => (earlier()?.summary ?? text()).trim())
   const links = useSessionLinks()
+  const math = useInlineMath()
   const find = useFindHighlight(() => ({ messageID: props.message.id, partID: "message", text: content() }))
   const color = () => (status() === "failed" && !cancelled() ? theme.text.feedback.error.base : theme.text.muted)
   const running = () => (props.message.status === "running" ? props.message : undefined)
@@ -2610,6 +2696,7 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
           <markdown
             ref={(renderable) => {
               links(renderable)
+              math(renderable)
               find(renderable)
             }}
             syntaxStyle={syntax()}
@@ -2752,6 +2839,7 @@ function RevertMessage(props: {
             (error) => error,
           )
           if (error) toast.show({ message: errorMessage(error), variant: "error", duration: 5000 })
+          if (!error) clearRestoredSessionPrompt(route.sessionID, renderer.widthMethod)
         })()
       }}
       flexShrink={0}
@@ -2828,6 +2916,7 @@ function ShellMessage(props: { message: Extract<SessionMessageInfo, { type: "she
 function UserMessage(props: { message: SessionMessageUser }) {
   const ctx = use()
   const newDesigns = useNewDesigns()
+  const richMedia = useRichMedia()
   const data = useData()
   const local = useLocal()
   // Opted-in reads leave stored files as `media:` refs, a PromptAttachment variant the generated message type omits.
@@ -2863,6 +2952,9 @@ function UserMessage(props: { message: SessionMessageUser }) {
         customBorderChars={SplitBorder.customBorderChars}
         backgroundColor={theme.background.raised.base}
       >
+        <Show when={richMedia()}>
+          <SessionMedia match={inPart(props.message.id, "file")} paddingLeft={2} />
+        </Show>
         <box
           onMouseOver={() => {
             setHover(true)
@@ -3056,7 +3148,7 @@ function AssistantRetry(props: { retry: SessionMessageAssistant["retry"] }) {
 
 // Pending messages moved to individual tool pending functions
 
-function ToolPart(props: { part: SessionMessageAssistantTool; images?: boolean }) {
+function ToolPart(props: { part: SessionMessageAssistantTool; messageID: string; images?: boolean }) {
   const display = createMemo(() => toolDisplay(props.part.name))
 
   const toolprops = {
@@ -3139,17 +3231,29 @@ function ToolPart(props: { part: SessionMessageAssistantTool; images?: boolean }
   return [
     content,
     <Show when={props.images !== false}>
-      <ToolImages parts={[props.part]} />
+      <ToolImages tools={[{ messageID: props.messageID, part: props.part }]} />
     </Show>,
   ]
 }
 
-function ToolImages(props: { parts: readonly SessionMessageAssistantTool[] }) {
-  const images = createMemo(() => props.parts.flatMap(toolImages))
+function ToolImages(props: { tools: readonly ToolRef[] }) {
+  const richMedia = useRichMedia()
+  const images = createMemo(() => props.tools.flatMap((tool) => toolImages(tool.part)))
   return (
-    <Show when={images().length > 0}>
+    <Show when={richMedia()} fallback={<SessionImages images={images()} />}>
+      <SessionMedia
+        match={(item) => props.tools.some((tool) => inPart(tool.messageID, `tool:${tool.part.id}`)(item))}
+      />
+    </Show>
+  )
+}
+
+/** openforge (spec image-view): the pictures of tool calls, a line each. */
+function SessionImages(props: { images: readonly ChatImage[] }) {
+  return (
+    <Show when={props.images.length > 0}>
       <box flexShrink={0} paddingTop={1} paddingLeft={3} paddingRight={2}>
-        <ChatImages images={images()} />
+        <ChatImages images={props.images} />
       </box>
     </Show>
   )
@@ -3239,8 +3343,9 @@ function useToolPermission(part: () => SessionMessageAssistantTool | undefined) 
   const data = useData()
   const local = useLocal()
   return createMemo(() => {
-    if (local.permission.mode === "autoaccept") return false
-    const request = data.session.permission.list(ctx.sessionID)?.[0]
+    const request = data.session.permission
+      .list(ctx.sessionID)
+      ?.find((item) => local.permission.mode !== "autoaccept" || item.metadata?.required === true)
     return request?.source?.type === "tool" && request.source.id === part()?.id
   })
 }
@@ -3910,7 +4015,7 @@ function ExecuteCallView(props: { call: Accessor<ExecuteCall> }) {
   const color = createMemo(() => {
     if (props.call().status === "error") return theme.text.feedback.error.base
     if (hover()) return theme.text.base
-    return expanded() ? expandedColor() : theme.text.muted
+    return expanded() || props.call().status === "interrupted" ? expandedColor() : theme.text.muted
   })
 
   return (

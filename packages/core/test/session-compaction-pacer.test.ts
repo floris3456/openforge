@@ -1,12 +1,12 @@
 import { afterAll, expect } from "bun:test"
-import { ai, CacheHint, LLMClient, LanguageModel, Message, ModelID, ToolDefinition } from "@opencode/ai/effect"
-import { AnthropicCompatible, OpenAICompatibleResponses } from "@opencode/ai/providers"
-import { Auth, RequestExecutor } from "@opencode/ai/route"
+import { ai, CacheHint, AI, LanguageModel, Message, ModelID, ToolDefinition } from "@opencode/ai/effect"
+import { type AnthropicNativeOptionsInput, anthropicCompatible } from "@opencode/ai/providers/anthropic-compatible"
+import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { EventTable } from "@opencode/core/event/sql"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
@@ -261,12 +261,10 @@ const resolved = (model: LanguageModel) =>
   })
 // CLIProxyPacer's models as the provider builds them: Claude speaks Messages, every other model Responses.
 const responses = (id: string) =>
-  OpenAICompatibleResponses.configure({ apiKey: key, baseURL, provider: "cliproxypacer" }).model(id)
+  openaiCompatibleResponses({ apiKey: key, baseURL, provider: "cliproxypacer" }).model(id)
 const kimi = resolved(responses("kimi-e2e"))
 const kimiMini = resolved(responses("kimi-e2e-mini"))
-const claude = resolved(
-  AnthropicCompatible.configure({ auth: Auth.bearer(key), baseURL, provider: "cliproxypacer" }).model("claude-e2e"),
-)
+const claude = resolved(anthropicCompatible({ authToken: key, baseURL, provider: "cliproxypacer" }).model("claude-e2e"))
 const byID = new Map([kimi, kimiMini, claude].map((model) => [String(model.ref.id), model]))
 const pacerRef = (id: string) =>
   Model.Ref.make({ id: Model.ID.make(id), providerID: Provider.ID.make("cliproxypacer") })
@@ -285,11 +283,11 @@ const nodes = [
   SessionCompaction.node,
   SessionModelRequest.node,
   PluginHooks.node,
-  llmClient,
+  aiClient,
 ] as const
 const replacements = [
   Bus.node.replace(Bus.configured({ persist: true })),
-  llmClient.replace(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.provide(FetchHttpClient.layer))),
+  aiClient.replace(AI.layer.pipe(Layer.provide(FetchHttpClient.layer))),
   Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
   SessionRunnerModel.node.replace(
     Layer.mock(SessionRunnerModel.Service)({
@@ -514,13 +512,13 @@ const toolHistory = (model: SessionRunnerModel.Resolved) => [
 ]
 
 /** A Claude model on CLIProxyPacer whose variant sets `options` (its thinking), as the provider builds it. */
-const claudeWith = (options: AnthropicCompatible.Config["providerOptions"]) =>
+const claudeWith = (options: AnthropicNativeOptionsInput) =>
   resolved(
-    AnthropicCompatible.configure({
-      auth: Auth.bearer(key),
+    anthropicCompatible({
+      authToken: key,
       baseURL,
       provider: "cliproxypacer",
-      providerOptions: options,
+      ...options,
     }).model("claude-e2e"),
   )
 
@@ -657,7 +655,7 @@ const stepBody = Effect.fnUntraced(function* (
     messages: transcript.messages,
   })
   const before = fake.seen.length
-  yield* (yield* LLMClient.Service).stream(step.request, step.options).pipe(Stream.runDrain)
+  yield* (yield* AI.Service).stream(step.request, step.options).pipe(Stream.runDrain)
   const sent = fake.seen.slice(before).filter((item) => item.path === path)
   expect(sent).toHaveLength(1)
   return sent[0]!.body
@@ -773,7 +771,7 @@ it.effect("a Messages chat's summary request carries its step's four system bloc
       system,
       messages: [Message.user("Plan a dark mode."), Message.assistant("Here is a five-step plan.")],
     })
-    const llm = yield* LLMClient.Service
+    const llm = yield* AI.Service
     yield* llm.stream(request).pipe(Stream.runDrain)
     const step = fake.seen.find((item) => item.path === "/v1/messages")!.body
     yield* llm.compact(PacerSummaries.responses(request), { mechanism: "endpoint" })
@@ -831,11 +829,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       reset()
-      const key = claude.model.route.providerMetadataKey ?? claude.model.provider
+      const key = claude.model.api.metadataKey ?? claude.model.provider
       const signed = (text: string, signature: string) => ({
         type: "reasoning" as const,
         text,
-        providerMetadata: { [key]: { signature } },
+        native: { [key]: { signature } },
       })
       const request = ai.request({
         model: claude.model,
@@ -852,7 +850,7 @@ it.effect(
           }),
           Message.assistant([
             // Safety-filtered thinking: no text, its data alone.
-            { type: "reasoning", text: "", providerMetadata: { [key]: { redactedData: "opaque-1" } } },
+            { type: "reasoning", text: "", native: { [key]: { redactedData: "opaque-1" } } },
             signed("The styles use one variable.", "sig-2"),
             { type: "text", text: "Here is the plan." },
           ]),
@@ -866,7 +864,7 @@ it.effect(
           ]),
         ],
       })
-      const llm = yield* LLMClient.Service
+      const llm = yield* AI.Service
       yield* llm.stream(request).pipe(Stream.runDrain)
       const step = fake.seen.find((item) => item.path === "/v1/messages")!.body
       yield* llm.compact(PacerSummaries.responses(request), { mechanism: "endpoint" })
@@ -919,7 +917,7 @@ it.effect("a Messages chat whose reasoning came from another model: its summary 
         ]),
       ],
     })
-    const llm = yield* LLMClient.Service
+    const llm = yield* AI.Service
     yield* llm.stream(request).pipe(Stream.runDrain)
     const step = fake.seen.find((item) => item.path === "/v1/messages")!.body
     yield* llm.compact(PacerSummaries.responses(request), { mechanism: "endpoint" })
@@ -950,7 +948,7 @@ it.effect("a Messages chat's summary request has its step's tools, the added one
           Message.tools({ add: [tool("track")] }),
         ],
       })
-    const llm = yield* LLMClient.Service
+    const llm = yield* AI.Service
     for (const [id, first] of [
       ["claude-haiku-5-5", ["read"]],
       ["claude-e2e", ["read", "track"]],
@@ -1726,9 +1724,7 @@ it.effect(
 it.effect("a chat on another provider never asks CLIProxyPacer", () =>
   Effect.gen(function* () {
     reset()
-    const other = resolved(
-      OpenAICompatibleResponses.configure({ apiKey: key, baseURL, provider: "elsewhere" }).model("kimi-e2e"),
-    )
+    const other = resolved(openaiCompatibleResponses({ apiKey: key, baseURL, provider: "elsewhere" }).model("kimi-e2e"))
     const { session, context } = yield* chat("elsewhere", other)
     yield* (yield* SessionCompaction.Service).compact({
       reason: "auto",

@@ -1,9 +1,8 @@
 import { describe, expect } from "bun:test"
 import { Context, Effect, Exit, Layer, Scope, SubscriptionRef } from "effect"
-import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
-import { LLMClient } from "@opencode/ai/route"
-import { TestLLM } from "@opencode/ai/testing"
+import { AI, LanguageModel } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
+import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
@@ -103,7 +102,7 @@ const nodes = LayerNode.group([
   SessionExecution.node,
   SessionContinuity.node,
   LocationServiceMap.node,
-  LayerNodePlatform.llmClient,
+  LayerNodePlatform.aiClient,
   PacerCalls.node,
 ])
 
@@ -127,7 +126,7 @@ const start = (input: {
       AppNodeBuilder.build(nodes, [
         Database.node.replace(Layer.succeed(Database.Service, database)),
         Global.node.replace(Layer.succeed(Global.Service, global)),
-        LayerNodePlatform.llmClient.replace(ServiceClient.llm(Layer.succeed(LLMClient.Service, llm))),
+        LayerNodePlatform.aiClient.replace(ServiceClient.llm(Layer.succeed(AI.Service, TestAI.make(llm)))),
         PluginSupervisor.node.replace(input.oneStep ? oneStep : agents),
         offlineModels,
         SessionRunnerModel.node.replace(
@@ -136,7 +135,11 @@ const start = (input: {
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({ id: "model", provider: input.provider, route: OpenAIChat.route }),
+                  LanguageModel.make({
+                    id: "model",
+                    provider: input.provider,
+                    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+                  }),
                   {
                     capabilities: { tools: true, input: ["text"], output: ["text"] },
                     cost: [],

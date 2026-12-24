@@ -7,13 +7,15 @@ import { Database } from "../../database/database.js"
 import { Bus } from "../../bus.js"
 import { SessionContinuity } from "../../continuity.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
+import { ServerHandoff } from "../../codemode/handoff-signal.js"
 import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { LocationLifecycle } from "../../location-lifecycle.js"
-import { Environments } from "../../environment/environments.js"
+import { Environments } from "../../environments.js"
 import { SessionPlace } from "../place.js"
 import { InstructionState } from "../instruction-state.js"
 import { SessionCompaction } from "../compaction.js"
+import { CodeModeRepl } from "../../codemode/repl.js"
 import { SessionContext } from "../context.js"
 import { SessionEvent } from "../event.js"
 import { SessionInbox } from "../inbox.js"
@@ -33,11 +35,13 @@ import { SessionThinkingBudget } from "../thinking-budget.js"
 import { SessionThinkingRoute } from "../thinking-route.js"
 import { KV } from "../../kv.js"
 import { SessionTitle } from "../title.js"
+import { MediaLimit } from "../media-limit.js"
+import { ThinkingSignature } from "../thinking-signature.js"
 import { toSessionError } from "../to-session-error.js"
 import { DrainResult, holdsSilent, reach, Service, type Interface, type Position } from "./index.js"
 import { Snapshot } from "../../snapshot.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { llmClient } from "../../effect/app-node-platform.js"
+import { aiClient } from "../../effect/app-node-platform.js"
 import { AgentNotFoundError, StepFailedError } from "../error.js"
 import { SessionRunnerRetry } from "./retry.js"
 import { SessionStep } from "./step.js"
@@ -50,6 +54,8 @@ import { MemoryStart } from "../../memory/start.js"
 import { PacerEndpoint } from "../../pacer/endpoint.js"
 import { PacerNews } from "../../pacer/news.js"
 import { StepReads } from "../../database/step-reads.js"
+
+const MAX_MEDIA_RECOVERIES = 4
 
 const CONTINUE_AFTER_OUTPUT_LIMIT =
   "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces."
@@ -87,8 +93,20 @@ const layer = Layer.effect(
     const steps = yield* SessionStep.make
     const routes = yield* SessionThinkingRoute.make
     const cwd = yield* SessionPlace.make
+    const handoff = yield* ServerHandoff.Service
+    const repl = yield* CodeModeRepl.Service
+    const mediaLimits = yield* MediaLimit.Service
+    const signatures = yield* ThinkingSignature.Service
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
+
+    // Completes an assistant whose step never published a terminal, so its row cannot stay open.
+    const settleAssistant = (sessionID: SessionSchema.ID, assistantMessageID: SessionMessage.ID) =>
+      bus.publish(SessionEvent.Step.Failed, {
+        sessionID,
+        assistantMessageID,
+        error: { type: "aborted", message: "Step interrupted" },
+      })
 
     // Each drain is one turn and starts its own trace, whatever fiber woke it.
     const drain = Effect.fn("SessionRunner.drain", { root: true })(function* (input: DrainInput) {
@@ -128,7 +146,7 @@ const layer = Layer.effect(
       }
       yield* settleStaleCompactions(sessionID)
       if (rest?.kind === "retry" || rest?.kind === "tools") {
-        const continuing = yield* runStep(sessionID, undefined, rest.step, input.interruption, {
+        const continuing = yield* runStep(sessionID, undefined, rest.step, input.interruption, input.stopReason, {
           rest,
           tools: restored.tools,
         })
@@ -207,7 +225,7 @@ const layer = Layer.effect(
                       yield* InstructionState.rebase(db, bus, selected.instructions, sessionID)
                     // Preview updates without admitting them after the already-delivered compaction marker.
                     const history = yield* SessionHistory.preview(db, sessionID, selected.instructions, model.ref)
-                    return yield* compaction.compact({
+                    const result = yield* compaction.compact({
                       reason: "manual",
                       inputID,
                       ...(models ? { models } : {}),
@@ -221,6 +239,8 @@ const layer = Layer.effect(
                         images: yield* context.images(model),
                       },
                     })
+                    if (result.status === "completed") mediaLimits.clearSession(sessionID)
+                    return result
                   }).pipe(
                     Effect.catch((error) =>
                       bus.publish(SessionEvent.Compaction.Failed, {
@@ -286,7 +306,7 @@ const layer = Layer.effect(
                       onlyIfMissing: true,
                     })
                   if (promoted > 0) step = 1
-                  return { _tag: "Ready" as const, context: yield* load(selected) }
+                  return { _tag: "Ready" as const, context: yield* loadContext(selected) }
                 }),
               )
               if (ready) return ready
@@ -302,7 +322,10 @@ const layer = Layer.effect(
           Effect.gen(function* () {
             const next = yield* advanceToStep()
             if (next._tag !== "Ready") return { next }
-            return { next, continuing: yield* runStep(sessionID, next.context, step, input.interruption) }
+            return {
+              next,
+              continuing: yield* runStep(sessionID, next.context, step, input.interruption, input.stopReason),
+            }
           }),
         )
         if (ran.next._tag !== "Ready") return ran.next
@@ -351,6 +374,22 @@ const layer = Layer.effect(
         )
     }
 
+    const loadContext = Effect.fn("SessionRunner.loadContext")(function* (selected: SessionContext.Selection) {
+      const loaded = yield* load(selected)
+      if (selected.replModeKey !== undefined && CodeModeRepl.needsEmptyNotice(loaded.messages)) {
+        if (yield* repl.isEmpty(db, selected.session.id, selected.replModeKey)) {
+          yield* bus.publish(SessionEvent.Synthetic, {
+            sessionID: selected.session.id,
+            text: CodeModeRepl.EMPTY_NOTICE,
+            description: "Code Mode REPL reset",
+            metadata: { notice: CodeModeRepl.NOTICE_KIND },
+          })
+          return yield* context.load(selected)
+        }
+      }
+      return loaded
+    })
+
     /**
      * Owns logical Step policy; each attempt owns its streaming, tools, and durable settlement. `resume` continues a
      * step an earlier process left waiting to retry, or with its reply streamed and its tools unsettled.
@@ -360,6 +399,7 @@ const layer = Layer.effect(
       first: SessionContext.Loaded | undefined,
       step: number,
       interruption: DrainInput["interruption"],
+      stopReason: DrainInput["stopReason"],
       resume?: {
         readonly rest: SessionContinuity.RetryRest | SessionContinuity.ToolsRest
         readonly tools: SessionContinuity.Restored["tools"]
@@ -377,6 +417,8 @@ const layer = Layer.effect(
       let initial: SessionContext.Loaded | undefined = first
       let finishing = resume?.rest.kind === "tools" ? resume.rest : undefined
       let recoverOverflow = true
+      let mediaRecoveries = MAX_MEDIA_RECOVERIES
+      let recoverSignature = true
       let recoverContinuation = true
       let asks = 0
       if (resume?.rest.kind === "retry") {
@@ -387,7 +429,9 @@ const layer = Layer.effect(
       let retryAttempt: number | undefined
       while (true) {
         // Reuse boundary preparation once; retries refresh context without delivering more input.
-        const loaded = initial ?? (yield* prepareContext(sessionID).pipe(Effect.flatMap(load)))
+        const loaded =
+          initial ??
+          (yield* prepareContext(sessionID).pipe(Effect.flatMap(retryAttempt === undefined ? loadContext : load)))
         initial = undefined
         const estimate = SessionCompaction.estimatePrompt(loaded)
         const finish = finishing && (yield* unsettled(finishing, resume?.tools))
@@ -489,6 +533,10 @@ const layer = Layer.effect(
           .attempt({
             isLocationClosed: lifecycle.isClosed,
             interruption,
+            stopReason,
+            // openforge: only Code Mode's: a terminal's or a command's daemon is no reason here, as a step's calls that
+            // outlive this process are kept by their records (`SessionContinuity`).
+            handoffPrepared: () => flags.current().full_codemode.enabled && handoff.active(),
             sessionID,
             assistantMessageID,
             agent: loaded.agent.id,
@@ -535,6 +583,23 @@ const layer = Layer.effect(
               ),
             step,
             ...(finish ? { resume: finish } : {}),
+            recoverMedia: (failure, request) =>
+              Effect.sync(() => {
+                if (mediaRecoveries <= 0) return false
+                const media = SessionModelRequest.measureMedia(request.messages)
+                if (failure.details.kind === "media-limit") {
+                  const detail = [failure.message, failure.reason.body]
+                    .filter((v): v is string => Boolean(v))
+                    .join("\n")
+                  return mediaLimits.recordCountFailure(sessionID, loaded.model, detail, media.counts)
+                }
+                return mediaLimits.recordPayloadFailure(sessionID, loaded.model, media.bytes)
+              }),
+            recoverSignature: Effect.sync(() => {
+              if (!recoverSignature) return false
+              signatures.reject(loaded.model)
+              return true
+            }),
           })
           .pipe(Effect.provideService(Environment.CurrentWorkingDirectory, activeCwd))
         retryAttempt = undefined
@@ -549,12 +614,20 @@ const layer = Layer.effect(
           }),
           Retry: Effect.fnUntraced(function* (outcome) {
             retryAttempt = outcome.decision.attempt
-            yield* retry.wait({
-              decision: outcome.decision,
-              error: outcome.error,
-              assistantMessageID,
-              mode: outcome.freshAssistant ? "continue" : "retry",
-            })
+            yield* retry
+              .wait({
+                decision: outcome.decision,
+                error: outcome.error,
+                assistantMessageID,
+                mode: outcome.freshAssistant ? "continue" : "retry",
+              })
+              .pipe(
+                Effect.onInterrupt(() =>
+                  outcome.freshAssistant || interruption?.() === "shutdown"
+                    ? Effect.void
+                    : settleAssistant(sessionID, assistantMessageID),
+                ),
+              )
             if (outcome.freshAssistant) assistantMessageID = SessionMessage.ID.create()
           }),
           OutputLimit: Effect.fn("SessionRunner.continueOutputLimit")(function* (outcome) {
@@ -590,12 +663,19 @@ const layer = Layer.effect(
           }),
           Compacted: Effect.fnUntraced(function* () {
             recoverOverflow = false
+            mediaLimits.clearSession(sessionID)
             assistantMessageID = SessionMessage.ID.create()
             retry.decide.changed()
           }),
           Asked: Effect.fnUntraced(function* () {
             assistantMessageID = SessionMessage.ID.create()
             retry.decide.changed()
+          }),
+          TrimMedia: Effect.fnUntraced(function* () {
+            mediaRecoveries--
+          }),
+          RequireSignature: Effect.fnUntraced(function* () {
+            recoverSignature = false
           }),
           RecoverFull: Effect.fnUntraced(function* () {
             recoverContinuation = false
@@ -683,6 +763,7 @@ const layer = Layer.effect(
             executed: tool.executed === true,
           })
         }
+        yield* settleAssistant(sessionID, message.id)
       }
     })
 
@@ -738,7 +819,7 @@ export const node = makeLocationNode({
     Flag.node,
     LocationLifecycle.node,
     Environments.node,
-    llmClient,
+    aiClient,
     SessionContext.node,
     SessionModelTransport.node,
     SessionStore.node,
@@ -748,7 +829,11 @@ export const node = makeLocationNode({
     PluginHooks.node,
     Job.node,
     SessionTitle.node,
+    MediaLimit.node,
+    ThinkingSignature.node,
     Snapshot.node,
+    ServerHandoff.node,
+    CodeModeRepl.node,
     ToolOutput.node,
     Database.node,
     KV.node,

@@ -26,6 +26,9 @@ type Output = {
   pipeNote?: string
 }
 
+/** What the model reads for a command that printed nothing; the output itself stays empty. A failed exit has its own notice. */
+export const noOutput = (exit?: number) => (exit === 0 ? "(no output, exit code 0)" : "(no output)")
+
 const missing = "Shell command output is no longer available."
 export const unavailable: Shell.Output = {
   output: missing,
@@ -80,7 +83,7 @@ export function interrupted(result: Result, machine?: string) {
     ? [unavailable.output, stopped]
     : capture.truncated
       ? [capture.output, stopped]
-      : capture.output === "(no output)"
+      : capture.output === ""
         ? ["", `[no output; output file: ${named(result.info, machine)}]\n\n${stopped}`]
         : [capture.output.replace(/\n$/, ""), `[full output saved to ${named(result.info, machine)}]\n\n${stopped}`]
   return { output, notice, message: output ? `${output}\n\n${notice}` : notice }
@@ -142,7 +145,9 @@ export function userNotification(result: Result) {
     shellID: result.info.id,
     command: result.info.command,
     state,
-    text: [captured.output, status].filter((item) => item !== undefined && item !== "").join("\n\n"),
+    text: [captured.output || noOutput(captured.exit), status]
+      .filter((item) => item !== undefined && item !== "")
+      .join("\n\n"),
     output: captured,
   })
   return { ...message, text: `The following shell command was executed by the user:\n${message.text}` }

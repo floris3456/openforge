@@ -30,10 +30,10 @@ const document = (experimental?: ConstructorParameters<typeof ConfigExperimental
     info: new Info(experimental === undefined ? {} : { experimental: new ConfigExperimental.Info(experimental) }),
   })
 
-// todo and free_models are opt-in only, so the build defaults and both wildcards leave them off.
+// todo, free_models, env_secrets and model_speeds are opt-in only, so build defaults and both wildcards leave them off.
 const every = (
   state: Flag.State,
-  opencode_api: Flag.State = { enabled: false, source: "default" },
+  local: Flag.State = { enabled: false, source: "default" },
 ): Record<Flag.Key, Flag.State> => ({
   ...Record.map(ConfigFlag.registry, () => state),
   // openforge: what our releases turn on stays on where nothing else decides.
@@ -45,7 +45,9 @@ const every = (
   ),
   todo: { enabled: false, source: "default" },
   free_models: { enabled: false, source: "default" },
-  opencode_api,
+  env_secrets: { enabled: false, source: "default" },
+  model_speeds: { enabled: false, source: "default" },
+  opencode_api: local,
 })
 
 describe("Flag.resolve", () => {
@@ -60,7 +62,7 @@ describe("Flag.resolve", () => {
     )
   })
 
-  test.each(["todo", "free_models"] as const)(
+  test.each(["todo", "free_models", "env_secrets", "model_speeds"] as const)(
     "%s is opt-in only: on only when named in OPENCODE_FLAGS or experimental.%s",
     (key) => {
       expect(Flag.resolve({ entries: [], channel: "dev", overrides: "all" })[key]).toEqual({
@@ -98,7 +100,7 @@ describe("Flag.resolve", () => {
       ])
   })
 
-  test.each(["full_codemode", "sqlite_fts"] as const)(
+  test.each(["full_codemode", "codemode_repl", "sqlite_fts", "mcp_apps"] as const)(
     "%s defaults to on in local and dev builds, off in releases, and follows overrides and wildcards",
     (key) => {
       expect(Flag.resolve({ entries: [], channel: "local" })[key]).toEqual({
@@ -141,9 +143,9 @@ describe("Flag.resolve", () => {
 
   test("config overrides the default and OPENCODE_FLAGS overrides config", () => {
     const entries = [document({ full_codemode: true, machines: false })]
-    const flags = Flag.resolve({ entries, channel: "dev", overrides: " recommended_api , -full_codemode,unknown_flag" })
+    const flags = Flag.resolve({ entries, channel: "dev", overrides: " rich_media , -full_codemode,unknown_flag" })
     expect(
-      [flags.full_codemode, flags.machines, flags.recommended_api, flags.artifacts].map((flag) => [
+      [flags.full_codemode, flags.machines, flags.rich_media, flags.artifacts].map((flag) => [
         flag.enabled,
         flag.source,
       ]),
@@ -164,13 +166,13 @@ describe("Flag.resolve", () => {
   })
 
   test("OPENCODE_FLAGS=all turns every flag on, and a -key in the same list still wins", () => {
-    const entries = [document({ recommended_api: false })]
+    const entries = [document({ rich_media: false })]
     expect(Flag.resolve({ entries, channel: "latest", overrides: "all" })).toEqual(
       every({ enabled: true, source: "env" }),
     )
-    expect(Flag.resolve({ entries: [], channel: "latest", overrides: " -recommended_api , all, " })).toEqual({
+    expect(Flag.resolve({ entries: [], channel: "latest", overrides: " -rich_media , all, " })).toEqual({
       ...every({ enabled: true, source: "env" }),
-      recommended_api: { enabled: false, source: "env" },
+      rich_media: { enabled: false, source: "env" },
     })
     expect(Flag.resolve({ entries, channel: "latest", overrides: "-all" })).toEqual(
       Flag.resolve({ entries, channel: "latest" }),
@@ -178,10 +180,10 @@ describe("Flag.resolve", () => {
   })
 
   test("experimental.all_flags turns every flag on below OPENCODE_FLAGS and below a per-flag setting", () => {
-    const entries = [document({ all_flags: true, recommended_api: false })]
+    const entries = [document({ all_flags: true, rich_media: false })]
     expect(Flag.resolve({ entries, channel: "latest", overrides: "-artifacts" })).toEqual({
       ...every({ enabled: true, source: "config" }),
-      recommended_api: { enabled: false, source: "config" },
+      rich_media: { enabled: false, source: "config" },
       artifacts: { enabled: false, source: "env" },
     })
   })
@@ -211,7 +213,7 @@ const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Flag.node, Bus.node]), [
     Config.node.replace(configLayer),
     App.node.replace(App.layer({ channel: "latest" })),
-  ]).pipe(Layer.provideMerge(configLayer), Layer.provide(Layer.succeed(Flag.Overrides, "recommended_api"))),
+  ]).pipe(Layer.provideMerge(configLayer), Layer.provide(Layer.succeed(Flag.Overrides, "rich_media"))),
 )
 
 describe("Flag.enabled", () => {
@@ -248,9 +250,9 @@ describe("Flag.enabled", () => {
       const config = yield* Config.Test
       const bus = yield* Bus.Service
       expect(yield* Flag.enabled("artifacts")).toBe(true)
-      expect(yield* Flag.enabled("recommended_api")).toBe(true)
+      expect(yield* Flag.enabled("rich_media")).toBe(true)
       expect(yield* Flag.enabled("full_codemode")).toBe(false)
-      expect((yield* Flag.all).recommended_api).toEqual({ enabled: true, source: "env" })
+      expect((yield* Flag.all).rich_media).toEqual({ enabled: true, source: "env" })
 
       yield* config.setEntries([document({ artifacts: false, full_codemode: true })])
       yield* bus.publish(Event.Updated, {})

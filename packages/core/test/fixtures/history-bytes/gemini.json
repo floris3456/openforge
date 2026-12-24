@@ -238,7 +238,5 @@
   "max_output_tokens": 64000,
   "store": false,
   "prompt_cache_key": "ses_gemini",
-  "include": [
-    "reasoning.encrypted_content"
-  ]
+  "include": ["reasoning.encrypted_content"]
 }

@@ -8,6 +8,7 @@ import { Command } from "./command.js"
 import { Config } from "./config.js"
 import { Continuity } from "./continuity.js"
 import { Credential } from "./credential.js"
+import { EnvSecret } from "./env-secret.js"
 import { Durable } from "./durable-event-manifest.js"
 import { Event } from "./event.js"
 import { FileSystem } from "./filesystem.js"
@@ -75,6 +76,7 @@ const featureDefinitions = Event.inventory(
   ...Push.Event.Definitions,
   ...Artifact.Event.Definitions,
   ...Pacer.Event.Definitions,
+  ...EnvSecret.Event.Definitions,
 )
 
 export const ServerDefinitions = Event.inventory(

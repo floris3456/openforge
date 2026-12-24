@@ -208,7 +208,7 @@ export function createAttentionEvents(input: {
       if (ended.has(sessionID)) return
       ended.add(sessionID)
       // The free-tier and Go limits raise nothing, as upstream.
-      if (event.data.error.type === "provider.free-limit" || event.data.error.type === "provider.go-limit") return
+      if (["provider.free-limit", "provider.go-limit", "provider.go-access"].includes(event.data.error.type)) return
       input.failed(sessionID, event.data.error.message)
       void failed(sessionID, `${sessionID}/${event.id}`, event.data.error.message)
     }),

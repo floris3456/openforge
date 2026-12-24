@@ -23,6 +23,18 @@ test("preserves permission roots and self-contained metadata", () => {
       lines: ["Query: releases"],
     },
   )
+  expect(
+    permissionPresentation({
+      action: "artifact_publish",
+      resources: ["console:opencode.ai:org_1:private"],
+      metadata: {
+        title: "Report",
+        provider: "console",
+        destination: "console:opencode.ai:org_1",
+        visibility: "private",
+      },
+    }),
+  ).toMatchObject({ title: 'Publish "Report" to console:opencode.ai:org_1 (private)', lines: [] })
 })
 
 // Spec image-tools, item 4: image.generate asks under opencode's action; from a program its input is the program's.

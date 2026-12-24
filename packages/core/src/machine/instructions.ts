@@ -105,6 +105,7 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Ma
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const environment = yield* Environment.Service
     const flags = yield* Flag.Service
     const machines = yield* Machines.Service
     const commands = yield* MachineCommand.Service
@@ -115,33 +116,35 @@ export const layer = Layer.effect(
 
     return Service.of({
       load: Effect.fn("MachineInstructions.load")(function* () {
-        const entries = (yield* machines.list())
-          .map(
-            (machine): Entry => ({
-              name: machine.id,
-              availability:
-                machine.status.type === "incompatible" ||
-                (machine.status.type === "unpaired" && commands.get(Environment.ID.make(machine.id)) === undefined)
-                  ? "needs-you"
-                  : "usable",
-            }),
-          )
-          .filter((entry) => entry.name !== own)
-          .toSorted((left, right) => left.name.localeCompare(right.name))
+        const enabled =
+          (environment.id === Environment.localID || own !== undefined) && (yield* flags.enabled("machines"))
+        const entries = enabled
+          ? (yield* machines.list())
+              .map(
+                (machine): Entry => ({
+                  name: machine.id,
+                  availability:
+                    machine.status.type === "incompatible" ||
+                    (machine.status.type === "unpaired" && commands.get(Environment.ID.make(machine.id)) === undefined)
+                      ? "needs-you"
+                      : "usable",
+                }),
+              )
+              .filter((entry) => entry.name !== own)
+              .toSorted((left, right) => left.name.localeCompare(right.name))
+          : []
         // openforge: a home that stands for a folder on a machine leaves out what its project's config names too.
         const home =
-          own === undefined
+          enabled && own === undefined
             ? MachineServerAccess.home(yield* config.entries(), global, location.directory)?.machine
             : undefined
-        const closedTo = own ?? home
+        const closedTo = enabled ? (own ?? home) : undefined
         const skipped = closedTo !== undefined && config.machineSkipped ? yield* config.machineSkipped() : undefined
         const listed = Instructions.make<ReadonlyArray<Entry>>({
           // v2: the stored value went from names to entries, and an old one does not decode as the new.
           key: Instructions.Key.make("core/machines/v2"),
           codec: Schema.toCodecJson(Schema.Array(Entry)),
-          read: Effect.succeed(
-            (yield* flags.enabled("machines")) && entries.length > 0 ? entries : Instructions.removed,
-          ),
+          read: Effect.succeed(entries.length > 0 ? entries : Instructions.removed),
           render: {
             initial: render,
             changed: (previous, current) =>
@@ -186,5 +189,5 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Config.node, Flag.node, Global.node, Location.node, Machines.node, MachineCommand.node],
+  deps: [Config.node, Environment.node, Flag.node, Global.node, Location.node, Machines.node, MachineCommand.node],
 })

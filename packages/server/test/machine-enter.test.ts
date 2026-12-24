@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
 import { Effect, Layer, Schema } from "effect"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Session } from "@opencode/schema/session"
 import * as TestMachine from "../../core/test/fixture/test-machine"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
-import { LanguageModel, LLMClient } from "../../ai/src/effect"
-import { OpenAIChat } from "../../ai/src/protocols/openai-chat"
-import { TestLLM } from "../../ai/src/testing"
+import { LanguageModel, AI } from "../../ai/src/effect"
+import { ChatCompletions } from "../../ai/src/apis"
+import { TestAI, TestLLM } from "../../ai/src/testing"
 import { ServerFetch } from "../src/fetch"
 
 // Workspace spec `docs/specs/enter-remote-folder.md`, sections 2 and 11: the person's /enter and /leave, through the
@@ -40,7 +40,11 @@ const options = {
 const Info = Schema.Struct({ data: Session.Info })
 
 const model = SessionRunnerModel.resolved(
-  LanguageModel.make({ id: "box", provider: "test", route: OpenAIChat.route }),
+  LanguageModel.make({
+    id: "box",
+    provider: "test",
+    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+  }),
   {
     capabilities: { tools: true, input: ["text"], output: ["text"] },
     cost: [],
@@ -61,7 +65,7 @@ describe.skipIf(!TestMachine.available)("the person's enter and leave through th
           { ...options, config: { directory: home.path } },
           {
             overrides: [
-              llmClient.replace(Layer.succeed(LLMClient.Service, llm)),
+              aiClient.replace(Layer.succeed(AI.Service, TestAI.make(llm))),
               SessionRunnerModel.node.replace(
                 Layer.succeed(SessionRunnerModel.Service, {
                   select: (session) =>

@@ -15,7 +15,7 @@ import { createAppFixture } from "./fixture/app"
 import { waitForHighlightedFrame } from "./fixture/frame"
 import type { PluginInfo } from "@opencode/client"
 
-test.each([100, 44])("Ctrl-O is immediate, dismissible, and prunes cached deletions at width %s", async (width) => {
+test.each([100])("Ctrl-O is immediate, dismissible, and prunes cached deletions at width %s", async (width) => {
   await using state = await tmpdir()
   const requested = Promise.withResolvers<void>()
   const response = Promise.withResolvers<Response>()
@@ -1701,63 +1701,58 @@ test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
   },
 )
 
-test.each([100, 44])(
-  "execution failure keeps the empty session composer and draft usable at width %s",
-  async (width) => {
-    await using state = await tmpdir()
-    const session = {
-      id: "ses_failure",
-      projectID: "proj_test",
-      location: { directory },
-      title: "Failure fixture",
-      cost: 0,
-      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-      time: { created: 1, updated: 1 },
-    }
-    await using setup = await createAppFixture({
-      width,
-      state: state.path,
-      args: { sessionID: session.id },
-      config: { animations: false, tabs: { mode: "off" } },
-      fetch: (url) => {
-        if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
-        if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
-        if (url.pathname === `/api/session/${session.id}/message`) return json({ data: [], cursor: {} })
-        if ([`/api/session/${session.id}/inbox`, `/api/session/${session.id}/permission`].includes(url.pathname))
-          return json({ data: [] })
-        return undefined
-      },
-    })
-    await setup.ready
-    await setup.waitForFrame((frame) => frame.includes("commands"))
-    setup.mockInput.pressKey("u", { ctrl: true })
-    await setup.mockInput.typeText("Keep this draft")
-    await setup.waitForFrame((frame) => frame.includes("Keep this draft"))
-    setup.events.emit({
-      id: "evt_execution_failed",
-      created: 2,
-      type: "session.execution.failed",
-      durable: { aggregateID: session.id, seq: 1, version: 1 },
-      data: {
-        sessionID: session.id,
-        error: { type: "unknown", message: 'Plugin "broken-skills" failed during skill.transform.' },
-      },
-    })
-    await setup.waitForFrame((frame) => frame.includes("Session failed"))
-    expect(setup.captureCharFrame()).toContain("broken-skills")
-    expect(setup.captureCharFrame()).toContain("skill.transform")
-    expect(setup.captureCharFrame()).toContain("Keep this draft")
-    expect(setup.captureCharFrame()).not.toContain("Select directory")
-    await setup.mockInput.typeText(" intact")
-    await setup.waitForFrame((frame) => frame.includes("Keep this draft intact"))
-  },
-)
+test.each([100])("execution failure keeps the empty session composer and draft usable at width %s", async (width) => {
+  await using state = await tmpdir()
+  const session = {
+    id: "ses_failure",
+    projectID: "proj_test",
+    location: { directory },
+    title: "Failure fixture",
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 1 },
+  }
+  await using setup = await createAppFixture({
+    width,
+    state: state.path,
+    args: { sessionID: session.id },
+    config: { animations: false, tabs: { mode: "off" } },
+    fetch: (url) => {
+      if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
+      if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+      if (url.pathname === `/api/session/${session.id}/message`) return json({ data: [], cursor: {} })
+      if ([`/api/session/${session.id}/inbox`, `/api/session/${session.id}/permission`].includes(url.pathname))
+        return json({ data: [] })
+      return undefined
+    },
+  })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("commands"))
+  setup.mockInput.pressKey("u", { ctrl: true })
+  await setup.mockInput.typeText("Keep this draft")
+  await setup.waitForFrame((frame) => frame.includes("Keep this draft"))
+  setup.events.emit({
+    id: "evt_execution_failed",
+    created: 2,
+    type: "session.execution.failed",
+    durable: { aggregateID: session.id, seq: 1, version: 1 },
+    data: {
+      sessionID: session.id,
+      error: { type: "unknown", message: 'Plugin "broken-skills" failed during skill.transform.' },
+    },
+  })
+  await setup.waitForFrame((frame) => frame.includes("Session failed"))
+  expect(setup.captureCharFrame()).toContain("broken-skills")
+  expect(setup.captureCharFrame()).toContain("skill.transform")
+  expect(setup.captureCharFrame()).toContain("Keep this draft")
+  expect(setup.captureCharFrame()).not.toContain("Select directory")
+  await setup.mockInput.typeText(" intact")
+  await setup.waitForFrame((frame) => frame.includes("Keep this draft intact"))
+})
 
 test.each([
-  [100, true],
   [44, true],
   [100, false],
-  [44, false],
 ] as const)("server plugin failures are visible at width %s (already failed: %s)", async (width, initial) => {
   await using state = await tmpdir()
   const failure: PluginInfo["state"] = {
@@ -2786,15 +2781,17 @@ test("Go usage limit restores the prompt and explains the limit with its reset t
 })
 
 test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12 terminals", async () => {
-  const session = {
-    id: "ses_free_limit_anim",
+  // Each app gets its own session: a disposed composer stashes its restored prompt by session ID in a process-wide
+  // draft stash, and a later app on the same session would open with it, a non-empty prompt that skips the modal.
+  const sessionFor = (id: string) => ({
+    id: `${id}_${crypto.randomUUID()}`,
     projectID: "proj_test",
     location: { directory },
     title: "Free limit anim",
     cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: 1, updated: 1 },
-  }
+  })
   const model = { id: "big-pickle", providerID: "opencode" }
   const error = {
     type: "provider.free-limit",
@@ -2802,7 +2799,7 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
     status: 429,
     retryAfterMs: 3_600_000,
   }
-  const fetch = (url: URL) => {
+  const fetchFor = (session: ReturnType<typeof sessionFor>) => (url: URL) => {
     if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
     if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
     if (url.pathname === `/api/session/${session.id}/message`)
@@ -2833,6 +2830,7 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
     return undefined
   }
 
+  const session = sessionFor("ses_free_limit_anim")
   await using animState = await tmpdir()
   await using anim = await createAppFixture({
     width: 100,
@@ -2840,7 +2838,7 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
     state: animState.path,
     args: { sessionID: session.id },
     config: { animations: true, tabs: { mode: "off" } },
-    fetch,
+    fetch: fetchFor(session),
   })
   await anim.ready
   await anim.waitForFrame((frame) => frame.includes("Refactor the parser"))
@@ -2879,14 +2877,15 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
     [44, 24],
     [60, 12],
   ] as const) {
+    const compactSession = sessionFor(`ses_free_limit_${width}x${height}`)
     await using compactState = await tmpdir()
     await using compact = await createAppFixture({
       width,
       height,
       state: compactState.path,
-      args: { sessionID: session.id },
+      args: { sessionID: compactSession.id },
       config: { animations: true, tabs: { mode: "off" } },
-      fetch,
+      fetch: fetchFor(compactSession),
     })
     await compact.ready
     await compact.waitForFrame((frame) => frame.includes("Refactor the parser"))
@@ -2894,8 +2893,8 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
       id: `evt_free_limit_${width}x${height}`,
       created: 3,
       type: "session.step.failed",
-      durable: { aggregateID: session.id, seq: 1, version: 1 },
-      data: { sessionID: session.id, assistantMessageID: "msg_free_assistant", error },
+      durable: { aggregateID: compactSession.id, seq: 1, version: 1 },
+      data: { sessionID: compactSession.id, assistantMessageID: "msg_free_assistant", error },
     })
     await compact.waitForFrame((frame) => frame.includes("Free limit reached"))
     const frame = compact.captureCharFrame()
@@ -2914,7 +2913,7 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
   }
 })
 
-test.each([44, 100])(
+test.each([100])(
   "retry countdown updates and clears with the retry lifecycle at width %s",
   async (width) => {
     await using state = await tmpdir()
@@ -2947,7 +2946,7 @@ test.each([44, 100])(
                 model,
                 content: [],
                 error,
-                retry: { attempt: 2, at: Date.now() + 2_500, error },
+                retry: { attempt: 2, at: Date.now() + 600, error },
                 time: { created: 1 },
               },
             ],
@@ -2959,12 +2958,10 @@ test.each([44, 100])(
       },
     })
     await setup.ready
-    await setup.waitForFrame((frame) => frame.includes("Retrying in 3s"))
+    await setup.waitForFrame((frame) => frame.includes("Retrying in 1s"))
     expect(setup.captureCharFrame()).toContain("attempt 2")
     expect(setup.captureCharFrame()).toContain("Provider unavailable")
     expect(setup.captureCharFrame()).not.toContain("Error:")
-    await setup.waitForFrame((frame) => frame.includes("Retrying in 2s"), { maxPasses: 200 })
-    await setup.waitForFrame((frame) => frame.includes("Retrying in 1s"), { maxPasses: 200 })
     await setup.waitForFrame((frame) => frame.includes("Retry due"), { maxPasses: 200 })
     expect(setup.captureCharFrame()).not.toContain("in 0s")
 

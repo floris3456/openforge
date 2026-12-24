@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { afterEach, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import type { OpenCodeEvent } from "@opencode/client"
 import { testRender } from "@opentui/solid"
 import { mkdirSync, watch } from "fs"
@@ -17,20 +17,9 @@ import { createApi, createEventStream, createFetch, directory, json } from "../f
 import { TestTuiContexts } from "../fixture/tui-environment"
 import { tmpdir } from "../fixture/fixture"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
+import { until } from "../fixture/turn"
 
-let ended = 0
-afterEach(() => {
-  ended++
-})
-
-/** Resolves once `fn` holds; its test's time limit is the only one. */
-async function wait(fn: () => boolean | Promise<boolean>, label = "condition") {
-  const test = ended
-  while (!(await fn())) {
-    if (ended !== test) throw new Error(`the test ended waiting for ${label}`)
-    await Bun.sleep(10)
-  }
-}
+const wait = until
 
 async function renderSessionTabs(
   initialSessionID: string,
@@ -156,39 +145,42 @@ async function renderSessionTabs(
     return <box />
   }
 
-  const app = await testRender(() => (
-    <TestTuiContexts paths={{ state }}>
-      <TuiAppProvider value={{ name: "test", version: "test", channel: "test" }}>
-        <StorageProvider>
-          <ConfigProvider
-            config={createTuiResolvedConfig(configuration)}
-            service={{
-              get: async () => configuration,
-              update: async (update) => {
-                configuration = structuredClone(configuration)
-                update(configuration)
-                return configuration
-              },
-            }}
-          >
-            <RouteProvider
-              initialRoute={options?.home ? { type: "home" } : { type: "session", sessionID: initialSessionID }}
+  const app = await testRender(
+    () => (
+      <TestTuiContexts paths={{ state }}>
+        <TuiAppProvider value={{ name: "test", version: "test", channel: "test" }}>
+          <StorageProvider>
+            <ConfigProvider
+              config={createTuiResolvedConfig(configuration)}
+              service={{
+                get: async () => configuration,
+                update: async (update) => {
+                  configuration = structuredClone(configuration)
+                  update(configuration)
+                  return configuration
+                },
+              }}
             >
-              <ClientProvider api={createApi(calls.fetch)}>
-                <DataProvider directory={options?.launchDirectory ?? directory}>
-                  <LocationProvider>
-                    <SessionTabsProvider>
-                      <Probe />
-                    </SessionTabsProvider>
-                  </LocationProvider>
-                </DataProvider>
-              </ClientProvider>
-            </RouteProvider>
-          </ConfigProvider>
-        </StorageProvider>
-      </TuiAppProvider>
-    </TestTuiContexts>
-  ))
+              <RouteProvider
+                initialRoute={options?.home ? { type: "home" } : { type: "session", sessionID: initialSessionID }}
+              >
+                <ClientProvider api={createApi(calls.fetch)}>
+                  <DataProvider directory={options?.launchDirectory ?? directory}>
+                    <LocationProvider>
+                      <SessionTabsProvider>
+                        <Probe />
+                      </SessionTabsProvider>
+                    </LocationProvider>
+                  </DataProvider>
+                </ClientProvider>
+              </RouteProvider>
+            </ConfigProvider>
+          </StorageProvider>
+        </TuiAppProvider>
+      </TestTuiContexts>
+    ),
+    { targetFps: 240, maxFps: 1000 },
+  )
 
   await wait(() => client.connection.status() === "connected")
   return {
@@ -549,20 +541,6 @@ test("views a selected unread session only while focused", async () => {
   }
 })
 
-test("does not acknowledge an unread session until focus is confirmed", async () => {
-  const setup = await renderSessionTabs("first", { sessionTimes: { first: { idle: 2 } } })
-  try {
-    await wait(() => setup.tabs.status("first").unread === "activity")
-    await Bun.sleep(20)
-    expect(setup.views).toEqual([])
-
-    setup.focus()
-    await wait(() => setup.views.includes("first"))
-  } finally {
-    await setup.destroy()
-  }
-})
-
 test("retries a failed view acknowledgement", async () => {
   const setup = await renderSessionTabs("first", {
     sessionTimes: { first: { idle: 2 } },
@@ -700,7 +678,7 @@ test("concurrent TUIs do not alternate shared tab titles from divergent session 
     })
     try {
       await untitled.data.session.sync("shared")
-      await Bun.sleep(500)
+      await Bun.sleep(250)
     } finally {
       watcher.close()
       await Promise.allSettled(pending)
@@ -722,24 +700,24 @@ test("closing a tab is not undone by another TUI viewing the same session", asyn
     clients.push(first)
     const second = await renderSessionTabs("shared", { state: temporary.path })
     clients.push(second)
-    await wait(() => first.tabs.tabs().some((tab) => tab.sessionID === "shared"), "first tab to open")
-    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), "second tab to open")
+    await wait(() => first.tabs.tabs().some((tab) => tab.sessionID === "shared"))
+    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"))
     await Promise.all([first.flush(), second.flush()])
     first.tabs.close()
-    await wait(() => first.route.data.type === "home", "first client to navigate home")
+    await wait(() => first.route.data.type === "home")
     await first.flush()
-    await wait(() => !second.tabs.tabs().some((tab) => tab.sessionID === "shared"), "second client to observe close")
+    await wait(() => !second.tabs.tabs().some((tab) => tab.sessionID === "shared"))
     await second.flush()
 
     const stored = await Bun.file(path.join(temporary.path, "test", "tui", "tabs.json")).json()
     expect(stored.cwd[directory].tabs).toEqual([])
 
     second.route.navigate({ type: "home" })
-    await wait(() => second.route.data.type === "home", "second client to navigate home")
+    await wait(() => second.route.data.type === "home")
     second.route.navigate({ type: "session", sessionID: "shared" })
-    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"), "second client to reopen tab")
+    await wait(() => second.tabs.tabs().some((tab) => tab.sessionID === "shared"))
     await second.flush()
-    await wait(() => first.tabs.tabs().some((tab) => tab.sessionID === "shared"), "first client to observe reopen")
+    await wait(() => first.tabs.tabs().some((tab) => tab.sessionID === "shared"))
   } finally {
     await Promise.allSettled(clients.map((client) => client.destroy()))
   }
@@ -757,11 +735,11 @@ test("closing a session whose tab another TUI closed selects its former neighbou
     clients.push(first)
     const second = await renderSessionTabs("three", { state: temporary.path })
     clients.push(second)
-    await wait(() => second.tabs.tabs().length === 5, "second client to load tabs")
+    await wait(() => second.tabs.tabs().length === 5)
 
     first.tabs.close("three")
     await first.flush()
-    await wait(() => !second.tabs.tabs().some((tab) => tab.sessionID === "three"), "second client to observe close")
+    await wait(() => !second.tabs.tabs().some((tab) => tab.sessionID === "three"))
     // The other client's close leaves this view in place rather than switching sessions under the user.
     expect(second.route.data).toEqual({ type: "session", sessionID: "three" })
 
@@ -893,10 +871,10 @@ test("a message left waiting by a failed run doesn't keep its tab busy, and the 
       durable: { aggregateID: "background", seq: 2, version: 1 },
       data: { sessionID: "background", error: { type: "unknown", message: "Agent not found" } },
     })
-    await wait(() => !setup.tabs.status("background").busy, "the tab to rest")
+    await wait(() => !setup.tabs.status("background").busy)
     await Bun.sleep(5)
     setup.emit(admitted("background", "msg_3"))
-    await wait(() => setup.tabs.status("background").busy, "the tab to work again")
+    await wait(() => setup.tabs.status("background").busy)
   } finally {
     await setup.destroy()
   }

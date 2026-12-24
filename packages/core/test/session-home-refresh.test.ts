@@ -3,7 +3,7 @@ import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
 import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -47,7 +47,7 @@ const services = (watch: boolean, wait: "patient" | "real" = "patient") =>
         ...(wait === "patient"
           ? [SessionHomeRefresh.node.replace(SessionHomeRefresh.configured({ wait: "15 seconds" }))]
           : []),
-        LayerNodePlatform.llmClient.replace(llm),
+        LayerNodePlatform.aiClient.replace(llm),
         Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
         SessionRunnerModel.node.replace(
           Layer.succeed(SessionRunnerModel.Service, {
@@ -55,7 +55,11 @@ const services = (watch: boolean, wait: "patient" | "real" = "patient") =>
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({ id: "home", provider: "test", route: OpenAIChat.route }),
+                  LanguageModel.make({
+                    id: "home",
+                    provider: "test",
+                    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+                  }),
                   {
                     capabilities: { tools: true, input: ["text"], output: ["text"] },
                     cost: [],
@@ -124,13 +128,15 @@ const atHome = Effect.gen(function* () {
     ),
     /** The lines the chat was told about its home, as the person sees them. */
     told: (sessionID: Session.ID) =>
-      sessions.messages({ sessionID }).pipe(
-        Effect.map((messages) =>
-          messages.flatMap((message) =>
-            message.type === "synthetic" && message.metadata?.source === "home" ? [message.text] : [],
+      sessions
+        .messages({ sessionID })
+        .pipe(
+          Effect.map((messages) =>
+            messages.flatMap((message) =>
+              message.type === "synthetic" && message.metadata?.source === "home" ? [message.text] : [],
+            ),
           ),
         ),
-      ),
   }
 })
 
@@ -225,9 +231,7 @@ describe("a chat that starts at the home of a machine's folder", () => {
       yield* home.say(chat.id, "again")
       const told = yield* home.told(chat.id)
       expect(told).toHaveLength(1)
-      expect(told[0]).toMatch(
-        /^This home's own files couldn't be fetched again \([^\n]+\); they stay as they were\.$/,
-      )
+      expect(told[0]).toMatch(/^This home's own files couldn't be fetched again \([^\n]+\); they stay as they were\.$/)
       const [first, next] = yield* home.sent
       expect(first!.start).toContain("lead-first")
       expect(first!.messages).toContain("This home's own files couldn't be fetched again")

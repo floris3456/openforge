@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test"
 import { Effect } from "effect"
 import { HttpClientRequest } from "effect/http"
 import { ProviderShared } from "../src/protocols/shared.js"
-import { EventLoop } from "../src/route/index.js"
+import * as EventLoop from "../src/utils/event-loop.js"
 import { it } from "./lib/effect.js"
 
 // A long chat's request is encoded and sent in slices, so the event loop gets turns meanwhile (task 6aghfbm2zdq2):

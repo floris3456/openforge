@@ -1,6 +1,5 @@
 export * as ConfigDiscovery from "./discovery.js"
 
-import os from "os"
 import path from "path"
 import { Effect, PlatformError } from "effect"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -10,6 +9,7 @@ import { Location } from "../location.js"
 import { Project } from "../project.js"
 import { AbsolutePath } from "../schema.js"
 import type { Options } from "../config.js"
+import { ConfigHost } from "#config-host"
 
 export const names = ["opencode.json", "opencode.jsonc"]
 
@@ -34,18 +34,27 @@ export interface Sources {
 /** The config folder of a machine's user, by their home there. */
 export const remoteDirectory = (home: string) => AbsolutePath.make(path.posix.join(home, ".config", Product.folder))
 
-/** Platform system configuration directory (`/Library/Application Support/openforge`, `/etc/openforge`, `%ProgramData%\openforge`). */
-export function systemDirectory(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) {
+/** Platform system configuration directory (`/Library/Application Support/openforge`, `/etc/openforge`, `C:\ProgramData\openforge`). */
+export function systemDirectory(
+  platform: NodeJS.Platform = process.platform,
+  windowsDirectory = ConfigHost.windowsDirectory,
+) {
   if (platform === "darwin") return AbsolutePath.make(`/Library/Application Support/${Product.folder}`)
-  if (platform === "win32") return AbsolutePath.make(path.join(env.ProgramData || "C:\\ProgramData", Product.folder))
+  // ProgramData on the drive Windows runs from, never `%ProgramData%`: whoever launches openforge sets its environment,
+  // and managed policy must not follow it.
+  if (platform === "win32")
+    return AbsolutePath.make(path.win32.join(path.win32.parse(windowsDirectory()).root, "ProgramData", Product.folder))
   return AbsolutePath.make(`/etc/${Product.folder}`)
 }
 
 /** macOS MDM managed preferences plists, most specific first; the first one present wins. */
 export function preferencePaths(user: string) {
+  const machine = AbsolutePath.make(`/Library/Managed Preferences/${Product.preferences}.plist`)
+  // Anything but one path segment could point the per-user plist outside Managed Preferences.
+  if (!user || user === "." || user === ".." || /[/\0]/.test(user)) return [machine]
   return [
-    AbsolutePath.make(path.join("/Library/Managed Preferences", user, `${Product.preferences}.plist`)),
-    AbsolutePath.make(`/Library/Managed Preferences/${Product.preferences}.plist`),
+    AbsolutePath.make(path.posix.join("/Library/Managed Preferences", user, `${Product.preferences}.plist`)),
+    machine,
   ]
 }
 
@@ -95,18 +104,22 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
     { concurrency: "unbounded" },
   )
   const current = yield* fs.resolve(location.directory)
+  // The global config dir is also the server's base configuration location, so it reads its own nested
+  // project entries but never its ancestors'.
   const directories =
-    globalRoots.slice(0, configDirectories.length).includes(current) || options?.project === false
+    options?.project === false
       ? []
-      : yield* fs.up({ targets: ["."], start: location.directory }).pipe(
-          // Typed again where the Location is built (`Instance.layer`).
-          Effect.mapError((cause) =>
-            cause instanceof PlatformError.PlatformError && FSUtil.isAccessDenied(cause)
-              ? Location.unreadable(Location.ref(location).directory, cause)
-              : cause,
-          ),
-          Effect.orDie,
-        )
+      : globalRoots.slice(0, configDirectories.length).includes(current)
+        ? [location.directory]
+        : yield* fs.up({ targets: ["."], start: location.directory }).pipe(
+            // Typed again where the Location is built (`Instance.layer`).
+            Effect.mapError((cause) =>
+              cause instanceof PlatformError.PlatformError && FSUtil.isAccessDenied(cause)
+                ? Location.unreadable(Location.ref(location).directory, cause)
+                : cause,
+            ),
+            Effect.orDie,
+          )
   const candidates = [".claude", ".agents", ".opencode", ...names.toReversed()]
   const discovered = yield* Effect.forEach(
     directories,
@@ -157,10 +170,7 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
   // A custom system directory replaces platform discovery, so it also skips host MDM preferences.
   const preferences =
     globalEnabled && (options?.system ?? true) === true && process.platform === "darwin"
-      ? (yield* Effect.filter(
-          preferencePaths(yield* Effect.try(() => os.userInfo().username).pipe(Effect.orElseSucceed(() => "user"))),
-          fs.isFile,
-        )).at(0)
+      ? (yield* Effect.filter(preferencePaths(ConfigHost.userName()), fs.isFile)).at(0)
       : undefined
 
   // The same path as the service's folder (both computers' homes alike) reads as the service's: paths name one computer.

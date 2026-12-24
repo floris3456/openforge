@@ -1,12 +1,12 @@
 export * as SessionStoreCommits from "./store-commits.js"
 
-import { and, eq, isNull, ne, sql } from "drizzle-orm"
+import { and, eq, isNull, lte, ne, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import { PendingRequestTable, SessionRestTable } from "../continuity/sql.js"
 import type { Database } from "../database/database.js"
 import { StoredCommit } from "../event/stored-commit.js"
 import type { SessionSchema } from "./schema.js"
-import { SessionTable } from "./sql.js"
+import { SessionInboxTable, SessionTable } from "./sql.js"
 
 // openforge (task evak8bv5tsq2): the commit hooks of a turn's own events that only write the store, as named steps:
 // the execution claim, its release and the records a restart would have continued from. SessionStore and
@@ -25,13 +25,35 @@ export const claimBody = (db: Db, sessionID: SessionSchema.ID) =>
     .run()
     .pipe(Effect.orDie, Effect.asVoid)
 
-export const releaseBody = (db: Db, sessionID: SessionSchema.ID) =>
+/** The session's notes that would wake it at the next start, up to `throughSeq`, wake it no more. */
+export const retireWakesBody = (db: Db, sessionID: SessionSchema.ID, throughSeq?: number) =>
   db
-    .update(SessionTable)
-    .set({ time_suspended: null, resume_attempts: 0, time_updated: sql`${SessionTable.time_updated}` })
-    .where(eq(SessionTable.id, sessionID))
+    .update(SessionInboxTable)
+    .set({ wake_on_restart: false })
+    .where(
+      and(
+        eq(SessionInboxTable.session_id, sessionID),
+        eq(SessionInboxTable.wake_on_restart, true),
+        throughSeq === undefined ? undefined : lte(SessionInboxTable.enqueued_seq, throughSeq),
+      ),
+    )
     .run()
     .pipe(Effect.orDie, Effect.asVoid)
+
+// A terminal retires the wakes its execution started with. A later admission may have rung the doorbell during
+// settlement and still need a successor.
+export const releaseBody = (db: Db, sessionID: SessionSchema.ID, wakeThroughSeq?: number) =>
+  (wakeThroughSeq === undefined ? Effect.void : retireWakesBody(db, sessionID, wakeThroughSeq)).pipe(
+    Effect.andThen(
+      db
+        .update(SessionTable)
+        .set({ time_suspended: null, resume_attempts: 0, time_updated: sql`${SessionTable.time_updated}` })
+        .where(eq(SessionTable.id, sessionID))
+        .run()
+        .pipe(Effect.orDie),
+    ),
+    Effect.asVoid,
+  )
 
 export const clearBody = (db: Db, sessionID: SessionSchema.ID) =>
   Effect.all(

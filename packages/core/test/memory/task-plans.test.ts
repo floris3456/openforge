@@ -5,7 +5,7 @@ import os from "os"
 import path from "path"
 import { afterAll, describe, expect } from "bun:test"
 import { LanguageModel, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -106,7 +106,11 @@ const testLLM = TestLLM.testLayer({
     return request
   },
 })
-const model = LanguageModel.make({ id: "fake-model", provider: "fake", route: OpenAIChat.route })
+const model = LanguageModel.make({
+  id: "fake-model",
+  provider: "fake",
+  api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+})
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: () =>
@@ -182,7 +186,7 @@ const files = makeLocationNode({
 const memoryTools = pacerToolsNode("test/task-plans-pacer-tools")
 const replacements: LayerNode.Replacements = [
   Snapshot.node.replace(Snapshot.noopLayer),
-  LayerNodePlatform.llmClient.replace(testLLM),
+  LayerNodePlatform.aiClient.replace(testLLM),
   SessionRunnerModel.node.replace(models),
   InstructionBuiltIns.node.replace(Layer.mock(InstructionBuiltIns.Service, none)),
   InstructionDiscovery.node.replace(

@@ -1,12 +1,12 @@
 import { afterAll, expect } from "bun:test"
 import { type LanguageModel } from "@opencode/ai/effect"
-import { OpenAICompatibleResponses } from "@opencode/ai/providers"
+import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { ServiceClient } from "@opencode/core/service-client"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
@@ -103,9 +103,7 @@ const resolved = (model: LanguageModel) =>
 /** A model of CPP's as the provider pins it, at `root`. */
 const pinnedAt = (root: string) =>
   resolved(
-    OpenAICompatibleResponses.configure({ apiKey: key, baseURL: `${root}/v1`, provider: "cliproxypacer" }).model(
-      "kimi-e2e",
-    ),
+    openaiCompatibleResponses({ apiKey: key, baseURL: `${root}/v1`, provider: "cliproxypacer" }).model("kimi-e2e"),
   )
 
 const it = testEffect(
@@ -118,12 +116,12 @@ const it = testEffect(
       SessionCompaction.node,
       SessionModelRequest.node,
       PluginHooks.node,
-      llmClient,
+      aiClient,
     ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
       // The model client as the service runs it.
-      llmClient.replace(ServiceClient.llm()),
+      aiClient.replace(ServiceClient.llm()),
       PacerEndpoint.node.replace(Layer.succeed(PacerEndpoint.Service, endpoints)),
       // A server without CPP's tools: no list read waits out the outage before the request (PacerTools.list).
       PacerModels.node.replace(

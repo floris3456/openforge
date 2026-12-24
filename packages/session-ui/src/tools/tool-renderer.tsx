@@ -92,7 +92,9 @@ import {
   type SubagentRunState,
 } from "./run-machine"
 import { LinkedText } from "../components/linked-text"
+import { GroupMcpApps, ToolMcpApp } from "./mcp-app-view"
 import { ToolResultImages, type ToolImage } from "./tool-result-images"
+import { isCancelledSecretError, SecretRequestTool } from "./secret"
 
 export function ShellSubmessage(props: { text: string; animate?: boolean }) {
   let widthRef: HTMLSpanElement | undefined
@@ -727,6 +729,7 @@ export function CurrentContextToolGroup(props: {
                                         deferContent
                                         virtualizeDiff={false}
                                         onContentRendered={props.onSizeChange}
+                                        grouped
                                       />
                                     }
                                   >
@@ -827,6 +830,7 @@ export function CurrentContextToolGroup(props: {
         </div>
       </BasicTool>
       <ToolResultImages images={tools().flatMap(currentToolImages)} onContentRendered={props.onSizeChange} />
+      <GroupMcpApps tools={tools()} onContentRendered={props.onSizeChange} />
     </div>
   )
 }
@@ -1434,6 +1438,8 @@ export interface ToolProps {
   pendingFiles?: readonly string[]
   forceOpen?: boolean
   locked?: boolean
+  /** Rendered beside the trigger rather than inside it, so it can be its own button. Shown on hover or focus. */
+  action?: JSX.Element
 }
 
 type ToolComponent = Component<ToolProps>
@@ -1623,6 +1629,8 @@ export function ToolDisplay(
     error?: string
     /** Images the call returned. A group of calls shows its calls' images itself. */
     images?: readonly ToolImage[]
+    /** Drawn inside a group, which shows the call's MCP App itself. */
+    grouped?: boolean
   },
 ) {
   const data = useData()
@@ -1666,6 +1674,10 @@ export function ToolDisplay(
             {(error) => {
               const cleaned = error().replace("Error: ", "")
 
+              if (props.tool === "request_secret" && isCancelledSecretError(props.metadata, cleaned)) {
+                return <SecretRequestTool {...props} />
+              }
+
               if (props.tool === "question" && cleaned.includes("dismissed this question")) {
                 return (
                   <div style="width: 100%; display: flex; justify-content: flex-end;">
@@ -1708,6 +1720,9 @@ export function ToolDisplay(
             <Dynamic component={render()} {...props} />
           </Match>
         </Switch>
+        <Show when={!props.grouped}>
+          <ToolMcpApp {...props} />
+        </Show>
         <ToolResultImages images={props.images ?? []} onContentRendered={props.onContentRendered} />
       </div>
     </Show>
@@ -1839,7 +1854,9 @@ function ReadImage(props: { path: string; onContentRendered?: () => void }) {
     previewImages(root)
 
     if (!markdown?.readImage) return
-    const images = createMarkdownImages(markdown.readImage, (path) => i18n.t("ui.markdown.image.notShown", { path }))
+    const images = createMarkdownImages(markdown.readImage, undefined, (path) =>
+      i18n.t("ui.markdown.image.notShown", { path }),
+    )
     images.update(root)
     onCleanup(() => images.dispose())
   })
@@ -2314,7 +2331,7 @@ const executeCallsShown = 10
 
 const executeCallsRevealed = 50
 
-function ExecuteDetails(props: { code: string; output: string; error?: string; status?: string }) {
+export function ExecuteDetails(props: { code: string; output: string; error?: string; status?: string }) {
   const i18n = useI18n()
   const fileComponent = useFileComponent()
   const lineCount = (text: string) => text.split("\n").length
@@ -3038,4 +3055,9 @@ ToolRegistry.register({
       </Show>
     )
   },
+})
+
+ToolRegistry.register({
+  name: "request_secret",
+  render: SecretRequestTool,
 })

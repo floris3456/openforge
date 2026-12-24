@@ -9,6 +9,7 @@ import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Instance } from "@opencode/core/instance/service"
 import { Job } from "@opencode/core/job"
+import { makeLocationServiceMap } from "./fixture/location-service-map"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
 import { Model } from "@opencode/core/model"
@@ -772,7 +773,7 @@ function buildExecution(
     )
     const locations = Layer.effect(
       LocationServiceMap.Service,
-      LocationServiceMap.make(
+      makeLocationServiceMap(
         () =>
           // The tree only needs the runner from the Location graph.
           // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion

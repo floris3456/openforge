@@ -6,14 +6,15 @@ import {
   ToolResultPart,
   type AssistantMessage,
   type MediaPart,
-  type ProviderMetadata,
-  type TextPart,
+  type NativeMetadata,
+  TextPart,
 } from "@opencode/ai/effect"
-import { StartBinding } from "@opencode/ai/protocols"
+import { StartBinding } from "@opencode/ai/openforge"
 import type { Model } from "@opencode/schema/model"
 import { Option, Schema } from "effect"
 import { fileURLToPath } from "url"
 import { ImageBudget } from "../../image/budget.js"
+import { Mime } from "../../mime.js"
 import { SessionMessage } from "../message.js"
 import { SessionCompactionBackground } from "../compaction-background.js"
 import { SessionCompactionSkills } from "../compaction-skills.js"
@@ -72,15 +73,19 @@ const directoryAttachment = (file: FileAttachment): TextPart => ({
     .join("\n")}`,
 })
 
-// `line`: openforge's line before an optimized image, fixed on arrival (ImageBank).
+const isMediaAttachment = (file: FileAttachment) =>
+  imageMimes.has(file.mime) || file.mime === "application/pdf" || Mime.audioVideo.has(file.mime)
+
+// `line`: openforge's line before an optimized image, fixed on arrival (ImageBank). Upstream also names an inline file
+// before it (`mediaLabel`); that would change what a running chat has sent, so an inline file has no such line here.
 const attachmentContent = (file: FileAttachment, line?: string): Array<TextPart | MediaPart> => {
   if (file.mime === "text/plain") return [textAttachment(file)]
   if (file.mime === "application/x-directory") return [directoryAttachment(file)]
-  if (imageMimes.has(file.mime) || file.mime === "application/pdf") {
+  if (isMediaAttachment(file)) {
     const location = attachmentLocation(file)
     return [
-      ...(location === undefined ? [] : [Message.text(`Attached file: ${location}`)]),
-      ...(line === undefined ? [] : [Message.text(line)]),
+      ...(location === undefined ? [] : [TextPart.make(`Attached file: ${location}`)]),
+      ...(line === undefined ? [] : [TextPart.make(line)]),
       media(file),
     ]
   }
@@ -89,13 +94,13 @@ const attachmentContent = (file: FileAttachment, line?: string): Array<TextPart 
 
 const userAttachmentContent = (files: readonly FileAttachment[], lines: ReadonlyArray<string | undefined>) => {
   const eligible = files.filter(
-    (file) => imageMimes.has(file.mime) && file.source.type === "inline" && file.mention?.text,
+    (file) => isMediaAttachment(file) && file.source.type === "inline" && file.mention?.text,
   )
   if (eligible.length < 2) return files.flatMap((file, index) => attachmentContent(file, lines[index]))
 
   const seen = new Map<string, Set<string>>()
   return files.flatMap((file, index) => {
-    if (!imageMimes.has(file.mime) || file.source.type !== "inline" || !file.mention?.text)
+    if (!isMediaAttachment(file) || file.source.type !== "inline" || !file.mention?.text)
       return attachmentContent(file, lines[index])
     const metadata = JSON.stringify([file.mime, file.name ?? null, file.description ?? null, file.mention.text])
     const payloads = seen.get(metadata) ?? new Set<string>()
@@ -109,26 +114,24 @@ const userAttachmentContent = (files: readonly FileAttachment[], lines: Readonly
 const decodeToolInput = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 const decodeNativeWindow = Schema.decodeUnknownSync(SessionHistory.NativeWindow)
 
-const providerMetadata = (
-  provider: string,
-  state: Record<string, unknown> | undefined,
-): ProviderMetadata | undefined => (state === undefined ? undefined : { [provider]: state })
+const nativeMetadata = (provider: string, state: Record<string, unknown> | undefined): NativeMetadata | undefined =>
+  state === undefined ? undefined : { [provider]: state }
 
 const toolInput = (tool: SessionMessage.AssistantTool) =>
   tool.state.status === "streaming"
     ? Option.getOrElse(decodeToolInput(tool.state.input), () => tool.state.input)
     : tool.state.input
 
-const toolCall = (tool: SessionMessage.AssistantTool, providerMetadata: ProviderMetadata | undefined): ToolCallPart =>
+const toolCall = (tool: SessionMessage.AssistantTool, native: NativeMetadata | undefined): ToolCallPart =>
   ToolCallPart.make({
     id: tool.id,
     name: tool.name,
     input: toolInput(tool),
     providerExecuted: tool.executed,
-    providerMetadata,
+    native,
   })
 
-const toolResult = (tool: SessionMessage.AssistantTool, providerMetadata: ProviderMetadata | undefined) => {
+const toolResult = (tool: SessionMessage.AssistantTool, native: NativeMetadata | undefined) => {
   if (tool.state.status === "completed") {
     // TODO: Materialize remote and managed URIs before provider-history lowering.
     const content = tool.state.content
@@ -141,7 +144,7 @@ const toolResult = (tool: SessionMessage.AssistantTool, providerMetadata: Provid
           ? { type: "text" as const, value: single.text }
           : { type: "content" as const, value: content },
       providerExecuted: tool.executed,
-      providerMetadata,
+      native,
     })
   }
   if (tool.state.status === "error") {
@@ -151,7 +154,7 @@ const toolResult = (tool: SessionMessage.AssistantTool, providerMetadata: Provid
       result: { error: tool.state.error, content: tool.state.content ?? [] },
       resultType: "error",
       providerExecuted: tool.executed,
-      providerMetadata,
+      native,
     })
   }
 }
@@ -173,7 +176,7 @@ const reads = (model: string, from: string) => {
 const assistant = (
   message: SessionMessage.Assistant,
   model: Model.Ref,
-  providerMetadataKey: string,
+  metadataKey: string,
   shares: boolean | undefined,
 ) => {
   const sameProvider = message.model.providerID === model.providerID
@@ -208,7 +211,7 @@ const assistant = (
         {
           type: "text",
           text: item.text,
-          providerMetadata: sameModel && item !== tail ? providerMetadata(providerMetadataKey, item.native) : undefined,
+          native: sameModel && item !== tail ? nativeMetadata(metadataKey, item.native) : undefined,
         },
       ]
     // Let the destination adapter handle readable reasoning after a model/provider switch.
@@ -225,7 +228,7 @@ const assistant = (
             {
               type: "reasoning",
               text: item.text,
-              providerMetadata: providerMetadata(providerMetadataKey, item.native),
+              native: nativeMetadata(metadataKey, item.native),
             },
           ]
         : item.text.length > 0
@@ -235,22 +238,22 @@ const assistant = (
     // Call-side metadata is model-scoped proof of generation (Gemini thought
     // signatures, OpenAI encrypted reasoning): only the producing model may
     // replay it.
-    const call = toolCall(item, sameModel ? providerMetadata(providerMetadataKey, item.native) : undefined)
+    const call = toolCall(item, sameModel ? nativeMetadata(metadataKey, item.native) : undefined)
     if (item.executed !== true) return [call]
     // Hosted tools (e.g. google_search) run inside the provider, so their
     // native data is provider-format result data rather than model-scoped
     // proof: it stays replayable across models of the same provider.
-    const result = toolResult(item, sameProvider ? providerMetadata(providerMetadataKey, item.native) : undefined)
+    const result = toolResult(item, sameProvider ? nativeMetadata(metadataKey, item.native) : undefined)
     return result ? [call, result] : [call]
   })
   const meaningful = content.filter((part) => {
     if (part.type === "text") return cut ? part.text.trim() !== "" : part.text !== ""
     if (part.type !== "reasoning") return true
-    return part.text !== "" || (part.providerMetadata !== undefined && Object.keys(part.providerMetadata).length > 0)
+    return part.text !== "" || (part.native !== undefined && Object.keys(part.native).length > 0)
   })
   const results = items
     .filter((item): item is SessionMessage.AssistantTool => item.type === "tool" && item.executed !== true)
-    .map((item) => toolResult(item, sameModel ? providerMetadata(providerMetadataKey, item.native) : undefined))
+    .map((item) => toolResult(item, sameModel ? nativeMetadata(metadataKey, item.native) : undefined))
     .filter((message) => message !== undefined)
     .map(Message.tool)
   if (meaningful.length === 0) return results
@@ -278,7 +281,7 @@ const modelSwitched = (message: SessionMessage.ModelSelected, model: Model.Ref):
 function toLLMMessage(
   message: SessionMessage.Info,
   model: Model.Ref,
-  providerMetadataKey: string,
+  metadataKey: string,
   shares: boolean | undefined,
 ): Message[] {
   switch (message.type) {
@@ -297,8 +300,8 @@ function toLLMMessage(
       ]
     case "user":
       const content = [
-        ...(message.skills ?? []).flatMap((skill) => (skill.text === undefined ? [] : [Message.text(skill.text)])),
-        ...(message.text === "" ? [] : [Message.text(withPastes(message))]),
+        ...(message.skills ?? []).flatMap((skill) => (skill.text === undefined ? [] : [TextPart.make(skill.text)])),
+        ...(message.text === "" ? [] : [TextPart.make(withPastes(message))]),
         ...userAttachmentContent(message.files ?? [], ImageBudget.userLines(message)),
       ]
       if (content.length === 0) return []
@@ -336,7 +339,7 @@ function toLLMMessage(
         }),
       ]
     case "assistant":
-      return assistant(message, model, providerMetadataKey, shares)
+      return assistant(message, model, metadataKey, shares)
     case "compaction": {
       if (message.status !== "completed") return []
       const lists = [
@@ -408,7 +411,7 @@ export const withPastes = (message: SessionMessage.User) =>
 export const toLLMMessages = (
   messages: readonly SessionMessage.Info[],
   model: Model.Ref,
-  providerMetadataKey: string = model.providerID,
+  metadataKey: string = model.providerID,
   /** openforge: the messages carry the reasoning of other models of the maker (`SessionPromptStart.Point.shares`). */
   shares?: boolean,
-) => messages.flatMap((message) => toLLMMessage(message, model, providerMetadataKey, shares))
+) => messages.flatMap((message) => toLLMMessage(message, model, metadataKey, shares))

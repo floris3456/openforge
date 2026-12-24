@@ -5,6 +5,7 @@ import type { Disp, Proc } from "#pty"
 import { Context, Effect, Layer, Schema, Types } from "effect"
 import { Pty } from "@opencode/schema/pty"
 import { Bus } from "./bus.js"
+import { EnvironmentHost } from "./environment/host.js"
 import { Environment } from "./environment/index.js"
 import { Location } from "./location.js"
 import { MachineTerminal } from "./machine/terminal.js"
@@ -101,6 +102,8 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
+    const environment = yield* Environment.Service
+    const host = yield* EnvironmentHost.Service
     const location = yield* Location.Service
     const shell = yield* ShellSelect.Service
     const terminals = yield* MachineTerminal.Service
@@ -172,6 +175,10 @@ const layer = Layer.effect(
     })
 
     const create = Effect.fn("Pty.create")(function* (input: CreateInput) {
+      if (!host.available)
+        return yield* new UnavailableError({ message: "PTY sessions are not available in this runtime" })
+      if (!environment.local)
+        return yield* new UnavailableError({ message: "PTY sessions are not available for this location" })
       const id = ID.ascending()
       // openforge: a terminal of a Location on a machine runs there, under the machine's shell (`MachineTerminal`).
       const machine = location.machine ? Environment.ID.make(location.machine) : undefined
@@ -329,22 +336,8 @@ const layer = Layer.effect(
   }),
 )
 
-/** Pseudo-terminals need a local host process, which runtimes like workerd don't have. */
-export const unsupportedLayer = Layer.succeed(
-  Service,
-  Service.of({
-    list: () => Effect.succeed([]),
-    get: (ptyID) => Effect.fail(new NotFoundError({ ptyID })),
-    create: () => Effect.fail(new UnavailableError({ message: "PTY sessions are not available in this runtime" })),
-    update: (ptyID) => Effect.fail(new NotFoundError({ ptyID })),
-    remove: (ptyID) => Effect.fail(new NotFoundError({ ptyID })),
-    write: (ptyID) => Effect.fail(new NotFoundError({ ptyID })),
-    attach: (ptyID) => Effect.fail(new NotFoundError({ ptyID })),
-  }),
-)
-
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node, Location.node, ShellSelect.node, MachineTerminal.node],
+  deps: [Bus.node, Environment.node, EnvironmentHost.node, Location.node, ShellSelect.node, MachineTerminal.node],
 })

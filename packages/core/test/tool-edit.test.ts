@@ -50,6 +50,7 @@ const makeEditFixture = () => {
     denyAction?: string
     readAllowed: boolean
     afterRead: () => Effect.Effect<void>
+    onAssert?: (input: Permission.AssertInput) => void
     formatFile: (target: string) => Effect.Effect<boolean>
   } = {
     assertions: [],
@@ -63,7 +64,10 @@ const makeEditFixture = () => {
   const permission = permissionLayer({
     allows: (input) => Effect.succeed(input.action === "read" && fixture.readAllowed),
     assert: (input) =>
-      Effect.sync(() => fixture.assertions.push(input)).pipe(
+      Effect.sync(() => {
+        fixture.assertions.push(input)
+        fixture.onAssert?.(input)
+      }).pipe(
         Effect.andThen(
           input.action === fixture.denyAction
             ? Effect.fail(
@@ -903,6 +907,79 @@ describe("EditTool", () => {
             expect(result).toMatchObject({ status: "completed", output: "Edited concurrent.txt (1 replacement)" })
             expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("after\n")
             expect(edit.writes).toEqual([target])
+          }),
+        ),
+      )
+    }),
+  )
+
+  it.live("rereads disk bytes when formatter modifies the file and returns false", () =>
+    withTempDir((tmp) => {
+      const edit = makeEditFixture()
+      const target = path.join(tmp.path, "fmt.txt")
+      edit.formatFile = (file) => Effect.promise(() => fs.writeFile(file, "formatted-on-fail\n")).pipe(Effect.as(false))
+      return Effect.promise(() => fs.writeFile(target, "before\n")).pipe(
+        Effect.andThen(
+          withTool(tmp.path, edit, (registry) =>
+            executeTool(registry, call({ path: "fmt.txt", oldString: "before", newString: "after" })),
+          ),
+        ),
+        Effect.andThen((result) =>
+          Effect.sync(() => {
+            expect(result.status).toBe("completed")
+            if (result.status !== "completed") return
+            const files = result.metadata?.files as Array<{ patch: string }>
+            expect(files[0]?.patch).toContain("+formatted-on-fail")
+            expect(files[0]?.patch).not.toContain("+after")
+          }),
+        ),
+      )
+    }),
+  )
+
+  it.live("rereads disk bytes when replacement contains a lone surrogate", () =>
+    withTempDir((tmp) => {
+      const edit = makeEditFixture()
+      const target = path.join(tmp.path, "surrogate.txt")
+      return Effect.promise(() => fs.writeFile(target, "before\n")).pipe(
+        Effect.andThen(
+          withTool(tmp.path, edit, (registry) =>
+            executeTool(registry, call({ path: "surrogate.txt", oldString: "before", newString: "bad\uD800end" })),
+          ),
+        ),
+        Effect.andThen((result) =>
+          Effect.sync(() => {
+            expect(result.status).toBe("completed")
+            if (result.status !== "completed") return
+            const files = result.metadata?.files as Array<{ patch: string }>
+            expect(files[0]?.patch).toContain("+bad\uFFFDend")
+          }),
+        ),
+      )
+    }),
+  )
+
+  it.live("isolates returned metadata from permission hooks that mutate the preview diff", () =>
+    withTempDir((tmp) => {
+      const edit = makeEditFixture()
+      const target = path.join(tmp.path, "hook.txt")
+      edit.onAssert = (input) => {
+        const files = input.metadata?.files as Array<{ patch: string }> | undefined
+        if (files?.[0]) files[0].patch = "mutated-by-hook"
+      }
+      return Effect.promise(() => fs.writeFile(target, "before\n")).pipe(
+        Effect.andThen(
+          withTool(tmp.path, edit, (registry) =>
+            executeTool(registry, call({ path: "hook.txt", oldString: "before", newString: "after" })),
+          ),
+        ),
+        Effect.andThen((result) =>
+          Effect.sync(() => {
+            expect(result.status).toBe("completed")
+            if (result.status !== "completed") return
+            const files = result.metadata?.files as Array<{ patch: string }>
+            expect(files[0]?.patch).not.toBe("mutated-by-hook")
+            expect(files[0]?.patch).toContain("+after")
           }),
         ),
       )

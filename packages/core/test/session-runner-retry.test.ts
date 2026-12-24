@@ -69,7 +69,7 @@ const input = (
   agent: Agent.ID.make("build"),
   model,
   hook: () => Effect.void,
-  retry: SessionRunnerRetry.isRetryable(cause),
+  retry: cause.isRetryable,
 })
 
 // Decisions for `count` consecutive failures of the same cause within one step.

@@ -1,24 +1,24 @@
 export * as PacerRoute from "./route.js"
 
 import {
-  LanguageModel,
+  AI,
   type AIError,
   type CompactionCheckpointResponse,
   type CompactionResponse,
+  type HttpMiddleware,
   type LLMRequest,
 } from "@opencode/ai/effect"
 import {
-  RequestExecutor,
+  baseURLOf,
+  withBaseURL,
   type CheckpointRequest,
   type CompactionRequest,
   type EndpointCompactOptions,
-  type LLMClientService,
   type TriggerCompactOptions,
-} from "@opencode/ai/route"
+} from "@opencode/ai/openforge"
 import { Duration, Effect, Stream } from "effect"
 import { PacerEndpoint } from "./endpoint.js"
 
-type Client = LLMClientService["Service"]
 type TriggerCompact = [request: LLMRequest & Pick<CheckpointRequest, "model">, options: TriggerCompactOptions]
 type EndpointCompact = [request: LLMRequest & Pick<CompactionRequest, "model">, options?: EndpointCompactOptions]
 const triggers = (args: TriggerCompact | EndpointCompact): args is TriggerCompact => args[1]?.mechanism === "trigger"
@@ -34,16 +34,16 @@ export const PROBE_AFTER = Duration.seconds(15)
 
 /**
  * The model client with every CLIProxyPacer request sent to where CPP is reached now. A model's address is fixed when
- * the provider builds it, from settings the provider's reload updates on its own fiber; a request whose route is on
+ * the provider builds it, from settings the provider's reload updates on its own fiber; a request to
  * one of CPP's addresses goes to the current endpoint instead, so a retry right after a move (a step's, a compaction's)
- * goes to the new address. Mapped before the route prepares the request, so its HTTP URL and its WebSocket channel's
+ * goes to the new address. Mapped before the API prepares the request, so its HTTP URL and its WebSocket channel's
  * both follow. Its HTTP requests are watched for an address that stopped answering ({@link PROBE_AFTER}).
  */
 export const client = (
-  llm: Client,
+  llm: AI.Interface,
   endpoints: PacerEndpoint.Interface,
   probeAfter: Duration.Input = PROBE_AFTER,
-): Client => {
+): AI.Interface => {
   const routed = <R extends LLMRequest>(request: R) =>
     Effect.gen(function* () {
       const mapped = yield* current(endpoints, request)
@@ -57,6 +57,7 @@ export const client = (
     return Effect.flatMap(routed(args[0]), (at) => guarded(at.watch, llm.compact(at.mapped, args[1])))
   }
   return {
+    ...llm,
     stream: (request, options) =>
       Stream.unwrap(Effect.map(routed(request), (at) => guarded(at.watch, llm.stream(at.mapped, options)))),
     generate: (request, options) =>
@@ -74,7 +75,7 @@ export const client = (
 const watch = (endpoints: PacerEndpoint.Interface, request: LLMRequest, after: Duration.Input) =>
   Effect.gen(function* () {
     const healthy = endpoints.healthy
-    const base = request.model.route.endpoint.baseURL
+    const base = baseURLOf(request.model)
     if (String(request.model.provider) !== PacerEndpoint.id || base === undefined || !healthy || !endpoints.addresses)
       return undefined
     const addresses = yield* endpoints.addresses()
@@ -91,14 +92,14 @@ const watch = (endpoints: PacerEndpoint.Interface, request: LLMRequest, after: D
         ),
       ),
     )
-    const middleware: RequestExecutor.HttpMiddleware = (sent, handler) => Effect.raceFirst(handler(sent), away)
+    const middleware: HttpMiddleware = (sent, handler) => Effect.raceFirst(handler(sent), away)
     return middleware
   })
 
 const guarded = <Self extends Effect.Effect<unknown, unknown, unknown> | Stream.Stream<unknown, unknown, unknown>>(
-  watch: RequestExecutor.HttpMiddleware | undefined,
+  watch: HttpMiddleware | undefined,
   self: Self,
-): Self => (watch === undefined ? self : RequestExecutor.withMiddleware(watch)(self))
+): Self => (watch === undefined ? self : AI.withMiddleware(watch)(self))
 
 /** The longest root of `addresses` that holds `base`, should one address's path lie under another's. */
 export const rootOf = (addresses: ReadonlyArray<PacerEndpoint.Address>, base: string) =>
@@ -109,18 +110,17 @@ export const rootOf = (addresses: ReadonlyArray<PacerEndpoint.Address>, base: st
     >((best, address) => (best && best.root.length >= address.root.length ? best : address), undefined)
 
 /**
- * `request` with its route's base URL on the current endpoint, when it is a CLIProxyPacer request whose base URL is
+ * `request` with its model's base URL on the current endpoint, when it is a CLIProxyPacer request whose base URL is
  * on another of CPP's addresses; unchanged otherwise (another provider, an address CPP did not name, one address).
  */
 export const current = <R extends LLMRequest>(endpoints: PacerEndpoint.Interface, request: R) =>
   Effect.gen(function* () {
-    const base = request.model.route.endpoint.baseURL
+    const base = baseURLOf(request.model)
     if (String(request.model.provider) !== PacerEndpoint.id || base === undefined || !endpoints.addresses)
       return request
     const now = yield* endpoints.get()
     if (!now) return request
     const from = rootOf(yield* endpoints.addresses(), base)
     if (!from || from.root === now.root) return request
-    const route = request.model.route.with({ endpoint: { baseURL: now.root + base.slice(from.root.length) } })
-    return { ...request, model: new LanguageModel({ ...LanguageModel.input(request.model), route }) }
+    return { ...request, model: withBaseURL(request.model, now.root + base.slice(from.root.length)) }
   })

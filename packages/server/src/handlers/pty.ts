@@ -32,14 +32,14 @@ export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>
     return handlers
       .handle(
         "pty.list",
-        Effect.fn(function* () {
+        Effect.fnUntraced(function* () {
           const pty = yield* Pty.Service
           return yield* response(pty.list())
         }),
       )
       .handle(
         "pty.create",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const pty = yield* Pty.Service
           const location = yield* Location.Service
           return yield* response(
@@ -56,7 +56,7 @@ export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>
       )
       .handle(
         "pty.get",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const pty = yield* Pty.Service
           return yield* response(
             pty.get(ctx.params.ptyID).pipe(Effect.catchTag("Pty.NotFoundError", () => notFound(ctx.params.ptyID))),
@@ -65,7 +65,7 @@ export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>
       )
       .handle(
         "pty.update",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const pty = yield* Pty.Service
           return yield* response(
             pty
@@ -76,7 +76,7 @@ export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>
       )
       .handle(
         "pty.remove",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const pty = yield* Pty.Service
           yield* pty
             .remove(ctx.params.ptyID)
@@ -86,7 +86,7 @@ export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>
       )
       .handle(
         "pty.connectToken",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const request = yield* HttpServerRequest.HttpServerRequest
           // The custom header forces a CORS preflight, so cross-origin browser pages cannot
           // mint tickets without passing the server's origin policy.

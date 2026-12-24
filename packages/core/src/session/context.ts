@@ -14,6 +14,7 @@ import { CodeModeAgents } from "../codemode/agents.js"
 import { CodeModeApi } from "../codemode/api.js"
 import { CodeModeInstructions } from "../codemode/instructions.js"
 import { CodeModePins } from "../codemode/pins.js"
+import { CodeModeRepl } from "../codemode/repl.js"
 import { CodeModeTool } from "../codemode/tool.js"
 import { Database } from "../database/database.js"
 import { Environment } from "../environment/index.js"
@@ -29,9 +30,10 @@ import { AgentInstructions } from "../instructions/agent.js"
 import { InstructionBuiltIns } from "../instructions/builtins.js"
 import { Location } from "../location.js"
 import { MachineInstructions } from "../machine/instructions.js"
-import { Environments } from "../environment/environments.js"
+import { Environments } from "../environments.js"
 import { McpInstructions } from "../mcp/instructions.js"
 import { McpTool } from "../tool/mcp.js"
+import { EnvSecretInstructions } from "../env-secret/instructions.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerLeads } from "../pacer/leads.js"
 import { PacerInstructions } from "../pacer/instructions.js"
@@ -58,6 +60,7 @@ import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { SubagentQuestions } from "./subagent-questions.js"
+import { ThinkingSignature } from "./thinking-signature.js"
 
 export interface Selection {
   readonly session: SessionSchema.Info
@@ -66,6 +69,7 @@ export interface Selection {
   readonly tools: Tool.Snapshot
   /** openforge: the Code Mode pins the agent's file or the config sets, as CPP's list reads tell them. */
   readonly pins?: PacerPins.Pins
+  readonly replModeKey?: string
 }
 
 export interface Loaded {
@@ -140,6 +144,7 @@ const layer = Layer.effect(
     const mcpTools = yield* McpTool.Service
     const models = yield* SessionRunnerModel.Service
     const request = yield* SessionModelRequest.Service
+    const envSecretInstructions = yield* EnvSecretInstructions.Service
     const referenceInstructions = yield* ReferenceInstructions.Service
     const skillInstructions = yield* SkillInstructions.Service
     const store = yield* SessionStore.Service
@@ -155,11 +160,12 @@ const layer = Layer.effect(
     const api = yield* CodeModeApi.Service
     const agentRunner = yield* CodeModeAgents.Service
     const websearch = yield* WebSearch.Service
+    const signatures = yield* ThinkingSignature.Service
 
     const resolveModel = (
       session: SessionSchema.Info,
       request: { readonly kind: SessionRequestKind; readonly agent: Agent.ID },
-    ) => models.resolve(session, model.available, request)
+    ) => models.resolve(session, model.available, request).pipe(Effect.map(signatures.apply))
 
     // CLIProxyPacer's provider id, which a chat's model names when its list applies.
     const PACER: string = PacerEndpoint.id
@@ -300,7 +306,7 @@ const layer = Layer.effect(
       const agent = folderAgent ? { id: own.id, info: folderAgent } : own
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
-      const permissions = Permission.merge(agent.info.permissions, session.permissions ?? [])
+      const permissions = [...agent.info.permissions, ...(session.permissions ?? [])]
       const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       // openforge: where the chat's start is recorded anew, its list is read again, so the start holds what CPP offers
       // now; and before the instructions, so they hold the text CPP writes for that list. So it is where the cache went
@@ -326,31 +332,45 @@ const layer = Layer.effect(
           yield* resolveModel(session, { kind: "primary", agent: agent.info.id }).pipe(Effect.option),
         )
       const variant = chatModel === undefined ? undefined : ImageTool.variant(yield* images(chatModel))
-      const [selected, hasWebSearch, fullCodeMode, opencodeApi, codeModeAgents] = yield* Effect.all(
-        [
-          models.select(session, model.available).pipe(Effect.orElseSucceed(() => undefined)),
-          websearch.available(),
-          flags.enabled("full_codemode"),
-          flags.enabled("opencode_api"),
-          flags.enabled("codemode_agents"),
-        ],
-        { concurrency: "unbounded" },
-      )
+      const [selected, hasWebSearch, fullCodeMode, replFlag, opencodeApi, agentsFlag, agentsImplementation] =
+        yield* Effect.all(
+          [
+            models.select(session, model.available).pipe(Effect.orElseSucceed(() => undefined)),
+            websearch.available(),
+            flags.enabled("full_codemode"),
+            flags.enabled("codemode_repl"),
+            flags.enabled("opencode_api"),
+            flags.enabled("codemode_agents"),
+            agentRunner.current,
+          ],
+          { concurrency: "unbounded" },
+        )
+      // The flag alone isn't enough: the plugin that runs agent() and llm() registers only if it was on at startup.
+      const codeModeAgents = agentsFlag && agentsImplementation !== undefined
       const fallbackRef = session.model ?? agent.info.model
       const policyModel = selected?.info ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
+      const full = fullCodeMode && Tool.codeModeAvailable(policy)
+      const mode = {
+        full,
+        agents: codeModeAgents,
+        ...(full && replFlag ? { repl: true, ...(session.parentID !== undefined ? { subagent: true } : {}) } : {}),
+      }
       const tools = yield* registry
         .snapshot(policy, {
+          mode,
           services,
-          api: Context.make(CodeModeApi.Service, opencodeApi ? api : CodeModeApi.disabled).pipe(
-            Context.add(Location.Service, location),
-          ),
-          ...(codeModeAgents ? { agents: Context.make(CodeModeAgents.Service, agentRunner) } : {}),
+          // `opencode://` reaches this server's own API, which a confined workspace environment must not.
+          api: Context.make(
+            CodeModeApi.Service,
+            environment.id === Environment.localID
+              ? opencodeApi
+                ? api
+                : CodeModeApi.disabled
+              : CodeModeApi.unavailable,
+          ).pipe(Context.add(Location.Service, location)),
+          agents: agentRunner,
           // An agent that can't run `execute` (such as explore) keeps every tool direct, so give it the flag-off policy.
-          tools: modelTools({
-            model: policyModel,
-            websearch: hasWebSearch,
-            fullCodeMode: fullCodeMode && Tool.codeModeAvailable(policy),
-          }),
+          tools: modelTools({ model: policyModel, websearch: hasWebSearch, fullCodeMode: mode.full }),
           pins,
           ...(variant === undefined ? {} : { variant }),
         })
@@ -360,6 +380,7 @@ const layer = Layer.effect(
         {
           builtins: builtins.load({ cwd: cwd && SessionPlace.describe(cwd, environment.id) }),
           cwd: cwdInstructions.load(session.inside, session.id),
+          secrets: envSecretInstructions.load(),
           discovery: discovery.load(),
           skills: skillInstructions.load(policy),
           references: referenceInstructions.load(),
@@ -379,7 +400,10 @@ const layer = Layer.effect(
           CodeModeInstructions.make(
             tools.codeModeCatalog && (yield* catalogOf(session, agent.id, tools.codeModeCatalog, resolved)),
           ),
-          CodeModeAgents.instructions(codeModeAgents && tools.codeModeCatalog !== undefined),
+          CodeModeAgents.instructions(
+            codeModeAgents && tools.codeModeCatalog !== undefined,
+            !Permission.Policy.isActionDenied(policy, "subagent"),
+          ),
           // CLIProxyPacer's, as the chat's list holds them: one text for every chat of one server, near the top.
           PacerInstructions.make(pacerTools.held(session.id)),
           loaded.mcp,
@@ -390,12 +414,14 @@ const layer = Layer.effect(
           loaded.builtins,
           SubagentQuestions.instructions(session, pacerTools.holds(session.id, "task") === true),
           loaded.cwd,
+          loaded.secrets,
           loaded.entries,
           // Last: it changes whenever the user switches agents, so the sources above stay cached.
           AgentInstructions.make(agent.info),
         ]),
         tools,
         pins: reported,
+        ...(mode.repl === true ? { replModeKey: CodeModeRepl.modeKey(mode.agents) } : {}),
       }
       coldFor.set(selection, point)
       if (resolved) resolvedFor.set(selection, resolved)
@@ -476,6 +502,7 @@ export const node = makeLocationNode({
     Environments.node,
     McpInstructions.node,
     McpTool.node,
+    EnvSecretInstructions.node,
     PacerLeads.node,
     PacerProject.node,
     PacerTools.node,
@@ -486,6 +513,7 @@ export const node = makeLocationNode({
     SessionPromptStart.node,
     SessionStore.node,
     SkillInstructions.node,
+    ThinkingSignature.node,
     Tool.node,
     WebSearch.node,
   ],

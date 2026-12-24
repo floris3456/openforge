@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { AIError, HttpContext, isRetryable, TransportError, UnknownProviderError } from "@opencode/ai/effect"
-import { classifyProviderFailure } from "@opencode/ai/route"
+import { AIError, HttpContext, TransportError, UnknownProviderError } from "@opencode/ai/effect"
+import { classifyProviderFailure } from "@opencode/ai/openforge"
 import { PacerAnswers } from "@opencode/core/pacer/answers"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { Model } from "@opencode/schema/model"
@@ -56,7 +56,7 @@ describe("PacerAnswers.compactAsk", () => {
     const failure = move()
     // Upstream reads a 409 as a provider failure worth retrying, which would resend without compacting.
     expect(failure.reason._tag).toBe("ProviderInternal")
-    expect(isRetryable(failure)).toBe(true)
+    expect(failure.isRetryable).toBe(true)
     expect(PacerAnswers.compactAsk(chat, failure)?.reason).toBe("move")
     expect(ids(PacerAnswers.compactAsk(chat, failure))).toEqual([
       ["cliproxypacer", "haiku-test"],

@@ -3,10 +3,9 @@ import fs from "fs"
 import path from "path"
 import { Clock, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { LanguageModel, LLMEvent, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
-import { LLMClient } from "@opencode/ai/route"
-import { TestLLM } from "@opencode/ai/testing"
+import { AI, LanguageModel, StreamEvent, type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
+import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { SessionArrival } from "@opencode/schema/session-arrival"
 import { makeGlobalNode, makeLocationNode, tags } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -51,6 +50,7 @@ import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { SubagentCompletion } from "@opencode/core/session/subagent-completion"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Tool } from "@opencode/core/tool"
@@ -136,6 +136,7 @@ const plugins = makeLocationNode({
     Session.node,
     SessionArrivals.node,
     SessionContinuity.node,
+    RipgrepBinary.node,
     Shell.node,
     ShellSelect.node,
     SubagentCaps.node,
@@ -152,7 +153,11 @@ const fixedModel = SessionRunnerModel.node.replace(
     resolve: (_session, _available, request) =>
       Effect.succeed(
         SessionRunnerModel.resolved(
-          LanguageModel.make({ id: request.agent, provider: "test", route: OpenAIChat.route }),
+          LanguageModel.make({
+            id: request.agent,
+            provider: "test",
+            api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+          }),
           {
             capabilities: { tools: true, input: ["text"], output: ["text"] },
             cost: [],
@@ -231,7 +236,7 @@ const setup = (
     const context = yield* Layer.buildWithScope(
       AppNodeBuilder.build(nodes, [
         Global.node.replace(Layer.succeed(Global.Service, global)),
-        LayerNodePlatform.llmClient.replace(Layer.succeed(LLMClient.Service, llm)),
+        LayerNodePlatform.aiClient.replace(Layer.succeed(AI.Service, TestAI.make(llm))),
         PluginSupervisor.node.replace(plugins),
         SubagentProject.node.replace(Layer.succeed(SubagentProject.Service, SubagentProject.fixed(true))),
         offlineModels,
@@ -269,7 +274,7 @@ const setup = (
 
 type App = Effect.Success<ReturnType<typeof setup>>
 
-const isChild = (request: LLMRequest) => request.headers?.["x-opencode-parent-session-id"] !== undefined
+const isChild = (request: LLMRequest) => request.http?.headers?.["x-opencode-parent-session-id"] !== undefined
 const json = (value: unknown) => JSON.stringify(value)
 /** `text` as it reads inside a JSON string. */
 const quoted = (text: string) => JSON.stringify(text).slice(1, -1)
@@ -317,7 +322,7 @@ const gated = (directory: string, code = 3) => {
 }
 
 /** A reply that waits for `release` before all but its first event. */
-const later = (release: Deferred.Deferred<void>, events: ReadonlyArray<LLMEvent>) =>
+const later = (release: Deferred.Deferred<void>, events: ReadonlyArray<StreamEvent>) =>
   Stream.concat(
     Stream.fromIterable(events.slice(0, 1)),
     Stream.fromEffect(Deferred.await(release)).pipe(Stream.flatMap(() => Stream.fromIterable(events.slice(1)))),
@@ -776,12 +781,16 @@ describe("a call to a subagent", () => {
     const seen = yield* team(app, {
       build: [
         TestLLM.toolCalls(
-          LLMEvent.toolCall({
+          StreamEvent.toolCall({
             id: "call_sub",
             name: "subagent",
             input: { agent: "reviewer", description: "review", prompt: "check it" },
           }),
-          LLMEvent.toolCall({ id: "call_shell", name: "shell", input: { command: command.command, timeout: LIMIT } }),
+          StreamEvent.toolCall({
+            id: "call_shell",
+            name: "shell",
+            input: { command: command.command, timeout: LIMIT },
+          }),
         ),
       ],
       reviewer: [TestLLM.hangAfter()],

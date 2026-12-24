@@ -1,5 +1,5 @@
 import { afterAll, describe, expect } from "bun:test"
-import { OpenAICompatibleResponses } from "@opencode/ai/providers"
+import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
@@ -164,7 +164,7 @@ const models = Layer.mock(SessionRunnerModel.Service)({
   resolve: () =>
     Effect.sync(() =>
       SessionRunnerModel.resolved(
-        OpenAICompatibleResponses.configure({
+        openaiCompatibleResponses({
           apiKey: key,
           baseURL: pair.instances[0]!.address.baseURL,
           provider: "cliproxypacer",
@@ -198,7 +198,7 @@ const replacements: LayerNode.Replacements = [
   Database.node.replace(Database.layer().pipe(Layer.provide(Global.layerWith({})))),
   Snapshot.node.replace(Snapshot.noopLayer),
   // The model client as the service runs it.
-  LayerNodePlatform.llmClient.replace(ServiceClient.llm()),
+  LayerNodePlatform.aiClient.replace(ServiceClient.llm()),
   SessionRunnerModel.node.replace(models),
   InstructionBuiltIns.node.replace(Layer.mock(InstructionBuiltIns.Service, none)),
   InstructionDiscovery.node.replace(

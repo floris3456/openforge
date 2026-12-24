@@ -10,7 +10,7 @@ import { Config } from "@opencode/core/config"
 import { Document, type Entry, Info } from "@opencode/schema/config"
 import { ConfigMachines } from "@opencode/schema/config/machines"
 import { Environment } from "@opencode/core/environment/index"
-import { Environments } from "@opencode/core/environment/environments"
+import { Environments } from "@opencode/core/environments"
 import { FileAccess } from "@opencode/core/file-access"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
@@ -29,6 +29,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionInstructions } from "@opencode/core/session/instructions"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Skill } from "@opencode/core/skill"
@@ -93,6 +94,7 @@ const toolPlugins = makeLocationNode({
     Ripgrep.node,
     Session.node,
     SessionInstructions.node,
+    RipgrepBinary.node,
     Shell.node,
     ShellSelect.node,
     SessionContinuity.node,
@@ -180,7 +182,6 @@ const call = (name: string, input: unknown, id = `call-${name}`) => ({
   call: { type: "tool-call" as const, id, name, input },
 })
 
-
 const on = testEffect(Layer.succeed(Flag.Overrides, "machines"))
 
 const PLACE = "devbox:/root/app"
@@ -189,7 +190,9 @@ const PLACE = "devbox:/root/app"
 const installed = (home: string, open = false): Entry[] => [
   new Document({
     type: "document",
-    info: new Info({ machines: new ConfigMachines.Info({ homes: { [home]: PLACE }, ...(open ? { server_access: true } : {}) }) }),
+    info: new Info({
+      machines: new ConfigMachines.Info({ homes: { [home]: PLACE }, ...(open ? { server_access: true } : {}) }),
+    }),
   }),
 ]
 
@@ -225,26 +228,29 @@ describe("a home that stands for a folder on a machine", () => {
     }),
   )
 
-  on.live("answers a search that finds nothing with where the code is, and adds it under one that finds something", () =>
-    withTempDir((tmp) => {
-      const tools = fixture(tmp.path)
-      return Effect.gen(function* () {
-        yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "AGENTS.md"), "# rules\n"))
-        const registry = yield* Tool.Service
-        const run = (name: string, input: unknown) => executeTool(registry, call(name, input))
-        const text = (result: { readonly content?: ReadonlyArray<{ readonly type: string; readonly text?: string }> }) =>
-          (result.content ?? []).map((part) => part.text ?? "").join("")
+  on.live(
+    "answers a search that finds nothing with where the code is, and adds it under one that finds something",
+    () =>
+      withTempDir((tmp) => {
+        const tools = fixture(tmp.path)
+        return Effect.gen(function* () {
+          yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "AGENTS.md"), "# rules\n"))
+          const registry = yield* Tool.Service
+          const run = (name: string, input: unknown) => executeTool(registry, call(name, input))
+          const text = (result: {
+            readonly content?: ReadonlyArray<{ readonly type: string; readonly text?: string }>
+          }) => (result.content ?? []).map((part) => part.text ?? "").join("")
 
-        expect(text(yield* run("grep", { pattern: "nowhere-to-be-found" }))).toBe(ELSEWHERE)
-        expect(text(yield* run("glob", { pattern: "**/*.ts" }))).toBe(ELSEWHERE)
-        const grep = text(yield* run("grep", { pattern: "rules" }))
-        expect(grep).toContain("AGENTS.md")
-        expect(grep.endsWith(`\n\n${ELSEWHERE}`)).toBe(true)
-        const glob = text(yield* run("glob", { pattern: "*.md" }))
-        expect(glob).toStartWith("AGENTS.md")
-        expect(glob.endsWith(`\n\n${ELSEWHERE}`)).toBe(true)
-      }).pipe(Effect.provide(graph(tools, installed(tmp.path))))
-    }),
+          expect(text(yield* run("grep", { pattern: "nowhere-to-be-found" }))).toBe(ELSEWHERE)
+          expect(text(yield* run("glob", { pattern: "**/*.ts" }))).toBe(ELSEWHERE)
+          const grep = text(yield* run("grep", { pattern: "rules" }))
+          expect(grep).toContain("AGENTS.md")
+          expect(grep.endsWith(`\n\n${ELSEWHERE}`)).toBe(true)
+          const glob = text(yield* run("glob", { pattern: "*.md" }))
+          expect(glob).toStartWith("AGENTS.md")
+          expect(glob.endsWith(`\n\n${ELSEWHERE}`)).toBe(true)
+        }).pipe(Effect.provide(graph(tools, installed(tmp.path))))
+      }),
   )
 
   on.live("closes the rest of this computer to its file tools, unless the install opens it", () =>
@@ -259,7 +265,10 @@ describe("a home that stands for a folder on a machine", () => {
           expect(result.status).toBe("error")
           expect(output(result)).toContain(`stands for ${PLACE}`)
           expect(output(result)).not.toContain("secret\\n")
-          const written = yield* executeTool(registry, call("write", { path: path.join(outside.path, "x.txt"), content: "x" }))
+          const written = yield* executeTool(
+            registry,
+            call("write", { path: path.join(outside.path, "x.txt"), content: "x" }),
+          )
           expect(written.status).toBe("error")
           expect(yield* Effect.promise(() => fs.readdir(outside.path))).toEqual(["secret.txt"])
         }).pipe(Effect.provide(graph(tools, installed(tmp.path))))
@@ -272,7 +281,9 @@ describe("a home that stands for a folder on a machine", () => {
               return Effect.gen(function* () {
                 yield* Effect.promise(() => fs.writeFile(file, "open\n"))
                 const registry = yield* Tool.Service
-                expect(yield* executeTool(registry, call("read", { path: file }))).toMatchObject({ status: "completed" })
+                expect(yield* executeTool(registry, call("read", { path: file }))).toMatchObject({
+                  status: "completed",
+                })
               }).pipe(Effect.provide(graph(tools, installed(home.path, true))))
             }),
           ),
@@ -285,7 +296,8 @@ describe("a home that stands for a folder on a machine", () => {
     withTempDir((tmp) => {
       const tools = fixture(tmp.path)
       const project = installed(tmp.path).map(
-        (entry) => new Document({ ...(entry as Document), path: AbsolutePath.make(path.join(tmp.path, "opencode.json")) }),
+        (entry) =>
+          new Document({ ...(entry as Document), path: AbsolutePath.make(path.join(tmp.path, "opencode.json")) }),
       )
       return Effect.gen(function* () {
         const registry = yield* Tool.Service

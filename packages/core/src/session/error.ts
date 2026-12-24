@@ -96,7 +96,6 @@ export class CompactionConflictError extends Schema.TaggedError<CompactionConfli
   },
 ) {}
 
-/** Experimental: a requested session cwd that cannot be used, such as a missing directory or an unknown machine. */
 /** openforge: `enter` refused: the machine or the folder isn't there, or the machine can't be reached. Nothing changed. */
 export class EnterRefusedError extends Schema.TaggedError<EnterRefusedError>()("Session.EnterRefusedError", {
   message: Schema.String,
@@ -153,3 +152,11 @@ export class ShellStartError extends Schema.TaggedError<ShellStartError>()("Sess
 export class SkillNotFoundError extends Schema.TaggedError<SkillNotFoundError>()("Session.SkillNotFoundError", {
   skill: Skill.ID,
 }) {}
+
+export class ClosedError extends Schema.TaggedError<ClosedError>()("Session.ClosedError", {
+  sessionID: SessionSchema.ID,
+}) {
+  override get message() {
+    return `Session is closed and read-only: ${this.sessionID}`
+  }
+}

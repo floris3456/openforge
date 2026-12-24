@@ -1,7 +1,7 @@
 import { afterAll, describe, expect } from "bun:test"
 import path from "path"
 import { LanguageModel, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -149,7 +149,7 @@ const models = Layer.mock(SessionRunnerModel.Service)({
         LanguageModel.make({
           id: named(session)?.id ?? "fake-model",
           provider: named(session)?.providerID ?? "fake",
-          route: OpenAIChat.route,
+          api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
         }),
         {
           capabilities: { tools: true, input: ["text"], output: ["text"] },
@@ -191,7 +191,7 @@ const catalogs = Layer.succeed(
 const replacements: LayerNode.Replacements = [
   Database.node.replace(Database.layer().pipe(Layer.provide(Global.layerWith({})))),
   Snapshot.node.replace(Snapshot.noopLayer),
-  LayerNodePlatform.llmClient.replace(testLLM),
+  LayerNodePlatform.aiClient.replace(testLLM),
   SessionRunnerModel.node.replace(models),
   InstructionBuiltIns.node.replace(Layer.mock(InstructionBuiltIns.Service, none)),
   InstructionDiscovery.node.replace(

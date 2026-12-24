@@ -1,5 +1,6 @@
-import { AIError, ToolFailure, type FinishReasonDetails } from "@opencode/ai/effect"
+import { AIError, ToolFailure } from "@opencode/ai/effect"
 import { Tool } from "@opencode/schema/tool"
+import { GoRefusal } from "@opencode/schema/go-refusal"
 import { SessionError } from "@opencode/schema/session-error"
 import { PlatformError } from "effect"
 import { AppProcess } from "@opencode/util/process"
@@ -51,6 +52,13 @@ export function toSessionError(cause: unknown): SessionError.Error {
       case "RateLimit":
         return providerError("provider.rate-limit", cause.reason)
       case "Authentication":
+        // OpenCode Console refuses a lapsed, paused or ended Go subscription with 403 and says why in its metadata,
+        // so it reads as Go's standing, not as a credential to replace.
+        if (cause.reason.http?.status === 403) {
+          const refusal = GoRefusal.decode(cause.reason.body)
+          if (refusal?.reason !== undefined && refusal.workspace !== undefined)
+            return providerError("provider.go-access", cause.reason)
+        }
         return providerError("provider.auth", cause.reason)
       case "QuotaExceeded":
         if (cause.reason.body?.includes("FreeUsageLimitError"))
@@ -75,6 +83,15 @@ export function toSessionError(cause: unknown): SessionError.Error {
         return providerError("provider.unknown", cause.reason)
       case "Timeout":
         return providerError("provider.timeout", cause.reason)
+      // Only `ai.text` fails this way, and sessions don't call it.
+      case "AnswerCutOff":
+        return providerError(
+          cause.reason.stop === "content-filter" ? "provider.content-filter" : "output-limit",
+          cause.reason,
+        )
+      // Only media job results fail this way, and sessions don't read them.
+      case "JobIncomplete":
+        return providerError("provider.invalid-request", cause.reason)
       default: {
         const exhaustive: never = cause.reason
         return exhaustive
@@ -111,13 +128,8 @@ export function toSessionError(cause: unknown): SessionError.Error {
   return { type: "unknown", message: cause instanceof Error ? cause.message : String(cause) }
 }
 
-export function contentFilterError(summary: string, reason: FinishReasonDetails): SessionError.Error {
-  return {
-    type: "provider.content-filter",
-    message: [reason.category === undefined ? summary : `${summary} (${reason.category})`, reason.explanation]
-      .filter(Boolean)
-      .join(": "),
-  }
+export function contentFilterError(summary: string, detail: string | undefined): SessionError.Error {
+  return { type: "provider.content-filter", message: detail ? `${summary}: ${detail}` : summary }
 }
 
 // OpenCode Console names what a refusing budget covers, in its envelope's metadata or, for Google clients, ErrorInfo.

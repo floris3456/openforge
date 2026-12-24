@@ -6,7 +6,7 @@ import { Config } from "@opencode/core/config"
 import type { Entry } from "@opencode/schema/config"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { Environments } from "@opencode/core/environment/environments"
+import { Environments } from "@opencode/core/environments"
 import { Environment } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
@@ -155,10 +155,16 @@ describe("enter and leave", () => {
             environment: yield* environments.get(Environment.ID.make("devbox")),
           }),
         )
-        expect(yield* sessions.place(sessionID)).toEqual({ machine: "devbox", folder: AbsolutePath.make("/root/app/src") })
+        expect(yield* sessions.place(sessionID)).toEqual({
+          machine: "devbox",
+          folder: AbsolutePath.make("/root/app/src"),
+        })
         yield* box.files.mkdir("/home/worker/x")
         yield* execute(enter!, { folder: "devbox:~/x" }, context(sessionID))
-        expect(yield* sessions.place(sessionID)).toEqual({ machine: "devbox", folder: AbsolutePath.make("/home/worker/x") })
+        expect(yield* sessions.place(sessionID)).toEqual({
+          machine: "devbox",
+          folder: AbsolutePath.make("/home/worker/x"),
+        })
 
         const left = yield* execute(leave!, {}, context(sessionID))
         expect(text(left)).toBe(
@@ -295,7 +301,10 @@ describe("enter and leave", () => {
         expect(text(yield* execute(enter!, { folder: "devbox:/root/plain" }, context(sessionID)))).toContain(
           "Its instructions, skills and agents follow. This folder isn't a CLIProxyPacer project, so memory, tasks and reviews stay with your home's project. Each result inside starts with [devbox].",
         )
-        expect(yield* sessions.place(sessionID)).toEqual({ machine: "devbox", folder: AbsolutePath.make("/root/plain") })
+        expect(yield* sessions.place(sessionID)).toEqual({
+          machine: "devbox",
+          folder: AbsolutePath.make("/root/plain"),
+        })
       }).pipe(Effect.provide(Layer.mergeAll(places, endpoint)), Effect.provide(layer(home)))
     }),
   )
@@ -332,7 +341,11 @@ describe("entering a machine from the home of a folder there", () => {
         const repository = yield* sparseHome
         yield* atHome(repository, (enter) =>
           Effect.gen(function* () {
-            yield* repository.push({ "AGENTS.md": "# second\n", ".opencode/agent/planner.md": "new\n", "src/main.ts": "second\n" })
+            yield* repository.push({
+              "AGENTS.md": "# second\n",
+              ".opencode/agent/planner.md": "new\n",
+              "src/main.ts": "second\n",
+            })
             expect(yield* enter(folder)).toBe("")
             expect(yield* repository.file("AGENTS.md")).toBe("# second\n")
             expect(yield* repository.file(".opencode/agent/planner.md")).toBe("new\n")

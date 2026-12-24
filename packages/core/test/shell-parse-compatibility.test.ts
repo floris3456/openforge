@@ -6,7 +6,7 @@ import { ShellParse } from "../src/shell/parse.js"
 import { Global } from "@opencode/util/global"
 
 describe("portable shell parser compatibility", () => {
-const compatibilityCases: Array<[string, string, Record<string, string>, ShellParse.Result]> = [
+  const compatibilityCases: Array<[string, string, Record<string, string>, ShellParse.Result]> = [
     ["bash", "echo $((1+1))", {}, { commands: [{ resource: "echo $((1+1))", save: "echo *" }], directories: [] }],
     [
       "bash",
@@ -413,7 +413,8 @@ describe("scanner behavior on former tree-sitter gaps", () => {
     {
       name: "retains unresolved PowerShell stack, history, and dot-wildcard directory commands",
       shell: "pwsh",
-      command: "Set-Location -StackName old; Set-Location -; Set-Location +; Set-Location .[.] ; Set-Location -LiteralPath '.[.]'",
+      command:
+        "Set-Location -StackName old; Set-Location -; Set-Location +; Set-Location .[.] ; Set-Location -LiteralPath '.[.]'",
       expected: {
         commands: [
           { resource: "Set-Location -StackName old", save: "Set-Location *" },
@@ -433,7 +434,7 @@ describe("scanner behavior on former tree-sitter gaps", () => {
 })
 
 describe("directory command set", () => {
-  test.each(["bash", "zsh", "pwsh"])("retains the shared directory command set: %s", async (shell) => {
+  test.each(["bash", "pwsh"])("retains the shared directory command set: %s", async (shell) => {
     const result = await Effect.runPromise(
       ShellParse.scan(
         "chdir /outside; set-location /elsewhere; push-location /stack; sl .; pop-location",

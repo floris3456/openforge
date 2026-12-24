@@ -1,7 +1,6 @@
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { Product } from "@opencode/schema/product"
-import { run, stashDrafts, stashedDrafts } from "@opencode/tui"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { Config } from "../../config"
@@ -145,6 +144,7 @@ export default Runtime.handler(Commands, (input) =>
     const runFork = Effect.runForkWith(context)
     const runPromise = Effect.runPromiseWith(context)
     const service = server.service
+    const { run, stashDrafts, stashedDrafts } = yield* Effect.promise(() => import("@opencode/tui"))
     // Half-typed prompts the TUI carried over when it restarted on this release.
     const drafts = path.join(global.state, "drafts")
     stashDrafts(yield* TuiDrafts.take(drafts, process.env))

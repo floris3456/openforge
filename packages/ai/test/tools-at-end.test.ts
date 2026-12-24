@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { HttpClientRequest } from "effect/http"
 import { ai, LanguageModel, Message, ToolCallPart, ToolDefinition } from "../src/effect.js"
 import { OpenAICompatibleResponses } from "../src/protocols/openai-compatible-responses.js"
-import { AnthropicCompatible, OpenAI, OpenAICompatibleResponses as Compatible } from "../src/providers.js"
+import { anthropicCompatible, openai, openaiCompatibleResponses } from "../src/providers.js"
 import { compileRequest } from "../src/route/client.js"
 import { it } from "./lib/effect.js"
 import { dynamicResponse } from "./lib/http.js"
@@ -17,8 +17,8 @@ const read = defineTool("read")
 const edit = defineTool("edit")
 const track = defineTool("track")
 const base = { baseURL: "https://cpp.test/v1", provider: "cliproxypacer", apiKey: "test" }
-const gpt = Compatible.configure(base).model("gpt-6.2-sol")
-const claude = AnthropicCompatible.configure(base).model("claude-haiku-5-5")
+const gpt = openaiCompatibleResponses(base).model("gpt-6.2-sol")
+const claude = anthropicCompatible(base).model("claude-haiku-5-5")
 
 const turns = [
   [Message.user("One."), Message.assistant("First.")],
@@ -61,7 +61,7 @@ describe("tools at the end, by the model's version", () => {
 
   it.effect("GPT on OpenAI's own endpoint: the same, so an upgrade leaves a chat's start as it was", () =>
     Effect.gen(function* () {
-      const sent = yield* bodies(OpenAI.configure({ apiKey: "test" }).responses("gpt-6.2-sol"))
+      const sent = yield* bodies(openai({ apiKey: "test" }).model("gpt-6.2-sol", { api: "responses" }))
       for (const [index, body] of sent.entries()) {
         expect(body.tools.map((tool: any) => tool.name)).toEqual(["read", "edit"])
         if (index > 0) beginsWith(body.input, sent[index - 1]!.input)
@@ -88,8 +88,8 @@ describe("tools at the end, by the model's version", () => {
   it.effect("a model that takes none has them in its tools, as before", () =>
     Effect.gen(function* () {
       for (const model of [
-        Compatible.configure(base).model("gemini-4-neon-xhigh"),
-        Compatible.configure(base).model("gpt-6.1"),
+        openaiCompatibleResponses(base).model("gemini-4-neon-xhigh"),
+        openaiCompatibleResponses(base).model("gpt-6.1"),
       ]) {
         const last = (yield* bodies(model))[3]!
         expect(last.tools.map((tool: any) => tool.description)).toEqual(["read tool", "edit v2"])
@@ -116,16 +116,10 @@ describe("tools at the end, by the model's version", () => {
           )
         }),
       )
-      const route = gpt.route.with({ provider: "cliproxypacer", endpoint: { baseURL: base.baseURL } })
-      for (const [endpoint, id] of [
-        [OpenAICompatibleResponses.compact, "gpt-6.2-sol"],
-        [OpenAICompatibleResponses.compactSystemParts, "claude-haiku-5-5"],
-      ] as const) {
+      // Claude's turns go over Messages, and its summary over Responses with the same changes in it.
+      for (const model of [gpt, claude]) {
         const request = ai.request({
-          // A Messages chat's own model says what its turns carry (openforge's `pacer/summaries.ts`).
-          model: route
-            .with({ compact: { endpoint } })
-            .model({ id, capabilities: { tools: { updates: ["add", "replace", "remove"] } } }),
+          model: OpenAICompatibleResponses.compacting(model),
           tools: [read, edit],
           messages,
         })

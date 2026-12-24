@@ -14,6 +14,9 @@ export async function createAppFixture(
   input: {
     width?: number
     height?: number
+    targetFps?: number
+    maxFps?: number
+    reconnectDelay?: number
     state?: string
     config?: Config.Info
     args?: TuiInput["args"]
@@ -45,6 +48,8 @@ export async function createAppFixture(
       width: input.width ?? 100,
       height: input.height ?? 30,
       kittyKeyboard: true,
+      targetFps: input.targetFps ?? 60,
+      ...(input.maxFps === undefined ? {} : { maxFps: input.maxFps }),
     }))
   if (!input.setup) await setup.renderer.setupTerminal()
   setup.renderer.start()
@@ -89,6 +94,7 @@ export async function createAppFixture(
       packages: { prepare: async () => ({ directory: "" }) },
       terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: ready.resolve }),
       args: input.args ?? {},
+      reconnectDelay: input.reconnectDelay,
       updater: input.updater,
       resendLimit: input.resendLimit,
       closeLimit: input.closeLimit,
@@ -112,6 +118,21 @@ export async function createAppFixture(
     ),
     { signal: signal.signal },
   )
+  const dispose = async () => {
+    try {
+      if (!setup.renderer.isDestroyed) setup.renderer.destroy()
+      await task
+    } finally {
+      await server.stop()
+      await root[Symbol.asyncDispose]()
+    }
+  }
+  // Frame waits count passes, and the renderer already ticks. Before the app's first frame, run() is still fetching the
+  // location and scanning plugins, which can outlast a whole wait on a loaded runner.
+  await Promise.race([ready.promise, task]).catch(async (error) => {
+    await dispose().catch(() => {})
+    throw error
+  })
   return {
     ...setup,
     events,

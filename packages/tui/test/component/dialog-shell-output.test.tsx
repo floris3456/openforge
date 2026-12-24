@@ -151,7 +151,7 @@ async function setup(width: number, output = "", retry?: ShellOutputRetry, newDe
         </TuiAppProvider>
       </TestTuiContexts>
     ),
-    { width, height: 30, kittyKeyboard: true },
+    { width, height: 30, kittyKeyboard: true, targetFps: 60 },
   )
   app.renderer.start()
   await app.waitForFrame((frame) => frame.includes(shell.command))

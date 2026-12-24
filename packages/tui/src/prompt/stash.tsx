@@ -1,13 +1,14 @@
 import path from "path"
 import { isDeepStrictEqual } from "node:util"
 import { Flock } from "@opencode/util/flock"
-import { createSignal, onCleanup, onMount } from "solid-js"
+import { createSignal, onCleanup, onMount, useContext } from "solid-js"
 import { unwrap } from "solid-js/store"
+import { ClientContext } from "../context/client"
 import { createSimpleContext } from "../context/helper"
 import { useTuiPaths } from "../context/runtime"
 import { safeWatch } from "../util/watch"
 import { readText, writeText } from "../util/persistence"
-import { parsePromptInfo, type PromptInfo } from "./history"
+import { parsePromptInfo, persistablePrompt, promptServer, prunePromptMedia, type PromptInfo } from "./history"
 
 export type StashEntry = {
   prompt: PromptInfo
@@ -40,6 +41,7 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
   name: "PromptStash",
   init: () => {
     const paths = useTuiPaths()
+    const client = useContext(ClientContext)
     const stashPath = path.join(paths.state, "prompt-stash.jsonl")
     const [list, setList] = createSignal<StashEntry[]>([], { equals: isDeepStrictEqual })
     const locks = path.join(paths.state, "locks")
@@ -78,7 +80,9 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
       return result
     }
 
-    const loaded = update(() => undefined).catch(console.error)
+    const loaded = update(() => undefined)
+      .then(() => prunePromptMedia(paths.state))
+      .catch(console.error)
     onMount(() => {
       const watcher = safeWatch(paths.state, (_, file) => {
         if (file && file !== path.basename(stashPath)) return
@@ -92,11 +96,17 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
     })
 
     return {
+      /** Settles once the entries are read and the kept videos none of them name are pruned. */
       loaded,
       list,
+      /** Returns once the entry is written, and the kept videos it no longer names are pruned. */
       async push(entry: Omit<StashEntry, "timestamp">) {
-        const stash = structuredClone(unwrap({ ...entry, timestamp: Date.now() }))
-        await update((entries) => entries.push(stash))
+        const stash = structuredClone({
+          prompt: persistablePrompt(unwrap(entry.prompt), paths.state, promptServer(client?.url)),
+          timestamp: Date.now(),
+        })
+        const trimmed = await update((entries) => entries.push(stash) > MAX_STASH_ENTRIES)
+        if (trimmed) await prunePromptMedia(paths.state)
       },
       pop() {
         return update((entries) => entries.pop())

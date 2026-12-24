@@ -1,6 +1,6 @@
 import { FileSystem } from "@opencode/core/filesystem"
 import { Location } from "@opencode/core/location"
-import { LocationServiceMap } from "@opencode/core/location-services"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { MachinePlace } from "@opencode/core/machine/place"
 import { AbsolutePath } from "@opencode/core/schema"

@@ -675,6 +675,18 @@ export function createData(config: CreateDataInput) {
     })
   }
 
+  // Text and reasoning parts whose start this client saw. A part already open when its message was
+  // read comes back empty and missed its earlier deltas, so it waits for its ended event's full text.
+  // A part that arrives with text already has its prefix, so later deltas still extend it.
+  // openforge: a read keeps what the screen had of a part and the events that came meanwhile, so it doesn't end a
+  // stream this client follows; a lost connection does.
+  const streaming = new Set<string>()
+  const streamKey = (kind: string, data: { assistantMessageID: string; ordinal: number }) =>
+    `${data.assistantMessageID}:${kind}:${data.ordinal}`
+  const noteStart = (event: OpenCodeEvent) => {
+    if (event.type === "session.text.started") streaming.add(streamKey("text", event.data))
+    if (event.type === "session.reasoning.started") streaming.add(streamKey("reasoning", event.data))
+  }
   const message = {
     update(sessionID: string, fn: (messages: SessionMessageInfo[], index: Map<string, number>) => void) {
       if (messagesHoldIt) return
@@ -700,12 +712,31 @@ export function createData(config: CreateDataInput) {
         if (current?.status === "running") current.summary = ""
       })
     },
+    // IDs don't follow the transcript: a queued or steered prompt keeps the ID it was admitted with and moves to the
+    // end on delivery, and automation prompts are `msg_aut_*`. So cut at the boundary's place, and say whether it is
+    // among the loaded messages.
     revert(sessionID: string, to: string) {
+      if (!messageIndex.get(sessionID)?.has(to)) return false
       message.update(sessionID, (draft, index) => {
-        const position = draft.findIndex((item) => item.id >= to)
-        if (position === -1) return
+        const position = index.get(to)
+        if (position === undefined) return
         for (const item of draft.splice(position)) index.delete(item.id)
       })
+      return true
+    },
+    // The boundary is older than the loaded history, so all of it was reverted: keep only inputs and read again.
+    revertAll(sessionID: string) {
+      if (!store.session.message[sessionID]?.length) return
+      anchored.delete(sessionID)
+      message.update(sessionID, (draft, index) => {
+        const inputs = new Set(result.session.input.list(sessionID))
+        const remaining = draft.filter((item) => outbox.has(item.id) || inputs.has(item.id))
+        draft.splice(0, draft.length, ...remaining)
+        index.clear()
+        remaining.forEach((item, position) => index.set(item.id, position))
+      })
+      sync.invalidate(`session.message:${sessionID}`)
+      refresh(() => result.session.message.sync(sessionID))
     },
     // Streaming events target one assistant message and, within it, the latest part of a kind.
     // A missing target means the row was never loaded or was evicted; the event is dropped.
@@ -741,6 +772,10 @@ export function createData(config: CreateDataInput) {
     },
     activeAssistant(messages: SessionMessageInfo[]) {
       const item = messages.findLast((item) => item.type === "assistant" && !item.time.completed)
+      return item?.type === "assistant" ? item : undefined
+    },
+    latestAssistant(messages: SessionMessageInfo[]) {
+      const item = messages.findLast((item) => item.type === "assistant")
       return item?.type === "assistant" ? item : undefined
     },
     shell(messages: SessionMessageInfo[], shellID: string) {
@@ -1059,12 +1094,15 @@ export function createData(config: CreateDataInput) {
   ) {
     // What else these events changed is as the last of them left it.
     const { thinking, retry, compactingSince } = store.session
+    read.events.forEach(noteStart)
     const now = { thinking: thinking[sessionID], retry: retry[sessionID], since: compactingSince[sessionID] }
     const result = Reread.replay({
       ...read,
       events: read.events.filter(Reread.ofSession),
       edit: (change) => message.update(sessionID, change),
-      revert: (to) => message.revert(sessionID, to),
+      revert: (to) => {
+        if (!message.revert(sessionID, to)) message.revertAll(sessionID)
+      },
       textAgain: () => message.textAgain(sessionID),
       apply: handleEvent,
     })
@@ -1104,6 +1142,7 @@ export function createData(config: CreateDataInput) {
         activeUpdates = updates
         thinkingUpdates.clear()
         lastRead.clear()
+        streaming.clear()
         refresh(() =>
           api()
             .session.active()
@@ -1224,9 +1263,10 @@ export function createData(config: CreateDataInput) {
         return
       }
       case "session.model.selected": {
-        const previous = event.data.previous ?? store.session.info[event.data.sessionID]?.model
+        const current = store.session.info[event.data.sessionID]?.model
+        const previous = event.data.previous ?? (current ? { ...current } : undefined)
         if (store.session.info[event.data.sessionID])
-          setStore("session", "info", event.data.sessionID, "model", event.data.model)
+          setStore("session", "info", event.data.sessionID, "model", reconcile(event.data.model))
         if (!store.session.message[event.data.sessionID]) return
         message.insert(event.data.sessionID, {
           id: SessionMessage.ID.fromEvent(event.id),
@@ -1475,10 +1515,10 @@ export function createData(config: CreateDataInput) {
             return
           }
           const currentAssistant = message.activeAssistant(draft)
-          if (currentAssistant) {
-            currentAssistant.retry = undefined
-            currentAssistant.time.completed = event.created
-          }
+          if (currentAssistant) currentAssistant.time.completed = event.created
+          // A failed stream can project retry state onto an assistant that already completed.
+          const latestAssistant = message.latestAssistant(draft)
+          if (latestAssistant) latestAssistant.retry = undefined
           message.append(draft, index, {
             id: event.data.assistantMessageID,
             type: "assistant",
@@ -1540,15 +1580,18 @@ export function createData(config: CreateDataInput) {
         return
       case "session.text.started":
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
+          noteStart(event)
           assistant.content.push({ type: "text", text: "" })
         })
         return
       case "session.text.delta":
         message.editText(event.data.sessionID, event.data.assistantMessageID, (text) => {
+          if (!streaming.has(streamKey("text", event.data)) && text.text === "") return
           text.text += event.data.delta
         })
         return
       case "session.text.ended":
+        streaming.delete(streamKey("text", event.data))
         message.editText(event.data.sessionID, event.data.assistantMessageID, (text) => {
           text.text = event.data.text
         })
@@ -1618,6 +1661,7 @@ export function createData(config: CreateDataInput) {
         return
       case "session.reasoning.started":
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
+          noteStart(event)
           assistant.content.push({
             type: "reasoning",
             text: "",
@@ -1628,10 +1672,12 @@ export function createData(config: CreateDataInput) {
         return
       case "session.reasoning.delta":
         message.editReasoning(event.data.sessionID, event.data.assistantMessageID, (reasoning) => {
+          if (!streaming.has(streamKey("reasoning", event.data)) && reasoning.text === "") return
           reasoning.text += event.data.delta
         })
         return
       case "session.reasoning.ended":
+        streaming.delete(streamKey("reasoning", event.data))
         message.editReasoning(event.data.sessionID, event.data.assistantMessageID, (reasoning) => {
           reasoning.text = event.data.text
           reasoning.time = {
@@ -1680,8 +1726,8 @@ export function createData(config: CreateDataInput) {
         setThinking(event.data.sessionID, undefined)
         if (store.session.retry[event.data.sessionID]) setStore("session", "retry", event.data.sessionID, undefined)
         message.update(event.data.sessionID, (draft) => {
-          const currentAssistant = message.activeAssistant(draft)
-          if (currentAssistant) currentAssistant.retry = undefined
+          const latestAssistant = message.latestAssistant(draft)
+          if (latestAssistant) latestAssistant.retry = undefined
         })
         if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return
         // Mirror the projected idle marker so turn boundaries match before the next message read.
@@ -1732,14 +1778,22 @@ export function createData(config: CreateDataInput) {
         if (store.session.info[event.data.sessionID]) {
           setStore("session", "info", event.data.sessionID, "revert", undefined)
         }
-        // The projector also deletes inbox items enqueued at or after the boundary without a cancel event.
-        setStore(
-          "session",
-          "pending",
-          event.data.sessionID,
-          (store.session.pending[event.data.sessionID] ?? []).filter((item) => item.id < event.data.to),
-        )
-        message.revert(event.data.sessionID, event.data.to)
+        // The projector also deletes inbox items enqueued at or after the boundary without a cancel event. Prompt IDs
+        // minted by `ascending()` sort in admission order, so this hides those at once; other IDs (automation prompts
+        // are `msg_aut_*`) do not, in either direction, so read the inbox again to settle what is left.
+        const pending = store.session.pending[event.data.sessionID] ?? []
+        if (pending.length) {
+          setStore(
+            "session",
+            "pending",
+            event.data.sessionID,
+            pending.filter((item) => item.id < event.data.to),
+          )
+          sync.invalidate(`session.pending:${event.data.sessionID}`)
+          refresh(() => result.session.pending.sync(event.data.sessionID))
+        }
+        if (messagesHoldIt || message.revert(event.data.sessionID, event.data.to)) return
+        message.revertAll(event.data.sessionID)
         return
       case "session.compaction.writing":
         if (!store.session.message[event.data.sessionID]) return
@@ -3057,7 +3111,12 @@ export function createData(config: CreateDataInput) {
       if (!Reread.ofSession(details)) return handleEvent(details)
       const held = lastRead.get(details.data.sessionID)
       const does = held ? Reread.late(details, held) : "all"
-      if (does === "nothing") return
+      if (does === "nothing") {
+        // The read held the part before its start came; its pieces come after this.
+        if ("assistantMessageID" in details.data && index(details.data.sessionID).has(details.data.assistantMessageID))
+          noteStart(details)
+        return
+      }
       if (does === "taken back" && details.type === "session.inbox.delivered")
         retractLocal(details.data.sessionID, details.data.inboxID)
       if (does === "text again") message.textAgain(details.data.sessionID)

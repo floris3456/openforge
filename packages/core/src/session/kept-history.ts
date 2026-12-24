@@ -1,6 +1,6 @@
 export * as SessionKept from "./kept-history.js"
 
-import { EventLoop } from "@opencode/ai/route"
+import { EventLoop } from "@opencode/ai/openforge"
 import { Effect, type Scope } from "effect"
 import type { Event } from "@opencode/schema/event"
 import type { SessionEvent } from "@opencode/schema/session-event"
@@ -102,6 +102,7 @@ const CHANGES: { readonly [Type in DurableEvent["type"]]: (event: Of<Type>) => C
   "session.tool.input.started": reply,
   "session.tool.input.ended": reply,
   "session.tool.called": reply,
+  "session.tool.durable": reply,
   "session.tool.success": reply,
   "session.tool.failed": reply,
   "session.retry.scheduled": reply,

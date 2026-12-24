@@ -97,9 +97,10 @@ describe("CodeModeCatalog.summarize", () => {
   })
 
   test("retains only the rendered portion of inline descriptions", () => {
-    const catalog = CodeModeCatalog.summarize({
-      tools: [entry("alpha.one", `Summary\n${"detail".repeat(10_000)}`)],
-    })
+    const catalog = CodeModeCatalog.summarize(
+      { tools: [entry("alpha.one", `Summary\n${"detail".repeat(10_000)}`)] },
+      { budget: Infinity },
+    )
     expect(catalog.namespaces[0]?.entries[0]?.line).toEndWith("// Summary")
   })
 
@@ -150,7 +151,12 @@ describe("CodeModeCatalog.summarize", () => {
   test("gives a namespace of one unlisted tool, with no description of its own, its tool's first sentence", () => {
     const cd = entry("cd", "Change this session's working directory. Plain paths resolve where it is.\nMore.")
     const pinned = entry("pinned.tool", "Pinned", undefined, true)
-    const described = { type: "namespace" as const, name: "alpha", description: "Alpha's own", tools: [entry("one", "One")] }
+    const described = {
+      type: "namespace" as const,
+      name: "alpha",
+      description: "Alpha's own",
+      tools: [entry("one", "One")],
+    }
     const partial = render([cd, pinned, described, entry("bulk.a", "A. B"), entry("bulk.b", "B")], 0)
     expect(partial).toContain("\n- cd (1 tool, none shown) // Change this session's working directory.\n")
     expect(partial).toContain("\n- alpha (1 tool, none shown) // Alpha's own\n")
@@ -202,8 +208,28 @@ describe("CodeModeCatalog.summarize", () => {
 })
 
 describe("CodeModeInstructions.render", () => {
+  test("lists only namespaces and pinned tools by default", () => {
+    const pinned = entry("notes.read", "Read a note", undefined, true)
+    const instructions = render([lookup, pinned, entry("notes.write", "Write a note")])
+    expect(instructions).toContain("- notes (2 tools, 1 shown)")
+    expect(instructions).toContain(`  - ${pinned.signature} // Read a note`)
+    expect(instructions).not.toContain("tools.notes.write(")
+    expect(instructions).toContain("- orders (1 tool, none shown)")
+    expect(instructions).not.toContain("tools.orders.lookup(")
+    expect(instructions).toContain("The catalog is partial.")
+    expect(instructions).toContain("- search(query: string | {")
+  })
+
+  test("treats a catalog of only pinned tools as complete by default", () => {
+    const pinned = entry("notes.read", "Read a note", undefined, true)
+    const instructions = render([pinned])
+    expect(instructions).toContain("- notes (1 tool)\n")
+    expect(instructions).toContain("The catalog is complete. Do not guess tool names.")
+    expect(instructions).not.toContain("search")
+  })
+
   test("inlines complete catalogs without search guidance", () => {
-    const instructions = render([lookup])
+    const instructions = render([lookup], Infinity)
     expect(instructions).toContain("## Code Mode tools (call only inside `execute`)")
     expect(instructions).toContain("- orders (1 tool)")
     expect(instructions).toContain(`  - ${lookup.signature} // Look up an order by ID`)
@@ -277,7 +303,7 @@ describe("CodeModeInstructions.update", () => {
     const changed = { ...echo, signature: "tools.notes.echo({\n  text: string,\n}): Promise<string>" }
     const added = entry("notes.list", "List notes")
     const unchanged = Array.from({ length: 5 }, (_, index) => entry(`stable.tool${index}`, `Stable ${index}`))
-    const text = update([echo, lookup, ...unchanged], [changed, added, ...unchanged])
+    const text = update([echo, lookup, ...unchanged], [changed, added, ...unchanged], Infinity)
     expect(text).toBe(
       [
         "The Code Mode tool catalog has changed.",
@@ -300,17 +326,47 @@ describe("CodeModeInstructions.update", () => {
     const text = update(
       [{ type: "namespace", name: "notes", description: "Old description", tools: [echo] }],
       [{ type: "namespace", name: "notes", description: "New description", tools: [echo] }],
+      Infinity,
     )
     expect(text).toContain("New tools are available:\n- notes (1 tool) // New description")
     expect(text).not.toContain("Old description")
   })
 
-  test("says nothing when only which tools are shown changes", () => {
+  test("says nothing when a new namespace leaves room for fewer listings", () => {
     const alpha = Array.from({ length: 20 }, (_, index) => entry(`alpha.tool${index}`, `Tool ${index}`))
     const text = update(alpha, [...alpha, entry("beta.one", "One")], 120)
     expect(text).toStartWith("The Code Mode tool catalog has changed.\n\nNew tools are available:\n- beta (1 tool")
     expect(text).not.toContain("alpha")
-    expect(update([echo], [{ ...echo, pinned: true }])).toBeUndefined()
+  })
+
+  test("uses the summary selection for new namespaces without adding signatures or a search hint", () => {
+    const stable = entry("stable.keep", "Keep")
+    const added = Array.from({ length: 5 }, (_, index) => entry(`browser.tool${index}`, `Tool ${index}`))
+    const current = [stable, ...added]
+    const summary = CodeModeCatalog.summarize({ tools: current }, { budget: 0 })
+    expect(summary.namespaces.every((namespace) => namespace.entries.length === 0)).toBe(true)
+
+    const text = update([stable], current, 0)
+    expect(text).toBe(
+      ["The Code Mode tool catalog has changed.", "New tools are available:\n- browser (5 tools, none shown)"].join(
+        "\n\n",
+      ),
+    )
+  })
+
+  test("includes pinned entries for new namespaces beyond the update budget", () => {
+    const stable = entry("stable.keep", "Keep")
+    const pinned = entry(
+      "notes.pinned",
+      "Pinned",
+      `tools.notes.pinned({\n  ${"long".repeat(2_000)}: string,\n}): Promise<string>`,
+      true,
+    )
+
+    const text = update([stable], [stable, pinned], 0)
+    expect(text).toContain("- notes (1 tool)")
+    expect(text).toContain(`  - ${pinned.signature} // Pinned`)
+    expect(text).not.toContain("none shown")
   })
 
   // openforge (the workspace's task apwm0ahjafbz): an update lists a new tool as a fresh catalog would.
@@ -366,12 +422,12 @@ describe("CodeModeInstructions.update", () => {
 
   test("introduces search once, when the catalog stops listing every tool", () => {
     const wide = Array.from({ length: 200 }, (_, index) => entry(`bulk.tool${index}`, `Tool ${index}`))
-    const text = update([echo], [echo, ...wide])
+    const text = update([echo], [echo, ...wide], 2_000)
     expect(text).toStartWith("The Code Mode tool catalog has changed.\n\nNew tools are available:\n- bulk (200 tools")
     expect(text).toContain("You can also look up tools that aren't listed with the global `search(...)` function")
     expect(text).toContain("- search(query: string | {")
-    expect(update([echo, ...wide], [echo, ...wide, entry("bulk.more", "More")])).not.toContain("search(")
-    expect(update([echo, ...wide], [echo])).not.toContain("search(")
+    expect(update([echo, ...wide], [echo, ...wide, entry("bulk.more", "More")], 2_000)).not.toContain("search(")
+    expect(update([echo, ...wide], [echo], 2_000)).not.toContain("search(")
   })
 
   test("falls back to full replacement when the delta is larger than the catalog", () => {

@@ -6,10 +6,9 @@ import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { eq } from "drizzle-orm"
 import { Context, Deferred, Effect, Exit, Layer, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { LanguageModel, type LLMEvent, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
-import { LLMClient } from "@opencode/ai/route"
-import { TestLLM } from "@opencode/ai/testing"
+import { AI, LanguageModel, type StreamEvent, type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
+import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Agent } from "@opencode/core/agent"
@@ -108,11 +107,18 @@ const fixedModel = SessionRunnerModel.node.replace(
     select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
     resolve: () =>
       Effect.succeed(
-        SessionRunnerModel.resolved(LanguageModel.make({ id: "model", provider: "test", route: OpenAIChat.route }), {
-          capabilities: { tools: true, input: ["text"], output: ["text"] },
-          cost: [],
-          limit: { context: 200_000, output: 32_000 },
-        }),
+        SessionRunnerModel.resolved(
+          LanguageModel.make({
+            id: "model",
+            provider: "test",
+            api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+          }),
+          {
+            capabilities: { tools: true, input: ["text"], output: ["text"] },
+            cost: [],
+            limit: { context: 200_000, output: 32_000 },
+          },
+        ),
       ),
   }),
 )
@@ -127,7 +133,7 @@ const nodes = LayerNode.group([
   SessionRestart.node,
   SessionContinuity.node,
   LocationServiceMap.node,
-  LayerNodePlatform.llmClient,
+  LayerNodePlatform.aiClient,
 ])
 
 const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer(), tempGlobalLayer))
@@ -144,7 +150,7 @@ const start = (options: { readonly paused?: boolean } = {}) =>
       AppNodeBuilder.build(nodes, [
         Database.node.replace(Layer.succeed(Database.Service, database)),
         Global.node.replace(Layer.succeed(Global.Service, global)),
-        LayerNodePlatform.llmClient.replace(ServiceClient.llm(Layer.succeed(LLMClient.Service, llm))),
+        LayerNodePlatform.aiClient.replace(ServiceClient.llm(Layer.succeed(AI.Service, TestAI.make(llm)))),
         SessionContinuity.node.replace(SessionContinuity.configured({ paused: options.paused })),
         PluginSupervisor.node.replace(plugins),
         offlineModels,
@@ -184,13 +190,13 @@ const createSession = (generation: Generation, config?: unknown) =>
   })
 
 /** A reply that streams its first event, then waits for `release` before the rest. */
-const held = (release: Deferred.Deferred<void>, events: ReadonlyArray<LLMEvent>) =>
+const held = (release: Deferred.Deferred<void>, events: ReadonlyArray<StreamEvent>) =>
   Stream.concat(
     Stream.fromIterable(events.slice(0, 1)),
     Stream.fromEffect(Deferred.await(release)).pipe(Stream.flatMap(() => Stream.fromIterable(events.slice(1)))),
   )
 
-const isChild = (request: LLMRequest) => request.headers?.["x-opencode-parent-session-id"] !== undefined
+const isChild = (request: LLMRequest) => request.http?.headers?.["x-opencode-parent-session-id"] !== undefined
 
 /** Answers the chat's requests and its subagent's from separate scripts; gives when each came, in clock time. */
 const script = (llm: TestLLM.TestInterface, parent: TestLLM.Response[], child: TestLLM.Response[] = []) =>

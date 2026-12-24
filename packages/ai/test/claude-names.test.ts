@@ -3,8 +3,8 @@ import { Effect } from "effect"
 import { ai, Message } from "../src/effect.js"
 import { AnthropicMessages } from "../src/protocols/anthropic-messages.js"
 import { claudeVersion } from "../src/protocols/utils/claude-model.js"
-import { AmazonBedrock } from "../src/providers.js"
-import { compileRequest } from "../src/route/client.js"
+import { amazonBedrock, anthropic } from "../src/providers.js"
+import { compileRequest, prepareTransport } from "../src/route/client.js"
 import { it } from "./lib/effect.js"
 
 // What a name carries after its version: a snapshot date, Claude Code's `[1m]` window, CLIProxyPacer's `(high)`.
@@ -53,15 +53,23 @@ describe("claudeVersion", () => {
 })
 
 describe("the request on a name with an ending", () => {
-  const anthropic = (id: string) => AnthropicMessages.route.model({ id })
+  const provider = anthropic({ apiKey: "test" })
+  const compile = (id: string, messages: readonly Message[]) =>
+    compileRequest(ai.request({ model: provider.model(id), messages, cache: "none" })).pipe(
+      Effect.map((compiled) => compiled.body as AnthropicMessages.AnthropicMessagesBody),
+    )
   const updated = [Message.user("Before."), Message.system("Update."), Message.assistant("After.")]
 
   for (const id of names("opus-5-6", "sonnet-5-5"))
     it.effect(`${id} drops thinking bound to a changed start`, () =>
       Effect.gen(function* () {
-        const request = ai.request({ model: anthropic(id), prompt: "Hello" })
+        const request = ai.request({ model: provider.model(id), prompt: "Hello" })
         const compiled = yield* compileRequest(request)
-        const prepared = yield* AnthropicMessages.route.prepareTransport(compiled.body, request)
+        const prepared = yield* prepareTransport(
+          AnthropicMessages.api,
+          compiled.body as AnthropicMessages.AnthropicMessagesBody,
+          request,
+        )
         expect(compiled.body).toMatchObject({
           model: id,
           thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
@@ -73,30 +81,31 @@ describe("the request on a name with an ending", () => {
   for (const id of names("opus-4-8", "sonnet-5", "opus-5-6"))
     it.effect(`${id} takes system updates in mid-chat`, () =>
       Effect.gen(function* () {
-        const compiled = yield* compileRequest(ai.request({ model: anthropic(id), messages: updated, cache: "none" }))
-        expect(compiled.body.messages.map((message) => message.role)).toEqual(["user", "system", "assistant"])
+        const body = yield* compile(id, updated)
+        expect(body.messages.map((message) => message.role)).toEqual(["user", "system", "assistant"])
       }),
     )
 
   for (const id of [...names("opus-4-7", "sonnet-4-6"), "kimi-k3[1m]", "claude-opus-latest[1m]"])
     it.effect(`${id} takes neither`, () =>
       Effect.gen(function* () {
-        const compiled = yield* compileRequest(ai.request({ model: anthropic(id), messages: updated, cache: "none" }))
-        expect(compiled.body.thinking).toBeUndefined()
-        expect(compiled.body.messages.map((message) => message.role)).toEqual(["user", "assistant"])
+        const body = yield* compile(id, updated)
+        expect(body.thinking).toBeUndefined()
+        expect(body.messages.map((message) => message.role)).toEqual(["user", "assistant"])
       }),
     )
 
   for (const ending of ["", "-v1:0", "-v1[1m]", "[1m]"])
     it.effect(`Bedrock's us.anthropic.claude-opus-5-6${ending} drops thinking bound to a changed start`, () =>
       Effect.gen(function* () {
-        const model = AmazonBedrock.model(`us.anthropic.claude-opus-5-6${ending}`, {
-          baseURL: "https://bedrock-runtime.test",
-          apiKey: "test-bearer",
-        })
+        const model = amazonBedrock({ baseURL: "https://bedrock-runtime.test", apiKey: "test-bearer" }).model(
+          `us.anthropic.claude-opus-5-6${ending}`,
+        )
         const compiled = yield* compileRequest(ai.request({ model, prompt: "Hello", cache: "none" }))
-        expect(compiled.body.additionalModelRequestFields).toMatchObject({
-          thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+        expect(compiled.body).toMatchObject({
+          additionalModelRequestFields: {
+            thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+          },
         })
       }),
     )

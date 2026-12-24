@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   AIError,
-  LLMClient,
-  LLMEvent,
+  StreamEvent,
   Media,
   Message,
   ToolResultPart,
@@ -10,12 +9,12 @@ import {
   type LLMRequest,
   type UserMessage,
 } from "@opencode/ai/effect"
-import { AnthropicMessages, OpenAIChat, OpenAICompatibleResponses } from "@opencode/ai/protocols"
+import { TestAI } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { EventSequenceTable } from "@opencode/core/event/sql"
 import { ImageBank } from "@opencode/core/image/bank"
 import { ImageBudget } from "@opencode/core/image/budget"
@@ -44,9 +43,10 @@ import { Money } from "@opencode/schema/money"
 import { Document, type Entry, Info } from "@opencode/schema/config"
 import type { Tool } from "@opencode/schema/tool"
 import { ImageTool } from "@opencode/core/tool/plugin/image"
-import { DateTime, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { DateTime, Effect, Fiber, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
+import { chatModel, messagesModel, responsesModel } from "./fixture/ai-models"
 import { withEnv } from "./fixture/env"
 import { testEffect } from "./lib/effect"
 
@@ -77,7 +77,9 @@ function bmp(width: number, height: number, pixel: (x: number, y: number) => rea
 }
 
 const gradient = (width: number, height: number) =>
-  new Bun.Image(bmp(width, height, (x, y) => [(x * 255) / width, (y * 255) / height, ((x + y) * 127) / (width + height)]))
+  new Bun.Image(
+    bmp(width, height, (x, y) => [(x * 255) / width, (y * 255) / height, ((x + y) * 127) / (width + height)]),
+  )
     .png()
     .bytes()
 
@@ -101,7 +103,7 @@ const deepseek = ImageFit.MODELS["deepseek-v4.1-flash"]
 const astra = ImageFit.MODELS["gpt-6.3-astra"]
 const MiB = 1024 * 1024
 /** CLIProxyPacer as a provider of Open Responses models, which it is for every model but Claude. */
-const cliproxypacer = { provider: "cliproxypacer", endpoint: { baseURL: "http://127.0.0.1:8317/v1" } }
+const cliproxypacer = { provider: "cliproxypacer", baseURL: "http://127.0.0.1:8317/v1" }
 
 describe("the size rule, against Anthropic's table", () => {
   test("3840×2160 is shown at 2576×1449, 4,784 visual tokens", () => {
@@ -451,10 +453,10 @@ describe("requests", () => {
 
 describe("which chats", () => {
   test("claude-opus-5-5 on Anthropic's Messages API, from any provider; nothing else", () => {
-    const pacer = AnthropicMessages.route.with({ provider: "cliproxypacer" }).model({ id: "claude-opus-5-5" })
+    const pacer = messagesModel("claude-opus-5-5", { provider: "cliproxypacer" })
     expect(ImageFit.forModel({ model: pacer })).toBe(opus)
-    expect(ImageFit.forModel({ model: AnthropicMessages.route.model({ id: "claude-sonnet-5" }) })).toBeUndefined()
-    expect(ImageFit.forModel({ model: OpenAIChat.route.model({ id: "claude-opus-5-5" }) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: messagesModel("claude-sonnet-5") })).toBeUndefined()
+    expect(ImageFit.forModel({ model: chatModel("claude-opus-5-5") })).toBeUndefined()
   })
 
   // A version without a row of its own takes its family's newest row before it, however its name is written.
@@ -472,8 +474,8 @@ describe("which chats", () => {
     "anthropic/claude-opus-5-6-20261001[1m](high)",
     "claude-opus-5-5-20261001",
   ])("%s has the limits of Claude Opus 5.5 and newer", (id) => {
-    expect(ImageFit.forModel({ model: AnthropicMessages.route.model({ id }) })).toBe(opus)
-    expect(ImageFit.forModel({ model: OpenAIChat.route.model({ id }) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: messagesModel(id) })).toBe(opus)
+    expect(ImageFit.forModel({ model: chatModel(id) })).toBeUndefined()
   })
 
   test.each([
@@ -492,36 +494,37 @@ describe("which chats", () => {
     // Bedrock's name: its requests carry less than the Claude API's.
     "anthropic.claude-opus-5-6",
   ])("%s has no entry", (id) => {
-    expect(ImageFit.forModel({ model: AnthropicMessages.route.model({ id }) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: messagesModel(id) })).toBeUndefined()
   })
 
   test("deepseek-v4.1-flash on Open Responses, as CLIProxyPacer serves it under Command Code's ID; nothing else", () => {
-    const responses = OpenAICompatibleResponses.route.with(cliproxypacer)
-    const found = ImageFit.forModel({ model: responses.model({ id: "deepseek/deepseek-v4.1-flash" }) })
+    const found = ImageFit.forModel({ model: responsesModel("deepseek/deepseek-v4.1-flash", cliproxypacer) })
     expect(found).toMatchObject({ protocol: "open-responses", edge: 4_096, tokens: 1_024 })
     expect(found).toBe(deepseek)
-    expect(ImageFit.forModel({ model: responses.model({ id: "deepseek-v4.1-flash" }) })).toBe(found)
-    expect(ImageFit.forModel({ model: responses.model({ id: "deepseek-v4.1-flash-free" }) })).toBeUndefined()
-    expect(ImageFit.forModel({ model: responses.model({ id: "deepseek/deepseek-v4-flash" }) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: responsesModel("deepseek-v4.1-flash", cliproxypacer) })).toBe(found)
+    expect(ImageFit.forModel({ model: responsesModel("deepseek-v4.1-flash-free", cliproxypacer) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: responsesModel("deepseek/deepseek-v4-flash", cliproxypacer) })).toBeUndefined()
     // DeepSeek's own API speaks Chat Completions, with other limits.
-    expect(ImageFit.forModel({ model: OpenAIChat.route.model({ id: "deepseek-v4.1-flash" }) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: chatModel("deepseek-v4.1-flash") })).toBeUndefined()
   })
 
   test("gpt-6.3-astra on Open Responses, as CLIProxyPacer serves it; not its other versions or variants", () => {
-    const responses = OpenAICompatibleResponses.route.with(cliproxypacer)
-    const found = ImageFit.forModel({ model: responses.model({ id: "gpt-6.3-astra" }) })
+    const found = ImageFit.forModel({ model: responsesModel("gpt-6.3-astra", cliproxypacer) })
     expect(found).toMatchObject({ protocol: "open-responses", tokens: 4_800 })
     expect(found).toBe(astra)
-    expect(ImageFit.forModel({ model: responses.model({ id: "openai/gpt-6.3-astra" }) })).toBe(astra)
-    expect(ImageFit.forModel({ model: responses.model({ id: "gpt-6-astra" }) })).toBeUndefined()
-    expect(ImageFit.forModel({ model: responses.model({ id: "gpt-6.3-astra-fast" }) })).toBeUndefined()
-    expect(ImageFit.forModel({ model: responses.model({ id: "gpt-6.4-astra" }) })).toBeUndefined()
-    expect(ImageFit.forModel({ model: OpenAIChat.route.model({ id: "gpt-6.3-astra" }) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: responsesModel("openai/gpt-6.3-astra", cliproxypacer) })).toBe(astra)
+    expect(ImageFit.forModel({ model: responsesModel("gpt-6-astra", cliproxypacer) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: responsesModel("gpt-6.3-astra-fast", cliproxypacer) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: responsesModel("gpt-6.4-astra", cliproxypacer) })).toBeUndefined()
+    expect(ImageFit.forModel({ model: chatModel("gpt-6.3-astra") })).toBeUndefined()
   })
 
   test("the setting is off unless the last config that sets it turns it on", () => {
     const doc = (optimize?: boolean): Entry =>
-      Document.make({ type: "document", info: Info.make(optimize === undefined ? {} : { media: { image: { optimize } } }) })
+      Document.make({
+        type: "document",
+        info: Info.make(optimize === undefined ? {} : { media: { image: { optimize } } }),
+      })
     expect(ImageBank.setting([])).toBe(false)
     expect(ImageBank.setting([doc(true)])).toBe(true)
     expect(ImageBank.setting([doc(true), doc(false)])).toBe(false)
@@ -549,19 +552,18 @@ describe("which chats", () => {
 // begins one and then fails with `cut` while it is set.
 let requests: LLMRequest[] = []
 let cut: AIError | undefined
-const client = Layer.mock(LLMClient.Service)({
+const client = TestAI.layer({
   stream: (request: LLMRequest) => {
     requests.push(request)
     if (cut)
-      return Stream.make(LLMEvent.textDelta({ id: "summary", text: "## Objective\n- the sum" })).pipe(
+      return Stream.make(StreamEvent.textDelta({ id: "summary", text: "## Objective\n- the sum" })).pipe(
         Stream.concat(Stream.fail(cut)),
       )
     return Stream.make(
-      LLMEvent.textDelta({ id: "summary", text: "## Objective\n- the summary" }),
-      LLMEvent.finish({ reason: { normalized: "stop" } }),
+      StreamEvent.textDelta({ id: "summary", text: "## Objective\n- the summary" }),
+      StreamEvent.finish({ reason: "stop" }),
     )
   },
-  generate: () => Effect.die("unused"),
 })
 const facts = {
   capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
@@ -574,13 +576,10 @@ const facts = {
   ],
   limit: { context: 1_000_000, output: 32_000 },
 }
-const resolved = SessionRunnerModel.resolved(
-  AnthropicMessages.route.with({ provider: "anthropic" }).model({ id: "claude-opus-5-5" }),
-  facts,
-)
+const resolved = SessionRunnerModel.resolved(messagesModel("claude-opus-5-5"), facts)
 // As a chat on CLIProxyPacer has it: Command Code's ID, on Open Responses.
 const deepseekResolved = SessionRunnerModel.resolved(
-  OpenAICompatibleResponses.route.with(cliproxypacer).model({ id: "deepseek/deepseek-v4.1-flash" }),
+  responsesModel("deepseek/deepseek-v4.1-flash", cliproxypacer),
   facts,
 )
 const it = testEffect(
@@ -597,7 +596,7 @@ const it = testEffect(
     ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
-      llmClient.replace(client),
+      aiClient.replace(client),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
     ],
   ),
@@ -688,7 +687,12 @@ const loaded = (
 })
 
 const user = (text: string) =>
-  SessionMessage.User.make({ id: SessionMessage.ID.create(), type: "user", text, time: { created: DateTime.makeUnsafe(0) } })
+  SessionMessage.User.make({
+    id: SessionMessage.ID.create(),
+    type: "user",
+    text,
+    time: { created: DateTime.makeUnsafe(0) },
+  })
 
 /** An assistant step whose tool returned this content. */
 const toolResult = (content: ReadonlyArray<Tool.Content>) =>
@@ -746,7 +750,12 @@ describe("arrival in a chat", () => {
       const small = Buffer.from(yield* Effect.promise(() => gradient(300, 200)))
       const content = yield* ImageBank.arriveContent(db, session.id, opus, "read", [
         { type: "text", text: "Read two images" },
-        { type: "file", uri: `data:image/png;base64,${photo.toString("base64")}`, mime: "image/png", name: "photo.png" },
+        {
+          type: "file",
+          uri: `data:image/png;base64,${photo.toString("base64")}`,
+          mime: "image/png",
+          name: "photo.png",
+        },
         { type: "file", uri: `data:image/png;base64,${small.toString("base64")}`, mime: "image/png" },
       ])
       expect(content.map(textOf)).toEqual([
@@ -769,7 +778,12 @@ describe("arrival in a chat", () => {
       expect(found?.image).toMatchObject({ name: "photo.png", width: 4000, height: 3000, shown_width: 2212 })
       // Shown again: the same number, line and bytes.
       const again = yield* ImageBank.arriveContent(db, session.id, opus, "image", [
-        { type: "file", uri: `data:image/png;base64,${photo.toString("base64")}`, mime: "image/png", name: "photo.png" },
+        {
+          type: "file",
+          uri: `data:image/png;base64,${photo.toString("base64")}`,
+          mime: "image/png",
+          name: "photo.png",
+        },
       ])
       expect(again).toEqual(content.slice(1, 3))
       expect(yield* ImageBank.list(db, session.id)).toHaveLength(2)
@@ -791,7 +805,12 @@ describe("arrival in a chat", () => {
       )
       const numbers = results.map((content) => Number(/^\[Image (\d+):/.exec(textOf(content[0]) ?? "")?.[1]))
       expect(numbers.toSorted()).toEqual([1, 2, 3, 4])
-      const rows = yield* db.select().from(ImageTable).where(eq(ImageTable.session_id, session.id)).all().pipe(Effect.orDie)
+      const rows = yield* db
+        .select()
+        .from(ImageTable)
+        .where(eq(ImageTable.session_id, session.id))
+        .all()
+        .pipe(Effect.orDie)
       expect(rows.map((row) => row.number).toSorted()).toEqual([1, 2, 3, 4])
     }),
   )
@@ -848,7 +867,9 @@ describe("before a step", () => {
         const store = yield* SessionStore.Service
         const estimate = { measured: 0, estimated: 0 }
         // One image: room for two more, no warning.
-        expect(yield* ImageBudget.before({ loaded: loaded(session, first), estimate, compaction, bus, inbox })).toBe(false)
+        expect(yield* ImageBudget.before({ loaded: loaded(session, first), estimate, compaction, bus, inbox })).toBe(
+          false,
+        )
         expect(
           yield* ImageBudget.before({ loaded: loaded(session, [...first, second]), estimate, compaction, bus, inbox }),
         ).toBe(true)
@@ -858,55 +879,59 @@ describe("before a step", () => {
         ])
         expect(ImageBudget.WARNING).toBe("The next image will compact this chat first.")
         // Once: the next step's check sees the warning already there.
-        expect(yield* ImageBudget.before({ loaded: loaded(session, after), estimate, compaction, bus, inbox })).toBe(false)
+        expect(yield* ImageBudget.before({ loaded: loaded(session, after), estimate, compaction, bus, inbox })).toBe(
+          false,
+        )
         expect((yield* store.context(session.id)).filter((message) => message.type === "synthetic")).toHaveLength(1)
       }),
     ),
   )
 
-  it.effect("an image that would not fit compacts first; the summary keeps the numbers, the image goes out after it", () =>
-    withEnv({ OPENFORGE_TEST_IMAGE_LIMITS: "3,1000000" }, () =>
-      Effect.gen(function* () {
-        requests = []
-        const session = yield* insertSession(Session.ID.make("ses_image_limit"))
-        const messages = [
-          user("look"),
-          toolImages([shot(1), shot(2), shot(3)]),
-          user("and this"),
-          toolImages([shot(4)]),
-        ]
-        yield* storeMessages(session.id, messages)
-        const compaction = yield* SessionCompaction.Service
-        const bus = yield* Bus.Service
-        const inbox = yield* SessionInbox.Service
-        const store = yield* SessionStore.Service
-        expect(
-          yield* ImageBudget.before({
-            loaded: loaded(session, messages),
-            estimate: { measured: 0, estimated: 0 },
-            compaction,
-            bus,
-            inbox,
-          }),
-        ).toBe(true)
-        // The summary is written from what was already sent: three images, the fourth a note.
-        expect(requests).toHaveLength(1)
-        const sent = JSON.stringify(requests[0].messages)
-        expect(sent.match(/data:image\/webp;base64/g)).toHaveLength(3)
-        expect(sent).toContain("Image not shown")
-        expect(sent).toContain("keeping its number")
-        const after = yield* store.context(session.id)
-        expect(after.map((message) => message.type)).toEqual(["compaction", "user"])
-        const carried = after[1]
-        if (carried.type !== "user") throw new Error("expected the carried images")
-        expect(carried.files).toHaveLength(1)
-        expect(carried.files![0]).toMatchObject({ mime: "image/webp", data: "A".repeat(400) })
-        // The next request: the summary, then image 4 with its line.
-        const next = JSON.stringify(toLLMMessages(after, resolved.ref))
-        expect(next.indexOf("the summary")).toBeLessThan(next.indexOf("[Image 4: shot.webp"))
-        expect(next.match(/"mediaType":"image\/webp"/g)).toHaveLength(1)
-      }),
-    ),
+  it.effect(
+    "an image that would not fit compacts first; the summary keeps the numbers, the image goes out after it",
+    () =>
+      withEnv({ OPENFORGE_TEST_IMAGE_LIMITS: "3,1000000" }, () =>
+        Effect.gen(function* () {
+          requests = []
+          const session = yield* insertSession(Session.ID.make("ses_image_limit"))
+          const messages = [
+            user("look"),
+            toolImages([shot(1), shot(2), shot(3)]),
+            user("and this"),
+            toolImages([shot(4)]),
+          ]
+          yield* storeMessages(session.id, messages)
+          const compaction = yield* SessionCompaction.Service
+          const bus = yield* Bus.Service
+          const inbox = yield* SessionInbox.Service
+          const store = yield* SessionStore.Service
+          expect(
+            yield* ImageBudget.before({
+              loaded: loaded(session, messages),
+              estimate: { measured: 0, estimated: 0 },
+              compaction,
+              bus,
+              inbox,
+            }),
+          ).toBe(true)
+          // The summary is written from what was already sent: three images, the fourth a note.
+          expect(requests).toHaveLength(1)
+          const sent = JSON.stringify(requests[0].messages)
+          expect(sent.match(/data:image\/webp;base64/g)).toHaveLength(3)
+          expect(sent).toContain("Image not shown")
+          expect(sent).toContain("keeping its number")
+          const after = yield* store.context(session.id)
+          expect(after.map((message) => message.type)).toEqual(["compaction", "user"])
+          const carried = after[1]
+          if (carried.type !== "user") throw new Error("expected the carried images")
+          expect(carried.files).toHaveLength(1)
+          expect(carried.files![0]).toMatchObject({ mime: "image/webp", data: "A".repeat(400) })
+          // The next request: the summary, then image 4 with its line.
+          const next = JSON.stringify(toLLMMessages(after, resolved.ref))
+          expect(next.indexOf("the summary")).toBeLessThan(next.indexOf("[Image 4: shot.webp"))
+          expect(next.match(/"mediaType":"image\/webp"/g)).toHaveLength(1)
+        }),
+      ),
   )
 })
 
@@ -931,18 +956,24 @@ describe("before a step, deepseek-v4.1-flash", () => {
         const inbox = yield* SessionInbox.Service
         const store = yield* SessionStore.Service
         const estimate = { measured: 0, estimated: 0 }
-        expect(yield* ImageBudget.before({ loaded: loaded(session, first, chat), estimate, compaction, bus, inbox })).toBe(
-          false,
-        )
+        expect(
+          yield* ImageBudget.before({ loaded: loaded(session, first, chat), estimate, compaction, bus, inbox }),
+        ).toBe(false)
         // 270,000 left.
         expect(
-          yield* ImageBudget.before({ loaded: loaded(session, [...first, second], chat), estimate, compaction, bus, inbox }),
+          yield* ImageBudget.before({
+            loaded: loaded(session, [...first, second], chat),
+            estimate,
+            compaction,
+            bus,
+            inbox,
+          }),
         ).toBe(true)
         const after = yield* store.context(session.id)
         expect(after.filter((message) => message.type === "synthetic")).toMatchObject([{ text: ImageBudget.WARNING }])
-        expect(yield* ImageBudget.before({ loaded: loaded(session, after, chat), estimate, compaction, bus, inbox })).toBe(
-          false,
-        )
+        expect(
+          yield* ImageBudget.before({ loaded: loaded(session, after, chat), estimate, compaction, bus, inbox }),
+        ).toBe(false)
       }),
     ),
   )

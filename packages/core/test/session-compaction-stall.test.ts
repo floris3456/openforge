@@ -1,12 +1,12 @@
 import { afterAll, expect } from "bun:test"
-import { LLMClient } from "@opencode/ai/effect"
-import { OpenAICompatible } from "@opencode/ai/providers"
-import { EventLoop, RequestExecutor } from "@opencode/ai/route"
+import { AI } from "@opencode/ai/effect"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
+import { EventLoop } from "@opencode/ai/openforge"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { PacerSummaries } from "@opencode/core/pacer/summaries"
@@ -107,7 +107,7 @@ const server = Bun.serve({
 afterAll(() => server.stop(true))
 
 const model = SessionRunnerModel.resolved(
-  OpenAICompatible.configure({ apiKey: "fixture", baseURL: `http://127.0.0.1:${server.port}/v1` }).model("fixture"),
+  openaiCompatible({ apiKey: "fixture", baseURL: `http://127.0.0.1:${server.port}/v1` }).model("fixture"),
   {
     capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
     cost: [],
@@ -125,13 +125,11 @@ const it = testEffect(
       SessionCompaction.node,
       SessionModelRequest.node,
       PluginHooks.node,
-      llmClient,
+      aiClient,
     ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
-      llmClient.replace(
-        LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.provide(FetchHttpClient.layer)),
-      ),
+      aiClient.replace(AI.layer.pipe(Layer.provide(FetchHttpClient.layer))),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
       SessionRunnerModel.node.replace(
         Layer.mock(SessionRunnerModel.Service)({

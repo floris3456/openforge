@@ -4,7 +4,6 @@ import path from "path"
 import { TestIsolation } from "./isolation"
 
 process.env.OPENCODE_DB = ":memory:"
-process.env.NPM_CONFIG_AUDIT = "false"
 // Git Bash exports SHELL=/usr/bin/bash. Windows tests expect the platform default shell, PowerShell.
 if (process.platform === "win32") delete process.env.SHELL
 
@@ -44,6 +43,8 @@ if (!process.env.OPENCODE_TEST_HOME || process.env.HOME !== process.env.OPENCODE
     } catch {}
   })
 }
+
+process.env.NPM_CONFIG_AUDIT = "false"
 
 // openforge (workspace task 22prhtnc2hy0): a chat whose kept history wasn't the database's fails the test it ran in, also
 // where the test expects its turn to fail.

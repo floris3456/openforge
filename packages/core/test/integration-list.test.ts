@@ -138,7 +138,7 @@ describe("Integration.list", () => {
         yield* integrations.connection.activate(work.id)
         expect(yield* seen).toEqual(connected("Work", "Personal"))
 
-        yield* integrations.connection.update(work.id, { label: "Office" })
+        yield* credentials.update(work.id, { label: "Office" })
         expect(yield* seen).toEqual(connected("Office", "Personal"))
 
         const office = { type: "credential", id: work.id, label: "Office", method: "key" } as const

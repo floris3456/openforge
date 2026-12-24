@@ -1,6 +1,6 @@
 export * as Shell from "./shell.js"
 
-import { mkdir, readFile } from "fs/promises"
+import { chmod, mkdir, readFile } from "fs/promises"
 import path from "path"
 import { Context, Duration, Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { Shell } from "@opencode/schema/shell"
@@ -21,6 +21,7 @@ import { SessionStore } from "./session/store.js"
 import { Project } from "./project.js"
 import { Config } from "./config.js"
 import { ToolOutput } from "./tool-output.js"
+import { ShellCut } from "./shell/cut.js"
 import { ShellInProcess } from "./shell/in-process.js"
 import { ShellPipe } from "./shell/pipe.js"
 import { ShellResult } from "./shell/result.js"
@@ -40,8 +41,6 @@ export const Event = Shell.Event
 
 export const RETENTION = Duration.days(7)
 const SPAN_COMMAND_LIMIT = 200
-/** How far back from the end a single cut-off line's start is looked for. */
-const LINE_START_SCAN_LIMIT = 1024 * 1024
 export const DIRECTORY = ShellRunner.DIRECTORY
 
 type CreateInput = Shell.CreateInput & {
@@ -160,7 +159,12 @@ const layer = () =>
       const ref = Location.ref(location)
 
       const outputDir = path.join(global.data, DIRECTORY, location.project.id)
-      yield* Effect.promise(() => mkdir(outputDir, { recursive: true }))
+      // Before each command too: the folder can be removed while the Location stays open.
+      const prepareOutput = Effect.promise(async () => {
+        await mkdir(outputDir, { recursive: true })
+        if (process.platform !== "win32") await chmod(outputDir, 0o700).catch(() => undefined)
+      })
+      yield* prepareOutput
       // openforge: where a command here may leave a note for its result (`ShellPipe`), in a folder its sandbox lets it write.
       const notesDir = path.join(global.tmp, DIRECTORY)
       yield* Effect.promise(() => mkdir(notesDir, { recursive: true }))
@@ -168,24 +172,14 @@ const layer = () =>
       const toolsDir = path.join(global.state, "process-tools")
       const withTools = ShellTools.make(toolsDir)
 
-      // Where the output's last line starts, found by reading back from the end; only needed to size a single cut-off
-      // line. A start further back than LINE_START_SCAN_LIMIT is unknown.
-      const lastLineStart = Effect.fnUntraced(function* (id: Shell.ID, size: number, endsWithNewline: boolean) {
-        const wanted = endsWithNewline ? 2 : 1
-        const starts: number[] = []
-        const floor = Math.max(0, size - LINE_START_SCAN_LIMIT)
-        let end = size
-        while (end > floor && starts.length < wanted) {
-          const from = Math.max(floor, end - ToolOutput.MAX_BYTES)
-          const chunk = yield* runner.output(id, { cursor: from, limit: end - from })
-          const text = chunk.output
-          for (let index = text.length - 1; index >= 0 && starts.length < wanted; index--)
-            if (text[index] === "\n") starts.push(chunk.cursor - Buffer.byteLength(text.slice(index + 1)))
-          if (chunk.cursor <= from) break
-          end = from
-        }
-        return starts[wanted - 1] ?? (floor > 0 ? undefined : 0)
-      })
+      /** A page of output as bytes, with where it starts: the runner leaves out a character `from` falls inside. */
+      const page = (id: Shell.ID, from: number, limit: number) =>
+        runner.output(id, { cursor: from, limit }).pipe(
+          Effect.map((page) => {
+            const bytes = Buffer.from(page.output)
+            return { bytes, from: Math.max(0, page.cursor - bytes.length), size: page.size }
+          }),
+        )
 
       const pipeNote = Effect.fnUntraced(
         function* (info: Shell.Info) {
@@ -226,38 +220,35 @@ const layer = () =>
           const limits = Config.latest(yield* config.entries(), "tool_output")
           const maxLines = limits?.max_lines ?? ToolOutput.MAX_LINES
           const maxBytes = limits?.max_bytes ?? ToolOutput.MAX_BYTES
-          const size = (yield* runner.output(info.id, { cursor: Number.MAX_SAFE_INTEGER })).size
-          const start = Math.max(0, size - maxBytes)
-          const page = (yield* runner.output(info.id, { cursor: start, limit: maxBytes })).output
-          // Whether the window starts on a line boundary: the byte before it is a newline (upstream's rule).
-          const partial = start > 0 && (yield* runner.output(info.id, { cursor: start - 1, limit: 1 })).output !== "\n"
-          const endsWithNewline = page.endsWith("\n")
-          const lines = page.split("\n")
-          if (endsWithNewline) lines.pop()
+          const half = Math.ceil(maxBytes / 2)
+          const written = (yield* runner.output(info.id, { cursor: Number.MAX_SAFE_INTEGER })).size
+          // Output within the byte limit is read once; longer output only at its two ends.
+          const whole = written <= maxBytes ? yield* page(info.id, 0, maxBytes) : undefined
+          const text = whole?.bytes
+          if (text && ShellCut.newlinesIn(text) + (text.at(-1) === 10 || text.length === 0 ? 0 : 1) <= maxLines)
+            return { output: text.toString("utf8"), truncated: false }
+          // Each end is read with 3 bytes more, to cut on whole characters and see the line breaks next to the cut.
+          const [head, tail] = whole
+            ? [whole, whole]
+            : [
+                yield* page(info.id, 0, half + 3),
+                yield* page(info.id, Math.max(0, written - Math.floor(maxBytes / 2) - 3), half + 3),
+              ]
+          const size = whole ? whole.bytes.length : tail.from + tail.bytes.length
+          const ends = ShellCut.keepEnds(head.bytes, tail.bytes, tail.from, size, maxBytes, maxLines)
           // Counted by the runner while the command printed, so a notice never rescans the output file.
-          const total = (yield* runner.lines(info.id)) + (endsWithNewline ? 0 : 1)
-          const suffix = `full output saved to ${ShellResult.named(info, location.machine)}]`
-          if (partial && lines.length === 1) {
-            const lineStart = yield* lastLineStart(info.id, size, endsWithNewline)
-            const end = size - (endsWithNewline ? 1 : 0)
-            const lineSize =
-              lineStart === undefined
-                ? `over ${formatSize(Math.min(end, LINE_START_SCAN_LIMIT))}`
-                : formatSize(end - lineStart)
-            return {
-              output: `${lines[0]}\n\n[showing the last ${formatSize(Buffer.byteLength(lines[0]))} of line ${total} (${lineSize}); ${suffix}`,
-              truncated: true,
-            }
+          const total = (yield* runner.lines(info.id)) + (tail.bytes.at(-1) === 10 ? 0 : 1)
+          return {
+            output: [
+              ends.start.toString("utf8"),
+              ShellCut.cutNote(ends, total, ShellResult.named(info, location.machine)),
+              ends.end.toString("utf8"),
+            ]
+              .filter((part) => part !== "")
+              .map((part) => part.replace(/\r?\n$/, ""))
+              .join("\n\n"),
+            truncated: true,
           }
-          if (start > 0 || lines.length > maxLines) {
-            // A window that starts mid-line drops that partial line so the line numbers stay exact.
-            const kept = lines.slice(-Math.min(maxLines, lines.length - (partial ? 1 : 0)))
-            return {
-              output: `${kept.join("\n")}\n\n[showing lines ${total - kept.length + 1}-${total} of ${total}; ${suffix}`,
-              truncated: true,
-            }
-          }
-          return { output: page || "(no output)", truncated: false }
         }).pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
         const sandboxNote = yield* runner
           .sandboxNote(info.id)
@@ -351,6 +342,7 @@ const layer = () =>
           : unwrapped
         // A shell still picks a tool it can't read or run, so a sandbox that hides them gets the system's own alone.
         const command = MachinePlacePath.inside(wrapped.denyRead ?? [], toolsDir) ? { ...wrapped, env } : wrapped
+        yield* prepareOutput
         // Wall-clock time: the runner holds the deadline as a point in time, outside this service's clock.
         const started = Date.now()
         const info: Shell.Info = {
@@ -459,9 +451,4 @@ function annotate(info: Shell.Info) {
 function spanCommand(command: string) {
   if (command.length <= SPAN_COMMAND_LIMIT) return command.toWellFormed()
   return `${command.slice(0, SPAN_COMMAND_LIMIT).toWellFormed()}…`
-}
-
-function formatSize(bytes: number) {
-  const kb = bytes / 1024
-  return kb > 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.round(kb)} KB`
 }

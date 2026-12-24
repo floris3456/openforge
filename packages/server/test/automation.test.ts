@@ -219,7 +219,7 @@ it.live("runs due automations in standalone ServerProcess.start without lifecycl
       const created = await api.experimental.automation.create({
         sessionID: session.id,
         name: "models",
-        trigger: { type: "at", at: "in 150 millis" },
+        trigger: { type: "at", at: "in 30 millis" },
         action: {
           type: "code",
           code: 'const models = await tools.openforge.models({}); console.log("models=" + models.total); return { state: { total: models.total } }',

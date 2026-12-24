@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto"
 import { describe, expect } from "bun:test"
 import { type LanguageModel, ToolDefinition } from "@opencode/ai/effect"
-import { AnthropicMessages, OpenAICompatibleChat, OpenAICompatibleResponses } from "@opencode/ai/protocols"
 import { compileRequest } from "@opencode/ai/testing"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
@@ -46,6 +45,7 @@ import { Tool } from "@opencode/core/tool"
 import { PacerToolsPlugin } from "@opencode/core/tool/plugin/pacer-tools"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { chatModel, messagesModel, responsesModel } from "./fixture/ai-models"
 import { testEffect } from "./lib/effect"
 import { gitVcs, location, locationNode } from "./fixture/location"
 import { imagePassthrough } from "./lib/image"
@@ -67,21 +67,13 @@ const session = Session.Info.make({
   time: { created: DateTime.makeUnsafe(0), updated: DateTime.makeUnsafe(0) },
   location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
 })
-/**
- * A model of CPP's by its ID, or any provider's model. The provider goes through `route.with`: `route.model` keeps the
- * route's own provider (`anthropic`) whatever `provider` it is given.
- */
+/** A model of CPP's by its ID, or any provider's model. */
 const resolved = (model: string | LanguageModel) =>
-  SessionRunnerModel.resolved(
-    typeof model === "string"
-      ? AnthropicMessages.route.with({ provider: "cliproxypacer" }).model({ id: model })
-      : model,
-    {
-      capabilities: { tools: true, input: ["text"], output: ["text"] },
-      cost: [],
-      limit: { context: 200_000, output: 32_000 },
-    },
-  )
+  SessionRunnerModel.resolved(typeof model === "string" ? messagesModel(model, { provider: "cliproxypacer" }) : model, {
+    capabilities: { tools: true, input: ["text"], output: ["text"] },
+    cost: [],
+    limit: { context: 200_000, output: 32_000 },
+  })
 const transport = SessionModelTransport.Service.of({
   bind: () => ({ execute: () => Effect.die("unused WebSocket execution") }),
   close: () => Effect.void,
@@ -661,7 +653,7 @@ type Item = {
   readonly function?: { readonly name?: unknown; readonly parameters?: unknown }
 }
 const toolsOf = (body: unknown): ReadonlyArray<Item> => (body as { readonly tools?: ReadonlyArray<Item> }).tools ?? []
-const acme = { provider: "acme", endpoint: { baseURL: "https://llm.acme.example/v1" } }
+const acme = { provider: "acme", baseURL: "https://llm.acme.example/v1" }
 const others: ReadonlyArray<{
   readonly label: string
   /** The chat's provider, not CPP's. */
@@ -677,7 +669,7 @@ const others: ReadonlyArray<{
     label: "anthropic on Messages",
     provider: "anthropic",
     id: "claude-sonnet-5",
-    model: AnthropicMessages.route.with({ provider: "anthropic" }).model({ id: "claude-sonnet-5" }),
+    model: messagesModel("claude-sonnet-5"),
     written: (body) => toolsOf(body).map((tool) => ({ name: tool.name, schema: tool.input_schema })),
     shape: "claude",
   },
@@ -685,7 +677,7 @@ const others: ReadonlyArray<{
     label: "a custom provider on openai-compatible Responses",
     provider: "acme",
     id: "acme-coder",
-    model: OpenAICompatibleResponses.route.with(acme).model({ id: "acme-coder" }),
+    model: responsesModel("acme-coder", acme),
     written: (body) => toolsOf(body).map((tool) => ({ name: tool.name, type: tool.type, schema: tool.parameters })),
     shape: "responses",
   },
@@ -693,7 +685,7 @@ const others: ReadonlyArray<{
     label: "a custom provider on openai-compatible Chat Completions",
     provider: "acme",
     id: "acme-chat",
-    model: OpenAICompatibleChat.route.with(acme).model({ id: "acme-chat" }),
+    model: chatModel("acme-chat", acme),
     written: (body) =>
       toolsOf(body).map((tool) => ({ name: tool.function?.name, type: tool.type, schema: tool.function?.parameters })),
     shape: "chat",
@@ -705,7 +697,7 @@ const cppSchema = (name: string) =>
   JSON.stringify(ownerList.tools.claude.find((tool) => tool.name === name)?.input_schema)
 /** The request headers of CPP's: `X-Pacer-*`. */
 const pacerHeaders = (prepared: SessionModelRequest.Prepared<unknown>) =>
-  Object.keys(prepared.request.headers ?? {}).filter((name) => /^x-pacer-/i.test(name))
+  Object.keys(prepared.request.http?.headers ?? {}).filter((name) => /^x-pacer-/i.test(name))
 
 /** The store's answer for the chat, a subagent: where the web tools' plugin reads a call's parent from. */
 const sessions = Layer.mock(Sessions.Service, {
@@ -835,7 +827,7 @@ describe("SessionModelRequest for a chat on another provider, with a CPP set up"
           model: other.label,
           pacer: [[], [], [], []],
         })
-        expect(prepared[0]?.request.headers).toMatchObject({
+        expect(prepared[0]?.request.http?.headers).toMatchObject({
           "x-opencode-session-id": session.id,
           "x-opencode-parent-session-id": parentID,
         })
@@ -930,8 +922,8 @@ describe("SessionModelRequest naming the chat's project to CPP", () => {
             yield* h.requests.generate(input),
             yield* h.requests.compaction(input),
           ]
-          expect(prepared.map((item) => project(item.request.headers))).toEqual([named, named, named, named])
-          expect(prepared[0]?.request.headers).toMatchObject({
+          expect(prepared.map((item) => project(item.request.http?.headers))).toEqual([named, named, named, named])
+          expect(prepared[0]?.request.http?.headers).toMatchObject({
             "X-Pacer-Session": PacerSessionID.make(chat.id),
             ...(chat.parentID ? { "X-Pacer-Parent-Session": PacerSessionID.make(chat.parentID) } : {}),
           })
@@ -957,7 +949,7 @@ describe("SessionModelRequest naming the chat's project to CPP", () => {
         yield* h.requests.generate(input),
         yield* h.requests.compaction(input),
       ]
-      expect(prepared.map((item) => item.request.headers?.["X-Pacer-Agent"])).toEqual([
+      expect(prepared.map((item) => item.request.http?.headers?.["X-Pacer-Agent"])).toEqual([
         "explore",
         "explore",
         "explore",
@@ -970,14 +962,14 @@ describe("SessionModelRequest naming the chat's project to CPP", () => {
   it.effect("names the repository's folder without a remote; no project outside git, nor without an identity", () =>
     Effect.gen(function* () {
       const h = yield* setup(true, { session: lead })
-      expect(project((yield* h.requests.primary(h.input(snapshot(all)))).request.headers)).toEqual({
+      expect(project((yield* h.requests.primary(h.input(snapshot(all)))).request.http?.headers)).toEqual({
         "X-Pacer-Project": identity,
         "X-Pacer-Project-Name": "Caf%C3%A9",
         "X-Pacer-Project-Vcs": "git",
       })
 
       const outside = yield* setup(true, { session: lead, remote: "github.com/owner/café", outside: true })
-      expect(project((yield* outside.requests.primary(outside.input(snapshot(all)))).request.headers)).toEqual({})
+      expect(project((yield* outside.requests.primary(outside.input(snapshot(all)))).request.http?.headers)).toEqual({})
       expect(read(outside.cpp)).toEqual([{}])
 
       const k = yield* setup(true, { remote: "github.com/owner/café" })
@@ -1031,7 +1023,7 @@ describe("SessionModelRequest saying where the chat works", () => {
           yield* h.requests.generate(input),
           yield* h.requests.compaction(input),
         ]
-        expect(prepared.map((item) => item.request.headers?.["X-Pacer-Where"])).toEqual([
+        expect(prepared.map((item) => item.request.http?.headers?.["X-Pacer-Where"])).toEqual([
           "~/repos/openforge@adj-of",
           "~/repos/openforge@adj-of",
           "~/repos/openforge@adj-of",
@@ -1058,7 +1050,7 @@ describe("SessionModelRequest naming this home's install", () => {
         yield* h.requests.generate(input),
         yield* h.requests.compaction(input),
       ]
-      expect(prepared.map((item) => item.request.headers?.["X-Pacer-Install"])).toEqual([
+      expect(prepared.map((item) => item.request.http?.headers?.["X-Pacer-Install"])).toEqual([
         "home-install-1",
         "home-install-1",
         "home-install-1",
@@ -1083,7 +1075,7 @@ describe("SessionModelRequest telling CPP who sent each text", () => {
     }),
   )
   const history = (input: SessionModelRequest.Input) => toLLMMessages(stored, input.model.ref)
-  const gpt = OpenAICompatibleResponses.route.with({ ...acme, provider: "cliproxypacer" }).model({ id: "gpt-6-luna" })
+  const gpt = responsesModel("gpt-6-luna", { ...acme, provider: "cliproxypacer" })
 
   it.effect("in a header alone: a step's and a summary's bodies are the same bytes with it and without", () =>
     Effect.gen(function* () {
@@ -1094,10 +1086,10 @@ describe("SessionModelRequest telling CPP who sent each text", () => {
         for (const request of [h.requests.primary, h.requests.compaction]) {
           const plain = (yield* request(without)).request
           const told = (yield* request({ ...without, stored })).request
-          const { "X-Pacer-Senders": listed, ...headers } = told.headers ?? {}
+          const { "X-Pacer-Senders": listed, ...headers } = told.http?.headers ?? {}
           const body = (yield* compileRequest(told)).body as Record<string, Array<{ role: string; content: unknown }>>
           expect(JSON.stringify(body)).toBe(JSON.stringify((yield* compileRequest(plain)).body))
-          expect(headers).toEqual({ ...plain.headers })
+          expect(headers).toEqual({ ...plain.http?.headers })
           // Each is found by the text as the body holds it.
           const texts = (body.messages ?? body.input ?? []).flatMap((item) =>
             item.role === "user" && Array.isArray(item.content) ? item.content.map((part) => String(part.text)) : [],
@@ -1115,7 +1107,7 @@ describe("SessionModelRequest telling CPP who sent each text", () => {
       const h = yield* setup()
       const input = { ...h.input(snapshot(all)), stored }
       for (const request of [h.requests.title, h.requests.generate])
-        expect((yield* request(input)).request.headers).not.toHaveProperty("X-Pacer-Senders")
+        expect((yield* request(input)).request.http?.headers).not.toHaveProperty("X-Pacer-Senders")
       for (const other of others)
         expect(pacerHeaders(yield* h.requests.primary({ ...h.input(snapshot(all), other.model), stored }))).toEqual([])
     }),
@@ -1133,7 +1125,7 @@ describe("SessionModelRequest telling CPP the agent's own Code Mode pins", () =>
       Effect.gen(function* () {
         const prepared = yield* request(input)
         return {
-          headers: prepared.request.headers,
+          headers: prepared.request.http?.headers,
           options: prepared.options,
           body: (yield* compileRequest(prepared.request)).body,
         }

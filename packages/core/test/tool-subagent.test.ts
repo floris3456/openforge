@@ -3,8 +3,8 @@ import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } 
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
-import { AIError, InvalidRequestError, LanguageModel, LLMEvent } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
+import { AIError, InvalidRequestError, LanguageModel, StreamEvent } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import path from "path"
 import { Money } from "@opencode/schema/money"
@@ -210,7 +210,11 @@ const insideIt = testEffect(
   ]),
 )
 const childRunnerModel = SessionRunnerModel.resolved(
-  LanguageModel.make({ id: "child", provider: "test", route: OpenAIChat.route }),
+  LanguageModel.make({
+    id: "child",
+    provider: "test",
+    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+  }),
   {
     capabilities: { tools: true, input: ["text"], output: ["text"] },
     cost: [],
@@ -225,7 +229,7 @@ const completionIt = testEffect(
       Global.node.replace(tempGlobalLayer),
       offlineModels,
       PluginSupervisor.node.replace(subagentPluginSupervisor),
-      LayerNodePlatform.llmClient.replace(completionLLM),
+      LayerNodePlatform.aiClient.replace(completionLLM),
       SessionRunnerModel.node.replace(
         Layer.succeed(SessionRunnerModel.Service, {
           select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
@@ -277,7 +281,7 @@ const tasksReportIt = testEffect(
       Global.node.replace(tempGlobalLayer),
       offlineModels,
       PluginSupervisor.node.replace(subagentPluginSupervisor),
-      LayerNodePlatform.llmClient.replace(completionLLM),
+      LayerNodePlatform.aiClient.replace(completionLLM),
       SessionRunnerModel.node.replace(
         Layer.succeed(SessionRunnerModel.Service, {
           select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
@@ -2481,7 +2485,7 @@ describe("SubagentTool reporting", () => {
       yield* llm.push(
         TestLLM.failAfter(
           new AIError({ reason: new InvalidRequestError({ message: "provider exploded" }) }),
-          LLMEvent.textStart({ id: "failed" }),
+          StreamEvent.textStart({ id: "failed" }),
         ),
       )
 

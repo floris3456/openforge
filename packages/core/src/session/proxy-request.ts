@@ -1,6 +1,6 @@
 export * as SessionProxyRequest from "./proxy-request.js"
 
-import type { HttpMiddleware } from "@opencode/ai/route"
+import type { HttpMiddleware } from "@opencode/ai/effect"
 import { Clock, Effect } from "effect"
 
 // CLIProxyPacer names the request behind each model answer in `X-CPA-Trace-Id`, as

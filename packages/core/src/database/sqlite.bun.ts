@@ -2,7 +2,7 @@ import { Database, SQLiteError } from "bun:sqlite"
 import { SqliteClient } from "@effect/sql-sqlite-bun"
 import { Layer } from "effect"
 import type { SqlClient } from "effect/sql"
-import { EventLoop } from "@opencode/ai/route"
+import { EventLoop } from "@opencode/ai/openforge"
 import { StatementTime } from "./statement-time.js"
 
 /**
@@ -40,11 +40,6 @@ Database.prototype.query = function (this: Database, sql: string) {
   }
   return statement
 } as typeof query
-
-export const supportsTuningPragmas = true
-
-// Foreign keys default OFF and can be toggled per connection.
-export const supportsForeignKeyToggle = true
 
 // Opening the database can only fail on a broken file or a lock held past
 // busyTimeout; Database.layer treats both as fatal.

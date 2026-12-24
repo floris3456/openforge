@@ -352,7 +352,6 @@ const layer = (options?: PersistentPty.Options) =>
             const terminal = yield* (yield* on(machine)).create(sessionID, { ...input, cwd })
             return outerInfo(machine, terminal)
           }),
-        write: (id, data, attachmentID) => byID(id, (service, id) => service.write(id, data, attachmentID)),
         resize: (id, cols, rows, attachmentID) =>
           byID(id, (service, id) => service.resize(id, cols, rows, attachmentID)),
         control: (id, attachmentID, cols, rows) =>
@@ -385,7 +384,6 @@ const layer = (options?: PersistentPty.Options) =>
         handoffPrepared: local.handoffPrepared,
         createPipe: local.createPipe,
         waitPipe: local.waitPipe,
-        getPipe: local.getPipe,
         signalPipe: local.signalPipe,
         setPipeMetadata: local.setPipeMetadata,
         terminatePipe: local.terminatePipe,

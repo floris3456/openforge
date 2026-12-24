@@ -2,18 +2,18 @@ export * as SessionContinuity from "./continuity.js"
 
 import {
   Usage,
+  type AI,
   type AIError,
   type CompactionCheckpointResponse,
   type CompactionResponse,
   type LLMRequest,
 } from "@opencode/ai/effect"
-import {
-  type CheckpointRequest,
-  type CompactionRequest,
-  type EndpointCompactOptions,
-  type LLMClientService,
-  type TriggerCompactOptions,
-} from "@opencode/ai/route"
+import type {
+  CheckpointRequest,
+  CompactionRequest,
+  EndpointCompactOptions,
+  TriggerCompactOptions,
+} from "@opencode/ai/openforge"
 import { Continuity } from "@opencode/schema/continuity"
 import { FinishReason } from "@opencode/schema/llm"
 import { SessionError } from "@opencode/schema/session-error"
@@ -274,7 +274,7 @@ export interface Interface {
   /** Whether this tool call is one a restart continues, so it may find what it asked before. */
   readonly rerun: (callID: string | undefined) => Effect.Effect<boolean>
   /** Gates model calls outside a busy execution. */
-  readonly client: (llm: LLMClientService["Service"]) => LLMClientService["Service"]
+  readonly client: (llm: AI.Interface) => AI.Interface
   readonly restored: (sessionID: SessionSchema.ID) => Effect.Effect<Restored>
   readonly save: (sessionID: SessionSchema.ID, rest: Rest) => Effect.Effect<void>
   readonly clearRest: (sessionID: SessionSchema.ID) => Effect.Effect<void>
@@ -547,12 +547,13 @@ export const layer = (options: Options = {}) =>
       const client: Interface["client"] = (llm) => {
         function compact(...args: TriggerCompact): Effect.Effect<CompactionCheckpointResponse, AIError>
         function compact(...args: EndpointCompact): Effect.Effect<CompactionResponse, AIError>
-        // `llm.compact` refuses a route that cannot compact, as without the gate.
+        // `llm.compact` refuses a model that cannot compact, as without the gate.
         function compact(...args: TriggerCompact | EndpointCompact) {
           const name = String(args[0].model.id)
           return triggers(args) ? model(name, llm.compact(...args)) : model(name, llm.compact(...args))
         }
         return {
+          ...llm,
           stream: (request, options) =>
             Stream.unwrap(
               Effect.gen(function* () {

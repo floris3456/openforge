@@ -5,6 +5,7 @@ import type { Context } from "@opencode/plugin/effect/plugin"
 import { Effect, Option, Schema } from "effect"
 import { Mcp } from "../../mcp/index.js"
 import { Permission } from "../../permission.js"
+import { Mime } from "../../mime.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
 
 export const Plugin = {
@@ -17,7 +18,7 @@ export const Plugin = {
       .transform((editor) => {
         editor.add({
           name: "list_mcp_resources",
-          options: { namespace: "openforge", codemode: true },
+          options: { namespace: "openforge", codemode: { idempotent: true } },
           description:
             "List documents, records, and other data exposed by MCP servers. Use this when the user refers to something that is not a local file, such as a URI with a custom scheme, then load a match with read_mcp_resource. Each entry names the server to read it from. Templates are resources addressed by a parameter such as a record ID; fill in the uriTemplate placeholders before reading.",
           input: Schema.Struct({
@@ -41,26 +42,30 @@ export const Plugin = {
                 metadata: {},
                 ...Permission.invocation(context),
               })
-              if (input.server !== undefined) return { output: yield* mcp.resources({ server: input.server }) }
               // openforge: each server is read as when it is named, which waits for one still starting: the agent isn't
               // told when that server's resources come. `Mcp.resourceCatalog` would leave it out without a word.
-              const catalogs = yield* Effect.forEach(
-                servers,
-                (server) => mcp.resources({ server }).pipe(Effect.option),
-                { concurrency: "unbounded" },
-              )
-              const listed = catalogs.flatMap(Option.toArray)
+              const listed =
+                input.server !== undefined
+                  ? [yield* mcp.resources({ server: input.server })]
+                  : (yield* Effect.forEach(servers, (server) => mcp.resources({ server }).pipe(Effect.option), {
+                      concurrency: "unbounded",
+                    })).flatMap(Option.toArray)
+              // MCP App views (`ui://`) are UI for the client to render, not content for the model.
               return {
                 output: {
-                  resources: listed.flatMap((catalog) => catalog.resources),
-                  templates: listed.flatMap((catalog) => catalog.templates),
+                  resources: listed
+                    .flatMap((catalog) => catalog.resources)
+                    .filter((resource) => !resource.uri.startsWith("ui://")),
+                  templates: listed
+                    .flatMap((catalog) => catalog.templates)
+                    .filter((template) => !template.uriTemplate.startsWith("ui://")),
                 },
               }
             }).pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error }))),
         })
         editor.add({
           name: "read_mcp_resource",
-          options: { namespace: "openforge", codemode: true },
+          options: { namespace: "openforge", codemode: { idempotent: true } },
           description:
             "Read one MCP resource by server and URI. Not for local files. Always return the full contents rather than slicing or filtering them; oversized output is truncated automatically and the full content is saved to a file you can read. Images and PDFs are shown to you directly.",
           input: Schema.Struct({
@@ -87,14 +92,15 @@ export const Plugin = {
                   message: `MCP server "${input.server}" is not connected or does not expose resources`,
                 })
               return {
-                output: resource,
-                content: resource.contents.flatMap((part) =>
-                  part.type === "blob" &&
-                  part.mimeType !== undefined &&
-                  ReadToolFileSystem.MEDIA_MIMES.has(part.mimeType)
-                    ? [{ type: "file" as const, uri: `data:${part.mimeType};base64,${part.blob}`, mime: part.mimeType }]
-                    : [],
-                ),
+                // A part's `_meta` is for MCP App hosts, such as a view's CSP, not for the model.
+                output: { ...resource, contents: resource.contents.map(({ _meta: _, ...part }) => part) },
+                content: resource.contents.flatMap((part) => {
+                  if (part.type !== "blob" || part.mimeType === undefined) return []
+                  const mime = Mime.essence(part.mimeType)
+                  return ReadToolFileSystem.MEDIA_MIMES.has(mime)
+                    ? [{ type: "file" as const, uri: `data:${mime};base64,${part.blob}`, mime }]
+                    : []
+                }),
               }
             }).pipe(
               Effect.mapError((error) =>

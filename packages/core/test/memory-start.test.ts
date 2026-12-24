@@ -1,6 +1,6 @@
 import { afterAll, describe, expect } from "bun:test"
-import { LLMEvent, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { StreamEvent, type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { LanguageModel } from "@opencode/ai/effect"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
@@ -120,7 +120,11 @@ const testLLM = Layer.unwrap(
   }),
 )
 
-const model = LanguageModel.make({ id: "fake-model", provider: "fake", route: OpenAIChat.route })
+const model = LanguageModel.make({
+  id: "fake-model",
+  provider: "fake",
+  api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+})
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: () =>
@@ -194,7 +198,7 @@ const counting = Layer.effect(
 const replacements: LayerNode.Replacements = [
   Database.node.replace(counting),
   Snapshot.node.replace(Snapshot.noopLayer),
-  LayerNodePlatform.llmClient.replace(testLLM),
+  LayerNodePlatform.aiClient.replace(testLLM),
   SessionRunnerModel.node.replace(models),
   InstructionBuiltIns.node.replace(Layer.mock(InstructionBuiltIns.Service, none)),
   InstructionDiscovery.node.replace(
@@ -1261,16 +1265,18 @@ describe("MemoryPrompt through the runner", () => {
   ].join("\n")
   /** The prompt's notices in the chat, in order: their line, their text and what their metadata names. */
   const notices = (h: Effect.Success<ReturnType<typeof near>>) =>
-    h.session.messages({ sessionID: h.sessionID, order: "asc" }).pipe(
-      Effect.map((messages) =>
-        messages.flatMap((message) =>
-          message.type === "synthetic" &&
-          (message.metadata?.memoryPrompt !== undefined || message.metadata?.boardNews !== undefined)
-            ? [{ description: message.description, text: message.text, metadata: message.metadata }]
-            : [],
+    h.session
+      .messages({ sessionID: h.sessionID, order: "asc" })
+      .pipe(
+        Effect.map((messages) =>
+          messages.flatMap((message) =>
+            message.type === "synthetic" &&
+            (message.metadata?.memoryPrompt !== undefined || message.metadata?.boardNews !== undefined)
+              ? [{ description: message.description, text: message.text, metadata: message.metadata }]
+              : [],
+          ),
         ),
-      ),
-    )
+      )
   /** CPP's answer to a prompt with the board's news added: with its parts apart, or as one before them. */
   const withNews = (parts: boolean) => (request: Received) =>
     request.path.endsWith("/prompt")
@@ -1849,10 +1855,10 @@ const eventually = (label: string, check: () => boolean) =>
 /** A step that says `text` and makes the calls, in order. */
 const step = (text: string, ...calls: ReadonlyArray<readonly [string, Record<string, unknown>]>) =>
   TestLLM.toolCalls(
-    LLMEvent.textStart({ id: "said" }),
-    LLMEvent.textDelta({ id: "said", text }),
-    LLMEvent.textEnd({ id: "said" }),
-    ...calls.map(([name, input], index) => LLMEvent.toolCall({ id: `call-${name}-${index}`, name, input })),
+    StreamEvent.textStart({ id: "said" }),
+    StreamEvent.textDelta({ id: "said", text }),
+    StreamEvent.textEnd({ id: "said" }),
+    ...calls.map(([name, input], index) => StreamEvent.toolCall({ id: `call-${name}-${index}`, name, input })),
   )
 const json = (value: unknown) => JSON.stringify(value)
 describe("MemoryFollowed through the runner", () => {
@@ -2020,31 +2026,33 @@ describe("MemoryFollowed through the runner", () => {
       }),
   )
 
-  it.live("a chat that never searched is looked up once; then its steps and the person's messages look nothing up", () =>
-    Effect.gen(function* () {
-      // Memory that keeps recall logs and serves no tools: the chat gets no block and has no recall, so no search.
-      const quiet = (recalls: boolean) => {
-        const catalog = catalogOf(true, { prompt: false, plans: false, tools: false })
-        return { ...catalog, pacer: { ...catalog.pacer!, memory: { ...catalog.pacer!.memory!, recalls } } }
-      }
-      const lookedUp = (recalls: boolean) =>
-        Effect.gen(function* () {
-          const h = yield* setup({ catalog: quiet(recalls) })
-          yield* h.llm.push(TestLLM.text("Hello.", "hello"))
-          yield* h.prompt("hello?")
-          yield* Effect.sleep("30 millis")
-          lookups.count = 0
-          yield* h.llm.push(step("Looking.", ["echo", { text: "one" }]), TestLLM.text("Done.", "done"))
-          yield* h.prompt("zebra?")
-          yield* h.llm.push(TestLLM.text("Ok.", "ok"))
-          yield* h.prompt("Thanks.")
-          yield* Effect.sleep("30 millis")
-          expect(h.afters()).toEqual([])
-          return lookups.count
-        })
-      // With recall logs on, what followed adds no lookup to the chat's own: 0.0.102 made up to seven a step.
-      expect(yield* lookedUp(true)).toBe(yield* lookedUp(false))
-    }),
+  it.live(
+    "a chat that never searched is looked up once; then its steps and the person's messages look nothing up",
+    () =>
+      Effect.gen(function* () {
+        // Memory that keeps recall logs and serves no tools: the chat gets no block and has no recall, so no search.
+        const quiet = (recalls: boolean) => {
+          const catalog = catalogOf(true, { prompt: false, plans: false, tools: false })
+          return { ...catalog, pacer: { ...catalog.pacer!, memory: { ...catalog.pacer!.memory!, recalls } } }
+        }
+        const lookedUp = (recalls: boolean) =>
+          Effect.gen(function* () {
+            const h = yield* setup({ catalog: quiet(recalls) })
+            yield* h.llm.push(TestLLM.text("Hello.", "hello"))
+            yield* h.prompt("hello?")
+            yield* Effect.sleep("30 millis")
+            lookups.count = 0
+            yield* h.llm.push(step("Looking.", ["echo", { text: "one" }]), TestLLM.text("Done.", "done"))
+            yield* h.prompt("zebra?")
+            yield* h.llm.push(TestLLM.text("Ok.", "ok"))
+            yield* h.prompt("Thanks.")
+            yield* Effect.sleep("30 millis")
+            expect(h.afters()).toEqual([])
+            return lookups.count
+          })
+        // With recall logs on, what followed adds no lookup to the chat's own: 0.0.102 made up to seven a step.
+        expect(yield* lookedUp(true)).toBe(yield* lookedUp(false))
+      }),
   )
 
   it.live("sends nothing while capabilities do not say recalls", () =>

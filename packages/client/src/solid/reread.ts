@@ -63,7 +63,9 @@ export function keeper() {
 export function withoutReverted(messages: readonly SessionMessageInfo[], events: readonly OpenCodeEvent[]) {
   return events.reduce((left, event) => {
     if (event.type !== "session.revert.committed") return left
-    const position = left.findIndex((message) => message.id >= event.data.to)
+    const at = left.findIndex((message) => message.id === event.data.to)
+    // A boundary that isn't among them is among the newer ones, or older than all of these.
+    const position = at === -1 ? left.findIndex((message) => message.id >= event.data.to) : at
     return position === -1 ? left : left.slice(0, position)
   }, messages)
 }
@@ -101,6 +103,7 @@ const CHANGES = {
   "session.tool.input.ended": "edits",
   "session.tool.called": "edits",
   "session.tool.progress": "edits",
+  "session.tool.durable": "neither",
   "session.tool.success": "edits",
   "session.tool.failed": "edits",
   "session.retry.scheduled": "edits",
@@ -363,7 +366,12 @@ export function replay(input: {
     if (event.type === "session.revert.committed") {
       // A chat that lost this message already holds only what came after the revert.
       if (seq === undefined || input.seq === undefined) if (!read.has(event.data.to)) continue
-      began = began.filter((message) => message.id < event.data.to)
+      const at = began.findIndex((message) => message.id === event.data.to)
+      if (at !== -1) {
+        began = began.slice(0, at)
+        continue
+      }
+      began = []
       input.revert(event.data.to)
       continue
     }

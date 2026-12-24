@@ -2,7 +2,7 @@ export * as SessionBlob from "./blob.js"
 
 import { createHash } from "node:crypto"
 import { and, eq, exists, gte, inArray, notExists, type SQL, sql } from "drizzle-orm"
-import { EventLoop } from "@opencode/ai/route"
+import { EventLoop } from "@opencode/ai/openforge"
 import { Effect, Schema } from "effect"
 import { map } from "effect/Array"
 import type { Attachment, FileAttachment } from "@opencode/schema/prompt"

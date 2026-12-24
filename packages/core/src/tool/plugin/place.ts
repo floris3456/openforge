@@ -3,7 +3,7 @@ export * as PlaceTools from "./place.js"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { Context as Services, Effect, Option, Schema } from "effect"
-import { Environments } from "../../environment/environments.js"
+import { Environments } from "../../environments.js"
 import { FileAccess } from "../../file-access.js"
 import { Flag } from "../../flag.js"
 import { MachineCommand } from "../../machine/command.js"
@@ -42,7 +42,10 @@ export const Plugin = {
     // What the folder's project is worked out with, and whether the service talks to CLIProxyPacer (spec section 5).
     const optional = Services.empty().pipe(
       (context) =>
-        Option.match(places, { onNone: () => context, onSome: (value) => Services.add(context, MachinePlace.Service, value) }),
+        Option.match(places, {
+          onNone: () => context,
+          onSome: (value) => Services.add(context, MachinePlace.Service, value),
+        }),
       (context) =>
         Option.match(endpoint, {
           onNone: () => context,

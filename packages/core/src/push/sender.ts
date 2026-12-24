@@ -10,72 +10,19 @@ import { KV } from "../kv.js"
 import { PushCrypto } from "./crypto.js"
 import { PushList } from "./list.js"
 
-/** A reply sends `value`, or `label` when there is no value. */
-export interface Choice {
-  readonly label: string
-  readonly value?: string
-  readonly description?: string
-}
-
-/** One field of a form, under the form's own key names. */
-export interface Field {
-  readonly key: string
-  readonly type: string
-  readonly title?: string
-  readonly description?: string
-  /** True when a typed answer is accepted. */
-  readonly custom?: true
-  readonly options?: ReadonlyArray<Choice>
-}
-
-export interface Data {
-  readonly requestID?: string
-  readonly formID?: string
-  /** The session that asked, which replies name; it may be a subagent's. */
-  readonly replySessionID?: string
-  readonly action?: string
-  readonly resources?: ReadonlyArray<string>
-  /** How many resources the request has, when some were left out. */
-  readonly resourceCount?: number
-  readonly save?: ReadonlyArray<string>
-  readonly decisions?: ReadonlyArray<string>
-  readonly message?: string
-  readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string }
-  readonly kind?: string
-  readonly fieldCount?: number
-  /** A reply can be built from the message alone. Left out as soon as the message is too big. */
-  readonly inlineReply?: true
-  /** The form's first field. */
-  readonly fields?: ReadonlyArray<Field>
-  readonly outcome?: "succeeded" | "failed"
-  readonly messageID?: string
-  readonly idleMessageID?: string
-  readonly text?: string
-  readonly error?: {
-    readonly type: string
-    readonly message?: string
-    readonly status?: number
-    readonly retryAfterMs?: number
-  }
-  /** How many background jobs are still running under the session, by kind. */
-  readonly background?: Readonly<Record<string, number>>
-  /** Something in `data` was cut or left out; the full version can be read by id. */
-  readonly truncated?: true
-}
-
 export interface Notification {
-  /** What a later `clear` names: the permission request, the form, or the session for a finished turn. */
+  /** What a later `clear` names: the permission request, the form, the session for a finished turn, or a plugin's id. */
   readonly id: string
-  readonly type: "turn" | "form" | "permission"
-  /** The top-level session, and the folder it works in. */
+  readonly type: "turn" | "form" | "permission" | "plugin"
+  /** The session to open: the top-level one, or the one a plugin named. And the folder it works in. */
   readonly sessionID: string
   readonly directory: string
   /** When the event happened, in ms since the epoch. */
   readonly time: number
   readonly title: string
   readonly body: string
-  readonly data: Data
-  /** True when the session waits on the person, so phones at level `attention` get it. */
+  readonly data: Push.Data
+  /** True when the notification needs the person. Phones at the `attention` level get only these. */
   readonly attention: boolean
 }
 
@@ -85,7 +32,7 @@ export interface Interface {
   readonly send: (notification: Notification) => Effect.Effect<void>
   /** Removes the notifications sent under these ids from the phones that got them, in the background. */
   readonly clear: (ids: ReadonlyArray<string>, time: number) => Effect.Effect<void>
-  /** Removes every notification sent for this top-level session, for when the session is deleted. */
+  /** Removes every notification sent for this session, for when the session is deleted. */
   readonly clearSession: (sessionID: string, time: number) => Effect.Effect<void>
   /**
    * Removes the permissions and forms an earlier service sent and this one didn't. For when that service's turns go on:
@@ -119,15 +66,15 @@ const shorten = (text: string, bytes: number) => {
   return chars.join("") + "…"
 }
 
-type Over = (data: Data) => number
+type Over = (data: Push.Data) => number
 /** One cut, applied while the message is still too big. */
-type Step = (data: Data, over: Over) => Data
+type Step = (data: Push.Data, over: Over) => Push.Data
 
 /** Keeps resources in order while they fit. The first that doesn't is shortened if that fits, and the rest are dropped. */
 const cutResources: Step = (data, over) => {
   const all = data.resources
   if (!all) return data
-  const cut = (kept: ReadonlyArray<string>): Data => ({
+  const cut = (kept: ReadonlyArray<string>): Push.Data => ({
     ...data,
     resources: kept,
     ...(kept.length < all.length && { resourceCount: all.length }),
@@ -147,10 +94,10 @@ const cutResources: Step = (data, over) => {
 
 /** A cut to the form's field. `change` returns undefined when it has nothing to cut. */
 const cutField =
-  (change: (field: Field, over: (field: Field) => number) => Field | undefined): Step =>
+  (change: (field: Push.Field, over: (field: Push.Field) => number) => Push.Field | undefined): Step =>
   (data, over) => {
     const [field] = data.fields ?? []
-    const cut = (field: Field): Data => ({ ...data, fields: [field], truncated: true })
+    const cut = (field: Push.Field): Push.Data => ({ ...data, fields: [field], truncated: true })
     const next = field && change(field, (field) => over(cut(field)))
     return next ? cut(next) : data
   }
@@ -161,7 +108,7 @@ const steps: ReadonlyArray<Step> = [
   (data) => (data.text === undefined ? data : { ...data, text: undefined, truncated: true }),
   (data, over) => {
     if (data.error?.message === undefined) return data
-    const marked: Data = { ...data, truncated: true }
+    const marked: Push.Data = { ...data, truncated: true }
     return { ...marked, error: { ...data.error, message: shorten(data.error.message, over(marked)) } }
   },
   cutResources,
@@ -182,7 +129,7 @@ const steps: ReadonlyArray<Step> = [
 export const message = (notification: Notification) => {
   const chars = Array.from(notification.body)
   const body = chars.length > maxBodyChars ? chars.slice(0, maxBodyChars - 1).join("") + "…" : notification.body
-  const make = (data: Data, directory?: string) =>
+  const make = (data: Push.Data, directory?: string) =>
     JSON.stringify({
       v: 1,
       type: notification.type,
@@ -195,9 +142,17 @@ export const message = (notification: Notification) => {
       body,
       data,
     })
+  const initial = make(notification.data, notification.directory)
+  if (Buffer.byteLength(initial, "utf8") <= maxMessageBytes) return initial
   const over: Over = (data) => Buffer.byteLength(make(data, notification.directory), "utf8") - maxMessageBytes
-  const data = steps.reduce((data, step) => (over(data) > 0 ? step(data, over) : data), notification.data)
-  if (over(data) <= 0) return make(data, notification.directory)
+  let data = notification.data
+  for (const step of steps) {
+    const next = step(data, over)
+    if (next === data) continue
+    data = next
+    const serialized = make(data, notification.directory)
+    if (Buffer.byteLength(serialized, "utf8") <= maxMessageBytes) return serialized
+  }
   return make({
     requestID: data.requestID,
     formID: data.formID,
@@ -291,9 +246,8 @@ const layer = Layer.effect(
         sessionID: notification.sessionID,
         devices: Array.from(new Set([...(previous?.devices ?? []), ...devices.map((device) => device.id)])),
       })
-      yield* Effect.forEach(devices, (device) => queue(device, notification.id, message(notification), false), {
-        discard: true,
-      })
+      const text = message(notification)
+      yield* Effect.forEach(devices, (device) => queue(device, notification.id, text, false), { discard: true })
     })
 
     const clear = Effect.fn("PushSender.clear")(function* (ids: ReadonlyArray<string>, time: number) {
@@ -319,23 +273,16 @@ const layer = Layer.effect(
     })
 
     const sentIDs = Effect.fn("PushSender.sentIDs")(function* (of: (id: string, sessionID: string) => boolean) {
-      const ids: string[] = []
-      let after: string | undefined
-      while (true) {
-        const page = yield* kv.scan({ prefix: sentPrefix, after, limit: 1000 })
-        for (const entry of page.entries) {
-          const id = entry.key.slice(sentPrefix.length)
-          const sent = decodeSent(entry.value)
-          if (Option.isSome(sent) && of(id, sent.value.sessionID)) ids.push(id)
-        }
-        if (!page.next) return ids
-        after = page.next
-      }
+      return (yield* KV.scanAll(kv, sentPrefix, 1000)).flatMap((entry) => {
+        const id = entry.key.slice(sentPrefix.length)
+        const sent = decodeSent(entry.value)
+        return Option.isSome(sent) && of(id, sent.value.sessionID) ? [id] : []
+      })
     })
 
     return Service.of({
       send: (notification) => inTurn(deliver(notification)),
-      clear: (ids, time) => inTurn(clear(ids, time)),
+      clear: (ids, time) => (ids.length === 0 ? Effect.void : inTurn(clear(ids, time))),
       clearSession: (sessionID, time) =>
         inTurn(sentIDs((_, sent) => sent === sessionID).pipe(Effect.flatMap((ids) => clear(ids, time)))),
       // A finished turn's id is its session's. The time is from before anything this service asks again.

@@ -1,6 +1,7 @@
 export * as SubagentReport from "./subagent-report.js"
 
 import { Automation } from "@opencode/schema/automation"
+import { CodeModeAgents } from "../../codemode/agents.js"
 import { Effect, Result } from "effect"
 import type { Job } from "../../job.js"
 import { SessionBackground } from "../background.js"
@@ -121,13 +122,31 @@ export const make = (deps: Deps) => {
     if (yield* deps.inbox.rouse(sessionID, notes, { state: "completed", reply: "none" })) yield* deps.wake(sessionID)
   })
 
+  const hasInactiveWorkerAncestor = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+    const seen = new Set<SessionSchema.ID>()
+    let current: SessionSchema.ID | undefined = sessionID
+    while (current !== undefined && !seen.has(current)) {
+      seen.add(current)
+      if (CodeModeAgents.isStopping(current)) return true
+      const session: SessionSchema.Info | undefined = yield* deps.store.get(current)
+      if (!session) return false
+      if (CodeModeAgents.isClosedWorker(session.id, session.metadata)) return true
+      current = session.parentID
+    }
+    return false
+  })
+
   const deliverReport = Effect.fnUntraced(function* (settled: Job.SubagentOutboxReport, awaited: boolean) {
     const report =
       deps.ended && settled.output !== undefined
         ? { ...settled, output: yield* deps.ended(settled.recovery.childSessionID, settled.output) }
         : settled
     const parentID = report.recovery.parentSessionID
-    if (!(yield* deps.store.get(parentID))) {
+    if (
+      !(yield* deps.store.get(parentID)) ||
+      CodeModeAgents.isStopping(report.recovery.childSessionID) ||
+      (yield* hasInactiveWorkerAncestor(parentID))
+    ) {
       yield* deps.jobs.completeBackground(report.notificationID)
       return
     }
@@ -187,7 +206,7 @@ export const make = (deps: Deps) => {
     // A silent note waits for the parent's next request.
     if (!delivered || (report.recovery.silent && !lone)) return
     const parent = yield* deps.store.get(parentID)
-    if (!parent || parent.revert) return
+    if (!parent || parent.revert || (yield* hasInactiveWorkerAncestor(parentID))) return
     yield* deps.wake(parentID)
   })
 
@@ -199,14 +218,20 @@ export const make = (deps: Deps) => {
     periods.delete(sessionID)
     const jobState = yield* deps.jobs.prepareSubagentReport(sessionID, period?.boundGeneration)
     // openforge: a foreground subagent call takes the answer itself.
-    if (jobState.mode === "foreground") return { commit: released(deps, sessionID), deliver: Effect.void }
+    if (jobState.mode === "foreground")
+      return { commit: released(deps, sessionID, period?.startedSeq), deliver: Effect.void }
     const initial = yield* deps.store.get(sessionID)
     // openforge: a turn that failed or was stopped takes no next one by itself.
     const next = outcome.type === "succeeded" ? wakeUntold(sessionID) : Effect.void
-    // An automation run's child finishes quietly; only a follow-up the parent sent through a Job reports back.
-    if ((!initial?.parentID || Automation.isRunSession(sessionID)) && jobState.mode === "none") {
+    // An automation run's child or a Code Mode agent() child finishes quietly; only a follow-up the parent sent through a Job reports back.
+    if (
+      (!initial?.parentID ||
+        Automation.isRunSession(sessionID) ||
+        CodeModeAgents.sessionMarker(sessionID, initial.metadata) !== undefined) &&
+      jobState.mode === "none"
+    ) {
       return {
-        commit: released(deps, sessionID),
+        commit: released(deps, sessionID, period?.startedSeq),
         deliver: next,
       }
     }
@@ -249,12 +274,18 @@ export const make = (deps: Deps) => {
     const commit = () =>
       Effect.gen(function* () {
         box.postCommit = { type: "none" }
-        yield* deps.store.release(sessionID)
+        yield* deps.store.release(sessionID, period?.startedSeq)
         if (deps.owed && owes !== before) yield* deps.owed.set(sessionID, owes)
         const child = yield* deps.store.get(sessionID)
         const parent = child?.parentID ? yield* deps.store.get(child.parentID) : undefined
         // A turn that doesn't reach its parent settles its job as one without a parent does.
-        if (!child?.parentID || !parent || kept) {
+        if (
+          !child?.parentID ||
+          !parent ||
+          kept ||
+          CodeModeAgents.isStopping(sessionID) ||
+          (yield* hasInactiveWorkerAncestor(parent.id))
+        ) {
           if (jobState.mode === "background") {
             yield* deps.jobs.deleteBackgroundRow(jobState.notificationID)
             box.postCommit = { type: "cleanup", notificationID: jobState.notificationID }
@@ -307,5 +338,7 @@ export const make = (deps: Deps) => {
 }
 
 // openforge (task evak8bv5tsq2): a settlement that only releases the claim is a store-only step an event's thread runs.
-const released = (deps: Deps, sessionID: SessionSchema.ID) =>
-  StoredCommit.make([SessionStoreCommits.release(sessionID)], () => deps.store.release(sessionID))
+const released = (deps: Deps, sessionID: SessionSchema.ID, startedSeq: number | undefined) =>
+  StoredCommit.make([SessionStoreCommits.release(sessionID, startedSeq)], () =>
+    deps.store.release(sessionID, startedSeq),
+  )

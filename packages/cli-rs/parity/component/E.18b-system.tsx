@@ -50,7 +50,12 @@ let servers: unknown[] = SERVERS
 const PLUGINS = [
   {
     id: "team.plugins",
-    source: { type: "package", target: "git+ssh://git@github.com/example/team-plugins.git", version: "dadba13", outdated: true },
+    source: {
+      type: "package",
+      target: "git+ssh://git@github.com/example/team-plugins.git",
+      version: "dadba13",
+      outdated: true,
+    },
     features: { server: true },
     state: { status: "active" },
   },
@@ -61,7 +66,12 @@ const PLUGINS = [
     state: { status: "failed", error: "Cannot find module 'zod' from audit.ts", ref: "err_audit" },
   },
   { id: "opencode.core", source: { type: "builtin" }, features: { server: true }, state: { status: "active" } },
-  { id: "theme.pack", source: { type: "package", target: "theme-pack" }, features: { tui: true }, state: { status: "active" } },
+  {
+    id: "theme.pack",
+    source: { type: "package", target: "theme-pack" },
+    features: { tui: true },
+    state: { status: "active" },
+  },
 ]
 
 // The Rust built-ins (crates/tui/src/plugins/host.rs) and the plugin crates/tui/tests/all/system.rs adds.
@@ -95,7 +105,10 @@ const calls = createFetch((url) => {
   if (url.pathname === "/api/info") return json(INFO)
   if (url.pathname === "/api/pair")
     return pairFails
-      ? json({ _tag: "ServiceUnavailable", message: "Pairing is disabled" }, { status: 503 })
+      ? json(
+          { _tag: "ForbiddenError", message: "Blocked by configuration policy: remote access is turned off" },
+          { status: 403 },
+        )
       : json({ code: "XK7Q2M", expires_in: 600 })
   if (url.pathname === "/api/mcp") return json({ location, data: servers })
   if (url.pathname === "/api/plugin") return json({ location, data: PLUGINS })

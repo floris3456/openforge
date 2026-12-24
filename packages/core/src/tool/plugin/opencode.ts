@@ -51,12 +51,13 @@ export const ModelsInput = Schema.Struct({
   provider: Schema.optionalKey(Schema.String).annotate({
     description: "Provider ID or name to filter by. Try your own provider first.",
   }),
-  type: Schema.optionalKey(Schema.Literals(["chat", "image", "video"])).annotate({
+  type: Schema.optionalKey(Schema.Literals(["chat", "image", "video", "decision"])).annotate({
     description: [
       'Which kind of model to list. Defaults to "chat".',
       '"chat": a language model (LLM). Powers sessions, agents and subagents, and can call tools.',
       '"image": generates or edits images from a prompt. It can\'t chat or call tools.',
       '"video": generates videos from a prompt. It can\'t chat or call tools.',
+      '"decision": a classifier that answers questions with probabilities, for the classify tool. It can\'t chat or call tools.',
     ].join("\n"),
   }),
   all: Schema.optionalKey(Schema.Boolean).annotate({
@@ -136,6 +137,12 @@ export const Plugin = {
             Effect.gen(function* () {
               const sessionID = input.sessionID ?? context.sessionID
               const session = yield* ctx.session.get({ sessionID })
+              // A workspace session's `workspaceID` is what confines its paths. Moving it would quietly
+              // strip that and leave it resolving against this server's filesystem.
+              if (session.location.workspaceID !== undefined)
+                return yield* new ToolFailure({
+                  message: `Unable to move session ${sessionID}: a session in a workspace environment cannot change directories.`,
+                })
               const requested = input.directory.trim()
               // openforge: a chat moves only to a home on this computer. One an earlier release placed on a machine names
               // it as `local:`, and this computer's access rules for that chat (`FileAccess`) decide whether it may go.
@@ -163,11 +170,7 @@ export const Plugin = {
                 output: { sessionID, directory: moved },
                 content: `Moved session ${sessionID} to ${moved}.`,
               }
-            }).pipe(
-              Effect.mapError(
-                (error) => new ToolFailure({ message: `Unable to move session to ${input.directory}`, error }),
-              ),
-            ),
+            }).pipe(Effect.mapError(toolFailure(`Unable to move session to ${input.directory}`))),
         })
         draft.add({
           name: "worktree_create",
@@ -188,7 +191,7 @@ export const Plugin = {
           description: "List a repository's worktrees.",
           input: Schema.Struct({}),
           output: Schema.Struct({ worktrees: Worktree.List }),
-          options: { namespace: "openforge", codemode: true },
+          options: { namespace: "openforge", codemode: { idempotent: true } },
           execute: () =>
             ctx.worktree.list({ projectID: ctx.location.project.id }).pipe(
               Effect.map((worktrees) => ({ output: { worktrees } })),
@@ -231,7 +234,7 @@ export const Plugin = {
             "Search the models available to use. Use this to turn a model name the user mentions into an exact reference for a tool that takes a model. Check your own provider first. Prefer the standard offering unless the user explicitly requests another tier. Use the listed pricing to compare costs when available; missing pricing does not mean free.",
           input: ModelsInput,
           output: ModelsOutput,
-          options: { namespace: "openforge", codemode: true },
+          options: { namespace: "openforge", codemode: { idempotent: true } },
           execute: (input, context) =>
             Effect.gen(function* () {
               const offset = input.offset ?? 0

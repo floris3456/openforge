@@ -41,12 +41,11 @@ import {
 import { SessionStore } from "@opencode/core/session/store"
 import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import { ai } from "@opencode/ai/effect"
-import { AnthropicMessages } from "@opencode/ai/protocols"
-import { Auth } from "@opencode/ai/route"
 import { compileRequest } from "@opencode/ai/testing"
 import { Tool } from "@opencode/schema/tool"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { PictureRemoved } from "@opencode/util/picture-removed"
+import { messagesModel } from "./fixture/ai-models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
 import { waitUntil } from "./lib/eventually"
@@ -393,9 +392,7 @@ describe("MediaMove", () => {
 const DAY = 24 * 60 * 60 * 1000
 
 // What the model is sent: the chat's context lowered as the runner lowers it, compiled into Anthropic's request body.
-const claude = AnthropicMessages.route
-  .with({ endpoint: { baseURL: "https://api.anthropic.test/v1/" }, auth: Auth.header("x-api-key", "test") })
-  .model({ id: "claude-opus-4-8" })
+const claude = messagesModel("claude-opus-4-8", { baseURL: "https://api.anthropic.test/v1/" })
 const body = Effect.gen(function* () {
   const store = yield* SessionStore.Service
   const messages = toLLMMessages(yield* store.context(sessionID), {

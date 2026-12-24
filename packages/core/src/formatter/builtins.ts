@@ -13,6 +13,36 @@ export interface Info {
   readonly enabled: Effect.Effect<string[] | false>
 }
 
+// Prettier and Biome format the same web languages.
+const WEB_EXTENSIONS = [
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".html",
+  ".htm",
+  ".css",
+  ".scss",
+  ".sass",
+  ".less",
+  ".vue",
+  ".svelte",
+  ".json",
+  ".jsonc",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".xml",
+  ".md",
+  ".mdx",
+  ".graphql",
+  ".gql",
+]
+
 export function make(input: {
   readonly directory: string
   readonly worktree: string
@@ -50,34 +80,7 @@ export function make(input: {
   const prettier: Info = {
     name: "prettier",
     environment: { BUN_BE_BUN: "1" },
-    extensions: [
-      ".js",
-      ".jsx",
-      ".mjs",
-      ".cjs",
-      ".ts",
-      ".tsx",
-      ".mts",
-      ".cts",
-      ".html",
-      ".htm",
-      ".css",
-      ".scss",
-      ".sass",
-      ".less",
-      ".vue",
-      ".svelte",
-      ".json",
-      ".jsonc",
-      ".yaml",
-      ".yml",
-      ".toml",
-      ".xml",
-      ".md",
-      ".mdx",
-      ".graphql",
-      ".gql",
-    ],
+    extensions: WEB_EXTENSIONS,
     enabled: Effect.gen(function* () {
       for (const file of yield* findUp("package.json")) {
         if (!hasDependency(yield* input.fs.readJson(file), "prettier")) continue
@@ -105,34 +108,7 @@ export function make(input: {
   const biome: Info = {
     name: "biome",
     environment: { BUN_BE_BUN: "1" },
-    extensions: [
-      ".js",
-      ".jsx",
-      ".mjs",
-      ".cjs",
-      ".ts",
-      ".tsx",
-      ".mts",
-      ".cts",
-      ".html",
-      ".htm",
-      ".css",
-      ".scss",
-      ".sass",
-      ".less",
-      ".vue",
-      ".svelte",
-      ".json",
-      ".jsonc",
-      ".yaml",
-      ".yml",
-      ".toml",
-      ".xml",
-      ".md",
-      ".mdx",
-      ".graphql",
-      ".gql",
-    ],
+    extensions: WEB_EXTENSIONS,
     enabled: Effect.gen(function* () {
       const found = yield* Effect.forEach(["biome.json", "biome.jsonc"], findUp, { concurrency: "unbounded" })
       if (!found.some((items) => items.length > 0)) return disabled

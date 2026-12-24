@@ -1,6 +1,6 @@
 export * as SessionInPieces from "./in-pieces.js"
 
-import { EventLoop } from "@opencode/ai/route"
+import { EventLoop } from "@opencode/ai/openforge"
 import { and, asc, eq, gt, inArray } from "drizzle-orm"
 import { Effect } from "effect"
 import { chunksOf } from "effect/Array"

@@ -26,6 +26,7 @@ export const {
     service?: ManagedService
     /** Resends the writes `api` sends while openforge switches releases. */
     resender?: Resender
+    reconnectDelay?: number
   }) => {
     const log = useLog({ component: "client" })
     const service = props.service
@@ -40,6 +41,7 @@ export const {
     if (resender) onCleanup(resender.watchUnanswered(setUnanswered))
 
     const connection = createClientConnection(api, {
+      reconnectDelay: props.reconnectDelay,
       reconnect: service
         ? async (signal) => {
             const next = await service.reconnect(signal)

@@ -10,6 +10,7 @@ import { linkClicksStory } from "./link-clicks"
 import { highlightsStory } from "./highlights"
 import { todoStory } from "./todo"
 import { switchNoticeStory } from "./switch-notice"
+import { mediaStory } from "./media"
 
 /**
  * A story is a full-screen, fixture-driven simulation of a real production component. Stories own
@@ -30,6 +31,7 @@ const stories: Story[] = [
   highlightsStory,
   todoStory,
   switchNoticeStory,
+  mediaStory,
 ]
 
 function Commands(props: { context: Plugin.Context }) {

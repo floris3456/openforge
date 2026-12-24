@@ -1,7 +1,7 @@
 export * as SessionEnter from "./enter.js"
 
 import { Effect, Option, Schema } from "effect"
-import { Environments } from "../environment/environments.js"
+import { Environments } from "../environments.js"
 import { Environment } from "../environment/index.js"
 import { EnvironmentPath } from "../environment/path.js"
 import { FileAccess } from "../file-access.js"
@@ -39,7 +39,9 @@ export const check = Effect.fn("SessionEnter.check")(function* (input: {
   readonly folder: string
   readonly home: AbsolutePath
   readonly where: SessionPlace.Inside | undefined
-  readonly authorize?: (target: FileAccess.Target) => Effect.Effect<void, Permission.Error | NotFoundError>
+  readonly authorize?: (
+    target: FileAccess.Target,
+  ) => Effect.Effect<void, Environment.Failed | Permission.Error | NotFoundError>
 }) {
   const access = yield* FileAccess.Service
   const environments = yield* Environments.Service

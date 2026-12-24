@@ -153,6 +153,18 @@ test("pin toggle keeps the cursor on the toggled session", async () => {
   setup.app.mockInput.pressKey("f", { ctrl: true })
   await setup.app.waitForFrame((frame) => !frame.includes("Pinned"))
   expect(setup.local.session.pinned()).toEqual([])
+  // Pins are saved in the background. Removing the state directory under a save fails its rename, and that rejection
+  // lands in whichever test runs next, so wait for the last save to reach the disk.
+  const file = path.join(setup.state, "session.json")
+  const deadline = Date.now() + 10_000
+  while (
+    (await Bun.file(file)
+      .text()
+      .catch(() => "")) !== JSON.stringify({ pinned: [] })
+  ) {
+    if (Date.now() > deadline) throw new Error("the unpin was never saved")
+    await Bun.sleep(10)
+  }
 })
 
 // A pin is saved in the background: a save that fails (here a folder where the file goes) must not surface as an

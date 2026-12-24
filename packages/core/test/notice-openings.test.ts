@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { ProviderShared } from "@opencode/ai/route"
+import { ProviderShared } from "@opencode/ai/openforge"
 import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { BackgroundResult } from "@opencode/core/session/background-result"
@@ -224,7 +224,7 @@ describe("openforge's injected texts are what CLIProxyPacer leaves out of the pe
   test("to-llm-message.ts renders no user text this test doesn't know of", () => {
     const text = readFileSync(path.join(source, "session/runner/to-llm-message.ts"), "utf8")
     // A new place that makes a user message or text part: add it to the history above, then change the count.
-    expect({ users: text.split('role: "user"').length - 1, texts: text.split("Message.text(").length - 1 }).toEqual({
+    expect({ users: text.split('role: "user"').length - 1, texts: text.split("TextPart.make(").length - 1 }).toEqual({
       users: 7,
       texts: 4,
     })

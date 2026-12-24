@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect } from "bun:test"
 import path from "node:path"
 import { Context, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect"
 import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -89,7 +89,7 @@ const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, databas
         PersistentPty.node.replace(MachinePersistentPty.node),
         offlineModels,
         Watcher.node.replace(Watcher.configured({ enabled: true })),
-        LayerNodePlatform.llmClient.replace(llm),
+        LayerNodePlatform.aiClient.replace(llm),
         Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
         SessionRunnerModel.node.replace(
           Layer.succeed(SessionRunnerModel.Service, {
@@ -97,7 +97,11 @@ const services = (global: Layer.Layer<Global.Service> = tempGlobalLayer, databas
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({ id: "box", provider: "test", route: OpenAIChat.route }),
+                  LanguageModel.make({
+                    id: "box",
+                    provider: "test",
+                    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+                  }),
                   {
                     capabilities: { tools: true, input: ["text"], output: ["text"] },
                     cost: [],
@@ -240,7 +244,7 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
           onEnd: () => void ended++,
         })
         attachment.activate()
-        yield* pty.write(terminal.id, "echo on-$(hostname) in $(pwd)\n", "tui")
+        yield* pty.input(terminal.id, "tui", 80, 24, Buffer.from("echo on-$(hostname) in $(pwd)\n"))
         yield* eventually(
           Effect.sync(() => seen().includes(`on-${machine!.name} in /tmp/chat`)),
           "output from the machine",
@@ -249,7 +253,7 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
 
         // The link drops while a command prints: the attachment lasts, and once the link is back it gets what was
         // printed meanwhile and what is typed after, as the TUI's pane would.
-        yield* pty.write(terminal.id, "for i in 1 2 3 4; do echo tick-$i; sleep 1; done\n", "tui")
+        yield* pty.input(terminal.id, "tui", 80, 24, Buffer.from("for i in 1 2 3 4; do echo tick-$i; sleep 1; done\n"))
         yield* eventually(
           Effect.sync(() => seen().includes("tick-1")),
           "the first tick",
@@ -259,7 +263,7 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
           Effect.sync(() => seen().includes("tick-4")),
           "the ticks printed while the link was down",
         )
-        yield* pty.write(terminal.id, "echo after-$((6*7))\n", "tui")
+        yield* pty.input(terminal.id, "tui", 80, 24, Buffer.from("echo after-$((6*7))\n"))
         yield* eventually(
           Effect.sync(() => seen().includes("after-42")),
           "output typed after the link came back",
@@ -276,7 +280,7 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
         const listed = yield* next.list(session.id)
         expect(listed.map((found) => [found.id, found.status])).toEqual([[terminal.id, "running"]])
         expect((yield* next.snapshot(terminal.id)).text).toContain(`on-${machine!.name} in /tmp/chat`)
-        yield* next.write(terminal.id, "echo again-$((40+2))\n")
+        yield* next.input(terminal.id, "test", 80, 24, Buffer.from("echo again-$((40+2))\n"))
         yield* eventually(
           next.snapshot(terminal.id).pipe(Effect.map((snapshot) => snapshot.text.includes("again-42"))),
           "the next service's command output",

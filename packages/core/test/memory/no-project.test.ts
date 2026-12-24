@@ -3,7 +3,7 @@ import os from "os"
 import path from "path"
 import { afterAll, describe, expect } from "bun:test"
 import { LanguageModel, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -19,6 +19,7 @@ import { InstructionBuiltIns } from "@opencode/core/instructions/builtins"
 import { Instructions } from "@opencode/core/instructions/index"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
+import { makeLocationServiceMap } from "../fixture/location-service-map"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
 import { McpInstructions } from "@opencode/core/mcp/instructions"
@@ -111,7 +112,11 @@ const testLLM = TestLLM.testLayer({
     return request
   },
 })
-const model = LanguageModel.make({ id: "fake-model", provider: "fake", route: OpenAIChat.route })
+const model = LanguageModel.make({
+  id: "fake-model",
+  provider: "fake",
+  api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+})
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: () =>
@@ -165,7 +170,7 @@ const projectLocations = makeGlobalNode({
       const bus = yield* Bus.Service
       const store = yield* SessionStore.Service
       const projects = yield* Project.Service
-      const map: Context.Service.Shape<typeof LocationServiceMap.Service> = yield* LocationServiceMap.make(
+      const map: Context.Service.Shape<typeof LocationServiceMap.Service> = yield* makeLocationServiceMap(
         (ref: Location.Ref) =>
           LayerNode.compile(
             LayerNode.group([PluginHooks.node, Image.node, Skill.node, Plugin.node, PacerProject.node]),
@@ -203,7 +208,7 @@ const layerAt = (
 ) => {
   const replacements: LayerNode.Replacements = [
     Snapshot.node.replace(Snapshot.noopLayer),
-    LayerNodePlatform.llmClient.replace(testLLM),
+    LayerNodePlatform.aiClient.replace(testLLM),
     SessionRunnerModel.node.replace(models),
     InstructionBuiltIns.node.replace(Layer.mock(InstructionBuiltIns.Service, none)),
     InstructionDiscovery.node.replace(

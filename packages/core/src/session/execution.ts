@@ -29,8 +29,14 @@ export interface Interface {
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** Checks process-local ownership, including interruption cleanup and terminal settlement. */
   readonly isActive: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
-  /** Starts execution while idle or joins the active execution. */
-  readonly resume: (sessionID: SessionSchema.ID) => Effect.Effect<void, SessionRunner.RunError>
+  /**
+   * Starts execution while idle or joins the active execution. `continued` picks up a turn a
+   * restart interrupted, so queued prompts keep waiting until that turn ends.
+   */
+  readonly resume: (
+    sessionID: SessionSchema.ID,
+    options?: { readonly continued?: boolean },
+  ) => Effect.Effect<void, SessionRunner.RunError>
   /** Registers newly recorded work. Repeated wakeups may coalesce. */
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /**
@@ -56,18 +62,23 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Se
 
 type InterruptReason = "user" | "shutdown"
 
+const ALL = Number.MAX_SAFE_INTEGER
+
 export function terminal(exit: Exit.Exit<void, SessionRunner.RunError>, reason?: InterruptReason) {
   if (Exit.isSuccess(exit)) return { type: "succeeded" as const }
   if (Cause.hasInterrupts(exit.cause)) return { type: "interrupted" as const, reason: reason ?? "shutdown" }
   return { type: "failed" as const, error: toSessionError(Cause.squash(exit.cause)) }
 }
 
-/** A terminal's commit: it releases the claim and drops the records a restart would have continued from. */
+/**
+ * A terminal's commit outside a drain: it releases the claim, retires every wake that waits and drops the records a
+ * restart would have continued from.
+ */
 export const release =
   (store: SessionStore.Interface, continuity: SessionContinuity.Interface) => (sessionID: SessionSchema.ID) => ({
     // openforge (task evak8bv5tsq2): store-only steps, which an event's thread runs too.
-    commit: StoredCommit.make([SessionStoreCommits.release(sessionID), SessionStoreCommits.clear(sessionID)], () =>
-      store.release(sessionID).pipe(Effect.andThen(continuity.clear(sessionID))),
+    commit: StoredCommit.make([SessionStoreCommits.release(sessionID, ALL), SessionStoreCommits.clear(sessionID)], () =>
+      store.release(sessionID, ALL).pipe(Effect.andThen(continuity.clear(sessionID))),
     ),
   })
 
@@ -133,6 +144,17 @@ export const layer = Layer.effect(
     })
     // Why a Session's execution is being interrupted, read from the coordinator once it exists.
     let interruption: (sessionID: SessionSchema.ID) => InterruptReason | undefined = () => undefined
+    // Stops a running execution as a user's stop, retiring its doorbells without resuming steering.
+    const stop = (sessionID: SessionSchema.ID, reason: InterruptReason) =>
+      db
+        .transaction(() =>
+          Effect.gen(function* () {
+            if (!(yield* coordinator.isActive(sessionID)) || coordinator.interruption(sessionID)) return false
+            yield* SessionInbox.retireWakes(db, sessionID)
+            return yield* coordinator.interrupt(sessionID, reason)
+          }),
+        )
+        .pipe(Effect.orDie)
     const drain = Effect.fnUntraced(function* (
       sessionID: SessionSchema.ID,
       at: SessionRunner.Position,
@@ -146,6 +168,7 @@ export const layer = Layer.effect(
           at,
           promotable,
           interruption: () => interruption(sessionID),
+          stopReason: (reason) => stop(sessionID, reason),
         }),
       ).pipe(
         Effect.provideServiceEffect(CodeModeJob.Current, background),
@@ -179,7 +202,8 @@ export const layer = Layer.effect(
             })
           }),
         ),
-      drain: (sessionID, force, promotable) => drain(sessionID, { _tag: "Fresh", forced: force }, promotable),
+      drain: (sessionID, force, promotable, continued) =>
+        drain(sessionID, continued ? { _tag: "Continue", step: 1 } : { _tag: "Fresh", forced: force }, promotable),
       // One terminal observation per busy period, covering every coalesced drain.
       settled: (sessionID, exit, reason) =>
         reportLifecycle(
@@ -229,7 +253,9 @@ export const layer = Layer.effect(
       interrupt: (sessionID, options) =>
         Effect.gen(function* () {
           if (options?.parent) stops.add(sessionID)
-          const interrupted = yield* coordinator.interrupt(sessionID, "user")
+          // The user stops pending doorbells along with the current execution. Serialize
+          // their retirement with report acknowledgement; later notices get fresh wakes.
+          const interrupted = yield* stop(sessionID, "user")
           if (!interrupted) stops.delete(sessionID)
           if (!options?.resume) return interrupted
           // Resume steering input and between-turn control work from the interrupted

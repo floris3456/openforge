@@ -10,29 +10,44 @@ export async function readJson<T>(filePath: string) {
   return JSON.parse(await readFile(filePath, "utf8")) as T
 }
 
+// Written to a temporary file and renamed into place, so a reader sees the old or the new content, never part of it.
 export function writeText(filePath: string, content: string) {
-  return OpenWrites.track(mkdir(path.dirname(filePath), { recursive: true }).then(() => writeFile(filePath, content)))
+  return OpenWrites.track(
+    serialized(filePath, async () => {
+      await mkdir(path.dirname(filePath), { recursive: true })
+      const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
+      await writeFile(temporary, content)
+        .then(() => replace(temporary, filePath))
+        .catch(async (error) => {
+          await rm(temporary, { force: true }).catch(() => undefined)
+          throw error
+        })
+    }),
+  )
 }
 
 export function appendText(filePath: string, content: string) {
-  return OpenWrites.track(mkdir(path.dirname(filePath), { recursive: true }).then(() => appendFile(filePath, content)))
+  return OpenWrites.track(
+    serialized(filePath, async () => {
+      await mkdir(path.dirname(filePath), { recursive: true })
+      await appendFile(filePath, content)
+    }),
+  )
 }
 
 export function writeJsonAtomic(filePath: string, value: unknown) {
-  return OpenWrites.track(writeAtomic(filePath, value))
+  return writeText(filePath, JSON.stringify(value))
 }
 
-async function writeAtomic(filePath: string, value: unknown) {
-  await mkdir(path.dirname(filePath), { recursive: true })
-  const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
-  await writeFile(temporary, JSON.stringify(value)).catch(async (error) => {
-    await rm(temporary, { force: true }).catch(() => undefined)
-    throw error
-  })
-  await replace(temporary, filePath).catch(async (error) => {
-    await rm(temporary, { force: true }).catch(() => undefined)
-    throw error
-  })
+const writes = new Map<string, Promise<void>>()
+
+// Writes to one path run one at a time, in call order. An append made during a rewrite would otherwise go to the file
+// the rename replaces, and be lost.
+function serialized(filePath: string, write: () => Promise<void>) {
+  const result = (writes.get(filePath) ?? Promise.resolve()).then(write)
+  const tail = result.catch(() => undefined)
+  writes.set(filePath, tail)
+  return result
 }
 
 // Windows refuses to rename onto a file that is open, as it briefly is while another TUI reloads it.

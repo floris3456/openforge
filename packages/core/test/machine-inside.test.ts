@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect } from "bun:test"
 import os from "node:os"
 import { Effect, Layer } from "effect"
 import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
@@ -76,7 +76,7 @@ const services = () =>
         PersistentPty.node.replace(MachinePersistentPty.node),
         offlineModels,
         Watcher.node.replace(Watcher.configured({ enabled: true })),
-        LayerNodePlatform.llmClient.replace(llm),
+        LayerNodePlatform.aiClient.replace(llm),
         Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
         SessionRunnerModel.node.replace(
           Layer.succeed(SessionRunnerModel.Service, {
@@ -84,7 +84,11 @@ const services = () =>
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({ id: "box", provider: "test", route: OpenAIChat.route }),
+                  LanguageModel.make({
+                    id: "box",
+                    provider: "test",
+                    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+                  }),
                   {
                     capabilities: { tools: true, input: ["text"], output: ["text"] },
                     cost: [],
@@ -329,7 +333,7 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
         const terminal = yield* pty.create(session.id, { args: [], cwd: "box:/tmp/chat", title: "Terminal", env: {} })
         expect(terminal.id).toMatch(/^pty_persistent_box_\d+$/)
         expect(terminal.cwd).toBe("box:/tmp/chat")
-        yield* pty.write(terminal.id, "echo in-$(pwd)\n")
+        yield* pty.input(terminal.id, "test", 80, 24, Buffer.from("echo in-$(pwd)\n"))
         yield* eventually(
           pty.snapshot(terminal.id).pipe(Effect.map((snapshot) => snapshot.text.includes("in-/tmp/chat"))),
           "the terminal's output",

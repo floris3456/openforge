@@ -734,7 +734,7 @@ export const make = (
       }
       default:
         // Peer links (Iroh between workers) are not part of this worker.
-        if ("req" in message)
+        if ("req" in message && message.req !== undefined)
           return emit({ type: "peer", req: message.req, ok: false, message: "this worker has no peer links" })
     }
   }

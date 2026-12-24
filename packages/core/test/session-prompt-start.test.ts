@@ -3,15 +3,16 @@ import {
   AIError,
   HttpContext,
   LanguageModel,
-  LLMEvent,
+  StreamEvent,
   type LLMRequest,
   Media,
   Message,
   SystemPart,
 } from "@opencode/ai/effect"
-import { classifyProviderFailure } from "@opencode/ai/route"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
-import { AnthropicCompatible, OpenAICompatibleResponses } from "@opencode/ai/providers"
+import { classifyProviderFailure } from "@opencode/ai/openforge"
+import { ChatCompletions } from "@opencode/ai/apis"
+import { anthropicCompatible } from "@opencode/ai/providers/anthropic-compatible"
+import { openaiCompatibleResponses } from "@opencode/ai/providers/openai-compatible-responses"
 import { compileRequest, TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -104,9 +105,13 @@ const point: { compact?: number } = {}
 /** The route a model's chats take: Claude's and the Responses one CLIProxyPacer serves GPT and Gemini on. */
 const modelOf = (id: string, provider: string) => {
   const config = { baseURL: "https://test.invalid/v1", apiKey: "test", provider }
-  if (/^claude-\w+-\d/.test(id)) return AnthropicCompatible.configure(config).model(id)
-  if (/^(gpt|gemini)-/.test(id)) return OpenAICompatibleResponses.configure(config).model(id)
-  return LanguageModel.make({ id, provider, route: OpenAIChat.route })
+  if (/^claude-\w+-\d/.test(id)) return anthropicCompatible(config).model(id)
+  if (/^(gpt|gemini)-/.test(id)) return openaiCompatibleResponses(config).model(id)
+  return LanguageModel.make({
+    id,
+    provider,
+    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+  })
 }
 // The chat's own model, as `switchModel` sets it.
 const models = Layer.mock(SessionRunnerModel.Service)({
@@ -160,7 +165,7 @@ const echoNode = makeLocationNode({
 const replacements: LayerNode.Replacements = [
   Database.node.replace(Database.layer().pipe(Layer.provide(Global.layerWith({})))),
   Snapshot.node.replace(Snapshot.noopLayer),
-  LayerNodePlatform.llmClient.replace(testLLM),
+  LayerNodePlatform.aiClient.replace(testLLM),
   SessionRunnerModel.node.replace(models),
   InstructionBuiltIns.node.replace(
     Layer.mock(InstructionBuiltIns.Service, { load: () => Effect.sync(() => sources.builtins) }),
@@ -1813,7 +1818,7 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       yield* ask(h, "two")
       expect(placed((yield* all(h))[1]!)).toEqual([])
       expect((yield* h.reminders())[0]).toStartWith(header)
-      expect(h.requests()[1]?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
+      expect(h.requests()[1]?.http?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
       // The server is upgraded: the tool it was only told of comes at the end.
       yield* SubscriptionRef.set(catalogRef, catalogOf(true, ["auto", "cold", "before-cold", "start"]))
       yield* cools
@@ -1823,7 +1828,7 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       const requests = yield* all(h)
       appendOnly(requests)
       expect(placed(requests[3]!)).toEqual(["+extra: An extra tool"])
-      expect(h.requests()[3]?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold, start")
+      expect(h.requests()[3]?.http?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold, start")
       // openforge was started again and goes on before CLIProxyPacer's first answer.
       yield* SubscriptionRef.set(catalogRef, undefined)
       yield* cools
@@ -1836,7 +1841,7 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       const last = (yield* all(h)).at(-1)!
       expect(last.tools).toEqual(["echo", "extra", "execute"])
       expect(placed(last)).toEqual([])
-      expect(h.requests().at(-1)?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
+      expect(h.requests().at(-1)?.http?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
       // Once: the steps after it go on from that start, also with a tool changed since.
       yield* h.tools((editor) => editor.add(extra("An extra tool, reworded")))
       yield* ask(h, "six")
@@ -1855,18 +1860,18 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       const marked = yield* setup({ model })
       const plain = yield* setup({ model })
       yield* SubscriptionRef.set(catalogRef, catalogOf(true, ["auto", "cold", "before-cold", "start"]))
-      const key = modelOf("claude-opus-5-6", "cliproxypacer").route.providerMetadataKey ?? "anthropic"
+      const key = modelOf("claude-opus-5-6", "cliproxypacer").api.metadataKey ?? "anthropic"
       const turn = (text: string, sender?: "person" | "script" | "agent") =>
         Effect.forEach([marked, plain], (h) =>
           h.llm
             .push(
               TestLLM.stop(
-                LLMEvent.reasoningStart({ id: "r" }),
-                LLMEvent.reasoningDelta({ id: "r", text: "Hm." }),
-                LLMEvent.reasoningEnd({ id: "r", providerMetadata: { [key]: { signature: `proof ${text}` } } }),
-                LLMEvent.textStart({ id: "t" }),
-                LLMEvent.textDelta({ id: "t", text: "Yes." }),
-                LLMEvent.textEnd({ id: "t" }),
+                StreamEvent.reasoningStart({ id: "r" }),
+                StreamEvent.reasoningDelta({ id: "r", text: "Hm." }),
+                StreamEvent.reasoningEnd({ id: "r", native: { [key]: { signature: `proof ${text}` } } }),
+                StreamEvent.textStart({ id: "t" }),
+                StreamEvent.textDelta({ id: "t", text: "Yes." }),
+                StreamEvent.textEnd({ id: "t" }),
               ),
             )
             .pipe(
@@ -1890,9 +1895,9 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       yield* turn("five")
       yield* turn("six", "person")
       const of = (h: Harness) =>
-        marked.requests().filter((request) => request.headers?.["x-opencode-session-id"] === h.sessionID)
+        marked.requests().filter((request) => request.http?.headers?.["x-opencode-session-id"] === h.sessionID)
       const sent = yield* Effect.forEach(of(marked), wire)
-      expect(of(marked).map((request) => request.headers?.["X-Pacer-Sender"])).toEqual([
+      expect(of(marked).map((request) => request.http?.headers?.["X-Pacer-Sender"])).toEqual([
         undefined,
         "person",
         "script",
@@ -1902,7 +1907,7 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       ])
       // Nor does who sent each text (`X-Pacer-Senders`), which each step lists anew.
       const listed = (h: Harness) =>
-        of(h).map((request) => request.headers?.["X-Pacer-Senders"]?.replaceAll(/:[0-9a-f]{16}/g, ""))
+        of(h).map((request) => request.http?.headers?.["X-Pacer-Senders"]?.replaceAll(/:[0-9a-f]{16}/g, ""))
       expect(listed(marked)[3]).toBe("v1, unknown, person, script, agent, agent")
       expect(listed(plain)[3]).toBe("v1, unknown, unknown, unknown, agent, unknown")
       appendOnly(sent)
@@ -1916,15 +1921,15 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
     Effect.gen(function* () {
       const h = yield* setup({ model: ref("claude-opus-5-6", "cliproxypacer") })
       yield* SubscriptionRef.set(catalogRef, catalogOf(true))
-      const key = modelOf("claude-opus-5-6", "cliproxypacer").route.providerMetadataKey ?? "anthropic"
+      const key = modelOf("claude-opus-5-6", "cliproxypacer").api.metadataKey ?? "anthropic"
       yield* h.llm.push(
         TestLLM.stop(
-          LLMEvent.reasoningStart({ id: "r" }),
-          LLMEvent.reasoningDelta({ id: "r", text: "Hm." }),
-          LLMEvent.reasoningEnd({ id: "r", providerMetadata: { [key]: { signature: "proof" } } }),
-          LLMEvent.textStart({ id: "t" }),
-          LLMEvent.textDelta({ id: "t", text: "Yes." }),
-          LLMEvent.textEnd({ id: "t" }),
+          StreamEvent.reasoningStart({ id: "r" }),
+          StreamEvent.reasoningDelta({ id: "r", text: "Hm." }),
+          StreamEvent.reasoningEnd({ id: "r", native: { [key]: { signature: "proof" } } }),
+          StreamEvent.textStart({ id: "t" }),
+          StreamEvent.textDelta({ id: "t", text: "Yes." }),
+          StreamEvent.textEnd({ id: "t" }),
         ),
       )
       yield* h.prompt("one")

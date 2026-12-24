@@ -1,9 +1,10 @@
+import fsSync from "fs"
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
 import { Context, Deferred, Effect, Fiber, Layer, Option } from "effect"
 import { Environment } from "@opencode/core/environment/index"
-import { Environments } from "@opencode/core/environment/environments"
+import { Environments } from "@opencode/core/environments"
 import type { FileAccess } from "@opencode/core/file-access"
 import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
@@ -17,7 +18,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { Tool } from "@opencode/schema/tool"
 import { Node } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { transformEnvironmentFiles } from "./fixture/environment"
+import { type EnvironmentFilesTransform, transformEnvironmentFiles } from "./fixture/environment"
 import { location } from "./fixture/location"
 import { withTempDir } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
@@ -29,6 +30,19 @@ const invocation: FileAccess.Invocation = {
   messageID: SessionMessage.ID.make("msg_file_write_test"),
   id: Tool.CallID.make("call-file-write"),
 }
+
+// Reach approval synchronously in the unlocked case, rather than depending on filesystem promise timing.
+const synchronousReads: EnvironmentFilesTransform = () => ({
+  read: (target, range) =>
+    Effect.sync(() => {
+      const bytes = fsSync.readFileSync(target)
+      const offset = range?.offset ?? 0
+      return {
+        info: { type: "file" as const, size: bytes.length, mtimeMs: 0 },
+        bytes: range ? bytes.subarray(offset, offset + range.length) : bytes,
+      }
+    }),
+})
 
 describe("FileWrite", () => {
   it.live("serializes approvals across Locations and releases the lock on interruption", () =>
@@ -42,12 +56,12 @@ describe("FileWrite", () => {
           const assertions: Permission.AssertInput[] = []
           const memoMap = yield* Layer.makeMemoMap
           const scope = yield* Effect.scope
-          const buildWrite = (assert: Permission.Interface["assert"]) =>
+          const buildWrite = (assert: Permission.Interface["assert"], transformFiles?: EnvironmentFilesTransform) =>
             Layer.buildWithMemoMap(
               LayerNode.compile(FileWrite.node, {
                 shared: Node.tags.values.global,
                 replacements: [
-                  Environment.node.replace(transformEnvironmentFiles()),
+                  Environment.node.replace(transformEnvironmentFiles(transformFiles)),
                   Environments.node.mock({}),
                   Flag.node.replace(Flag.testLayer()),
                   Location.node.replace(
@@ -70,8 +84,12 @@ describe("FileWrite", () => {
               Effect.andThen(Effect.never),
             ),
           )
-          const secondWrite = yield* buildWrite((input) =>
-            Effect.sync(() => assertions.push(input)).pipe(Effect.andThen(Deferred.succeed(secondApproval, undefined))),
+          const secondWrite = yield* buildWrite(
+            (input) =>
+              Effect.sync(() => assertions.push(input)).pipe(
+                Effect.andThen(Deferred.succeed(secondApproval, undefined)),
+              ),
+            synchronousReads,
           )
           expect(firstWrite).not.toBe(secondWrite)
 

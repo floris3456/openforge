@@ -8,7 +8,7 @@ import { Context, Effect, Layer, Option, Schema } from "effect"
 import { Agent } from "../agent.js"
 import { Command } from "../command.js"
 import { Database } from "../database/database.js"
-import { Environments } from "../environment/environments.js"
+import { Environments } from "../environments.js"
 import { Environment } from "../environment/index.js"
 import { EnvironmentPath } from "../environment/path.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
@@ -140,8 +140,7 @@ const layer = Layer.effect(
           Array.isArray(ownFiles) ? ownFiles.map((file) => `${file.path}\0${file.content}`) : [],
         )
         const homeSkills = new Set(ownSkills.map((skill) => `${skill.id}\0${skill.path}`))
-        const agentKey = (agent: Agent.Info) =>
-          JSON.stringify([agent.id, agent.description, agent.mode])
+        const agentKey = (agent: Agent.Info) => JSON.stringify([agent.id, agent.description, agent.mode])
         const homeAgents = new Set(ownAgents.map(agentKey))
         const homeCommands = new Set(ownCommands.map((command) => `${command.name}\0${command.description ?? ""}`))
         const machine = Environment.ID.make(inside.machine)
@@ -174,7 +173,9 @@ const layer = Layer.effect(
         // The machine's files, which the folder's skills are on.
         const machine =
           places &&
-          (yield* places.services(Environment.ID.make(inside.machine)).pipe(Effect.option, Effect.map(Option.getOrUndefined)))
+          (yield* places
+            .services(Environment.ID.make(inside.machine))
+            .pipe(Effect.option, Effect.map(Option.getOrUndefined)))
         return {
           skills: Context.get(there, Skill.Service),
           ...(machine ? { fs: Context.get(machine, FSUtil.Service) } : {}),

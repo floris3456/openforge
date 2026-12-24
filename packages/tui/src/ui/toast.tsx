@@ -46,7 +46,7 @@ function ToastSurface(props: {
   return (
     <box
       position="absolute"
-      // Over the dialogs' layer (3000), its sibling in the dialog provider.
+      // Over the dialogs' layer (3000), its sibling in the dialog provider, and the media viewer (2500).
       zIndex={3100}
       top={1}
       right={2}

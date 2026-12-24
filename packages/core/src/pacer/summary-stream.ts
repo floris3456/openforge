@@ -1,6 +1,7 @@
 export * as PacerSummaryStream from "./summary-stream.js"
 
-import { Framing, RequestExecutor, type HttpHandler } from "@opencode/ai/route"
+import type { HttpHandler } from "@opencode/ai/effect"
+import { Framing, RequestExecutor } from "@opencode/ai/openforge"
 import { Effect, Option, Schema, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 

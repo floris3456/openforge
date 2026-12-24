@@ -1,6 +1,9 @@
 import type { JSX } from "solid-js"
 import type {
+  ExperimentalMcpAppCallInput,
   FileDiffInfo,
+  McpAppCallResult,
+  McpResourceContent,
   SessionMessageInfo,
   SessionInfo,
   SessionStatus,
@@ -82,6 +85,48 @@ export type ToolFileSource = {
   peek: (input: ToolFileInput) => string | undefined
 }
 
+/** Reads an MCP App's resources and calls its server's tools for the view a call shows. Views show only where it is given. */
+export type McpAppSource = {
+  read: (input: { sessionID: string; server: string; uri: string }, signal?: AbortSignal) => Promise<McpResourceContent>
+  call: (input: {
+    sessionID: string
+    server: string
+    name: string
+    arguments: NonNullable<ExperimentalMcpAppCallInput["arguments"]>
+  }) => Promise<McpAppCallResult>
+  openLink: (url: string) => void
+  /** The app's version, which views read in `hostInfo`. */
+  version: string
+}
+
+export type SecretRequestPending = {
+  readonly formID: string
+  readonly sessionID: string
+  readonly name: string
+  readonly reason?: string
+  readonly defaultScope: "global" | "project"
+  readonly projectID?: string
+  readonly location?: { readonly directory: string; readonly workspaceID?: string }
+}
+
+export type SecretRequestHost = {
+  readonly pending: (input: { readonly callID?: string; readonly name?: string }) => SecretRequestPending | undefined
+  readonly save: (input: {
+    readonly formID: string
+    readonly sessionID: string
+    readonly name: string
+    readonly value: string
+    readonly scope: "global" | "project"
+    readonly projectID?: string
+    readonly location?: { readonly directory: string; readonly workspaceID?: string }
+  }) => Promise<void>
+  readonly dismiss: (input: {
+    readonly formID: string
+    readonly sessionID: string
+    readonly location?: { readonly directory: string; readonly workspaceID?: string }
+  }) => Promise<void>
+}
+
 export const {
   use: useData,
   provider: DataProvider,
@@ -100,6 +145,8 @@ export const {
     readMedia?: ReadMediaUrlFn
     peekMedia?: PeekMediaUrlFn
     toolFile?: ToolFileSource
+    mcpApp?: McpAppSource
+    secretRequest?: SecretRequestHost
     onNavigateToSession?: NavigateToSessionFn
     onSessionHref?: SessionHrefFn
     noticeAction?: NoticeActionFn
@@ -137,6 +184,10 @@ export const {
       readMedia: props.readMedia,
       peekMedia: props.peekMedia,
       toolFile: props.toolFile,
+      mcpApp: props.mcpApp,
+      get secretRequest() {
+        return props.secretRequest
+      },
     }
   },
 })

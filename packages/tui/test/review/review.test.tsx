@@ -1373,6 +1373,15 @@ describe("the room of a round of pictures", () => {
     expect(writes(fake).at(-1)?.[2]).toMatchObject({ verdict: "pass", choice: 2 })
   })
 
+  test("a decision whose words all show offers no more of them", async () => {
+    const comment = "The warning light now reads at a glance, and nothing else is lit on the whole of the dashboard. ".repeat(3)
+    const { setup } = await pictures(2, { width: 80, height: 24 }, (at) => (at ? { ...SHAPES[3]!, comment } : {}))
+    await using _ = setup
+    setup.app.mockInput.pressArrow("right")
+    const frame = await setup.frame((frame) => frame.includes("○ 1. Large") && frame.includes(" items"))
+    expect(frame).not.toMatch(/more (lines?|text)|whole text| Space /)
+  })
+
   test("two pictures side by side start on one row under the longer words", async () => {
     const made = await screen()
     await using _ = made.setup

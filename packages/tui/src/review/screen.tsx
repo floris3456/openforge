@@ -1574,14 +1574,14 @@ export function DialogReview(props: {
     if (shown?.kind === "decision") return decisionView(shown, { width: inner.width, rows: inner.height, from: down() })
   }
   /** Whether the item on show has words longer than the lines they have. */
-  const longer = createMemo(
-    () =>
-      (decision()?.last ?? 0) > 0 ||
-      PANES.some((pane) => {
-        const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
-        return words !== undefined && wordsLonger(words, panes()[pane], layout().words)
-      }),
-  )
+  const longer = createMemo(() => {
+    const decided = decision()
+    if (decided) return decided.last > 0
+    return PANES.some((pane) => {
+      const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
+      return words !== undefined && wordsLonger(words, panes()[pane], layout().words)
+    })
+  })
   /** How far down the opened words go: the longer ones of two panes. */
   const furthest = createMemo(() => {
     if (item()?.kind === "decision") return decision()!.last

@@ -15,6 +15,9 @@ const updaterDriver = fileURLToPath(
   new URL("../../../gui-plugins/src/updater/web-driver.ts", import.meta.url),
 ).replaceAll("\\", "/")
 
+// Enough parts that some are always on their way, each long enough (1 KB) for Chromium to store its compiled code.
+const parts = Array.from({ length: 120 }, (_, index) => `part-${index}.js`)
+
 type Site = {
   url: string
   deploy: (fault?: "failed" | "html" | "corrupt" | "mixed-html" | "blocked") => void
@@ -41,6 +44,11 @@ const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<stri
             document.querySelector("button").onclick = async () => {
               document.querySelector("output").textContent = await (await import("./lazy.js")).load()
             };
+            // ?parts loads many modules at once, as the web app does.
+            if (location.search.includes("parts")) Promise.all([${parts.map((part) => `import("./${part}")`)}]).then(
+              (all) => (document.querySelector("output").textContent = all.length + " parts loaded"),
+              (error) => (document.querySelector("output").textContent = error.message),
+            );
             // ?updater runs the web app's real update driver, with its actions as buttons.
             if (location.search.includes("updater")) import(${JSON.stringify(updaterDriver)}).then(({ startWebUpdater }) => {
               const state = Object.assign(document.createElement("p"), { ariaLabel: "Update state" });
@@ -56,6 +64,9 @@ const fixture = test.extend<{ site: Site }, { builds: Record<string, Record<stri
             });`,
               "lazy.js": `export async function load() { return (await import("./nested.js")).value }`,
               "nested.js": `export const value = "${version} nested lazy loaded"`,
+              ...Object.fromEntries(
+                parts.map((part) => [part, `export const value = ${JSON.stringify(part.padEnd(4096, "."))}`]),
+              ),
               "public/nested/data.json": JSON.stringify({ version }),
               "public/nested/font.woff2": `font-${version}`,
               "public/nested/module.wasm": Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
@@ -394,6 +405,28 @@ for (const fault of ["failed", "html", "corrupt", "mixed-html"] as const) {
     await expect(page.getByRole("status")).toHaveText("old nested lazy loaded")
   })
 }
+
+fixture("loads every part of a page while the worker's memory is cleaned up", async ({ site }) => {
+  const browser = await chromium.launch({ args: ["--js-flags=--expose-gc"] })
+
+  try {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    await install(page, site.url)
+    await context.serviceWorkers()[0].evaluate(() => {
+      if (!("gc" in self) || typeof self.gc !== "function") throw new Error("The worker can't clean up its memory")
+      setInterval(self.gc, 1)
+    })
+
+    // The first loads store the compiled code that the later ones read.
+    for (let load = 0; load < 20; load++) {
+      await page.goto(`${site.url}/?parts`)
+      await expect(page.getByRole("status"), `load ${load}`).toHaveText(`${parts.length} parts loaded`)
+    }
+  } finally {
+    await browser.close()
+  }
+})
 
 fixture("does not expose new HTML while a precache download is blocked", async ({ page, context, site }) => {
   await install(page, site.url)

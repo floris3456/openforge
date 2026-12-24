@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
-import { readFile } from "node:fs/promises"
+import { appendFile, readFile } from "node:fs/promises"
 import { resolve } from "node:path"
+import type { Plugin } from "vite"
 import { VitePWA } from "vite-plugin-pwa"
 
 // The Office previews' engines and fonts (about 52 MB) load only when an Office file opens, so they stay out of the
@@ -13,7 +14,51 @@ export function onDemandAsset(path: string) {
   return officeAsset.test(path)
 }
 
+/**
+ * Lets the browser take every built part straight from the precache, without asking the worker.
+ *
+ * Chromium before 161 can lose a script its worker answers (https://issues.chromium.org/issues/587018903): when the
+ * worker's memory is cleaned up before the script's compiled code is read, the finished answer ends as `ERR_ABORTED`.
+ * A page that misses one part never starts and stays blank. A part the precache doesn't hold comes from the server, and
+ * a browser without static routes asks the worker as before.
+ */
+function precacheRoutes(directory: string): Plugin {
+  let assets = ""
+
+  return {
+    name: "precache-routes",
+    apply: "build",
+    configResolved(config) {
+      assets = `${config.base}${config.build.assetsDir}/*`
+    },
+    closeBundle: {
+      // Workbox writes the worker in its own `closeBundle`, so this one waits for it.
+      sequential: true,
+      order: "post",
+      async handler(error) {
+        if (error) return
+        await appendFile(
+          resolve(directory, "sw.js"),
+          `
+;self.addEventListener("install", (event) => {
+  if (!event.addRoutes) return
+  event.waitUntil(event.addRoutes({
+    condition: { urlPattern: new URLPattern({ pathname: ${JSON.stringify(assets)} }), requestMethod: "get" },
+    source: { cacheName: "workbox-precache-v2-" + self.registration.scope },
+  }).catch(() => {}))
+})
+`,
+        )
+      },
+    },
+  }
+}
+
 export function serviceWorker(directory: string) {
+  return [workbox(directory), precacheRoutes(directory)]
+}
+
+function workbox(directory: string) {
   return VitePWA({
     strategies: "generateSW",
     registerType: "prompt",

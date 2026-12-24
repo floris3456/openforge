@@ -168,31 +168,48 @@ for (const store of ["the main thread", "the store thread"])
               yield* step(db)
               yield* step(db)
               expect(SessionKept.checked.differed).toEqual([])
-              yield* db
-                .update(SessionPartTable)
-                .set({ data: { type: "text", text: "written behind its back" } as never })
-                .where(
-                  and(
-                    eq(SessionPartTable.message_id, SessionMessage.ID.make("msg_first")),
-                    eq(SessionPartTable.ordinal, 0),
-                  ),
-                )
-                .run()
+              const behind = (text: string) =>
+                db
+                  .update(SessionPartTable)
+                  .set({ data: { type: "text", text } as never })
+                  .where(
+                    and(
+                      eq(SessionPartTable.message_id, SessionMessage.ID.make("msg_first")),
+                      eq(SessionPartTable.ordinal, 0),
+                    ),
+                  )
+                  .run()
+              yield* behind("behind its back")
+              // A step that takes its history from what is kept is caught, and only such a step.
+              const caught = Effect.gen(function* () {
+                const windows = SessionKept.checked.windows
+                const exit = yield* Effect.exit(step(db))
+                const taken = SessionKept.checked.windows - windows
+                expect(SessionKept.checked.differed.splice(0)).toEqual(Array(taken).fill(sessionID))
+                expect(exit._tag).toBe(taken > 0 ? "Failure" : "Success")
+                if (taken > 0) expect(String(exit)).toContain("isn't the one the database holds")
+                return taken > 0
+              })
+              expect(yield* caught).toBe(true)
+              // Beside other changes a step often reads everything, and then keeps the right history: before each one
+              // the wrong one is put there again.
+              const turn = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
               const state = { done: false }
               const beside = yield* Effect.gen(function* () {
-                for (let round = 0; !state.done; round++)
+                for (let round = 0; !state.done; round++) {
                   yield* bus.publish(SessionEvent.Text.Ended, { ...base, ordinal: 0, text: `beside ${round}` })
+                  for (let index = 0; index < 5; index++) yield* turn
+                }
               }).pipe(Effect.forkChild({ startImmediately: true }))
-              const windows = SessionKept.checked.windows
-              const exits = [yield* Effect.exit(step(db)), yield* Effect.exit(step(db))]
+              const found = { caught: 0 }
+              for (let round = 0; round < 200 && found.caught < 3; round++) {
+                if (yield* caught) found.caught++
+                yield* behind(`behind its back ${round}`)
+                yield* turn
+              }
               state.done = true
               yield* Fiber.join(beside)
-              // Each step that took its history from what is kept was caught, and the first did: nothing else was read.
-              const taken = SessionKept.checked.windows - windows
-              expect(taken).toBeGreaterThan(0)
-              expect(SessionKept.checked.differed.splice(0)).toEqual(Array(taken).fill(sessionID))
-              expect(exits[0]!._tag).toBe("Failure")
-              expect(String(exits[0])).toContain("isn't the one the database holds")
+              expect(found.caught).toBe(3)
             }),
           )
         }),

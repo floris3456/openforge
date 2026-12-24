@@ -1,10 +1,11 @@
 import path from "node:path"
 import { writeSync } from "node:fs"
+import { Database } from "bun:sqlite"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { VideoGeneration } from "@opencode/core/video-generation"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Fiber, Layer } from "effect"
 import { serveRoutes } from "./routes"
 
 // A service on the store of `directory` that ends itself at one point of a prompt's way to the model, or, without a
@@ -62,7 +63,7 @@ if (import.meta.main)
         ],
       )
       yield* server.pluginsLoaded(directory)
-      yield* Context.get(server.context, SessionRestart.Service).resumeSuspendedSessions.pipe(
+      const resumed = yield* Context.get(server.context, SessionRestart.Service).resumeSuspendedSessions.pipe(
         Effect.provideContext(server.context),
         Effect.forkScoped,
       )
@@ -93,6 +94,19 @@ if (import.meta.main)
       // Its client sends it again as long as it got no answer.
       yield* prompt
       say("answered")
+      // `wait` is over at once for a chat whose turn the restart hasn't taken up yet, so the stored reply is waited for.
+      const store = new Database(path.join(directory, "store.db"), { readonly: true })
+      const replied = store.query(
+        "select 1 from session_message reply join session_message prompt on prompt.session_id = reply.session_id and prompt.seq < reply.seq where prompt.id = 'msg_killed' and reply.type = 'assistant' and json_extract(reply.data, '$.finish') is not null",
+      )
+      const limit = Date.now() + 60_000
+      while (!replied.get()) {
+        if (Date.now() > limit) return say("lost")
+        yield* Effect.promise(() => Bun.sleep(50))
+      }
+      store.close()
+      // What the restart still does could ask once more.
+      yield* Fiber.join(resumed)
       yield* wait
       say("ended")
     }).pipe(Effect.scoped),

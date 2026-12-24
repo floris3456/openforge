@@ -17,7 +17,7 @@ const run = (directory: string, thread: string, point?: string) =>
     )
     const said = await new Response(child.stdout).text()
     await child.exited
-    return { said: said.match(/^(answered|ended)$/gm) ?? [], signal: child.signalCode, code: child.exitCode }
+    return { said: said.match(/^(answered|ended|lost)$/gm) ?? [], signal: child.signalCode, code: child.exitCode }
   })
 
 for (const thread of ["1", "0"])

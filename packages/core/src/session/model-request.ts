@@ -17,7 +17,7 @@ import {
   TextPart,
   type StreamOptions,
 } from "@opencode/ai/effect"
-import { composeMiddleware, protocolOf } from "@opencode/ai/openforge"
+import { composeMiddleware, EventLoop, protocolOf } from "@opencode/ai/openforge"
 import type {
   SessionCompaction,
   SessionContext,
@@ -802,6 +802,8 @@ export const layer = Layer.effect(
       ) as GenerationOptionsFields
       const native = Object.fromEntries(entries.filter(([k]) => !Object.hasOwn(GenerationOptions.fields, k)))
       const affinity = SessionAffinity.get(session)
+      // openforge: a long chat's messages were made just before this, and its pictures are checked here.
+      yield* EventLoop.turnsFor(messages.length)
       // Strip the stored metadata hooks could read, so it never reaches the provider.
       const supported = unsupportedParts(
         messages.map((message) => {

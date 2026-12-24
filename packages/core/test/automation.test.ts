@@ -480,7 +480,10 @@ describe("Automation", () => {
       expect(yield* pendingIDs).toEqual([messageID(automation, 1)])
       expect(wakes).toEqual([sessionID])
       const { db } = yield* Database.Service
-      expect(yield* SessionInbox.find(db, messageID(automation, 1))).toMatchObject({
+      const admitted = yield* SessionInbox.find(db, messageID(automation, 1))
+      // The model gets the prompt as written, not as a reminder.
+      expect(admitted?.payload).not.toHaveProperty("reminder")
+      expect(admitted).toMatchObject({
         type: "synthetic",
         delivery: "steer",
         payload: {
@@ -490,8 +493,6 @@ describe("Automation", () => {
             source: "automation",
             automation: { trigger: "schedule", id: automation.id, name: "build", run: 1, dueAt: 300_000, late: false },
           },
-          // The model gets the prompt as written, not as a reminder.
-          reminder: undefined,
         },
       })
       expect(yield* automations.get(automation.id)).toMatchObject({

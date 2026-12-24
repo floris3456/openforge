@@ -40,9 +40,31 @@ const validBase64 = (value: string) =>
   BASE64_PATTERN.test(value) &&
   (!value.endsWith("=") || value.length % 4 === 0)
 
+const SLICE = 64 * 1024
+const decoded: Uint8Array & { setFromBase64?: (value: string) => { readonly written: number } } = new Uint8Array(
+  (SLICE / 4) * 3,
+)
+
+// openforge: every request checks each picture of its chat, and the patterns took 0.3 ms of the main thread for 240 KB.
+/** Whether the runtime decodes `value` whole, a slice at a time into one buffer; false says nothing about it. */
+const decodes = (value: string) => {
+  if (!decoded.setFromBase64) return false
+  try {
+    for (let at = 0; at < value.length; at += SLICE) {
+      const { written } = decoded.setFromBase64(value.slice(at, at + SLICE))
+      // Whitespace or padding before the last slice, or a last one of whitespace alone.
+      if (written === 0 || (at + SLICE < value.length && written < decoded.length)) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Validates non-empty standard base64 (ignoring ASCII whitespace) without copying clean inputs. */
 export function isValidBase64(value: string) {
   if (value.length === 0) return false
+  if (decodes(value)) return true
   if (!/\s/.test(value)) return validBase64(value)
   return validBase64(value.replace(/\s+/g, ""))
 }

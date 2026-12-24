@@ -13,6 +13,7 @@ import { SessionInboxTable, SessionMessageTable } from "./session/sql.js"
 import type { Location } from "@opencode/schema/location"
 import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { SessionKept } from "./session/kept-history.js"
+import { PartRows } from "./session/part-rows.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { isSqlError } from "effect/sql/SqlError"
 import { Durable } from "@opencode/schema/durable-event-manifest"
@@ -360,7 +361,7 @@ export function configured(options?: Options) {
             )
           )
             return undefined
-          if (!(yield* remote.available)) return undefined
+          if (!(yield* remote.available) || (yield* PartRows.off)) return undefined
           // Where an event goes is kept by its payload: the very one that subscribers get.
           const events = items.map((item) => ({ ...item.event }))
           const route = yield* prepareRoutes(events)

@@ -20,6 +20,9 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStoreCommits } from "@opencode/core/session/store-commits"
+import { Flag } from "@opencode/core/flag"
+import { Document, Info } from "@opencode/schema/config"
+import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Global } from "@opencode/util/global"
 import { StepReads } from "@opencode/core/database/step-reads"
 import { KVTable } from "@opencode/core/kv/sql"
@@ -251,6 +254,32 @@ it.live("an event the thread has no projectors for runs here with its own", () =
       expect(seen).toEqual(["agg_noted"])
       expect(Number(noted.value.durable?.seq)).toBe(0)
       expect(noted.statements).toBeGreaterThan(0)
+    }),
+  ),
+)
+
+it.live("an event published with part rows turned off runs here, where that setting is", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      const bus = yield* Bus.Service
+      const settings = (part_rows: boolean) =>
+        Flag.testLayer([
+          new Document({
+            type: "document",
+            info: new Info({ experimental: new ConfigExperimental.Info({ part_rows }) }),
+          }),
+        ])
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })
+      const published = (part_rows: boolean) =>
+        sentDuring(db, bus.publish(SessionEvent.Execution.Started, { sessionID })).pipe(
+          Effect.provide(settings(part_rows)),
+        )
+      expect((yield* published(true)).events).toBe(1)
+      const off = yield* published(false)
+      expect(off.events).toBe(0)
+      expect(off.statements).toBeGreaterThan(0)
+      expect((yield* row(db))?.busy).toBe(off.value.created)
     }),
   ),
 )

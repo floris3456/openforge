@@ -692,6 +692,8 @@ export const makeMachine = Effect.gen(function* () {
         ),
       )
       yield* commands.set(id, argv)
+      // A chat is told of it once it has answered, so it is met now rather than at its first use.
+      yield* commands.meet
       const info = (yield* machines.list()).find((entry) => entry.id === id)
       return { data: describe(info ?? { id, status: { type: "offline" } }) }
     }),

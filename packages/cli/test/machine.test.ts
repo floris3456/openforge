@@ -159,6 +159,15 @@ describe("machine output formatting", () => {
     },
   )
 
+  // A machine that had never worked stood in the list without a word on why (workspace task 3qzcrk2j99w5).
+  test("says since when and why a machine reached by a command is down", () => {
+    const since = Date.UTC(2026, 11, 24, 6, 45)
+    const reason = "the machine runs Darwin x86_64, and no openforge release is built for that system"
+    const line = formatMachineList([{ id: "mac", status: { type: "reconnecting", since, reason } }])
+    expect(line).toMatch(/^mac {2}reconnecting {2}down since 2\d Dec,? \d\d:45 \S+: /)
+    expect(line).toEndWith(`: ${reason}`)
+  })
+
   test("formats empty and populated machine lists", () => {
     expect(formatMachineList([])).toBe("No machines added.")
     expect(

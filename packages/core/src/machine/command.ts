@@ -29,6 +29,7 @@ import { Environment } from "../environment/index.js"
 import { Failed, NotFound, type Files } from "../environment/files.js"
 import { KV } from "../kv.js"
 import { RipgrepBinary } from "../ripgrep/binary.js"
+import { MachineBuilds } from "./builds.js"
 import { MachineExtension } from "./extension.js"
 import { MachinePlacePath } from "./place-path.js"
 import { MachineReason } from "./reason.js"
@@ -51,6 +52,10 @@ const PROBE_DEADLINE = Duration.seconds(60)
 const HELLO_DEADLINE = Duration.seconds(30)
 const KEY_PREFIX = "machine.command:"
 const SERVICE_KEY = "machine.worker-service"
+/** Whether a machine has ever answered since it was added; a machine from before this was kept has none. */
+const ANSWERED_PREFIX = "machine.answered:"
+/** The longest wait between two tries of a machine that has not answered yet, and that no call waits for. */
+const UNANSWERED_RETRY = 10 * 60_000
 /** Bytes of a link's stderr kept for the reason it ended. */
 const STDERR_TAIL = 4096
 /** How long a link waits for its worker to take up an earlier release's processes (`x-adopt`). */
@@ -116,7 +121,11 @@ export const status = (commands: Pick<Interface, "get" | "state">, info: Machine
 }
 
 /** Why one attempt at a link failed, in the words the person sees. */
-class Attempt extends Schema.TaggedError<Attempt>()("MachineCommand.Attempt", { reason: Schema.String }) {}
+class Attempt extends Schema.TaggedError<Attempt>()("MachineCommand.Attempt", {
+  reason: Schema.String,
+  /** The machine was reached, and no worker can run there. */
+  unserved: Schema.optional(Schema.Boolean),
+}) {}
 
 /** A process as a worker lists it. */
 export type Listed = Machine.Hello["processes"][number]
@@ -126,6 +135,8 @@ export interface Owner {
   /** The link is up: `listed` is what its hello says of the process, `restarted` whether the worker is a new one. */
   readonly connected: (listed: Machine.Hello["processes"][number] | undefined, restarted: boolean) => void
   readonly receive: (message: Exclude<Machine.FromWorker, Machine.Hello>) => void
+  /** The machine was removed: no link comes back for the process. */
+  readonly removed: () => void
 }
 
 export interface Interface {
@@ -134,14 +145,28 @@ export interface Interface {
   /** Makes `id` a machine reached by `argv`, kept across restarts. */
   readonly set: (id: Environment.ID, argv: ReadonlyArray<string>) => Effect.Effect<void>
   readonly get: (id: Environment.ID) => ReadonlyArray<string> | undefined
-  /** Forgets the command and ends its link. */
+  /** Forgets the command, ends its link and tells the owners of its processes, then has all of `onForget` run. */
   readonly remove: (id: Environment.ID) => Effect.Effect<void>
+  /**
+   * Has `forget` run, until the scope closes, whenever what was learnt under a machine's name holds no more: the machine
+   * was removed, or its command reaches another home than before. Whoever keeps something by that name lets it go here,
+   * so a machine added again under the name starts anew. They run in the order they came.
+   */
+  readonly onForget: (forget: (id: Environment.ID) => Effect.Effect<void>) => Effect.Effect<void, never, Scope.Scope>
   /**
    * The machine's environment when it is reached by a command, undefined otherwise. Its calls start the link when it
    * is not up and wait for it for up to `wait`; one that only reads is sent again after a link lost under it.
    */
   readonly environment: (id: Environment.ID) => Effect.Effect<Environment.Interface | undefined>
   readonly state: (id: Environment.ID) => State | undefined
+  /**
+   * Whether the machine has ever answered since it was added, so whether chats are told of it: one that worked and is
+   * down now has. A machine from before this was kept counts as one that has, until a try finds that no worker can run
+   * there.
+   */
+  readonly answered: (id: Environment.ID) => boolean
+  /** Starts the links of the machines not known to have answered, which nothing would use before a chat is told. */
+  readonly meet: Effect.Effect<void>
   /** Ends the current link, as a dropped connection would. */
   readonly drop: (id: Environment.ID) => Effect.Effect<void>
   /** Waits for the link as a call does: the hello of the link that is up. */
@@ -191,8 +216,9 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Ma
 export const LASTING = "shell-"
 export const lastingKey = (process: string) => `machine.lasting:${process}`
 
+const backoff = (attempt: number, longest: number) => (attempt === 0 ? 0 : Math.min(longest, 1000 * 2 ** (attempt - 1)))
 /** The wait before attempt `n` after a lost link: at once, then 1, 2, 4 … up to 30 seconds. */
-export const delay = (attempt: number) => (attempt === 0 ? 0 : Math.min(30_000, 1000 * 2 ** (attempt - 1)))
+export const delay = (attempt: number) => backoff(attempt, 30_000)
 
 /** Splits a command as a POSIX shell would: words, quotes and backslashes; nothing is expanded. */
 export const split = (command: string) => {
@@ -280,7 +306,7 @@ interface Up {
   readonly hello: Machine.Hello
   readonly send: (message: MachineExtension.ToWorkerAny) => void
   readonly lost: Deferred.Deferred<void>
-  readonly rg?: string
+  readonly rg: Effect.Effect<string, Error>
   readonly locate: (process: Machine.ProcessID) => Effect.Effect<Listed | undefined>
 }
 
@@ -299,6 +325,8 @@ interface Entry {
   lost?: number
   environment?: Environment.Interface
   instance?: Machine.Instance
+  /** The home folder there, as its last link said. */
+  home?: string
   readonly pending: Map<number, Deferred.Deferred<MachineExtension.Reply, Failed>>
   readonly adoptions: Map<number, Deferred.Deferred<ReadonlyArray<Listed>>>
   readonly owned: Map<Machine.ProcessID, Owner>
@@ -336,6 +364,7 @@ const layer = (options: Options) =>
       const global = yield* Global.Service
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
       const ripgrep = yield* RipgrepBinary.Service
+      const builds = yield* MachineBuilds.Service
       // This service's own worker on every machine: from an id it keeps and the folder of its data, so another
       // service, or a copy of this one's database in another home, reaches a worker of its own.
       const kept = yield* kv.get(SERVICE_KEY)
@@ -352,6 +381,9 @@ const layer = (options: Options) =>
       }
       const reads = Duration.toMillis(Duration.fromInputUnsafe(options.reads ?? LOOK_READS))
       const entries = new Map<Environment.ID, Entry>()
+      const forgets = new Set<(id: Environment.ID) => Effect.Effect<void>>()
+      const forget = (id: Environment.ID) =>
+        Effect.suspend(() => Effect.forEach([...forgets], (run) => run(id), { discard: true }))
       let req = 0
       let pings = 0
 
@@ -373,6 +405,16 @@ const layer = (options: Options) =>
         const argv = decodeArgv(item.value)
         if (argv) entries.set(Environment.ID.make(item.key.slice(KEY_PREFIX.length)), entry(argv))
       }
+
+      const answered = new Map<Environment.ID, boolean>()
+      for (const item of (yield* kv.scan({ prefix: ANSWERED_PREFIX, limit: 1000 })).entries)
+        answered.set(Environment.ID.make(item.key.slice(ANSWERED_PREFIX.length)), item.value === true)
+      const note = (id: Environment.ID, value: boolean) =>
+        Effect.suspend(() => {
+          if (answered.get(id) === value) return Effect.void
+          answered.set(id, value)
+          return kv.set(`${ANSWERED_PREFIX}${id}`, value)
+        })
 
       // Runs `<command> sh` with `script` on its stdin, then `after` once the script has printed `ready`: arguments after
       // the command are one plain word, so they pass unchanged through docker exec, ssh and the remote login shell.
@@ -420,13 +462,9 @@ const layer = (options: Options) =>
           ),
         )
 
-      // Brings this release's worker (or ripgrep) to `target` on the machine, unless it runs another system.
-      const bring = (argv: ReadonlyArray<string>, facts: Facts, file: string, target: string) =>
+      // Brings a file, this release's worker or ripgrep, to `target` on the machine.
+      const bring = (argv: ReadonlyArray<string>, file: string, target: string) =>
         Effect.gen(function* () {
-          if (!sameSystem(facts))
-            return yield* new Attempt({
-              reason: `the machine runs ${facts.os} ${facts.arch}, and this service can bring only its own system's worker (${process.platform} ${process.arch})`,
-            })
           const size = fs.statSync(file).size
           const part = `${target}.${crypto.randomUUID()}.part`
           yield* shell(
@@ -449,6 +487,25 @@ const layer = (options: Options) =>
           )
         })
 
+      // The program this release runs as a worker on the machine's system: this one, or the one published for it.
+      const build = (facts: Facts, own: string) =>
+        sameSystem(facts)
+          ? Effect.succeed(own)
+          : builds.get(systemOf(facts)).pipe(
+              Effect.mapError((error) => {
+                const again =
+                  error.next !== undefined
+                    ? `; tried again from ${zoned(error.next)}`
+                    : error.never
+                      ? ""
+                      : "; not tried again before openforge starts anew"
+                return new Attempt({
+                  reason: `the machine runs ${facts.os} ${facts.arch}, and ${error.reason}${again}`,
+                  unserved: error.never,
+                })
+              }),
+            )
+
       // One link, from the probe until it is lost. Fails with why it could not come up, or ends with why it went down.
       const attempt = (id: Environment.ID, current: Entry) =>
         Effect.scoped(
@@ -470,9 +527,21 @@ const layer = (options: Options) =>
                 return yield* new Attempt({
                   reason: `${worker} is missing and this service, run from source, has no worker binary to bring`,
                 })
-              yield* bring(argv, facts, options.worker.file, worker)
+              yield* bring(argv, yield* build(facts, options.worker.file), worker)
             }
-            const rg = facts.rg || (yield* bringRipgrep(argv, facts, posix.join(posix.dirname(worker), "rg")))
+            // Found once per link, by its first search: the machine's own, or the one its worker carries.
+            const rg = yield* Effect.cached(
+              facts.rg
+                ? Effect.succeed(facts.rg)
+                : call(id, { call: "rg" }).pipe(
+                    Effect.map(String),
+                    Effect.flatMap((carried) =>
+                      carried
+                        ? Effect.succeed(carried)
+                        : bringRipgrep(id, argv, facts, posix.join(posix.dirname(worker), "rg")),
+                    ),
+                  ),
+            )
 
             const input = yield* Queue.unbounded<Uint8Array, Cause.Done>()
             // openforge: the machine's name, which the worker gives every process it starts (OPENFORGE_MACHINE).
@@ -533,6 +602,9 @@ const layer = (options: Options) =>
             const hello = parsed.hello
             const restarted = current.instance !== undefined && current.instance !== hello.instance
             current.instance = hello.instance
+            // Beside the link: what lets go may still call the machine, which waits for this link.
+            if (current.home !== undefined && current.home !== hello.home) yield* forget(id).pipe(Effect.forkIn(scope))
+            current.home = hello.home
             const send = (message: MachineExtension.ToWorkerAny) =>
               Effect.runSync(
                 MachineExtension.homeCodec.encode(message).pipe(
@@ -571,7 +643,7 @@ const layer = (options: Options) =>
                 if (!adopted.has(process) && !asked.has(process) && process.startsWith(LASTING)) yield* adopt([process])
                 return adopted.get(process)
               })
-            const up: Up = { hello, send, lost: yield* Deferred.make<void>(), rg: rg || undefined, locate }
+            const up: Up = { hello, send, lost: yield* Deferred.make<void>(), rg, locate }
             const core = yield* Queue.unbounded<Exclude<Machine.FromWorker, Machine.Hello>, Cause.Done>()
             let heard = yield* Clock.currentTimeMillis
             // Readers that have to look again, with the watches they look for.
@@ -716,6 +788,7 @@ const layer = (options: Options) =>
             const now = yield* Clock.currentTimeMillis
             current.up = up
             current.state = { _tag: "Connected", since: now }
+            yield* note(id, true)
             for (const [process, owner] of current.owned)
               if (!missing.includes(process))
                 owner.connected(
@@ -772,17 +845,13 @@ const layer = (options: Options) =>
           ),
         )
 
-      const bringRipgrep = (argv: ReadonlyArray<string>, facts: Facts, target: string) =>
+      // A worker run from source carries no search program: one of this system gets this computer's.
+      const bringRipgrep = (id: Environment.ID, argv: ReadonlyArray<string>, facts: Facts, target: string) =>
         Effect.gen(function* () {
-          if (!sameSystem(facts)) return ""
-          const local = yield* (ripgrep.pinned ?? ripgrep.filepath).pipe(
-            Effect.catch(() => ripgrep.filepath),
-            Effect.orElseSucceed(() => ""),
-          )
-          if (!local) return ""
-          yield* bring(argv, facts, local, target)
+          if (!sameSystem(facts)) return yield* Effect.fail(new Error(`${id} has no ripgrep`))
+          yield* bring(argv, yield* ripgrep.filepath, target)
           return target
-        }).pipe(Effect.orElseSucceed(() => ""))
+        })
 
       // Keeps the machine's link up for the life of the service once something has used it.
       const supervise = (id: Environment.ID, current: Entry) =>
@@ -793,11 +862,14 @@ const layer = (options: Options) =>
             if (current.state === undefined) current.state = { _tag: "Connecting", since: started }
             const exit = yield* attempt(id, current).pipe(Effect.exit)
             const now = yield* Clock.currentTimeMillis
+            const failure = Exit.isSuccess(exit) ? undefined : Cause.squash(exit.cause)
             const reason = Exit.isSuccess(exit)
               ? exit.value
-              : Cause.squash(exit.cause) instanceof Attempt
-                ? (Cause.squash(exit.cause) as Attempt).reason
-                : String(Cause.squash(exit.cause))
+              : failure instanceof Attempt
+                ? failure.reason
+                : String(failure)
+            // A machine from before this was kept: found to be none a chat can use. One merely away stays as it was.
+            if (!answered.has(id) && failure instanceof Attempt && failure.unserved) yield* note(id, false)
             const wasUp = current.state?._tag === "Connected"
             if (wasUp) {
               tries = 0
@@ -814,7 +886,10 @@ const layer = (options: Options) =>
             const failed = current.failed
             current.failed = Deferred.makeUnsafe()
             Deferred.doneUnsafe(failed, Exit.void)
-            yield* Effect.race(Effect.sleep(Duration.millis(delay(tries++))), current.wanted.await)
+            yield* Effect.race(
+              Effect.sleep(Duration.millis(answered.get(id) ? delay(tries++) : backoff(tries++, UNANSWERED_RETRY))),
+              current.wanted.await,
+            )
           }
         })
 
@@ -960,11 +1035,7 @@ const layer = (options: Options) =>
             options: {
               home: ready(id).pipe(Effect.map((up) => up.hello.home)),
               shell: ready(id).pipe(Effect.map((up) => Machine.rules(up.hello).shell)),
-              rg: ready(id).pipe(
-                Effect.flatMap((up) =>
-                  up.rg ? Effect.succeed(up.rg) : Effect.fail(new Error(`${id} has no ripgrep`)),
-                ),
-              ),
+              rg: ready(id).pipe(Effect.flatMap((up) => up.rg)),
             },
           })
           const wrapped: Environment.Interface = {
@@ -982,6 +1053,7 @@ const layer = (options: Options) =>
         set: Effect.fn("MachineCommand.set")(function* (id, argv) {
           yield* kv.set(`${KEY_PREFIX}${id}`, { argv: [...argv] })
           const previous = entries.get(id)
+          if (!previous) yield* note(id, false)
           if (previous && previous.argv.length === argv.length && previous.argv.every((word, i) => word === argv[i]))
             return
           if (previous?.supervisor) yield* Fiber.interrupt(previous.supervisor)
@@ -989,23 +1061,42 @@ const layer = (options: Options) =>
           entries.set(
             id,
             previous
-              ? { ...entry(argv), owned: previous.owned, sockets: previous.sockets, watches: previous.watches }
+              ? {
+                  ...entry(argv),
+                  owned: previous.owned,
+                  sockets: previous.sockets,
+                  watches: previous.watches,
+                  home: previous.home,
+                }
               : entry(argv),
           )
         }),
         get: (id) => entries.get(id)?.argv,
         remove: Effect.fn("MachineCommand.remove")(function* (id) {
           yield* kv.remove(`${KEY_PREFIX}${id}`)
+          yield* kv.remove(`${ANSWERED_PREFIX}${id}`)
+          answered.delete(id)
           const previous = entries.get(id)
           entries.delete(id)
           if (previous?.supervisor) yield* Fiber.interrupt(previous.supervisor)
+          for (const owner of previous ? [...previous.owned.values()] : []) owner.removed()
+          yield* forget(id)
         }),
+        onForget: (run) =>
+          Effect.acquireRelease(
+            Effect.sync(() => forgets.add(run)),
+            () => Effect.sync(() => forgets.delete(run)),
+          ).pipe(Effect.asVoid),
         environment: Effect.fn("MachineCommand.environment")(function* (id) {
           const current = entries.get(id)
           if (!current) return undefined
           return yield* environment(id, current).pipe(Effect.orElseSucceed(() => undefined))
         }),
         state: (id) => entries.get(id)?.state,
+        answered: (id) => answered.get(id) !== false,
+        meet: Effect.sync(() => {
+          for (const [id, current] of entries) if (!answered.get(id)) ensure(id, current)
+        }),
         drop: Effect.fn("MachineCommand.drop")(function* (id) {
           const up = entries.get(id)?.up
           if (up) yield* Deferred.succeed(up.lost, undefined)
@@ -1079,7 +1170,7 @@ export const configured = (options: Options = {}) =>
   makeGlobalNode({
     service: Service,
     layer: layer(options),
-    deps: [Machines.node, KV.node, Global.node, CrossSpawnSpawner.node, RipgrepBinary.node],
+    deps: [Machines.node, KV.node, Global.node, CrossSpawnSpawner.node, RipgrepBinary.node, MachineBuilds.node],
   })
 
 export const node = configured()
@@ -1144,7 +1235,12 @@ const parseFacts = (output: string): Facts => {
 
 const systems: Record<string, string> = { Linux: "linux", Darwin: "darwin" }
 const machines: Record<string, string> = { x86_64: "x64", amd64: "x64", aarch64: "arm64", arm64: "arm64" }
-const sameSystem = (facts: Facts) => systems[facts.os] === process.platform && machines[facts.arch] === process.arch
+/** The machine's system as Node names it; one it has no name for keeps the machine's own. */
+const systemOf = (facts: Facts): MachineBuilds.System => ({
+  os: systems[facts.os] ?? facts.os,
+  arch: machines[facts.arch] ?? facts.arch,
+})
+const sameSystem = (facts: Facts) => systemOf(facts).os === process.platform && systemOf(facts).arch === process.arch
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 

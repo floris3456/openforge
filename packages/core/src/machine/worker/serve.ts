@@ -560,6 +560,8 @@ export const make = (
       )
     if (message.call === "realpath") return void reply(realpath(message.path))
     if (message.call === "pty-daemon") return void reply(pty.registration(message.start))
+    if (message.call === "rg")
+      return void reply(import("./ripgrep.js").then(({ WorkerRipgrep }) => WorkerRipgrep.carried()))
     const options = message.options
     return void reply(
       import("@opencode/util/glob").then(({ Glob }) =>

@@ -174,6 +174,7 @@ const layer = Layer.effect(
         timeToLive: (exit) => (Exit.isFailure(exit) ? Duration.zero : Duration.infinity),
       },
     )
+    yield* commands.onForget((id) => Cache.invalidate(machines, id))
 
     const resolve = Effect.fn("MachinePlace.resolve")(function* (id: Environment.ID, directory: string) {
       const machine = yield* Cache.get(machines, id)

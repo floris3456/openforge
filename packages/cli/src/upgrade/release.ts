@@ -18,11 +18,25 @@ export type Platform = (typeof platforms)[number]
 /** A failed upgrade; `reason` is a clause without a closing period, so it reads inside a longer message. */
 export class UpgradeError extends Schema.TaggedError<UpgradeError>()("UpgradeError", {
   reason: Schema.String,
+  /** The HTTP status a release server refused with, when that is why. */
+  status: Schema.optional(Schema.Number),
 }) {
   override get message() {
     return this.reason
   }
 }
+
+class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status}`)
+  }
+}
+
+const refused = (reason: string, cause: unknown) =>
+  new UpgradeError({
+    reason: `${reason}: ${errorMessage(cause)}`,
+    ...(cause instanceof HttpError ? { status: cause.status } : {}),
+  })
 
 export const Manifest = Schema.Struct({
   version: Schema.String,
@@ -110,7 +124,7 @@ export const download = Effect.fn("upgrade.release.download")(function* (source:
       const response = await fetch(source, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(Duration.toMillis(downloadTimeout))]),
       })
-      if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
+      if (!response.ok || !response.body) throw new HttpError(response.status)
       const hasher = new Bun.CryptoHasher("sha256")
       const writer = Bun.file(file).writer()
       for await (const chunk of response.body) {
@@ -120,7 +134,7 @@ export const download = Effect.fn("upgrade.release.download")(function* (source:
       await writer.end()
       return hasher.digest("hex")
     },
-    catch: (cause) => new UpgradeError({ reason: `could not download ${source}: ${errorMessage(cause)}` }),
+    catch: (cause) => refused(`could not download ${source}`, cause),
   })
 })
 
@@ -130,10 +144,10 @@ function fetchText(source: string, what: string) {
       const response = await fetch(source, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(Duration.toMillis(fetchTimeout))]),
       })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      if (!response.ok) throw new HttpError(response.status)
       return response.text()
     },
-    catch: (cause) => new UpgradeError({ reason: `could not download ${what} from ${source}: ${errorMessage(cause)}` }),
+    catch: (cause) => refused(`could not download ${what} from ${source}`, cause),
   })
 }
 

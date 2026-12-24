@@ -1286,6 +1286,10 @@ describe("SessionRestart background recovery", () => {
             expect(drained).toEqual(resumeAttempts < 2 ? [child, parent] : [parent])
             expect((yield* store.context(parent)).filter((message) => message.type === "synthetic")).toMatchObject([
               { metadata: { source: "subagent", childID: child, state: resumeAttempts < 2 ? "completed" : "error" } },
+              // A child that doesn't go on hears of its shell only when somebody resumes it: its parent is told.
+              ...(resumeAttempts < 2
+                ? []
+                : [{ text: expect.stringContaining("sleep 60"), metadata: { source: "restart" } }]),
             ])
             expect(yield* claims(database)).toEqual({ [parent]: false, [child]: false })
             expect(yield* attempts(database, child)).toBe(0)

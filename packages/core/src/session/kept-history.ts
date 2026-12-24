@@ -57,8 +57,8 @@ type Change =
   | {
       readonly messages?: ReadonlyArray<SessionMessage.ID>
       /**
-       * The assistant messages that aren't complete as well, and the latest one: a new step or the turn's end settles the
-       * last of them, and clears a retry noted on the latest, complete or not.
+       * The assistant messages that aren't complete as well, and the latest with a retry noted: a new step or the turn's
+       * end settles the last of them, and clears the retry of the latest, complete or not.
        */
       readonly open?: true
       readonly shell?: string

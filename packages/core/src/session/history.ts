@@ -360,15 +360,15 @@ const readChanged = Effect.fnUntraced(function* (
   if (since.messages.size === 0 && since.shells.size === 0 && !since.open) return since.window
   const kept = new Map([...(since.window.recent?.rows ?? []), ...since.window.rows].map((row) => [row.id, row]))
   const named = new Set(since.messages)
-  const latest = since.open
+  const retried = since.open
     ? kept
         .values()
         .toArray()
-        .findLast((row) => row.type === "assistant")?.id
+        .findLast((row) => row.type === "assistant" && row.data.includes('"retry":'))?.id
     : undefined
   for (const row of kept.values())
     if (
-      (since.open && (row.open || row.id === latest)) ||
+      (since.open && (row.open || row.id === retried)) ||
       (row.type === "shell" && since.shells.values().some((shellID) => row.data.includes(shellID)))
     )
       named.add(row.id)

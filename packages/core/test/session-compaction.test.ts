@@ -872,10 +872,16 @@ it.effect("sizes what came after the count at the characters a token held in the
     expect(
       SessionCompaction.estimatePrompt(chat({ chars: 40_000, prompt: 21_500, result: 10_000, image: true })).estimated,
     ).toBe(5_000)
-    // Its type is what counts: this one's text is no base64, and is looked at when the request is made, not here.
+    // Its type is what counts: this one holds a PDF, which is found when the request is made, not here.
     expect(
       SessionCompaction.estimatePrompt(
-        chat({ chars: 40_000, prompt: 21_500, result: 10_000, image: true, data: "not base64!" }),
+        chat({
+          chars: 40_000,
+          prompt: 21_500,
+          result: 10_000,
+          image: true,
+          data: Buffer.from("%PDF-1.4 ".repeat(8)).toString("base64"),
+        }),
       ).estimated,
     ).toBe(5_000)
     // Never looser than 4 characters a token, nor denser than 1.

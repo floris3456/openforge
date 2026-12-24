@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { Message, ReasoningPart, TextPart, ToolCallPart } from "@opencode/ai/effect"
+import { Agent } from "@opencode/schema/agent"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { SessionHookMessage } from "@opencode/core/session/hook-message"
+import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
+import { DateTime } from "effect"
 
 const signed = { anthropic: { signature: "stored" } }
 const thought = () =>
@@ -52,6 +58,36 @@ describe("SessionHookMessage", () => {
     ])
     expect(change((message) => (message.content = [])).content).toEqual([])
     expect(change((message) => (message.id = "msg_other"))).toMatchObject({ id: "msg_other" })
+  })
+
+  test("a call and its result without provider state are shown to hooks as they are", () => {
+    const time = { created: DateTime.makeUnsafe(0), completed: DateTime.makeUnsafe(0) }
+    const ref = { providerID: Provider.ID.make("test"), id: Model.ID.make("model") }
+    const messages = toLLMMessages(
+      [
+        SessionMessage.Assistant.make({
+          id: SessionMessage.ID.create(),
+          type: "assistant",
+          agent: Agent.defaultID,
+          model: ref,
+          content: [
+            SessionMessage.AssistantText.make({ type: "text", text: "Reading" }),
+            SessionMessage.AssistantTool.make({
+              type: "tool",
+              id: "call_read",
+              name: "read",
+              state: { status: "completed", input: {}, content: [{ type: "text", text: "read" }] },
+              time,
+            }),
+          ],
+          time,
+        }),
+      ],
+      ref,
+      "test",
+    )
+    expect(messages.map((message) => message.role)).toEqual(["assistant", "tool"])
+    for (const message of messages) expect(SessionHookMessage.toHook(message)).toBe(message)
   })
 
   test("a call's parts keep what they hold", () => {

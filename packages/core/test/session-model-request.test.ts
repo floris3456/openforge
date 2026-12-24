@@ -12,8 +12,12 @@ const capabilities = (input: string[]) => ({ tools: true, input, output: ["text"
 
 describe("SessionModelRequest.unsupportedParts", () => {
   test("an estimate's passes go by a picture's type and length and never read it", () => {
-    // Neither a pattern nor a comparison can read this one: it has a length and nothing else.
-    const uri = { length: 240_000 } as unknown as string
+    const uri = {
+      length: 240_000,
+      toString: () => {
+        throw new Error("read")
+      },
+    } as unknown as string
     const messages = [
       {
         role: "tool",
@@ -31,7 +35,7 @@ describe("SessionModelRequest.unsupportedParts", () => {
       content: false,
     })
     expect(bound(boundMedia(supported))).toBe(messages)
-    expect(() => unsupportedParts(messages, capabilities(["text", "image"]))).toThrow()
+    expect(() => unsupportedParts(messages, capabilities(["text", "image"]))).toThrow("read")
     // What the types alone decide stays decided.
     expect(
       JSON.stringify(

@@ -137,6 +137,10 @@ const stripHostedJsonMarker = (state: Record<string, unknown> | undefined) => {
 const nativeMetadata = (provider: string, state: Record<string, unknown> | undefined): NativeMetadata | undefined =>
   state === undefined ? undefined : { [provider]: state }
 
+// openforge: a part without provider state has no key for it: hooks see such a part as it is, where every other is
+// copied under the key's earlier name and back (`SessionHookMessage`).
+const withNative = (native: NativeMetadata | undefined) => (native === undefined ? {} : { native })
+
 const toolInput = (tool: SessionMessage.AssistantTool) =>
   tool.state.status === "streaming"
     ? Option.getOrElse(decodeToolInput(tool.state.input), () => tool.state.input)
@@ -148,7 +152,7 @@ const toolCall = (tool: SessionMessage.AssistantTool, native: NativeMetadata | u
     name: tool.name,
     input: toolInput(tool),
     providerExecuted: tool.executed,
-    native,
+    ...withNative(native),
   })
 
 const completedResult = (content: SessionMessage.ToolStateCompleted["content"], jsonResult: boolean) => {
@@ -169,7 +173,7 @@ const toolResult = (tool: SessionMessage.AssistantTool, native: NativeMetadata |
       name: tool.name,
       result: completedResult(tool.state.content, jsonResult),
       providerExecuted: tool.executed,
-      native,
+      ...withNative(native),
     })
   }
   if (tool.state.status === "error") {
@@ -179,7 +183,7 @@ const toolResult = (tool: SessionMessage.AssistantTool, native: NativeMetadata |
       result: { error: tool.state.error, content: tool.state.content ?? [] },
       resultType: "error",
       providerExecuted: tool.executed,
-      native,
+      ...withNative(native),
     })
   }
 }
@@ -239,7 +243,7 @@ const assistant = (
         {
           type: "text",
           text: item.text,
-          native: canReplay && item !== tail ? nativeMetadata(metadataKey, item.native) : undefined,
+          ...withNative(canReplay && item !== tail ? nativeMetadata(metadataKey, item.native) : undefined),
         },
       ]
     // Let the destination adapter handle readable reasoning after a model/provider switch.
@@ -256,7 +260,7 @@ const assistant = (
             {
               type: "reasoning",
               text: item.text,
-              native: nativeMetadata(metadataKey, item.native),
+              ...withNative(nativeMetadata(metadataKey, item.native)),
             },
           ]
         : item.text.length > 0

@@ -27800,6 +27800,12 @@
             },
             "additionalProperties": false
           },
+          "command_path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "freeze_prompt": {
             "type": "boolean"
           },

@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect } from "bun:test"
+import fs from "node:fs/promises"
 import os from "node:os"
+import path from "node:path"
 import { Effect, Layer } from "effect"
 import { LanguageModel } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
@@ -26,6 +28,7 @@ import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { git, initGit } from "./fixture/git"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import * as TestMachine from "./fixture/test-machine"
@@ -100,12 +103,13 @@ const services = () =>
   )
 
 /** A chat at home, in a folder on this computer. */
-const homeChat = (title: string) =>
+const homeChat = (title: string, prepare?: (home: string) => Promise<void>) =>
   Effect.gen(function* () {
     const home = yield* Effect.acquireRelease(
       Effect.promise(() => tmpdir()),
       (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
     )
+    if (prepare) yield* Effect.promise(() => prepare(home.path))
     const sessions = yield* Session.Service
     const session = yield* sessions.create({
       location: { directory: AbsolutePath.make(home.path) },
@@ -184,6 +188,57 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
         expect(text("call-home-after")).not.toContain("[box]")
         expect(text("call-home-after")).toContain(home)
         expect(yield* sessions.place(session.id)).toBeUndefined()
+      }).pipe(Effect.provide(services())),
+    180_000,
+  )
+
+  // The workspace's spec `docs/specs/command-path.md`: the home names `bin`; a copy of the home's project on the machine
+  // has a `bin` of its own, and so has another project there, which was never meant.
+  it.live(
+    "a command inside finds the project's own tools in a copy of the home's project, and in no other folder",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const test = yield* TestLLM.Test
+        yield* addBox("box", machine!.command)
+        const { home, session } = yield* homeChat("Own tools inside", async (home) => {
+          await initGit(home)
+          await git(home, "remote", "add", "origin", "https://github.com/example/own-tools.git")
+          await fs.writeFile(path.join(home, "opencode.json"), JSON.stringify({ command_path: ["bin"] }))
+          await fs.mkdir(path.join(home, "bin"))
+          await fs.writeFile(path.join(home, "bin", "own-tool"), "#!/bin/sh\necho home\n", { mode: 0o755 })
+        })
+        yield* Effect.promise(() =>
+          machine!.sh(
+            ["own-tools", "another"]
+              .map((name) =>
+                [
+                  `mkdir -p /tmp/${name}/bin /tmp/${name}/src`,
+                  `git init -q /tmp/${name}`,
+                  `git -C /tmp/${name} remote add origin https://github.com/example/${name}.git`,
+                  `printf '#!/bin/sh\\necho ${name}\\n' > /tmp/${name}/bin/own-tool`,
+                  `chmod +x /tmp/${name}/bin/own-tool`,
+                ].join(" && "),
+              )
+              .join(" && "),
+          ),
+        )
+        const command = "own-tool || echo none"
+        yield* test.push(
+          TestLLM.toolCall("call-home", "shell", { command }),
+          TestLLM.toolCall("call-enter", "enter", { folder: "box:/tmp/own-tools/src" }),
+          TestLLM.toolCall("call-copy", "shell", { command }),
+          TestLLM.toolCall("call-enter-other", "enter", { folder: "box:/tmp/another" }),
+          TestLLM.toolCall("call-other", "shell", { command }),
+          TestLLM.text("Done", "done"),
+        )
+        yield* sessions.prompt({ sessionID: session.id, text: "Use the tool" })
+        yield* sessions.wait(session.id).pipe(Effect.timeout("90 seconds"))
+        const text = yield* results(session.id)
+        expect(home).not.toBe("")
+        expect(text("call-home")).toStartWith("home\n")
+        expect(text("call-copy")).toStartWith("[box]\nown-tools\n")
+        expect(text("call-other")).toContain("none\n")
       }).pipe(Effect.provide(services())),
     180_000,
   )

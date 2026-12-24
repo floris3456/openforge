@@ -1,5 +1,5 @@
 import fs from "fs/promises"
-import { existsSync, realpathSync, watch } from "node:fs"
+import { existsSync, mkdirSync, realpathSync, watch, writeFileSync } from "node:fs"
 import path from "path"
 import { describe, expect, spyOn } from "bun:test"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream, Tracer } from "effect"
@@ -55,6 +55,7 @@ import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { disabledPersistentPtyLayer } from "./fixture/persistent-pty"
 import { service } from "../../runner/test/fixture/admission"
 import { tmpdir, tmpdirScoped, withTempDir } from "./fixture/tmpdir"
+import { git, initGit } from "./fixture/git"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import { testEffect } from "./lib/effect"
@@ -2172,6 +2173,176 @@ describe("ShellTool", () => {
         }).pipe(Effect.scoped)
       }),
   )
+
+  // The workspace's spec `docs/specs/command-path.md`.
+  describe("a project's own tools", () => {
+    const posix = isWindows ? it.live.skip : it.live
+    const install = (file: string, says: string) => {
+      mkdirSync(path.dirname(file), { recursive: true })
+      writeFileSync(file, `#!/bin/sh\necho "${says}"\n`, { mode: 0o755 })
+    }
+    const setting = (directory: string, command_path?: string[]) =>
+      writeFileSync(path.join(directory, "opencode.json"), JSON.stringify(command_path ? { command_path } : {}))
+    const said = (result: { readonly content?: ReadonlyArray<Tool.Content> }) => {
+      const part = result.content?.[0]
+      return part?.type === "text" ? part.text : ""
+    }
+    const agent = (registry: Tool.Interface, input: typeof ShellTool.Input.Type) =>
+      executeTool(registry, call(input, `call-${crypto.randomUUID()}`)).pipe(Effect.map(said))
+    const has = "command -v own-tool >/dev/null && own-tool || echo none"
+
+    posix("come first for an agent's commands once the project names them, and without the setting nothing does", () =>
+      withTempDir((tmp) => {
+        reset()
+        install(path.join(tmp.path, "bin", "own-tool"), "own")
+        // One that hides the system's.
+        install(path.join(tmp.path, "bin", "uname"), "own uname")
+        setting(tmp.path)
+        return Effect.gen(function* () {
+          const before = yield* withSession(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              expect(yield* agent(registry, { command: has })).toStartWith("none\n")
+              expect(yield* agent(registry, { command: "echo $PATH" })).not.toContain(tmp.path)
+              return yield* toolDefinitions(registry)
+            }),
+          )
+          setting(tmp.path, ["bin", "../bin", "gone"])
+          yield* withSession(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              expect(yield* agent(registry, { command: "own-tool; uname" })).toStartWith("own\nown uname\n")
+              // Inside a shell the command starts, and from another folder.
+              expect(yield* agent(registry, { command: "cd / && sh -c uname" })).toStartWith("own uname\n")
+              // What the model reads of the tools is the same, so a running chat keeps its start.
+              expect(yield* toolDefinitions(registry)).toEqual(before)
+            }),
+          )
+        })
+      }),
+    )
+
+    posix("come first for a background command and a helper's too, and not for the person's", () =>
+      withTempDir((tmp) => {
+        reset()
+        install(path.join(tmp.path, "bin", "own-tool"), "own")
+        setting(tmp.path, ["bin"])
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const shell = yield* Shell.Service
+            const started = yield* executeTool(registry, call({ command: has, background: true }, "call-own-background"))
+            const id = ID.make((started.metadata as { shellID: string }).shellID)
+            expect((yield* shell.result(yield* shell.get(id))).capture?.output).toBe("own\n")
+            const helper = yield* executeTool(registry, {
+              ...call({ command: has }, "call-own-helper"),
+              agent: Agent.ID.make("general"),
+            })
+            expect(said(helper)).toStartWith("own\n")
+            // As a `!` command and the shell API start one: without an agent.
+            const typed = yield* shell.create({ command: has, metadata: { sessionID } })
+            expect((yield* shell.result(typed)).capture?.output).toBe("none\n")
+          }),
+        )
+      }),
+    )
+
+    posix("come first for a Code Mode program's command", () =>
+      withTempDir((tmp) => {
+        reset()
+        install(path.join(tmp.path, "bin", "own-tool"), "own")
+        setting(tmp.path, ["bin"])
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            yield* registry.transform((editor) =>
+              editor.update("shell", (tool) => {
+                tool.options = { ...tool.options, codemode: true }
+              }),
+            )
+            const result = yield* executeTool(registry, {
+              sessionID,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: "call-own-codemode",
+                name: "execute",
+                input: { code: `return (await tools.shell(${JSON.stringify({ command: has })})).output` },
+              },
+            })
+            expect(said(result)).toStartWith("own")
+          }),
+        )
+      }),
+    )
+
+    posix("a login shell an agent starts has the PATH its start files set, another shell keeps the project's", () =>
+      withTempDir((tmp) => {
+        reset()
+        install(path.join(tmp.path, "bin", "own-tool"), "own")
+        setting(tmp.path, ["bin"])
+        writeFileSync(path.join(tmp.path, ".profile"), "PATH=/usr/bin:/bin\n")
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            expect(yield* agent(registry, { command: `HOME='${tmp.path}' sh -lc '${has}'` })).toStartWith("none\n")
+            expect(yield* agent(registry, { command: `sh -c '${has}'` })).toStartWith("own\n")
+          }),
+        )
+      }),
+    )
+    ;(process.platform === "linux" && Bun.which("pgrep") ? it.live : it.live.skip)(
+      "openforge's pgrep stays before the project's, which it runs",
+      () =>
+        withTempDir((tmp) => {
+          reset()
+          install(path.join(tmp.path, "bin", "pgrep"), "own pgrep")
+          setting(tmp.path, ["bin"])
+          return withSession(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              const [first, second] = (yield* agent(registry, { command: "echo $PATH" })).split(":")
+              expect(first).toEndWith("process-tools")
+              expect(second).toBe(path.join(tmp.path, "bin"))
+              expect(yield* agent(registry, { command: "pgrep -f x" })).toStartWith("own pgrep\n")
+            }),
+          )
+        }),
+    )
+
+    posix("each checkout of the project uses its own, one of another repository the project's", () =>
+      withTempDir((tmp) => {
+        reset()
+        const side = path.join(tmp.path, "worktrees", "side")
+        const other = path.join(tmp.path, "repos", "other")
+        return Effect.gen(function* () {
+          yield* Effect.promise(async () => {
+            await initGit(tmp.path)
+            install(path.join(tmp.path, "bin", "own-tool"), "main")
+            setting(tmp.path, ["bin"])
+            await git(tmp.path, "add", ".")
+            await git(tmp.path, "commit", "-m", "first")
+            await git(tmp.path, "worktree", "add", "-q", "-b", "side", side)
+            install(path.join(side, "bin", "own-tool"), "side")
+            await initGit(other)
+            install(path.join(other, "bin", "own-tool"), "other")
+          })
+          yield* withSession(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              expect(yield* agent(registry, { command: "own-tool" })).toStartWith("main\n")
+              expect(yield* agent(registry, { command: "own-tool", workdir: side })).toStartWith("side\n")
+              expect(yield* agent(registry, { command: "own-tool", workdir: other })).toStartWith("main\n")
+            }),
+          )
+          // Chats whose own folder is the worktree, and the other repository inside the project.
+          yield* withSession(side, (registry) =>
+            Effect.gen(function* () {
+              expect(yield* agent(registry, { command: "own-tool" })).toStartWith("side\n")
+            }),
+          )
+          yield* withSession(other, (registry) =>
+            Effect.gen(function* () {
+              expect(yield* agent(registry, { command: "own-tool" })).toStartWith("main\n")
+            }),
+          )
+        })
+      }),
+    )
+  })
 
   const truncatedText = (tmp: string, contents: string | Uint8Array, callID: string) =>
     Effect.gen(function* () {

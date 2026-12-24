@@ -13,6 +13,7 @@ import { RunnerMemory } from "@opencode/runner/memory"
 import { RunnerOutput } from "@opencode/runner/output"
 import { OomRank } from "@opencode/util/oom-rank"
 import { FolderID } from "../../filesystem/folder-id.js"
+import { CommandPath } from "../../shell/command-path.js"
 import { ShellTools } from "../../shell/tools.js"
 import type { FromWorkerAny, ToWorkerAny, WatchEvent } from "../extension.js"
 import { MachinePlacePath } from "../place-path.js"
@@ -152,6 +153,8 @@ export const make = (
   const copies = new Map<ProcessID, string>()
   // openforge: the admission service the next `start` of a process asks first (`x-admission`).
   const asks = new Map<ProcessID, Omit<RunnerAdmission.Ask, "cwd">>()
+  // openforge: the project's folders the next `start` of a process gets first on its PATH (`x-path`).
+  const paths = new Map<ProcessID, CommandPath.Asked>()
   const admission = RunnerAdmission.make({
     warn: options.log ?? ((line) => void process.stderr.write(`${new Date().toISOString()} ${line}\n`)),
     timeouts: options.admission,
@@ -339,6 +342,8 @@ export const make = (
     copies.delete(message.id)
     const asked = process.platform === "win32" ? undefined : asks.get(message.id)
     asks.delete(message.id)
+    const asking = paths.get(message.id)
+    paths.delete(message.id)
     const existing = processes.get(message.id)
     if (existing) return emit({ type: "started", id: message.id, pid: existing.pid })
     const failed = (cause: unknown) =>
@@ -349,7 +354,12 @@ export const make = (
     const spawned = attempt(() =>
       spawn(argv[0] ?? "", argv.slice(1), {
         cwd: message.cwd,
-        env: withTools({ ...process.env, ...named, ...message.env }),
+        env: withTools(
+          CommandPath.first(
+            { ...process.env, ...named, ...message.env },
+            asking ? CommandPath.resolve({ ...asking, cwd: message.cwd }) : [],
+          ),
+        ),
         detached: process.platform !== "win32",
         stdio: [message.stdin ? "pipe" : "ignore", "pipe", "pipe", ...(parked ? ["pipe" as const] : [])],
       }),
@@ -746,6 +756,12 @@ export const make = (
           ...(message.track ? { track: message.track } : {}),
           ...(message.task ? { task: message.task } : {}),
           ...(message.agent ? { agent: message.agent } : {}),
+        })
+      case "x-path":
+        return void paths.set(message.id, {
+          ...(message.base === undefined ? {} : { base: message.base }),
+          ...(message.within === undefined ? {} : { within: message.within }),
+          folders: message.folders,
         })
       case "x-output":
         copies.set(message.id, message.path)

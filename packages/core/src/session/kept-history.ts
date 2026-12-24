@@ -388,3 +388,9 @@ export const reading = <Window>(
     },
   }
 }
+
+/** How much is kept for how many chats. */
+export const held = (db: DatabaseService) => {
+  const entries = [...(registries.get(db)?.entries.values() ?? [])]
+  return { chats: entries.length, chars: entries.reduce((sum, entry) => sum + entry.chars, 0) }
+}

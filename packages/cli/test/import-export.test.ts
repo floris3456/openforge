@@ -199,7 +199,7 @@ test("import sends the file unchanged to the resolved location", async () => {
   }
 })
 
-test("import reports an existing session without a stack trace", async () => {
+const refusedImport = async (answer: () => Response) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-import-conflict-"))
   const file = path.join(root, "session.json")
   await fs.writeFile(file, JSON.stringify(transfer))
@@ -214,19 +214,41 @@ test("import reports an existing session without a stack trace", async () => {
           project: { id: "global", directory: root, canonical: root },
         })
       }
-      if (url.pathname === "/api/experimental/session/import") return new Response("Conflict", { status: 409 })
+      if (url.pathname === "/api/experimental/session/import") return answer()
       return new Response("Not found", { status: 404 })
     },
   })
 
   try {
-    const [stdout, stderr, exitCode] = await run(["session", "import", file, "--server", server.url.toString()])
-
-    expect(exitCode).toBe(0)
-    expect(stdout).toBe("")
-    expect(stderr).toBe(`Session already exists${os.EOL}`)
+    return await run(["session", "import", file, "--server", server.url.toString()])
   } finally {
     await server.stop(true)
     await fs.rm(root, { recursive: true, force: true })
   }
+}
+
+test("import reports an existing session without a stack trace", async () => {
+  for (const answer of [
+    () => new Response("Conflict", { status: 409 }),
+    () =>
+      Response.json(
+        { _tag: "ConflictError", message: `Session already exists: ${transfer.info.id}`, resource: transfer.info.id },
+        { status: 409 },
+      ),
+  ]) {
+    const [stdout, stderr, exitCode] = await refusedImport(answer)
+    expect(exitCode).toBe(0)
+    expect(stdout).toBe("")
+    expect(stderr).toBe(`Session already exists${os.EOL}`)
+  }
+})
+
+test("import fails, with the server's words, when another session has a message of it", async () => {
+  const message = "A message of it already exists in another session: msg_taken"
+  const [stdout, stderr, exitCode] = await refusedImport(() =>
+    Response.json({ _tag: "ConflictError", message, resource: "msg_taken" }, { status: 409 }),
+  )
+  expect(exitCode).toBe(1)
+  expect(stdout).toBe("")
+  expect(stderr).toContain(message)
 })

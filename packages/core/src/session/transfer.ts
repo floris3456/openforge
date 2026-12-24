@@ -3,7 +3,7 @@ export * as SessionTransfer from "./transfer.js"
 import { SessionTransfer } from "@opencode/schema/session-transfer"
 import { Tool } from "@opencode/schema/tool"
 import { Skill } from "@opencode/schema/skill"
-import { eq } from "drizzle-orm"
+import { eq, inArray } from "drizzle-orm"
 import { Clock, Context, DateTime, Effect, Layer, Schema } from "effect"
 import { map } from "effect/Array"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -31,7 +31,8 @@ export type Data = SessionTransfer.Data
 
 export class ImportConflictError extends Schema.TaggedError<ImportConflictError>()(
   "SessionTransfer.ImportConflictError",
-  { sessionID: Session.ID },
+  // openforge: `messageID` when it isn't the chat that is here already but one of its messages, in another chat.
+  { sessionID: Session.ID, messageID: Schema.optional(SessionMessage.ID) },
 ) {}
 
 export interface Interface {
@@ -197,9 +198,27 @@ const layer = Layer.effect(
           )
           .pipe(
             Effect.catchDefect((defect) =>
-              defect instanceof SessionProjector.SessionAlreadyProjected
-                ? Effect.fail(new ImportConflictError({ sessionID }))
-                : Effect.die(defect),
+              Effect.gen(function* () {
+                if (defect instanceof SessionProjector.SessionAlreadyProjected)
+                  return yield* new ImportConflictError({ sessionID })
+                // A message's ID is one of its own in the whole database; looked for only once the import failed.
+                for (const ids of DatabaseBatch.batches(messages, 1)) {
+                  const taken = yield* db
+                    .select({ id: SessionMessageTable.id })
+                    .from(SessionMessageTable)
+                    .where(
+                      inArray(
+                        SessionMessageTable.id,
+                        ids.map((message) => message.id),
+                      ),
+                    )
+                    .limit(1)
+                    .get()
+                    .pipe(Effect.orDie)
+                  if (taken) return yield* new ImportConflictError({ sessionID, messageID: taken.id })
+                }
+                return yield* Effect.die(defect)
+              }),
             ),
           )
         return yield* sessions.get(sessionID).pipe(Effect.orDie)

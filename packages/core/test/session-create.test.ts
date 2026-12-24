@@ -1634,6 +1634,33 @@ describe("SessionTransfer", () => {
     }),
   )
 
+  it.effect(
+    "rejects a transcript whose messages are here in another session, naming one, and leaves nothing of it",
+    () =>
+      Effect.gen(function* () {
+        const session = yield* Session.Service
+        const transfer = yield* SessionTransfer.Service
+        const template = yield* session.create({ location })
+        const message = SessionMessage.Synthetic.make({
+          id: SessionMessage.ID.create(),
+          type: "synthetic",
+          text: "once",
+          time: { created: DateTime.makeUnsafe(1) },
+        })
+        const copy = (id: Session.ID) =>
+          transfer.import({ data: { info: { ...template, id }, messages: [message] }, location })
+        yield* copy(Session.ID.create())
+        const second = Session.ID.create()
+
+        expect(yield* copy(second).pipe(Effect.flip)).toMatchObject({
+          _tag: "SessionTransfer.ImportConflictError",
+          sessionID: second,
+          messageID: message.id,
+        })
+        expect((yield* session.get(second).pipe(Effect.flip))._tag).toBe("Session.NotFoundError")
+      }),
+  )
+
   it.effect("clamps imported busy and viewed watermarks to their idle transition", () =>
     Effect.gen(function* () {
       const session = yield* Session.Service

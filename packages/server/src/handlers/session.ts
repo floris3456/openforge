@@ -158,8 +158,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                   "SessionTransfer.ImportConflictError",
                   (error) =>
                     new ConflictError({
-                      message: `Session already exists: ${error.sessionID}`,
-                      resource: error.sessionID,
+                      message: error.messageID
+                        ? `A message of it already exists in another session: ${error.messageID}`
+                        : `Session already exists: ${error.sessionID}`,
+                      resource: error.messageID ?? error.sessionID,
                     }),
                 ),
               ),

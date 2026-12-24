@@ -5,6 +5,7 @@ import {
   LocationNotFoundError,
   MessageNotFoundError,
   ServiceUnavailableError,
+  SessionBusyError,
   SessionNotFoundError,
   SkillLoadError,
   UnknownError,
@@ -47,6 +48,11 @@ export function failedMessageDecode(error: Session.MessageDecodeError) {
       Effect.fail(new UnknownError({ message: "Unexpected server error. Check server logs for details.", ref })),
     ),
   )
+}
+
+/** openforge: a chat that never rested while all its messages were read. */
+export function unsettledSession(error: Session.ReadUnsettledError) {
+  return new SessionBusyError({ sessionID: error.sessionID, message: error.message })
 }
 
 /** Snapshot repositories are host state clients cannot repair, so surface only a log reference. */

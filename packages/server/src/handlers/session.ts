@@ -38,6 +38,7 @@ import {
   missingSession,
   skillLoadFailed,
   unavailableMachineFolder,
+  unsettledSession,
 } from "./session-error"
 
 function missingForm(id: Form.ID) {
@@ -173,6 +174,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             .export({ sessionID, sanitize: ctx.query.sanitize, each: SessionExport.message })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.ReadUnsettledError", unsettledSession),
               Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
             )
           return SessionExport.response(read)

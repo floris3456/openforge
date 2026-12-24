@@ -263,7 +263,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: Schema.Struct({ data: PublicSessionTransfer }),
-        error: [SessionNotFoundError, UnknownError],
+        error: [SessionNotFoundError, SessionBusyError, UnknownError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "experimental.session.export",

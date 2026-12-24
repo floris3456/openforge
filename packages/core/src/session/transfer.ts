@@ -46,7 +46,7 @@ export interface Interface {
     each?: (message: SessionMessage.Info) => A
   }) => Effect.Effect<
     { readonly info: Session.Info; readonly messages: ReadonlyArray<A> },
-    Session.NotFoundError | Session.MessageDecodeError
+    Session.NotFoundError | Session.MessageDecodeError | Session.ReadUnsettledError
   >
   readonly import: (input: {
     data: Data

@@ -1,27 +1,38 @@
+import { fullGC, heapStats } from "bun:jsc"
 import { Database } from "bun:sqlite"
 import { expect } from "bun:test"
 import path from "node:path"
 import { PublicSessionTransfer } from "@opencode/protocol/groups/session"
 import { Effect, Schema } from "effect"
+import { HttpServer } from "effect/http"
+import { EventLoop } from "../../ai/src/route"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
+import { ServerProcess } from "../src/process"
 
 // An export of the planner's chat, 51,495 messages, held the owner's service for 5 s: all its messages in one read, and the
 // whole answer written in one go (workspace task yznrr8cybvac).
 
 const codec = Schema.fromJsonString(Schema.Struct({ data: Schema.toCodecJson(PublicSessionTransfer) }))
 
-/** A service with a chat of `count` replies, each a text of 3,000 characters in a part of its own. */
-const service = Effect.fnUntraced(function* (count: number) {
+/** What a service in a folder of its own is started with. */
+const place = Effect.fnUntraced(function* () {
   const directory = yield* tmpdirScoped("session-export-")
   const file = path.join(directory.path, "opencode.db")
-  const handler = yield* ServerFetch.make({
+  const options = {
     database: { path: file },
     config: { directory: directory.path, claude: false },
     fs: { filewatcher: false },
     models: { fetch: false },
-  })
+  }
+  return { directory: directory.path, file, options }
+})
+
+/** A service with a long chat ({@link fill}), asked in this process. */
+const service = Effect.fnUntraced(function* (count: number) {
+  const { directory, file, options } = yield* place()
+  const handler = yield* ServerFetch.make(options)
   const ask = (url: string, body?: unknown) =>
     Effect.promise(() =>
       handler(
@@ -32,8 +43,14 @@ const service = Effect.fnUntraced(function* (count: number) {
         }),
       ),
     )
-  const made = yield* ask("/api/session", { location: { directory: directory.path } })
+  const made = yield* ask("/api/session", { location: { directory } })
   const id: string = (yield* Effect.promise(() => made.json())).data.id
+  fill(file, id, count)
+  return { ask, id }
+})
+
+/** Gives a chat `count` replies, each a text of 3,000 characters in a part of its own. */
+const fill = (file: string, id: string, count: number) => {
   const db = new Database(file)
   db.exec("pragma busy_timeout = 5000")
   const seq = (db.query("select seq from event_sequence where aggregate_id = ?").get(id) as { seq: number }).seq
@@ -60,19 +77,19 @@ const service = Effect.fnUntraced(function* (count: number) {
     db.query("update event_sequence set seq = ? where aggregate_id = ?").run(seq + count, id)
   })()
   db.close()
-  return { ask, id }
-})
+}
 
 /**
- * The most processor time the process used between two turns of the event loop while `work` ran, in milliseconds: how long
- * others wait for it, without what other programs on the machine take.
+ * The most processor time this thread used between two turns of the event loop while `work` ran, in milliseconds: how
+ * long others wait for it, without what other programs on the machine take and what earlier tests left to collect.
  */
 const longest = <A, E, R>(work: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
-    const state = { last: process.cpuUsage(), most: 0 }
+    fullGC()
+    const state = { last: process.threadCpuUsage(), most: 0 }
     const timer = setInterval(() => {
-      const used = process.cpuUsage(state.last)
-      state.last = process.cpuUsage()
+      const used = process.threadCpuUsage(state.last)
+      state.last = process.threadCpuUsage()
       state.most = Math.max(state.most, (used.user + used.system) / 1000)
     }, 1)
     const value = yield* work.pipe(Effect.ensuring(Effect.sync(() => clearInterval(timer))))
@@ -99,7 +116,7 @@ it.live(
       expect(decoded.data.messages).toHaveLength(count)
       expect(decoded.data.messages.at(-1)).toMatchObject({ id: "msg_long_050000", content: [{ type: "text" }] })
       expect((yield* Schema.encodeEffect(codec)(decoded)) === text).toBe(true)
-      expect(read.most).toBeLessThan(150)
+      expect(read.most).toBeLessThan(75)
     }),
   120_000,
 )
@@ -115,4 +132,65 @@ it.live("a chat without messages and one that isn't there are answered as before
     expect(missing.status).toBe(404)
     expect(yield* Effect.promise(() => missing.json())).toMatchObject({ _tag: "SessionNotFoundError" })
   }),
+)
+
+it.live(
+  "a client that goes away ends its export: the reading stops, and what was read is let go",
+  () =>
+    Effect.gen(function* () {
+      const count = 12_000
+      const { directory, file, options } = yield* place()
+      const server = yield* ServerProcess.start<never, never>({
+        ...options,
+        hostname: "127.0.0.1",
+        port: 0,
+        password: "secret",
+      })
+      const headers = { authorization: `Basic ${btoa("opencode:secret")}`, "content-type": "application/json" }
+      const ask = (url: string, init?: RequestInit) =>
+        fetch(new URL(url, HttpServer.formatAddress(server.address)), { ...init, headers })
+      const made = yield* Effect.promise(() =>
+        ask("/api/session", { method: "POST", body: JSON.stringify({ location: { directory } }) }),
+      )
+      const id: string = (yield* Effect.promise(() => made.json())).data.id
+      fill(file, id, count)
+      const url = `/api/experimental/session/${id}/export`
+      /** The buffers alive: each message read is one. */
+      const buffers = () => {
+        fullGC()
+        return heapStats().objectTypeCounts.Uint8Array ?? 0
+      }
+      const quiet = Effect.gen(function* () {
+        yield* Effect.sleep(300)
+        const calls = EventLoop.counts.calls
+        yield* Effect.sleep(300)
+        return EventLoop.counts.calls - calls
+      })
+      const before = buffers()
+
+      const reading = new AbortController()
+      const began = EventLoop.counts.calls
+      const gone = ask(url, { signal: reading.signal }).then(
+        () => "answered",
+        () => "gone",
+      )
+      while (EventLoop.counts.calls < began + count / 4) yield* Effect.sleep(1)
+      expect(buffers() - before).toBeGreaterThan(count / 10)
+      reading.abort()
+      expect(yield* Effect.promise(() => gone)).toBe("gone")
+      expect(yield* quiet).toBeLessThan(10)
+      expect(EventLoop.counts.calls - began).toBeLessThan(count)
+      expect(buffers() - before).toBeLessThan(count / 100)
+
+      const sending = new AbortController()
+      const response = yield* Effect.promise(() => ask(url, { signal: sending.signal }))
+      const body = response.body!.getReader()
+      expect((yield* Effect.promise(() => body.read())).done).toBe(false)
+      expect(buffers() - before).toBeGreaterThan(count / 2)
+      sending.abort()
+      yield* Effect.promise(() => body.closed.catch(() => undefined))
+      expect(yield* quiet).toBeLessThan(10)
+      expect(buffers() - before).toBeLessThan(count / 100)
+    }),
+  120_000,
 )

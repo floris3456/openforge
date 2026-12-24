@@ -1,16 +1,19 @@
 import { describe, expect } from "bun:test"
+import { EventLoop } from "@opencode/ai/route"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { SessionEvent } from "@opencode/core/session/event"
+import { ReadUnsettledError } from "@opencode/core/session/error"
 import { SessionHistory } from "@opencode/core/session/history"
 import { SessionInPieces } from "@opencode/core/session/in-pieces"
 import type { SessionMessage } from "@opencode/core/session/message"
+import { SessionKept } from "@opencode/core/session/kept-history"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { asc, eq, sql } from "drizzle-orm"
-import { Effect, Layer } from "effect"
+import { Effect, Exit, Fiber, Layer } from "effect"
 import { TestDatabase } from "./lib/database"
 import { testEffect } from "./lib/effect"
 import { KeptHistory } from "./lib/kept-history"
@@ -161,6 +164,85 @@ describe("all messages of a chat, read in pieces", () => {
       const read = yield* reading(db, [unseen])
       expect(read.messages).toEqual(yield* whole(db))
       expect(JSON.stringify(read.messages[3])).toContain("elsewhere")
+    }),
+  )
+
+  /** Reads a chat in which `change` happens at the end of every round, and tells how it ended and after how many. */
+  const restless = <E>(db: Db, change: Effect.Effect<unknown, E>) =>
+    Effect.gen(function* () {
+      const rounds = { count: 0 }
+      const error = yield* SessionInPieces.read(
+        db,
+        sessionID,
+        each,
+        Effect.suspend(() => {
+          rounds.count++
+          return change
+        }),
+      ).pipe(Effect.flip)
+      return { error, rounds: rounds.count, watching: SessionKept.watching(db, sessionID) }
+    })
+  const unsettled = expect.any(ReadUnsettledError)
+
+  it.live("a chat reverted again and again ends the read, in words", () =>
+    Effect.gen(function* () {
+      const db = yield* long
+      const revert = changes(db, yield* Bus.Service, numbers(7))["session.revert.committed"]!
+      const read = yield* restless(db, revert)
+      expect(read).toEqual({ error: unsettled, rounds: SessionInPieces.STARTS, watching: 0 })
+      expect((read.error as ReadUnsettledError).message).toContain("Try again")
+    }),
+  )
+
+  it.live("so does a chat that never rests, though nothing of it has to be read again", () =>
+    Effect.gen(function* () {
+      const db = yield* long
+      const bus = yield* Bus.Service
+      const read = yield* restless(db, bus.publish(SessionEvent.Viewed, { sessionID, idle: 1 }))
+      expect(read).toEqual({ error: unsettled, rounds: SessionInPieces.ROUNDS, watching: 0 })
+    }),
+  )
+
+  it.live("and one whose number goes on without an event of this process", () =>
+    Effect.gen(function* () {
+      const db = yield* long
+      const read = yield* restless(
+        db,
+        db.run(sql`update event_sequence set seq = seq + 1 where aggregate_id = ${sessionID}`),
+      )
+      expect(read).toMatchObject({ error: unsettled, watching: 0 })
+      expect(read.rounds).toBeLessThan(SessionInPieces.ROUNDS)
+    }),
+  )
+
+  it.live("a reader that goes away in the middle: it reads no further, and nothing of it stays", () =>
+    Effect.gen(function* () {
+      const db = yield* long
+      const made: WeakRef<object>[] = []
+      const fiber = yield* SessionInPieces.read(
+        db,
+        sessionID,
+        (message) => {
+          const value = { text: JSON.stringify(message) }
+          made.push(new WeakRef(value))
+          // As long as decoding takes in a long chat, so the event loop has its turn after each.
+          const until = performance.now() + EventLoop.SLICE_MS
+          while (performance.now() < until);
+          return value
+        },
+        Effect.void,
+      ).pipe(Effect.forkChild)
+      while (made.length < 10) yield* Effect.sleep(1)
+      expect(SessionKept.watching(db, sessionID)).toBe(1)
+      expect(Exit.isFailure(yield* Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))))).toBe(true)
+      const count = made.length
+      expect(count).toBeLessThan(50)
+      expect(SessionKept.watching(db, sessionID)).toBe(0)
+      yield* Effect.sleep(100)
+      expect(made).toHaveLength(count)
+      Bun.gc(true)
+      // The engine may still see one or two on its stack.
+      expect(made.filter((ref) => ref.deref() !== undefined).length).toBeLessThan(5)
     }),
   )
 

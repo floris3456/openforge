@@ -278,6 +278,10 @@ export const watch = (db: DatabaseService, sessionID: SessionSchema.ID): Effect.
     )
   })
 
+/** How many readers have a chat's changes noted ({@link watch}): for tests, which show that none stays behind. */
+export const watching = (db: DatabaseService, sessionID: SessionSchema.ID) =>
+  registries.get(db)?.watches.get(sessionID)?.size ?? 0
+
 const begin = (state: Registry) =>
   Effect.sync(() => {
     state.writing++

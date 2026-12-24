@@ -4,21 +4,25 @@ import { rm, stat } from "node:fs/promises"
 import path from "node:path"
 
 const BATCH = 256
+// An output that alone takes the space of a hundred ordinary ones (4 KB, one block each for it and its exit file). The
+// runner writes at most 8 MiB, so what fills the space are many large ones, not a single one.
+const LARGE = 1024 ** 2
 
 export type Options = {
   /** Files of commands still known, which stay whatever their age. */
   readonly keep: ReadonlySet<string>
   /** Milliseconds a command's files stay after the last change. */
   readonly retention: number
-  /** Bytes on the disk that all commands' files may take together. */
+  /** Bytes on the disk that all other commands' files may take together. */
   readonly space: number
 }
 
 type Command = { readonly files: string[]; changed: number; bytes: number }
 
 /**
- * Removes the files of commands past the retention, then those of the oldest until all of them fit in the space. A
- * command's files (its output, its exit and what a stopped write left) go together. Returns what stays.
+ * Removes the files of commands past the retention. When the rest takes more than the space, the large outputs go first
+ * and then the others, each time the oldest, until it fits. A command's files (its output, its exit and what a stopped
+ * write left) go together. Returns what stays, without what is kept.
  */
 export async function clean(files: ReadonlyArray<string>, options: Options) {
   const commands = new Map<string, Command>()
@@ -38,15 +42,22 @@ export async function clean(files: ReadonlyArray<string>, options: Options) {
       command.bytes += info.blocks ? info.blocks * 512 : info.size
     })
   }
+  const remove = (command: Command) =>
+    Promise.all(command.files.map((file) => rm(file, { force: true }).catch(() => undefined)))
   const cutoff = Date.now() - options.retention
-  const oldest = [...commands.values()].sort((a, b) => a.changed - b.changed)
-  const left = { commands: oldest.length, bytes: oldest.reduce((total, command) => total + command.bytes, 0) }
-  for (const command of oldest) {
-    if (command.changed >= cutoff && left.bytes <= options.space) break
+  const left: Command[] = []
+  for (const command of commands.values()) {
     if (command.files.some((file) => options.keep.has(file))) continue
-    await Promise.all(command.files.map((file) => rm(file, { force: true }).catch(() => undefined)))
-    left.commands--
-    left.bytes -= command.bytes
+    if (command.changed < cutoff) await remove(command)
+    else left.push(command)
   }
-  return left
+  left.sort((a, b) => Number(b.bytes >= LARGE) - Number(a.bytes >= LARGE) || a.changed - b.changed)
+  let bytes = left.reduce((total, command) => total + command.bytes, 0)
+  let gone = 0
+  while (gone < left.length && bytes > options.space) {
+    const command = left[gone++]!
+    await remove(command)
+    bytes -= command.bytes
+  }
+  return { commands: left.length - gone, bytes }
 }

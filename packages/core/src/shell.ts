@@ -41,8 +41,9 @@ export type Info = Shell.Info
 export const Event = Shell.Event
 
 export const RETENTION = Duration.days(7)
-// All commands' files together. Measured in the busiest hour of a home with dozens of agents (24 Dec 2026): 50 commands a
-// minute, 4 KB each, one in ten with its path given; a week of nothing but such hours takes about 600 MB.
+// The files of all ended commands together, but for those still known. Measured in the busiest hour of a home with
+// dozens of agents (24 Dec 2026): 50 commands a minute, 4 KB each, one in ten with its path given; a week of nothing but
+// such hours takes about 600 MB.
 const SPACE = 2 * 1024 ** 3
 const SPAN_COMMAND_LIMIT = 200
 export const DIRECTORY = ShellRunner.DIRECTORY

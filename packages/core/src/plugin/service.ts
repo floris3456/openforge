@@ -15,7 +15,10 @@ export interface Interface {
     options?: { readonly includeFiles?: boolean; readonly revision?: string },
   ) => Effect.Effect<Plugin.GuiBundle | undefined>
   readonly close: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<void>
-  /** Wait for announced updates and activation to settle; failures remain in the inventory. */
+  /**
+   * Wait for announced updates and activation to settle; failures remain in the inventory.
+   * openforge: once the plugins are closed it interrupts, but for a plugin's own finalizers.
+   */
   readonly awaitActivation: Effect.Effect<void>
   /** Keep readiness pending while preparing an update. Run the returned Effect to release it. */
   readonly hold: () => Effect.Effect<Effect.Effect<void>>

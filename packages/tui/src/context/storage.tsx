@@ -16,8 +16,7 @@ type Options<Value extends object> = {
   readonly key?: string
   /**
    * openforge: a change shows here at once and not only when it is written, for a store that the next key reads. Each
-   * mutation then runs more than once, so it may change nothing but its draft,
-   * and changes nothing more in a draft that has it already.
+   * mutation then runs more than once: it may change nothing but its draft, and nothing more in one that has it already.
    */
   readonly immediate?: boolean
 }

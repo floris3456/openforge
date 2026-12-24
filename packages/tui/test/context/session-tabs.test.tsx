@@ -1022,7 +1022,9 @@ test("tracks a temporary new session tab across close and creation", async () =>
     setup.route.navigate({ type: "home" })
     await wait(() => setup.tabs.newTab())
     setup.route.navigate({ type: "session", sessionID: "third" })
-    expect(setup.tabs.newTab()).toBe(true)
+    // openforge: the chat's own tab is there at once, so the temporary one needn't stand in for it. Never both, never none.
+    const own = setup.tabs.tabs().some((tab) => tab.sessionID === "third")
+    expect(setup.tabs.newTab()).toBe(!own)
     await wait(() => setup.tabs.current() === "third" && setup.tabs.tabs().some((tab) => tab.sessionID === "third"))
 
     expect(setup.tabs.newTab()).toBe(false)

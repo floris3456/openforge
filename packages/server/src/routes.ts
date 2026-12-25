@@ -32,6 +32,7 @@ import { MachineCommand } from "@opencode/core/machine/command"
 import { MachineLocations } from "@opencode/core/machine/locations"
 import { MachinePersistentPty } from "@opencode/core/machine/persistent-pty"
 import { MachineShell } from "@opencode/core/machine/shell"
+import { ShellProgram } from "@opencode/core/shell/program"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellWrap } from "@opencode/core/shell/wrap"
 import { Job } from "@opencode/core/job"
@@ -267,6 +268,7 @@ function makeRoutes(
         options.runner?.command?.length ? { launch: ShellRunner.detached(options.runner.command) } : {},
       ),
     ),
+    ...(options.commands ? [ShellProgram.node.replace(ShellProgram.configured(options.commands))] : []),
     MachineCommand.node.replace(MachineCommand.configured({ worker: options.machines?.worker })),
     ...(options.sandbox?.command?.length
       ? [

@@ -6,6 +6,7 @@ export * as ServiceRecorder from "./service-recorder"
 // stall of its event loop, seen from a worker thread with what the main thread was doing.
 
 import { ServiceRecord } from "@opencode/client/service-record"
+import { takeSlowStatements, type SlowStatements } from "@opencode/server/slow-statements"
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { Worker } from "node:worker_threads"
 import { profile, samplingProfilerStackTraces, startSamplingProfiler, type SamplingProfileStackTraces } from "bun:jsc"
@@ -17,15 +18,13 @@ declare module "bun:jsc" {
   function samplingProfilerStackTraces(): SamplingProfileStackTraces
 }
 
-/** Bounded, as every log: past `limit` bytes at a start, only the last `kept` stay. */
-const limit = 1024 * 1024
-const kept = 256 * 1024
+/** Bounded, as every log: past `limit` bytes, at a start and looked at each minute, it goes back to `kept` (`trimmed`). */
+const limit = 2 * 1024 * 1024
+const kept = 1024 * 1024
 /** How long the event loop may not run before a stall is recorded, unless OPENFORGE_STALL_MS says otherwise. */
-const stallMs = 5_000
+const stallMs = 1_000
 /** How often the samples are taken off the profiler and dropped when no stall came: each take costs, keeping them less. */
 const drainMs = 2_000
-/** Stalls one service records at most, to keep the record bounded while it runs; its next start trims it. */
-const stallLimit = 500
 
 /** Takes the reason a starter passed out of the environment, so the service's own children don't inherit it. */
 export function takeReason() {
@@ -58,9 +57,10 @@ export function begin(registration: string, version: string, reason: string | un
 /**
  * Records each time the event loop does not run for `threshold` ms: a worker thread, which runs on while the main
  * thread is stuck, writes a `stall` line then, with the main thread's state from /proc on Linux, and a `resumed` line
- * once the loop runs again. A service killed in its stall leaves the first. Returns a stop function.
+ * once the loop runs again, with what the main thread waited for at each look meanwhile. A service killed in its stall
+ * leaves the first. Returns a stop function.
  */
-export function watch(file: string, threshold: number) {
+export function watch(file: string, threshold: number, size = { limit, kept, every: 60_000 }) {
   const beats = new Int32Array(new SharedArrayBuffer(4))
   const sampled = sample(file, threshold)
   // The loop beats well within the threshold, so a gap between two beats is never a stall.
@@ -78,7 +78,7 @@ export function watch(file: string, threshold: number) {
       file,
       pid: process.pid,
       threshold,
-      limit: stallLimit,
+      size,
       linux: process.platform === "linux",
       beats: beats.buffer,
     },
@@ -95,7 +95,8 @@ export function watch(file: string, threshold: number) {
  * What the main thread ran during each stall, from JavaScriptCore's sampling profiler: its own thread takes the main
  * thread's stack every 50 ms, also while that thread is stuck in a native call, so a 5 s stall has about 100 samples.
  * A beat that came `threshold` ms late takes the samples and writes a `stalled in` line naming the stacks the stall's
- * samples share most; otherwise the samples are taken and dropped every 2 s.
+ * samples share most, and the database's slow statements since the beat before; otherwise the samples are taken and
+ * dropped every 2 s.
  * Its cost, measured on the Mac against a service without it, 40 s runs (run/evidence/b0vtwejpw7w2): a start with the
  * owner's 1.7 GB store, 6 chats resumed and a TUI on a 35,000-message chat, 6.84 s of CPU without and 6.86 s with
  * (4 runs each, ±0.2 s); a quiet one, 4.16 s both. A sample every 10 ms with the samples taken 4 times a second cost
@@ -105,16 +106,17 @@ function sample(file: string, threshold: number) {
   // `profile` leaves its interval (in microseconds) set for the profiler started after it.
   profile(() => {}, 50_000)
   startSamplingProfiler()
-  const state = { last: performance.now(), drained: performance.now(), stalls: 0 }
+  const state = { last: performance.now(), drained: performance.now() }
   return {
     beat() {
       const now = performance.now()
       const late = now - state.last
       state.last = now
+      const statements = takeSlowStatements()
       if (late < threshold && now - state.drained < drainMs) return
       state.drained = now
       const traces = samplingProfilerStackTraces().traces
-      if (late < threshold || state.stalls++ >= stallLimit) return
+      if (late < threshold) return
       // The samples since the last drain, of which the stall's are the last `late` ms.
       const end = Math.max(...traces.map((trace) => trace.timestamp))
       ServiceRecord.write(
@@ -124,7 +126,7 @@ function sample(file: string, threshold: number) {
         stalledIn(
           traces.filter((trace) => trace.timestamp >= end - late / 1000),
           late,
-        ),
+        ) + (statements ? `; ${statementsIn(statements)}` : ""),
       )
     },
   }
@@ -157,6 +159,23 @@ export function stalledIn(traces: readonly Trace[], late: number) {
     `${(late / 1000).toFixed(1)} s, ${traces.length} samples` +
     top.map(([stack, count]) => `; ${Math.round((count / Math.max(1, traces.length)) * 100)}% ${stack}`).join("")
   ).slice(0, 1500)
+}
+
+/**
+ * The slow statements of a stall, by the longest one's text without any value: the service's own statements carry theirs
+ * apart, and what one names in its text all the same goes.
+ */
+export function statementsIn(slow: SlowStatements) {
+  const text = slow.longest.sql
+    .replace(/'(?:[^']|'')*'/g, "?")
+    .replace(/(?<![\w"`])-?\d+(?:\.\d+)?\b/g, "?")
+    .replace(/\s+/g, " ")
+    .trim()
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
+  const longest = `${seconds(slow.longest.took)}: ${text.length > 400 ? `${text.slice(0, 399)}…` : text}`
+  return slow.count === 1
+    ? `a database statement took ${longest}`
+    : `${slow.count} database statements took ${seconds(slow.took)}, the longest ${longest}`
 }
 
 const plumbing = new Set([
@@ -222,10 +241,29 @@ function trim(file: string) {
   try {
     if (statSync(file).size <= limit) return
     const text = readFileSync(file, "utf8")
-    const tail = text.slice(text.indexOf("\n", text.length - kept) + 1)
-    writeFileSync(file + ".tmp", tail)
+    writeFileSync(file + ".tmp", trimmed(text, kept))
     renameSync(file + ".tmp", file)
   } catch {}
+}
+
+/**
+ * The record's newest lines in `kept` bytes. Its starts and ends come before the stalls, which are many: how the service
+ * before ended is read from them. Runs in the watcher too, so it uses nothing from outside itself.
+ */
+export function trimmed(text: string, kept: number) {
+  const lines = text.split("\n").filter((line) => line !== "")
+  const stall = /^\S+ \d+ (?:stall|stalled in|resumed): /
+  const keep = new Set<number>()
+  let left = kept
+  for (const stalls of [false, true])
+    for (let index = lines.length - 1; index >= 0; index--) {
+      const line = lines[index]!
+      if (stall.test(line) !== stalls) continue
+      left -= Buffer.byteLength(line) + 1
+      if (left < 0) break
+      keep.add(index)
+    }
+  return lines.flatMap((line, index) => (keep.has(index) ? [line + "\n"] : [])).join("")
 }
 
 function up() {
@@ -235,12 +273,14 @@ function up() {
 }
 
 // The worker's source, run with `eval`: a compiled release has no file for it. Plain JavaScript, Node APIs only.
-// It polls every 100 ms, or a quarter of the threshold if that is shorter. On Linux it reads the main thread's /proc stat on each beat, so a stall's CPU time and
-// major page faults count from its start. CLK_TCK is 100 on Linux.
+// It polls every 100 ms, or a quarter of the threshold if that is shorter. On Linux it reads the main thread's /proc stat on
+// each beat, so a stall's CPU time and major page faults count from its start, and at each poll once a beat is late, so
+// that a stall's end says what it waited for all through it. CLK_TCK is 100 on Linux.
 const watcher = `
 const { workerData } = require("node:worker_threads")
-const { appendFileSync, readFileSync } = require("node:fs")
-const { file, pid, threshold, limit, linux } = workerData
+const { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } = require("node:fs")
+const { file, pid, threshold, size, linux } = workerData
+const trimmed = ${trimmed.toString()}
 const beats = new Int32Array(workerData.beats)
 const task = "/proc/" + pid + "/task/" + pid + "/"
 const write = (event, text) => {
@@ -270,7 +310,26 @@ let since = Date.now()
 let polled = since
 let base = stat()
 let stalled = false
-let stalls = 0
+let looked = since
+const waits = new Map()
+const look = () => {
+  const now = stat()
+  if (!now || !now.state) return
+  const wait = now.state === "R" ? "computing" : read(task + "wchan").trim().replace(/^0?$/, now.state === "D" ? "an unnamed wait" : "asleep")
+  waits.set(wait, (waits.get(wait) || 0) + 1)
+}
+const waited = () => {
+  const all = [...waits.values()].reduce((sum, count) => sum + count, 0)
+  return all === 0 ? "" : "; " + all + " looks: " + [...waits].sort((a, b) => b[1] - a[1]).slice(0, 5)
+    .map(([wait, count]) => Math.round((count / all) * 100) + "% " + wait).join(", ")
+}
+const trim = () => {
+  try {
+    if (statSync(file).size <= size.limit) return
+    writeFileSync(file + ".tmp", trimmed(readFileSync(file, "utf8"), size.kept))
+    renameSync(file + ".tmp", file)
+  } catch {}
+}
 setInterval(() => {
   const now = Date.now()
   const late = now - polled
@@ -278,20 +337,25 @@ setInterval(() => {
   const value = Atomics.load(beats, 0)
   if (value !== seen) {
     const sample = stat()
-    if (stalled && stalls <= limit) write("resumed", "the event loop ran again after " + seconds(now - since) + (sample && base
+    if (stalled) write("resumed", "the event loop ran again after " + seconds(now - since) + (sample && base
       ? "; meanwhile the main thread used " + (sample.cpu - base.cpu).toFixed(1) + " s CPU and had " + (sample.faults - base.faults) + " major page faults"
-      : ""))
+      : "") + waited())
+    // While the loop runs, and not right after a stall, when the main thread writes its own line.
+    else if (now - looked >= size.every) {
+      looked = now
+      trim()
+    }
+    waits.clear()
     seen = value
     since = now
     base = sample
     stalled = false
     return
   }
+  // The loop beats every 250 ms or a quarter of the threshold: later than that and a poll, a beat is late.
+  if (linux && now - since > Math.min(250, threshold / 4) + 100) look()
   if (stalled || now - since < threshold) return
   stalled = true
-  stalls++
-  if (stalls === limit + 1) write("stall", "more than " + limit + " stalls since this service started; no more are recorded")
-  if (stalls > limit) return
   write("stall", "the event loop has not run for " + seconds(now - since) +
     (late >= threshold ? " (nor this watcher for " + seconds(late) + ": the whole process was stopped or starved)" : "") +
     "; " + describe(stat()))

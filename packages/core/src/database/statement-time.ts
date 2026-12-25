@@ -5,3 +5,30 @@
  * before it, such as for the connection behind another fiber's transaction, is not part of it.
  */
 export const StatementTime = { slow: -1 }
+
+/**
+ * The slow statements since somebody last asked (`takeSlowStatements`): how many, how long they held the thread together,
+ * and the text of the longest, as it was prepared. The service record names them when the event loop stood still.
+ */
+export interface SlowStatements {
+  readonly count: number
+  readonly took: number
+  readonly longest: { readonly sql: string; readonly took: number }
+}
+
+const since: { slow: SlowStatements | undefined } = { slow: undefined }
+
+export function noteSlowStatement(sql: string, took: number) {
+  const before = since.slow
+  since.slow = {
+    count: (before?.count ?? 0) + 1,
+    took: (before?.took ?? 0) + took,
+    longest: before && before.longest.took >= took ? before.longest : { sql, took },
+  }
+}
+
+export function takeSlowStatements() {
+  const slow = since.slow
+  since.slow = undefined
+  return slow
+}

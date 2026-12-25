@@ -1933,7 +1933,7 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     fake.review.reviews[TASK] = review({ rounds: [replaced], waiting: parts.slice(1) })
     setup.app.mockInput.pressEnter()
     const next = await setup.frame((frame) => frame.includes("Ctrl+Z") && frame.includes("1 text"))
-    expect(next).toContain("Passed: Street cards. Ctrl+Z takes it back.")
+    expect(next).toContain("Passed. Ctrl+Z undoes it.")
     setup.app.mockInput.pressKey("p")
     const after = await setup.frame((frame) => frame.includes("Whole review: Enter"))
     expect(after).not.toContain("undoes it")

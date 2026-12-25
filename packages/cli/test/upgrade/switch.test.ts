@@ -267,6 +267,30 @@ describe("switch", () => {
     }),
   )
 
+  it.live("removes nothing itself: old releases and copies are set aside for the service that runs next", () =>
+    Effect.gen(function* () {
+      const test = yield* installed("0.1.0", { version: "0.1.1" })
+      const { layout } = test.switching
+      yield* Effect.promise(() => Promise.all(["0.0.7", "0.0.8", "0.0.9"].map((version) => keep(layout, version))))
+      const copy = ReleaseSwitch.copyOf(test.switching, "0.0.8")
+      yield* Effect.promise(() => fs.writeFile(copy, "the database 0.0.8 left"))
+      yield* Effect.promise(() => fs.writeFile(ReleaseSwitch.copyOf(test.switching, "0.1.0"), "an earlier copy"))
+      const result = yield* ReleaseSwitch.run(test.switching, { from: "0.1.0", to: "0.1.1" }).pipe(test.provide)
+      expect(result).toEqual({ type: "switched", from: "0.1.0", to: "0.1.1" })
+      expect(yield* ReleaseLayout.installed(layout).pipe(test.provide)).toEqual(["0.1.1", "0.1.0", "0.0.9"])
+      const old = (yield* Effect.promise(() => fs.readdir(layout.old))).toSorted()
+      expect(old.map((name) => name.slice(0, name.lastIndexOf(".")))).toEqual([
+        "0.0.7",
+        "0.0.8",
+        "opencode.db.replaced",
+      ])
+      expect(
+        yield* Effect.promise(() => fs.readFile(path.join(layout.old, old[1]!, path.basename(copy)), "utf8")),
+      ).toBe("the database 0.0.8 left")
+      expect(migrations(ReleaseSwitch.copyOf(test.switching, "0.1.0"))).toEqual(["m-0.1.0"])
+    }),
+  )
+
   it.live("replaces a database that is mostly free space with a compact one, which keeps every row", () =>
     Effect.gen(function* () {
       const test = yield* installed("0.1.0", { version: "0.1.1" })

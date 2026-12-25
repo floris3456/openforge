@@ -43,7 +43,7 @@ export type Options = {
 
 /**
  * Sent to a `copy`: `finish` after `copied`, once the service has stopped; `fold` after `finished`, once the next one
- * runs; or `drop` to give up, at any time.
+ * runs. To any: `drop` to give up, at any time.
  */
 export type Go = "finish" | "fold" | "drop"
 
@@ -59,10 +59,26 @@ export type Reply =
   | { readonly type: "folded"; readonly whole: boolean }
   | { readonly type: "failed"; readonly error: string; readonly full?: boolean }
 
-const step = 64 * 1024 * 1024
+// A step's size follows the time the one before took, as what holds up everything else on the disk is a file's pieces,
+// not its bytes: a database cloned at every switch lies in hundreds of thousands, 64 MB of it in thousands. After every
+// `flush` steps what they did goes to the disk (`flusher`), so that no large part of it is written at once. The first
+// steps read what of the file system isn't in memory yet, while others wait: so they begin with the least, and flush
+// after 1 step, then 2, 4, up to `flush`. After each step comes a rest of a `share` times as long as it took, its flush
+// included: a busy disk is left alone longer. A removal takes its time; for a copy somebody waits, and the write-ahead
+// log grows meanwhile. Times in milliseconds.
+// Measured with 570,000 pieces on a disk with the pace of a busy PC's, another program's longest wait while a copy is
+// removed: 0.2 s, with the removal taking about a minute; 0.4 to 0.8 s when it began with 16 steps from 1 MB on; 4.7 s
+// in steps of 64 MB, each with an fsync (workspace task ds393szv547t).
+const steps = {
+  least: 64 * 1024,
+  most: 64 * 1024 * 1024,
+  flush: 16,
+  aim: 5,
+  share: { copy: 1, removal: 3 },
+  rest: 5,
+  longest: 30_000,
+}
 const buffered = 8 * 1024 * 1024
-// Between two steps, for what the running service has to write.
-const pause = 20
 // Kept free beside the copy, for what the service writes until the switch is done, three times as with the log in `copy`.
 const margin = 256 * 1024 * 1024
 
@@ -90,6 +106,11 @@ if (port) {
       await new Promise<void>((resolve) => (heard.wake = resolve))
     }
   }
+  // Ends early when the switch drops it.
+  const rest = async (time: number) => {
+    await Promise.race([Bun.sleep(time), new Promise<void>((resolve) => (heard.wake = resolve))])
+    dropped()
+  }
   port.on("message", (go: Go) => {
     heard.go = go
     heard.wake?.()
@@ -100,14 +121,14 @@ if (port) {
   const send = (reply: Reply) => port.postMessage(reply)
   const work = async () => {
     if (request.type === "statement") return void statement(request.file, request.sql, request.params)
-    if (request.type === "discard") return discard(request.file)
+    if (request.type === "discard") return discard(request.file, rest)
     if (request.type === "file") {
-      await duplicate(fs.openSync(request.from, "r"), request, dropped)
+      await duplicate(fs.openSync(request.from, "r"), request, rest)
       return
     }
     if (request.type === "fold") return send({ type: "folded", whole: foldLeft(request.file) })
     await copy(request, {
-      dropped,
+      rest,
       copied: async (value) => {
         send({ type: "copied", ...value })
         await until("finish")
@@ -135,7 +156,7 @@ function statement(file: string, sql: string, params: ReadonlyArray<string>) {
 async function copy(
   request: Request & { type: "copy" },
   on: {
-    readonly dropped: () => void
+    readonly rest: Rest
     readonly copied: (value: Copied) => Promise<void>
     readonly finished: (value: Finished) => Promise<void>
   },
@@ -155,7 +176,7 @@ async function copy(
     one(live, "SELECT count(*) FROM sqlite_master")
     // The log needs room three times: for its copy, and for its pages where they are folded in, in the copy and in the
     // live database, whose blocks a clone keeps in use.
-    const copied = await duplicate(source, { ...request, beside: 3 * size(`${request.from}-wal`) }, on.dropped)
+    const copied = await duplicate(source, { ...request, beside: 3 * size(`${request.from}-wal`) }, on.rest)
     log = openLog(`${request.from}-wal`, `${request.to}-wal`)
     // It also folds in what the log held when the transaction began. No commit can fold in more until that ends.
     await log.ahead(() => counted(writer))
@@ -377,7 +398,7 @@ async function counted(db: Database) {
   for (let tries = 0; tries < 50; tries++) {
     const found = frames(db)
     if (found >= 0) return found
-    await Bun.sleep(pause)
+    await Bun.sleep(20)
   }
   return 0
 }
@@ -407,12 +428,37 @@ function size(file: string) {
   return fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0
 }
 
-/** Copies the open file `source`, named `from`, to the new file `to`, on the disk once it returns. */
-async function duplicate(
-  source: number,
-  request: { from: string; to: string; beside?: number } & Options,
-  dropped: () => void,
+type Rest = (time: number) => Promise<void>
+
+/** Has `work` do `bytes` bytes, a step at a time, each short enough to hold nothing else up for long. */
+export async function paced(
+  bytes: number,
+  kind: keyof typeof steps.share,
+  on: { readonly work: (at: number, length: number) => void; readonly flush: () => void; readonly rest: Rest },
 ) {
+  let step = steps.least
+  let group = 1
+  for (let at = 0, unflushed = 1; at < bytes; unflushed++) {
+    const length = Math.min(step, bytes - at)
+    const from = performance.now()
+    on.work(at, length)
+    const worked = performance.now() - from
+    at += length
+    if (unflushed === group || at === bytes) {
+      on.flush()
+      unflushed = 0
+      group = Math.min(steps.flush, group * 2)
+    }
+    const next = step * Math.min(2, Math.max(0.25, steps.aim / worked))
+    // Whole 64 KB, as a clone takes only whole blocks.
+    step = Math.min(steps.most, Math.max(1, Math.round(next / steps.least)) * steps.least)
+    const took = performance.now() - from
+    if (at < bytes) await on.rest(Math.min(steps.longest, Math.max(steps.rest, took * steps.share[kind])))
+  }
+}
+
+/** Copies the open file `source`, named `from`, to the new file `to`, on the disk once it returns. */
+async function duplicate(source: number, request: { from: string; to: string; beside?: number } & Options, rest: Rest) {
   const bytes = fs.fstatSync(source).size
   const clones = request.clone !== false && bytes > 0
   if (clones && process.platform === "darwin" && cloneWhole(request.from, request.to)) {
@@ -422,27 +468,26 @@ async function duplicate(
   }
   const target = fs.openSync(request.to, "wx", 0o600)
   try {
-    const clone = clones && process.platform === "linux" ? await cloneRange() : undefined
-    const cloned = clone?.(target, source, 0, Math.min(step, bytes)) ?? false
+    const system = process.platform === "linux" ? await linux() : undefined
+    const clone = clones ? system?.clone : undefined
+    // The first block says whether this file system clones; the steps then clone it once more with the rest.
+    const cloned = clone?.(target, source, 0, Math.min(steps.least, bytes)) ?? false
     room(request, cloned ? 0 : bytes)
     const buffer = cloned ? undefined : Buffer.allocUnsafe(buffered)
-    for (let at = cloned ? Math.min(step, bytes) : 0; at < bytes; ) {
-      const end = Math.min(at + step, bytes)
-      if (!buffer) {
-        if (!clone!(target, source, at, end - at)) throw new Error(`could not clone it past ${amount(at)}`)
-        at = end
-      }
-      while (buffer && at < end) {
-        const read = fs.readSync(source, buffer, 0, Math.min(buffer.length, end - at), at)
-        if (read === 0) throw new Error("the copy is cut off")
-        write(target, buffer, read, at)
-        at += read
-      }
-      fs.fsyncSync(target)
-      if (at < bytes) await Bun.sleep(pause)
-      dropped()
-    }
-    fs.fsyncSync(target)
+    await paced(bytes, "copy", {
+      work: (at, length) => {
+        const end = at + length
+        if (!buffer && !clone!(target, source, at, length)) throw new Error(`could not clone it past ${amount(at)}`)
+        while (buffer && at < end) {
+          const read = fs.readSync(source, buffer, 0, Math.min(buffer.length, end - at), at)
+          if (read === 0) throw new Error("the copy is cut off")
+          write(target, buffer, read, at)
+          at += read
+        }
+      },
+      flush: flusher(target, cloned ? system : undefined),
+      rest,
+    })
     return { cloned, bytes }
   } finally {
     fs.closeSync(target)
@@ -481,41 +526,68 @@ function cloneWhole(from: string, to: string) {
   }
 }
 
-// FICLONERANGE of <linux/fs.h>, the same number on x64 and arm64.
+// Of <linux/fs.h> and <linux/btrfs.h>, the same numbers on x64 and arm64.
 const FICLONERANGE = 0x4020940dn
+const BTRFS_IOC_START_SYNC = 0x80089418n
+const BTRFS_IOC_WAIT_SYNC = 0x40089416n
 
-async function cloneRange() {
+type Linux = NonNullable<Awaited<ReturnType<typeof linux>>>
+
+/**
+ * Puts on the disk what was done to `target`, whose data is there already. On btrfs that is a commit of the file
+ * system: its fsync of a file that was cloned or cut writes down all the pieces the file has, and every other fsync
+ * waits for that, for seconds with hundreds of thousands of them.
+ */
+function flusher(target: number, system: Linux | undefined) {
+  return () => {
+    if (!system?.commit(target)) fs.fsyncSync(target)
+  }
+}
+
+async function linux() {
   const ffi = await import("bun:ffi")
   for (const name of ["libc.so.6", "libc.musl-x86_64.so.1", "libc.musl-aarch64.so.1", "libc.so"]) {
     try {
       const { ioctl } = ffi.dlopen(name, {
         ioctl: { args: [ffi.FFIType.i32, ffi.FFIType.u64, ffi.FFIType.ptr], returns: ffi.FFIType.i32 },
       }).symbols
-      return (target: number, source: number, at: number, length: number) =>
-        // struct file_clone_range: the source, its offset, the length and the target's offset, 64 bits each.
-        ioctl(
-          target,
-          FICLONERANGE,
-          ffi.ptr(BigInt64Array.of(BigInt(source), BigInt(at), BigInt(length), BigInt(at))),
-        ) === 0
+      return {
+        clone: (target: number, source: number, at: number, length: number) =>
+          // struct file_clone_range: the source, its offset, the length and the target's offset, 64 bits each.
+          ioctl(
+            target,
+            FICLONERANGE,
+            ffi.ptr(BigInt64Array.of(BigInt(source), BigInt(at), BigInt(length), BigInt(at))),
+          ) === 0,
+        /** Commits btrfs's running transaction and waits for it; false on another file system. */
+        commit(target: number) {
+          const transaction = new BigUint64Array(1)
+          return (
+            ioctl(target, BTRFS_IOC_START_SYNC, ffi.ptr(transaction)) === 0 &&
+            ioctl(target, BTRFS_IOC_WAIT_SYNC, ffi.ptr(transaction)) === 0
+          )
+        },
+      }
     } catch {}
   }
   return undefined
 }
 
-async function discard(file: string) {
+/** Removes `file` from its end, a step at a time; cut off, it leaves a shorter file, which the next one goes on with. */
+async function discard(file: string, rest: Rest) {
   const info = fs.statSync(file, { throwIfNoEntry: false })
   const left = info?.size ?? 0
   // A file with a second name is still in use under it: a switch that ended between linking the live database to its
   // `.replaced` name and renaming the new one over it leaves both. Only the name goes then.
-  if (info?.nlink === 1 && left > step) {
+  if (info?.nlink === 1 && left > steps.least) {
     const target = fs.openSync(file, "r+")
     try {
-      for (let at = left - step; at > 0; at -= step) {
-        fs.ftruncateSync(target, at)
-        fs.fsyncSync(target)
-        await Bun.sleep(pause)
-      }
+      const system = process.platform === "linux" ? await linux() : undefined
+      await paced(left, "removal", {
+        work: (at, length) => fs.ftruncateSync(target, left - at - length),
+        flush: flusher(target, system),
+        rest,
+      })
     } finally {
       fs.closeSync(target)
     }

@@ -10,7 +10,8 @@ import { OomRank } from "@opencode/util/oom-rank"
 import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version"
 import { AppProcess } from "@opencode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
-import { Effect, Option, Redacted, Schema } from "effect"
+import path from "node:path"
+import { Effect, FileSystem, Option, Redacted, Schema } from "effect"
 import { PersistentPty } from "@opencode/schema/persistent-pty"
 import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -26,6 +27,7 @@ import { ReleaseLayout } from "./upgrade/layout"
 import { ReleaseMachineBuilds } from "./upgrade/machine-builds"
 import { Release, UpgradeError } from "./upgrade/release"
 import { ReleaseSwitch } from "./upgrade/switch"
+import { ReleaseRemoval } from "./upgrade/removal"
 import { SwitchLock } from "./upgrade/switch-lock"
 import { AutoUpdateDriver } from "./upgrade/auto-update"
 import { Updater } from "./upgrade/updater"
@@ -146,6 +148,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const instanceID = randomUUID()
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
+      const files = yield* Effect.context<FileSystem.FileSystem | EffectFlock.Service>()
       const launch = start(
         {
           app: {
@@ -220,6 +223,10 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                     ),
                   )
                 }),
+              beside: ReleaseRemoval.run(ReleaseLayout.at(global.data), {
+                log: (message) =>
+                  ReleaseSwitch.append(path.join(global.log, "upgrade.log"), `${OPENCODE_VERSION}: ${message}`),
+              }).pipe(Effect.provide(files)),
             },
         transform,
         () => remote.urls,

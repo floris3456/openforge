@@ -43,8 +43,10 @@ import { errorMessage } from "../util/error"
 import { UpgradeError } from "./release"
 import { ReleaseDatabase } from "./database"
 import { ReleaseLayout } from "./layout"
+import { ReleaseRemoval } from "./removal"
 import { SwitchLock } from "./switch-lock"
 import { ReleaseVersion } from "./version"
+import { OPENCODE_VERSION } from "../version"
 
 const checkTimeout = Duration.seconds(10)
 const pauseTimeout = Duration.minutes(2)
@@ -200,7 +202,8 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
   // A failure that changed nothing; `from` stays in use.
   const fail = (reason: string) => Effect.fail(new UpgradeError({ reason }))
   yield* Logging.trim(target.log, logSize).pipe(Effect.ignore)
-  return yield* Effect.scoped(
+  let alone = false
+  const result = yield* Effect.scoped(
     Effect.gen(function* () {
       yield* locked(target)
       const current = yield* ReleaseLayout.current(target.layout)
@@ -233,6 +236,7 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
           if (held.type === "busy") return held
           const old = "endpoint" in held ? held.endpoint : undefined
           const none = input.automatic === true && held.type === "none" && !(yield* registeredRuns(target))
+          alone = none
           yield* log("stopping the background service")
           const waited = yield* time
           const stopping = yield* time
@@ -301,7 +305,7 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
             )
             yield* ReleaseLayout.clearBad(target.layout, input.to)
             const removed = yield* ReleaseLayout.prune(target.layout, [input.to, input.from])
-            if (removed.length) yield* log(`removed old releases ${removed.join(", ")}`)
+            if (removed.length) yield* log(`old releases ${removed.join(", ")} are set aside, to be removed`)
             return { type: "switched" as const, from: input.from, to: input.to }
           }
 
@@ -376,7 +380,16 @@ export const run = Effect.fn("upgrade.switch.run")(function* (
         }),
       )
     }),
-  ).pipe(Effect.tapError((error) => log(`failed: ${error.message}`)))
+  ).pipe(
+    Effect.provideService(ReleaseDatabase.Old, target.layout.old),
+    Effect.tapError((error) => log(`failed: ${error.message}`)),
+  )
+  // The service that runs now removes what was set aside. Without one, and for one older than this release, which may
+  // not know how, it is done here.
+  const runs = result.type === "switched" ? input.to : result.type === "rolled-back" ? input.from : undefined
+  if (runs !== undefined && (alone || ReleaseVersion.newer(OPENCODE_VERSION, runs)))
+    yield* ReleaseRemoval.clear(target.layout, { log }).pipe(Effect.ignore)
+  return result
 })
 
 const decodeRegistration = Schema.decodeUnknownOption(Schema.fromJsonString(Service.Info))

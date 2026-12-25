@@ -2,6 +2,7 @@
 //   <data>/releases/<version>/openforge   every kept release
 //   <data>/current -> releases/<version>  the release in use, swapped with one rename
 //   ~/.local/bin/openforge -> <data>/current/openforge
+//   <data>/releases/.old                  what is no longer needed, until the background service has removed it
 // A release folder also holds the database copy made when openforge last switched away from it.
 
 import { Product } from "@opencode/schema/product"
@@ -25,6 +26,8 @@ const tarRun = { timeout: "2 minutes", maxOutputBytes: 100_000 } as const
 export type Layout = {
   readonly data: string
   readonly releases: string
+  /** Where a switch puts what is no longer needed; removal.ts empties it. */
+  readonly old: string
   readonly current: string
   readonly locks: string
   readonly state: string
@@ -36,6 +39,7 @@ export function at(data: string, runners?: string): Layout {
   return {
     data,
     releases: path.join(data, "releases"),
+    old: path.join(data, "releases", ".old"),
     current: path.join(data, "current"),
     locks: SwitchLock.directory(data),
     state: path.join(data, "upgrade.json"),
@@ -93,22 +97,14 @@ export const running = Effect.fn("upgrade.layout.running")(function* (layout: La
 })
 
 /**
- * Removes all but the newest `keep` releases, never one in `protect` nor one whose tool runner still runs. Returns
- * the removed versions.
+ * Sets aside all but the newest `keep` releases, never one in `protect` nor one whose tool runner still runs, for the
+ * background service to remove (removal.ts). Each is gone whole and at once, so none is ever half there. Returns their
+ * versions.
  */
 export const prune = Effect.fn("upgrade.layout.prune")(function* (layout: Layout, protect: ReadonlyArray<string>) {
-  const fs = yield* FileSystem.FileSystem
   const kept = [...protect, ...(yield* running(layout))]
   const removed = (yield* installed(layout)).slice(keep).filter((version) => !kept.includes(version))
-  yield* Effect.forEach(
-    removed,
-    Effect.fnUntraced(function* (version) {
-      const release = folder(layout, version)
-      const copies = (yield* fs.readDirectory(release)).filter((name) => name.endsWith(".db"))
-      yield* Effect.forEach(copies, (name) => ReleaseDatabase.discard(path.join(release, name)))
-      yield* fs.remove(release, { recursive: true, force: true })
-    }),
-  )
+  yield* Effect.forEach(removed, (version) => ReleaseDatabase.setAside(folder(layout, version), layout.old))
   return removed
 })
 

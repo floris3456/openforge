@@ -4,10 +4,9 @@ import fs from "fs"
 import path from "path"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Schedule, Scope } from "effect"
 import type { Event } from "@opencode/schema/event"
-import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
-import { LLMClient } from "@opencode/ai/route"
-import { TestLLM } from "@opencode/ai/testing"
+import { AI } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
+import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { RunnerClient } from "@opencode/runner/client"
 import { RunnerPaths } from "@opencode/runner/paths"
 import { RunnerServer } from "@opencode/runner/server"
@@ -41,22 +40,25 @@ import { SessionMessage } from "@opencode/core/session/message"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionShell } from "@opencode/core/session/shell"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { ShellSelect } from "@opencode/core/shell/select"
-import { Tool } from "@opencode/core/tool"
+import { CallID, durablePhases, Tool } from "@opencode/core/tool"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { Form } from "@opencode/core/form"
+import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { App } from "@opencode/core/app"
+import { languageModel } from "../../ai/test/lib/model"
 import { service as admission, start as turn, type Asked } from "../../runner/test/fixture/admission"
 import { record, succeeded, transcript } from "./fixture/continuity"
 import { offlineModels } from "./fixture/models"
 import { alive, eventually, machine } from "./fixture/runner"
 import { testEffect } from "./lib/effect"
-import { registerToolPlugin } from "./lib/tool"
+import { noToolCalls, registerToolPlugin, toolIdentity } from "./lib/tool"
 
 // Service generations over one database and one machine, whose tool runner outlives them as `openforge runner` does.
 // Stopping a generation marks the stop, detaches the shells and closes its scope: what SIGTERM does to the service.
@@ -93,9 +95,11 @@ const plugins = makeLocationNode({
     Permission.node,
     Session.node,
     SessionOpenQuestions.node,
+    MemoryQuestionCheck.node,
     Job.node,
     PacerModels.node,
     SessionArrivals.node,
+    RipgrepBinary.node,
     Shell.node,
     ShellSelect.node,
     SessionContinuity.node,
@@ -108,11 +112,18 @@ const fixedModel = SessionRunnerModel.node.replace(
     select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
     resolve: () =>
       Effect.succeed(
-        SessionRunnerModel.resolved(LanguageModel.make({ id: "model", provider: "test", route: OpenAIChat.route }), {
-          capabilities: { tools: true, input: ["text"], output: ["text"] },
-          cost: [],
-          limit: { context: 200_000, output: 32_000 },
-        }),
+        SessionRunnerModel.resolved(
+          languageModel({
+            id: "model",
+            provider: "test",
+            api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+          }),
+          {
+            capabilities: { tools: true, input: ["text"], output: ["text"] },
+            cost: [],
+            limit: { context: 200_000, output: 32_000 },
+          },
+        ),
       ),
   }),
 )
@@ -131,7 +142,7 @@ const nodes = LayerNode.group([
   LocationServiceMap.node,
 ])
 
-const harness = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer()))
+const harness = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer()))
 // Windows has no tool runner: its commands run in the service and end with it.
 const it = { live: process.platform === "win32" ? harness.live.skip : harness.live }
 
@@ -148,6 +159,8 @@ const start = (
     readonly separate?: boolean
     readonly version?: string
     readonly launch?: ShellRunner.Options["launch"]
+    /** Experiments switched on, as `OPENCODE_FLAGS` names them. */
+    readonly flags?: string
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -158,7 +171,7 @@ const start = (
     const context = yield* Layer.buildWithScope(
       AppNodeBuilder.build(nodes, [
         Database.node.replace(Layer.succeed(Database.Service, database)),
-        LayerNodePlatform.llmClient.replace(ServiceClient.llm(Layer.succeed(LLMClient.Service, llm))),
+        LayerNodePlatform.aiClient.replace(ServiceClient.llm(Layer.succeed(AI.Service, TestAI.make(llm)))),
         SessionContinuity.node.replace(SessionContinuity.configured({ paused: options.paused })),
         ShellRunner.node.replace(
           ShellRunner.configured({
@@ -171,7 +184,7 @@ const start = (
         PluginSupervisor.node.replace(plugins),
         offlineModels,
         fixedModel,
-      ]),
+      ]).pipe(Layer.provide(Layer.succeed(Flag.Overrides, options.flags))),
       scope,
     )
     const events = yield* record(Context.get(context, Bus.Service)).pipe(Scope.provide(scope))
@@ -192,6 +205,13 @@ const start = (
       /** Settles once the restart sweep has picked up what the previous generation left. */
       recovered: Fiber.join(sweep),
       sessions: Context.get(context, Session.Service),
+      jobs: Context.get(context, Job.Service),
+      /** The shell tool's phases in a chat's Location, as a durable call runs them. */
+      shellPhases: (location: Location.Ref) =>
+        Tool.Service.use((tools) => tools.list()).pipe(
+          Effect.map((tools) => durablePhases(tools.find((tool) => tool.id === "shell")!.execute)!),
+          Effect.provide(locations.get(location)),
+        ),
       kv: Context.get(context, KV.Service),
       // The server marks the stop and leaves its shells to the runner before anything closes.
       stop: continuity.stop.pipe(
@@ -402,6 +422,79 @@ describe("a foreground shell tool call across a stop", () => {
       expect(alive(pid)).toBe(true)
       yield* first.sessions.interrupt(chat.session.id)
       yield* eventually(() => !alive(pid), "the command's end")
+    }),
+  )
+})
+
+// Upstream's `subagent_join`: a command marked persistent runs on past the call and the turn that started it.
+describe("a persistent command across a stop", () => {
+  const flags = "subagent_join"
+
+  it.live("keeps running, has its job again after the restart, and reports once when it ends", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLM.Test
+      const host = yield* machine
+      const first = yield* start(host, { flags })
+      const chat = yield* setup(host, first)
+      yield* llm.push(
+        TestLLM.toolCall("call_shell", "shell", { command: chat.command.command, persistent: true }),
+        TestLLM.text("started it", "t1"),
+      )
+      yield* first.sessions.prompt({ sessionID: chat.session.id, text: "start the server" })
+      yield* succeeded(first.events, chat.session.id)
+      yield* eventually(() => chat.command.runs() === 1, "the command's start")
+      const info = (yield* first.events.waitFor(Shell.Event.Created)).data.info
+      yield* first.stop
+      expect(alive(info.pid ?? 0)).toBe(true)
+
+      const second = yield* start(host, { flags })
+      yield* second.recovered
+      expect(yield* second.jobs.get(info.id)).toMatchObject({ status: "running", metadata: { persistent: true } })
+      yield* llm.push(TestLLM.text("it ended", "t2"))
+      chat.command.release()
+      yield* succeeded(second.events, chat.session.id)
+
+      expect(chat.command.runs()).toBe(1)
+      const text = yield* transcript(second.sessions, chat.session.id)
+      // The transcript is JSON, its quotes escaped.
+      const told = JSON.stringify(`<background-result kind="shell" id="${info.id}"`).slice(1, -1)
+      expect(text.split(told).length - 1).toBe(1)
+      expect(text).toContain("it ended")
+    }),
+  )
+
+  it.live("answers a call that is waited on again with its handle, before the restart's own sweep takes it up", () =>
+    Effect.gen(function* () {
+      const host = yield* machine
+      const first = yield* start(host, { flags })
+      const chat = yield* setup(host, first)
+      const context: Tool.Context = {
+        sessionID: chat.session.id,
+        ...toolIdentity,
+        id: CallID.make("call_persistent"),
+        progress: () => Effect.void,
+        tool: noToolCalls,
+      }
+      const data = yield* (yield* first.shellPhases(chat.session.location)).start(
+        { command: chat.command.command, persistent: true },
+        context,
+      )
+      yield* eventually(() => chat.command.runs() === 1, "the command's start")
+      const id = (yield* first.events.waitFor(Shell.Event.Created)).data.info.id
+      yield* first.stop
+
+      // Paused, so the sweep waits.
+      const second = yield* start(host, { flags, paused: true })
+      const phases = yield* second.shellPhases(chat.session.location)
+      expect((yield* phases.wait(data, context)).output).toMatchObject({ shellID: id, pid: expect.any(Number) })
+      expect((yield* second.jobs.pendingBackground).filter((item) => item.id === id)).toMatchObject([
+        { recovery: { kind: "shell", persistent: true } },
+      ])
+      yield* second.continuity.resume
+      yield* second.recovered
+      expect((yield* second.jobs.backgroundJobs).filter((item) => item.id === id)).toMatchObject([{ persistent: true }])
+      expect(chat.command.runs()).toBe(1)
+      chat.command.release()
     }),
   )
 })

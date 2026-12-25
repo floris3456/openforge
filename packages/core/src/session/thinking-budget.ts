@@ -1,8 +1,7 @@
 export * as SessionThinkingBudget from "./thinking-budget.js"
 
-import type { LLMRequest, ProviderOptions } from "@opencode/ai/effect"
-import { AnthropicMessages, BedrockConverse } from "@opencode/ai/protocols"
-import { ProviderShared } from "@opencode/ai/route"
+import type { LLMRequest, NativeOptions } from "@opencode/ai/effect"
+import { AnthropicMessages, BedrockConverse, protocolOf, ProviderShared } from "@opencode/ai/openforge"
 import type { Model } from "@opencode/schema/model"
 import { Option, Predicate, Schema } from "effect"
 import type { SessionMessage } from "./message.js"
@@ -63,16 +62,16 @@ export const peak = (messages: ReadonlyArray<SessionMessage.Info>, model: Model.
  */
 export const keep = (request: LLMRequest, chat: Chat): LLMRequest => {
   const maxTokens = request.maxTokens
-  if (maxTokens === undefined || !PROTOCOLS.has(request.model.route.protocol)) return request
+  if (maxTokens === undefined || !PROTOCOLS.has(protocolOf(request.model))) return request
   const configured = budget(request)
   if (configured === undefined) return request
   const kept = fit(ProviderShared.fitThinkingBudget(configured, chat.output, MIN), chat, maxTokens)
   if (kept === ProviderShared.fitThinkingBudget(configured, maxTokens, MIN)) return request
-  const own = request.providerOptions?.thinking
+  const own = request.native?.thinking
   return {
     ...request,
-    providerOptions: {
-      ...request.providerOptions,
+    native: {
+      ...request.native,
       thinking: { ...(Predicate.isObject(own) ? own : {}), budgetTokens: kept },
     },
   }
@@ -108,11 +107,11 @@ const Thinking = Schema.Struct({
   budget_tokens: Schema.optional(Schema.Number),
 })
 const decodeThinking = Schema.decodeUnknownOption(Thinking)
-const thinking = (options: ProviderOptions | undefined) => Option.getOrUndefined(decodeThinking(options?.thinking))
+const thinking = (options: NativeOptions | undefined) => Option.getOrUndefined(decodeThinking(options?.thinking))
 
 /** The manual budget `request` asks for: its own thinking option over its model's, read as its route reads them. */
 const budget = (request: LLMRequest) => {
-  const merged = { ...thinking(request.model.options?.providerOptions), ...thinking(request.providerOptions) }
+  const merged = { ...thinking(request.model.options?.native), ...thinking(request.native) }
   if (merged.type !== "enabled") return undefined
   return merged.budgetTokens ?? merged.budget_tokens
 }

@@ -2,13 +2,13 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 import { afterAll, afterEach, beforeEach, describe, expect } from "bun:test"
-import { AIError, ai, LLMClient } from "@opencode/ai/effect"
-import { OpenAICompatibleResponses } from "@opencode/ai/providers"
+import { AIError, ai, AI } from "@opencode/ai/effect"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { MemoryClient } from "@opencode/core/memory/client"
 import { PacerAnswers } from "@opencode/core/pacer/answers"
@@ -129,10 +129,10 @@ afterAll(() => {
 
 const it = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([Database.node, Bus.node, PacerEndpoint.node, PacerHttp.node, MemoryClient.node, llmClient]),
+    LayerNode.group([Database.node, Bus.node, PacerEndpoint.node, PacerHttp.node, MemoryClient.node, aiClient]),
     [
       // The model client as the service runs it.
-      llmClient.replace(ServiceClient.llm()),
+      aiClient.replace(ServiceClient.llm()),
       PacerEndpoint.node.replace(PacerEndpoint.configured({ system: false })),
       Global.node.replace(Global.layerWith({ config: path.join(root, "config"), home: path.join(root, "home") })),
       WellKnown.node.replace(emptyWellknownNode),
@@ -165,9 +165,9 @@ const paired = (...roots: string[]) =>
 const real = (ms: number) => Effect.promise(() => Bun.sleep(ms))
 
 const model = SessionRunnerModel.resolved(
-  OpenAICompatibleResponses.configure({ apiKey: key, baseURL: `${a.root}/v1`, provider: "cliproxypacer" }).model(
-    modelID,
-  ),
+  openaiCompatible({ apiKey: key, baseURL: `${a.root}/v1`, provider: "cliproxypacer" }).model(modelID, {
+    api: "responses",
+  }),
   {
     capabilities: { tools: true, input: ["text"], output: ["text"] },
     cost: [],
@@ -177,7 +177,7 @@ const model = SessionRunnerModel.resolved(
 
 /** One step's request through the service's model client: its exit. */
 const step = Effect.gen(function* () {
-  const llm = yield* LLMClient.Service
+  const llm = yield* AI.Service
   return yield* llm.stream(ai.request({ model: model.model, prompt: "Hello" })).pipe(Stream.runDrain, Effect.exit)
 })
 
@@ -187,7 +187,7 @@ const input = (failure: AIError) => ({
   agent: Agent.defaultID,
   model: model.ref,
   hook: () => Effect.void,
-  retry: SessionRunnerRetry.isRetryable(failure),
+  retry: failure.isRetryable,
 })
 
 describe("a model request CPP does not answer", () => {

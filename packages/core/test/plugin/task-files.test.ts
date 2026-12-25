@@ -397,7 +397,9 @@ describe("the names of files", () => {
       })
       // Absolute, as a lead in another folder writes it.
       yield* run(sessionID, WriteTool.name, { path: path.join(root, inB), content: "c\n" })
-      expect(received.map((item) => item.body.paths)).toEqual(Array.from({ length: 4 }, () => ["openforge/packages/x.ts"]))
+      expect(received.map((item) => item.body.paths)).toEqual(
+        Array.from({ length: 4 }, () => ["openforge/packages/x.ts"]),
+      )
     }),
   )
 

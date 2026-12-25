@@ -63,7 +63,9 @@ export function keeper() {
 export function withoutReverted(messages: readonly SessionMessageInfo[], events: readonly OpenCodeEvent[]) {
   return events.reduce((left, event) => {
     if (event.type !== "session.revert.committed") return left
-    const position = left.findIndex((message) => message.id >= event.data.to)
+    const at = left.findIndex((message) => message.id === event.data.to)
+    // A boundary that isn't among them is among the newer ones, or older than all of these.
+    const position = at === -1 ? left.findIndex((message) => message.id >= event.data.to) : at
     return position === -1 ? left : left.slice(0, position)
   }, messages)
 }
@@ -101,6 +103,7 @@ const CHANGES = {
   "session.tool.input.ended": "edits",
   "session.tool.called": "edits",
   "session.tool.progress": "edits",
+  "session.tool.durable": "neither",
   "session.tool.success": "edits",
   "session.tool.failed": "edits",
   "session.retry.scheduled": "edits",
@@ -110,6 +113,9 @@ const CHANGES = {
   "session.compaction.failed": "edits",
   "session.revert.committed": "edits",
   "session.archived": "neither",
+  "session.asset.added": "neither",
+  "session.asset.removed": "neither",
+  "session.asset.updated": "neither",
   "session.created": "neither",
   "session.deleted": "neither",
   "session.execution.started": "neither",
@@ -171,7 +177,10 @@ const keyOf = (event: PartEvent) => {
 /** What is written of a part so far: its text, or a call's input before the call. */
 const textOf = (part: Part) =>
   part.type !== "tool" ? part.text : part.state.status === "streaming" ? part.state.input : undefined
-/** Whether a part read from the service is still being written: it holds a part's text only once that is whole. */
+/**
+ * Whether nothing is written yet of a part read from the service. A thought, a call's input and a summary are read empty
+ * until they are whole; a text is read as far as it is written, so the last one of a message may go on ({@link Held}).
+ */
 const open = (part: Part) => textOf(part) === "" && !(part.type === "reasoning" && part.time?.completed)
 
 function eachPart(messages: readonly SessionMessageInfo[], visit: (key: string, part: Part) => void) {
@@ -214,6 +223,11 @@ export interface Held {
   /** Of the messages that weren't complete: the parts it held, those whose text was whole, and the calls made. */
   readonly parts: ReadonlySet<string>
   readonly whole: ReadonlySet<string>
+  /**
+   * The last text of each and the thoughts without an end, which may still be written: a text's deltas say what of them
+   * it lacks, and the end is all of it.
+   */
+  readonly growing: ReadonlySet<string>
   readonly called: ReadonlySet<string>
   readonly messages: ReadonlySet<string>
   /** The messages it held complete. */
@@ -230,8 +244,13 @@ function holds(event: PartEvent, held: Held) {
   const key = keyOf(event)
   if (event.type.endsWith(".started")) return held.parts.has(key)
   if (event.type === "session.tool.called") return held.called.has(key)
+  if (event.type.endsWith(".ended") || (event.type === "session.text.delta" && event.data.offset !== undefined))
+    return held.whole.has(key) && !held.growing.has(key)
   return /\.(delta|ended)$/.test(event.type) && held.whole.has(key)
 }
+
+/** Whether the chat's work is over by `event`, and with it the retry its last answer waited on. */
+const endsExecution = (event: SessionEvent) => /^session\.execution\.(succeeded|failed|interrupted)$/.test(event.type)
 
 /** Whether the summary's text begins with `event`: what came before is an earlier try's, or an earlier compaction's. */
 const beginsText = (event: SessionEvent) =>
@@ -279,26 +298,43 @@ export function replay(input: {
   const read = new Set(input.messages().map((message) => message.id))
   const parts = new Set<string>()
   const whole = new Set<string>()
+  const growing = new Map<string, string>()
   const called = new Set<string>()
   eachPart(
     input.messages().filter((message) => message.type === "assistant" && !message.time.completed),
     (key, part) => {
       parts.add(key)
       if (!open(part)) whole.add(key)
+      if (part.type === "text") growing.set(key.slice(0, key.indexOf(" ")), key)
+      if (part.type === "reasoning" && !part.time?.completed) growing.set(key, key)
       if (part.type === "tool" && part.state.status !== "streaming") called.add(key)
     },
   )
   const complete = new Set(
     input.messages().flatMap((message) => (message.type === "assistant" && message.time.completed ? [message.id] : [])),
   )
-  const held: Held = { seq: input.seq, messages: read, parts, whole, called, complete }
+  const held: Held = {
+    seq: input.seq,
+    messages: read,
+    parts,
+    whole,
+    growing: new Set(growing.values()),
+    called,
+    complete,
+  }
   if (input.streamed.size > 0)
     input.edit((messages) => {
       eachPart(messages, (key, part) => {
         const had = input.streamed.get(key)
         if (had === undefined || !parts.has(key)) return
         if (typeof had !== "string") {
-          if (part.type === "tool" && part.state.status === "running") part.state.metadata = had
+          // The service's own is as new or newer; an older one reads none.
+          if (
+            part.type === "tool" &&
+            part.state.status === "running" &&
+            Object.keys(part.state.metadata ?? {}).length === 0
+          )
+            part.state.metadata = had
         } else if (whole.has(key)) return
         else if (part.type !== "tool") part.text = had
         else if (part.state.status === "streaming") part.state.input = had
@@ -310,17 +346,22 @@ export function replay(input: {
       }
     })
 
-  let began: SessionMessageInfo[] = []
+  // In their order, those no longer shown among them: a revert names the place of one it took from the screen already.
+  let begun: string[] = []
+  const began = () =>
+    begun.flatMap((messageID) => {
+      const row = input.shown(messageID)
+      return row ? [row] : []
+    })
   const begin = (messageID: string) => {
-    const row = input.shown(messageID)
-    if (row && !began.includes(row)) began.push(row)
+    if (!begun.includes(messageID)) begun.push(messageID)
   }
   // Until its own start, what the events say of a compaction is an earlier one's.
   const running = input.messages().find((message) => message.type === "compaction" && message.status === "running")?.id
   let started = !input.events.some((event) => event.type === "session.compaction.started" && added(event) === running)
   const compacting = () =>
     started &&
-    !began.some((message) => message.type === "compaction") &&
+    !began().some((message) => message.type === "compaction") &&
     input.messages().some((message) => message.type === "compaction" && message.status === "running")
 
   const endedAt = (time: number) =>
@@ -339,6 +380,11 @@ export function replay(input: {
       if (!read.has(id)) {
         if (!inRead) begin(id)
       } else if (event.type === "session.step.started" && !inRead) input.apply(event)
+      if (!inRead && endsExecution(event))
+        input.edit((messages) => {
+          const latest = messages.findLast((message) => message.type === "assistant")
+          if (latest?.type === "assistant") latest.retry = undefined
+        })
       if (id === running) started = true
       continue
     }
@@ -363,7 +409,12 @@ export function replay(input: {
     if (event.type === "session.revert.committed") {
       // A chat that lost this message already holds only what came after the revert.
       if (seq === undefined || input.seq === undefined) if (!read.has(event.data.to)) continue
-      began = began.filter((message) => message.id < event.data.to)
+      const at = begun.indexOf(event.data.to)
+      if (at !== -1) {
+        begun = begun.slice(0, at)
+        continue
+      }
+      begun = []
       input.revert(event.data.to)
       continue
     }
@@ -371,5 +422,5 @@ export function replay(input: {
     if (ofPart(event) && holds(event, held)) continue
     input.apply(event)
   }
-  return { began, held }
+  return { began: began(), held }
 }

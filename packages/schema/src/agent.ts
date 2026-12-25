@@ -35,9 +35,10 @@ export const Info = Schema.Struct({
    * sends both texts exactly as written: `selected` while the agent is selected, `unselected` once when the session
    * switches away.
    */
-  instructions: Schema.Union([Schema.String, Schema.Struct({ selected: Schema.String, unselected: Schema.String })]).pipe(
-    optional,
-  ),
+  instructions: Schema.Union([
+    Schema.String,
+    Schema.Struct({ selected: Schema.String, unselected: Schema.String }),
+  ]).pipe(optional),
   description: Schema.String.pipe(optional),
   mode: Schema.Literals(["subagent", "primary", "all"]),
   hidden: Schema.Boolean,
@@ -62,8 +63,6 @@ export const Info = Schema.Struct({
           hidden: false,
           permissions: [
             { action: "*", resource: "*", effect: "allow" },
-            // A skill with a version, such as one from an MCP server, is approved per version.
-            { action: "skill", resource: "*@sha256:*", effect: "ask" },
             { action: "read", resource: "*.env", effect: "ask" },
             { action: "read", resource: "*.env.*", effect: "ask" },
             { action: "read", resource: "*.env.example", effect: "allow" },

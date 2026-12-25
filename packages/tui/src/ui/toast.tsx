@@ -1,7 +1,8 @@
 import { createContext, createSignal, onCleanup, useContext, type ParentProps, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useTheme } from "../context/theme"
-import { useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { useRenderer } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { SplitBorder } from "./border"
 import { TextAttributes } from "@opentui/core"
 import { errorMessage } from "../util/error"
@@ -46,7 +47,7 @@ function ToastSurface(props: {
   return (
     <box
       position="absolute"
-      // Over the dialogs' layer (3000), its sibling in the dialog provider.
+      // Over the dialogs' layer (3000), its sibling in the dialog provider, and the media viewer (2500).
       zIndex={3100}
       top={1}
       right={2}

@@ -5,7 +5,7 @@ import { Product } from "@opencode/schema/product"
 import { CliFlag } from "../framework/flag"
 import { Spec } from "../framework/spec"
 import { SessionIDFlag } from "./session-id"
-import { parseServerURL } from "../services/service-urls"
+import { inferServerURL, parseServerURL } from "../services/service-urls"
 
 export const PrintLogs = GlobalFlag.Setting("print-logs")({
   flag: Flag.Boolean("print-logs").pipe(
@@ -24,6 +24,7 @@ export const Standalone = GlobalFlag.Setting("standalone")({
 export const Server = GlobalFlag.Setting("server")({
   flag: Flag.String("server").pipe(
     Flag.withDescription("Connect to a server URL instead of the background service"),
+    Flag.mapTryCatch(inferServerURL, () => "Expected an http(s) server URL or a host such as example.com"),
     Flag.optional,
   ),
 })
@@ -182,7 +183,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       SessionIDFlag.check,
       Flag.optional,
     ),
-    prompt: Flag.String("prompt").pipe(Flag.withDescription("Prompt to use"), Flag.optional),
+    prompt: Flag.String("prompt").pipe(Flag.withAlias("p"), Flag.withDescription("Prompt to use"), Flag.optional),
   },
   commands: [
     Spec.make("upgrade", {
@@ -200,6 +201,26 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         // Run by the background service's automatic update (spec auto-update).
         automatic: Flag.Boolean("automatic").pipe(Flag.withDefault(false), Flag.withHidden),
       },
+    }),
+    Spec.make("release", {
+      description: `Manage the ${Product.name} releases kept on this machine`,
+      commands: [
+        Spec.make("list", {
+          description: "List them, with the database copy made when each was last left",
+        }),
+        Spec.make("keep", {
+          description: "Keep a release and its database copy, however many newer ones are installed",
+          params: {
+            version: Argument.String("version").pipe(Argument.withDescription("Installed version")),
+          },
+        }),
+        Spec.make("unkeep", {
+          description: "Let a release go again once enough newer ones are installed",
+          params: {
+            version: Argument.String("version").pipe(Argument.withDescription("Installed version")),
+          },
+        }),
+      ],
     }),
     Spec.make("uninstall", {
       description: `Uninstall ${Product.name}, keeping session data, configuration, and state`,
@@ -508,7 +529,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           Flag.optional,
         ),
         agent: Flag.String("agent").pipe(Flag.withDescription("Agent to use"), Flag.optional),
-        prompt: Flag.String("prompt").pipe(Flag.withDescription("Prompt to use"), Flag.optional),
+        prompt: Flag.String("prompt").pipe(Flag.withAlias("p"), Flag.withDescription("Prompt to use"), Flag.optional),
         demo: Flag.Boolean("demo").pipe(Flag.withDefault(false), Flag.withHidden),
       },
     }),
@@ -1284,6 +1305,27 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             name: Argument.String("name").pipe(Argument.withDescription("Name of the machine")),
           },
         }),
+        Spec.make("update", {
+          description: "Update a machine's worker",
+          params: {
+            name: Argument.String("name").pipe(Argument.withDescription("Name of the machine"), Argument.optional),
+            all: Flag.Boolean("all").pipe(Flag.withDescription("Update every online machine"), Flag.withDefault(false)),
+            to: Flag.String("to").pipe(
+              Flag.withDescription(
+                "Worker version to update to, such as 0.2.0 (default: the one this server recommends)",
+              ),
+              Flag.optional,
+            ),
+            force: Flag.Boolean("force").pipe(
+              Flag.withDescription("Stop running commands and port forwards instead of waiting for them"),
+              Flag.withDefault(false),
+            ),
+            wait: Flag.Boolean("wait").pipe(
+              Flag.withDescription("Wait until each machine reconnects on the new version"),
+              Flag.withDefault(false),
+            ),
+          },
+        }),
       ],
     }),
     Spec.make("pair", {
@@ -1309,7 +1351,10 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       description: "Start the v2 API and web server",
       params: {
         hostname: Flag.String("hostname").pipe(Flag.optional),
-        port: Flag.Int("port").pipe(Flag.optional),
+        port: Flag.Int("port").pipe(
+          Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 }))),
+          Flag.optional,
+        ),
         cors: Flag.String("cors").pipe(
           Flag.withSchema(Schema.NonEmptyString),
           Flag.withDescription("Additional allowed CORS origin (repeat for multiple origins)"),

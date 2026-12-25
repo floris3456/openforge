@@ -1,6 +1,6 @@
 export * as SessionKept from "./kept-history.js"
 
-import { EventLoop } from "@opencode/ai/route"
+import { EventLoop } from "@opencode/ai/openforge"
 import { Effect, type Scope } from "effect"
 import type { Event } from "@opencode/schema/event"
 import type { SessionEvent } from "@opencode/schema/session-event"
@@ -56,7 +56,10 @@ type Change =
   | "start"
   | {
       readonly messages?: ReadonlyArray<SessionMessage.ID>
-      /** The assistant messages that aren't complete as well: a new step or the turn's end settles the last of them. */
+      /**
+       * The assistant messages that aren't complete as well, and the latest with a retry noted: a new step or the turn's
+       * end settles the last of them, and clears the retry of the latest, complete or not.
+       */
       readonly open?: true
       readonly shell?: string
     }
@@ -102,6 +105,7 @@ const CHANGES: { readonly [Type in DurableEvent["type"]]: (event: Of<Type>) => C
   "session.tool.input.started": reply,
   "session.tool.input.ended": reply,
   "session.tool.called": reply,
+  "session.tool.durable": reply,
   "session.tool.success": reply,
   "session.tool.failed": reply,
   "session.retry.scheduled": reply,

@@ -1,7 +1,7 @@
 import type { FileSystem } from "@opencode/core/filesystem"
 import { Database as Sqlite } from "bun:sqlite"
 import { describe, expect } from "bun:test"
-import { AIError, TransportError } from "@opencode/ai/effect"
+import { AIError } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
@@ -9,6 +9,7 @@ import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Instance } from "@opencode/core/instance/service"
 import { Job } from "@opencode/core/job"
+import { makeLocationServiceMap } from "./fixture/location-service-map"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
 import { Model } from "@opencode/core/model"
@@ -441,7 +442,7 @@ describe("replies to the parent: what reaches it whatever the reply says", () =>
       yield* h.turn(failed.lead, () =>
         Effect.fail(
           new AIError({
-            reason: new TransportError({ message: "Disconnected", transport: "http", operation: "request" }),
+            reason: new AIError.Network({ message: "Disconnected", transport: "http", operation: "request" }),
           }),
         ),
       )
@@ -772,7 +773,7 @@ function buildExecution(
     )
     const locations = Layer.effect(
       LocationServiceMap.Service,
-      LocationServiceMap.make(
+      makeLocationServiceMap(
         () =>
           // The tree only needs the runner from the Location graph.
           // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion

@@ -1,8 +1,7 @@
 import path from "path"
 import fs from "fs/promises"
 import { describe, expect } from "bun:test"
-import { AIError, ai } from "@opencode/ai/effect"
-import { LLMClient, RequestExecutor } from "@opencode/ai/route"
+import { AI, AIError, ai } from "@opencode/ai/effect"
 import { Clock, Context, Duration, Effect, Layer, Option, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -203,15 +202,13 @@ const resolvedModel = Effect.gen(function* () {
  */
 const step = (endpoints: PacerEndpoint.Interface, resolved?: Effect.Success<typeof resolvedModel>) =>
   Effect.gen(function* () {
-    const exit = yield* LLMClient.stream(
-      ai.request({ model: resolved ?? (yield* resolvedModel), prompt: "Hello" }),
-    ).pipe(
+    const exit = yield* ai.stream(ai.request({ model: resolved ?? (yield* resolvedModel), prompt: "Hello" })).pipe(
       Stream.runDrain,
       Effect.provide(
         Layer.effect(
-          LLMClient.Service,
-          Effect.map(LLMClient.Service, (llm) => PacerRoute.client(llm, endpoints)),
-        ).pipe(Layer.provide(LLMClient.layer), Layer.provide(RequestExecutor.layer), Layer.fresh),
+          AI.Service,
+          Effect.map(AI.Service, (llm) => PacerRoute.client(llm, endpoints)),
+        ).pipe(Layer.provide(AI.layer), Layer.fresh),
       ),
       Effect.provide(FetchHttpClient.layer),
       Effect.flip,
@@ -241,7 +238,7 @@ const decided = (failure: AIError, endpoints: PacerEndpoint.Interface) =>
       agent: Agent.defaultID,
       model: Model.Ref.make({ id: Model.ID.make("gpt-pair-1"), providerID }),
       hook: () => Effect.void,
-      retry: SessionRunnerRetry.isRetryable(failure),
+      retry: failure.isRetryable,
     })
   })
 

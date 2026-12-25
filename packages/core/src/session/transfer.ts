@@ -31,7 +31,13 @@ export type Data = SessionTransfer.Data
 
 export class ImportConflictError extends Schema.TaggedError<ImportConflictError>()(
   "SessionTransfer.ImportConflictError",
-  // openforge: `messageID` when it isn't the chat that is here already but one of its messages, in another chat.
+  { sessionID: Session.ID },
+) {}
+
+/** Some imported message IDs are already taken or repeat in the payload; the destination session row was never created. */
+export class MessageConflictError extends Schema.TaggedError<MessageConflictError>()(
+  "SessionTransfer.MessageConflictError",
+  // openforge: `messageID` when one of its messages is here already, in another chat.
   { sessionID: Session.ID, messageID: Schema.optional(SessionMessage.ID) },
 ) {}
 
@@ -54,7 +60,11 @@ export interface Interface {
     location: Location.Ref
   }) => Effect.Effect<
     Session.Info,
-    ImportConflictError | Session.NotFoundError | Session.HomeRequiredError | Session.MachineFolderUnavailableError
+    | ImportConflictError
+    | MessageConflictError
+    | Session.NotFoundError
+    | Session.HomeRequiredError
+    | Session.MachineFolderUnavailableError
   >
 }
 
@@ -96,13 +106,25 @@ const layer = Layer.effect(
           .get()
           .pipe(Effect.orDie)
         if (recorded) return yield* new ImportConflictError({ sessionID })
+        const settled = input.data.messages.filter(isSettled)
+        const messageIDs = settled.map((message) => message.id)
+        if (new Set(messageIDs).size !== messageIDs.length) return yield* new MessageConflictError({ sessionID })
+        for (const batch of batches(messageIDs)) {
+          const taken = yield* db
+            .select({ id: SessionMessageTable.id })
+            .from(SessionMessageTable)
+            .where(inArray(SessionMessageTable.id, batch))
+            .get()
+            .pipe(Effect.orDie)
+          if (taken) return yield* new MessageConflictError({ sessionID, messageID: taken.id })
+        }
         if (input.data.info.parentID) yield* sessions.get(input.data.info.parentID)
         // openforge: a chat's place is a home (`Session.create`).
         if (MachinePlacePath.isMachinePath(input.location.directory))
           return yield* new Session.HomeRequiredError({ directory: input.location.directory })
         const placed = yield* SessionPlacement.resolve({ projects, places }, input.location)
         const importedAt = yield* Clock.currentTimeMillis
-        const messages = input.data.messages.filter(isSettled).map((message, index) => {
+        const messages = settled.map((message, index) => {
           const encoded = encodeMessage(message)
           const { id: _, type, ...data } = encoded
           return {
@@ -162,6 +184,8 @@ const layer = Layer.effect(
                   yield* db
                     .update(SessionTable)
                     .set({
+                      fork_session_id: input.data.info.fork?.sessionID ?? null,
+                      fork_boundary: input.data.info.fork?.boundary ?? null,
                       cost: input.data.info.cost,
                       tokens_input: input.data.info.tokens.input,
                       tokens_output: input.data.info.tokens.output,
@@ -215,7 +239,7 @@ const layer = Layer.effect(
                     .limit(1)
                     .get()
                     .pipe(Effect.orDie)
-                  if (taken) return yield* new ImportConflictError({ sessionID, messageID: taken.id })
+                  if (taken) return yield* new MessageConflictError({ sessionID, messageID: taken.id })
                 }
                 return yield* Effect.die(defect)
               }),
@@ -237,6 +261,12 @@ function isSettled(message: SessionMessage.Info) {
   if (message.type === "assistant") return message.time.completed !== undefined
   if (message.type === "shell" || message.type === "compaction") return message.status !== "running"
   return true
+}
+
+function batches<T>(items: T[]) {
+  return Array.from({ length: Math.ceil(items.length / 500) }, (_, index) =>
+    items.slice(index * 500, (index + 1) * 500),
+  )
 }
 
 function redact(kind: string, id: string, value: string) {

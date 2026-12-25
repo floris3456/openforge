@@ -12,7 +12,7 @@ import { createRefCountMap } from "@/runtime/server/refcount"
 import { steadyFetch } from "@/app-shell/steady-fetch"
 import { createRequestQueue } from "@/runtime/server/request-queue"
 import { ServerScope } from "@/runtime/server/scope"
-import { useServer } from "./current"
+import { useServer } from "./current-context"
 import { createEndpointSyncState, transitionEndpointSync, type EndpointSyncEvent } from "./server-sync/endpoint-machine"
 
 type OpenCodeEventMap = { [Type in OpenCodeEvent["type"]]: Extract<OpenCodeEvent, { type: Type }> }

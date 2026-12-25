@@ -1,14 +1,15 @@
 import { NodeServices } from "@effect/platform-node"
 import { RunnerPaths } from "@opencode/runner/paths"
 import { RunnerServer } from "@opencode/runner/server"
-import { describe, expect } from "bun:test"
-import { Effect } from "effect"
+import { describe, expect, spyOn } from "bun:test"
+import { Effect, Fiber } from "effect"
+import { TestClock } from "effect/testing"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { testEffect } from "../../../core/test/lib/effect"
 import { ReleaseLayout } from "../../src/upgrade/layout"
 import { Release } from "../../src/upgrade/release"
-import { fakeBinary, layer, paths, publish, releaseServer, root } from "./fixture/fixture"
+import { fakeBinary, layer, paths, pieces, publish, releaseServer, root } from "./fixture/fixture"
 
 const it = testEffect(NodeServices.layer)
 
@@ -71,6 +72,74 @@ describe("release contract", () => {
       expect(manifest.version).toBe("0.0.2")
       expect(server.requests).toEqual(["/releases/latest/download/release.json"])
       expect(yield* failure(Release.manifest(server.url, "0.0.9"))).toContain("HTTP 404")
+    }),
+  )
+})
+
+describe("a download", () => {
+  for (const [title, instead] of [
+    ["never answers", () => new Promise<Response>(() => {})],
+    ["stops halfway", (_: string, bytes: Uint8Array<ArrayBuffer>) => pieces(bytes, { count: 4, wait: 5, stall: true })],
+  ] as const)
+    it.effect(`ends after 30 s of silence from a server that ${title}`, () =>
+      Effect.gen(function* () {
+        const directory = yield* root
+        const server = yield* releaseServer({ "0.0.2": { archive: "a".repeat(4000) } }, undefined, instead)
+        const source = Release.url(server.url, "0.0.2", "archive")
+        const file = path.join(directory, "archive")
+        const fiber = yield* Release.download(source, file).pipe(failure, Effect.forkChild)
+        // The server's pieces come by the real clock, the silence after them by the test's.
+        yield* Effect.promise(async () => {
+          while (!server.requests.length) await Bun.sleep(5)
+          await Bun.sleep(200)
+        })
+        yield* TestClock.adjust("29 seconds")
+        expect(fiber.pollUnsafe()).toBeUndefined()
+        yield* TestClock.adjust("30 seconds")
+        expect(yield* Fiber.join(fiber)).toBe(`could not download ${source}: nothing came for 30 seconds`)
+      }),
+    )
+
+  it.effect("goes on for as long as something comes", () =>
+    Effect.gen(function* () {
+      const directory = yield* root
+      const file = path.join(directory, "archive")
+      const asked: ReadableStreamDefaultController<Uint8Array>[] = []
+      const taken: (() => void)[] = []
+      const next = () =>
+        Effect.promise(async () => {
+          while (!asked.length) await Bun.sleep(1)
+          return asked.shift()!
+        })
+      const fetched = spyOn(globalThis, "fetch").mockImplementation(
+        (async () =>
+          new Response(
+            new ReadableStream<Uint8Array>(
+              {
+                // Asked for a piece only once the one before it was taken.
+                pull(controller) {
+                  asked.push(controller)
+                  return new Promise<void>((resolve) => taken.push(resolve))
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+          )) as unknown as typeof fetch,
+      )
+      yield* Effect.addFinalizer(() => Effect.sync(() => fetched.mockRestore()))
+      const fiber = yield* Release.download("http://127.0.0.1/archive", file).pipe(Effect.forkChild)
+      // 50 minutes in all.
+      for (let index = 0; index < 120; index++) {
+        const controller = yield* next()
+        yield* TestClock.adjust("25 seconds")
+        controller.enqueue(new Uint8Array([index]))
+        taken.shift()!()
+      }
+      ;(yield* next()).close()
+      taken.shift()!()
+      const bytes = Uint8Array.from({ length: 120 }, (_, index) => index)
+      expect(yield* Fiber.join(fiber)).toBe(new Bun.CryptoHasher("sha256").update(bytes).digest("hex"))
+      expect(new Uint8Array(yield* Effect.promise(() => Bun.file(file).arrayBuffer()))).toEqual(bytes)
     }),
   )
 })
@@ -263,6 +332,48 @@ describe("kept releases", () => {
       ])
       yield* Effect.promise(() => runner.shutdown())
       expect(yield* ReleaseLayout.prune(layout, ["0.0.1"]).pipe(Effect.provide(layer(directory)))).toEqual(["0.0.2"])
+    }),
+  )
+
+  it.live("keeps a marked release with its database copy, beside the newest three, until the mark is taken off", () =>
+    Effect.gen(function* () {
+      const directory = yield* root
+      const layout = ReleaseLayout.at(paths(directory).data)
+      const install = (versions: string[]) =>
+        Effect.promise(() =>
+          Promise.all(versions.map((version) => fakeBinary(ReleaseLayout.binary(layout, version), version))),
+        )
+      const prune = (inUse: string) => ReleaseLayout.prune(layout, [inUse]).pipe(Effect.provide(layer(directory)))
+      const setKept = (version: string, keep: boolean) =>
+        ReleaseLayout.setKept(layout, version, keep).pipe(Effect.provide(layer(directory)))
+      const copy = path.join(ReleaseLayout.folder(layout, "0.0.2"), "opencode.db")
+      yield* install(["0.0.1", "0.0.2", "0.0.3"])
+      yield* Effect.promise(() => fs.writeFile(copy, "copy"))
+      expect(yield* setKept("v0.0.2", true)).toBe("0.0.2")
+      yield* setKept("0.0.2", true)
+
+      yield* install(["0.0.4", "0.0.5", "0.0.6"])
+      expect(yield* prune("0.0.6")).toEqual(["0.0.3", "0.0.1"])
+      expect(yield* Effect.promise(() => fs.readFile(copy, "utf8"))).toBe("copy")
+      yield* ReleaseLayout.verify(ReleaseLayout.binary(layout, "0.0.2"), "0.0.2").pipe(Effect.provide(layer(directory)))
+
+      yield* setKept("0.0.2", false)
+      yield* setKept("0.0.2", false)
+      expect(yield* prune("0.0.6")).toEqual(["0.0.2"])
+      expect((yield* leftovers(directory)).toSorted()).toEqual(["0.0.4", "0.0.5", "0.0.6"])
+    }),
+  )
+
+  it.live("marks no release that is not installed", () =>
+    Effect.gen(function* () {
+      const directory = yield* root
+      const layout = ReleaseLayout.at(paths(directory).data)
+      yield* Effect.promise(() => fakeBinary(ReleaseLayout.binary(layout, "0.0.1"), "0.0.1"))
+      const refused = (version: string) =>
+        failure(ReleaseLayout.setKept(layout, version, true)).pipe(Effect.provide(layer(directory)))
+      expect(yield* refused("0.0.2")).toBe("openforge 0.0.2 is not installed; installed: 0.0.1")
+      expect(yield* refused("../0.0.1")).toBe("not a version: ../0.0.1")
+      expect(yield* leftovers(directory)).toEqual(["0.0.1"])
     }),
   )
 

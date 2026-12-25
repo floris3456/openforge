@@ -5,11 +5,12 @@ import { Effect } from "effect"
 import { PendingRequestTable, SessionRestTable } from "../continuity/sql.js"
 import type { Database } from "../database/database.js"
 import { StoredCommit } from "../event/stored-commit.js"
+import { SessionDoorbell } from "./doorbell.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionTable } from "./sql.js"
 
 // openforge (task evak8bv5tsq2): the commit hooks of a turn's own events that only write the store, as named steps:
-// the execution claim, its release and the records a restart would have continued from. SessionStore and
+// the execution claim, its release, the doorbell and the records a restart would have continued from. SessionStore and
 // SessionContinuity run the same bodies. Also the check a generated title is published on: the title it replaces.
 
 type Db = Database.Interface["db"]
@@ -68,5 +69,30 @@ export const titleIsBody = (db: Db, sessionID: SessionSchema.ID, title: string |
 
 export const claim = StoredCommit.define("session.claim", claimBody)
 export const release = StoredCommit.define("session.release", releaseBody)
+export const silence = StoredCommit.define("session.doorbell.silence", SessionDoorbell.silenceBody)
 export const clear = StoredCommit.define("session.continuity.clear", clearBody)
 export const titleIs = StoredCommit.define("session.title.is", titleIsBody)
+
+const ring = StoredCommit.define("session.doorbell.ring", SessionDoorbell.ringBody)
+
+/**
+ * A start's claim, which takes the doorbell (`SessionExecution`). An unforced one that finds it quiet fails, and the
+ * event runs where that can be told from a failure.
+ */
+export const claimAndTake = StoredCommit.define(
+  "session.claimAndTake",
+  (db: Db, sessionID: SessionSchema.ID, time: number, force: boolean) =>
+    SessionDoorbell.claimAndTake(db, sessionID, time).pipe(
+      Effect.flatMap((taken) => {
+        if (taken) return Effect.void
+        return force ? claimBody(db, sessionID) : Effect.die(new Error(`the doorbell of ${sessionID} is quiet`))
+      }),
+    ),
+)
+
+/**
+ * The hook of an event that brings the session work: rings its doorbell in the event's own commit. Who publishes it
+ * notes the ring afterwards, however it ended (`SessionDoorbell.note`), since the event may run on the store's thread.
+ */
+export const ringing = (db: Db, sessionID: SessionSchema.ID) =>
+  StoredCommit.make([ring(sessionID)], () => SessionDoorbell.ring(db, sessionID))

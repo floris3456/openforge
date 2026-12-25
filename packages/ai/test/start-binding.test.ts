@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test"
 import { StartBinding } from "../src/protocols/start-binding.js"
 import {
-  AmazonBedrockMantle,
-  Anthropic,
-  AnthropicCompatible,
-  Azure,
-  GoogleVertexMessages,
-  OpenAICompatibleResponses,
-  VercelAIGateway,
+  amazonBedrock,
+  anthropic,
+  anthropicCompatible,
+  azure,
+  googleVertex,
+  openaiCompatible,
+  vercelAIGateway,
 } from "../src/providers.js"
 
 test("names the maker of every model whose reasoning is tied to the chat's start, newer versions included", () => {
@@ -35,27 +35,30 @@ test("names the maker of every model whose reasoning is tied to the chat's start
 })
 
 test("tells whether the model takes tools at the end by the route it is called by", () => {
-  const messages = AnthropicCompatible.configure({ baseURL: "https://cpp.test/v1", provider: "cliproxypacer" })
-  const responses = OpenAICompatibleResponses.configure({ baseURL: "https://cpp.test/v1", provider: "cliproxypacer" })
+  const messages = anthropicCompatible({ baseURL: "https://cpp.test/v1", provider: "cliproxypacer" })
+  const cpp = openaiCompatible({ baseURL: "https://cpp.test/v1", provider: "cliproxypacer" })
   expect(StartBinding.of(messages.model("claude-opus-5-6"))).toEqual({ maker: "anthropic", tools: true })
-  expect(StartBinding.of(responses.model("gpt-6.2-sol"))).toEqual({ maker: "openai", tools: true })
-  expect(StartBinding.of(responses.model("gemini-4-neon-xhigh"))).toEqual({ maker: "google", tools: false })
-  expect(StartBinding.of(Anthropic.configure({ apiKey: "test" }).model("claude-opus-5-6"))).toEqual({
+  expect(StartBinding.of(cpp.model("gpt-6.2-sol", { api: "responses" }))).toEqual({ maker: "openai", tools: true })
+  expect(StartBinding.of(cpp.model("gemini-4-neon-xhigh", { api: "responses" }))).toEqual({
+    maker: "google",
+    tools: false,
+  })
+  expect(StartBinding.of(anthropic({ apiKey: "test" }).model("claude-opus-5-6"))).toEqual({
     maker: "anthropic",
     tools: true,
   })
-  expect(StartBinding.of(responses.model("deepseek/deepseek-v4.1-flash"))).toBeUndefined()
+  expect(StartBinding.of(cpp.model("deepseek/deepseek-v4.1-flash", { api: "responses" }))).toBeUndefined()
 })
 
 test("a cloud or a gateway that runs Claude gets no tools at the end by the model's version alone", () => {
   // They speak Anthropic's protocol, whose name their routes carry, and may lack the beta: a catalog's entry says so.
   for (const model of [
-    GoogleVertexMessages.configure({ accessToken: "test", location: "global", project: "test" }).model(
-      "claude-opus-5-6",
-    ),
-    AmazonBedrockMantle.configure({ apiKey: "test", region: "us-east-1" }).messages("claude-opus-5-6"),
-    Azure.configure({ apiKey: "test", baseURL: "https://azure.test/v1" }).messages("claude-opus-5-6"),
-    VercelAIGateway.configure({ apiKey: "test" }).messages("anthropic/claude-opus-5-6"),
+    googleVertex({ accessToken: "test", location: "global", project: "test" }).model("claude-opus-5-6", {
+      api: "messages",
+    }),
+    amazonBedrock({ apiKey: "test", region: "us-east-1" }).model("claude-opus-5-6", { api: "messages" }),
+    azure({ apiKey: "test", baseURL: "https://azure.test/v1" }).model("claude-opus-5-6", { api: "messages" }),
+    vercelAIGateway({ apiKey: "test" }).model("anthropic/claude-opus-5-6", { api: "messages" }),
   ])
-    expect([model.route.id, StartBinding.of(model)]).toEqual([model.route.id, { maker: "anthropic", tools: false }])
+    expect([model.provider, StartBinding.of(model)]).toEqual([model.provider, { maker: "anthropic", tools: false }])
 })

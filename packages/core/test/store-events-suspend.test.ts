@@ -4,6 +4,7 @@ import { expect } from "bun:test"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { Event } from "@opencode/schema/event"
 import { Bus } from "@opencode/core/bus"
+import { CodeModeRepl } from "@opencode/core/codemode/repl"
 import { Database } from "@opencode/core/database/database"
 import { load } from "@opencode/core/database/store-events"
 import { VALUES } from "@opencode/core/database/store-protocol"
@@ -83,6 +84,7 @@ const projectorsOf = (definition: Event.Definition) =>
     } as unknown as Bus.Interface
     yield* Layer.build(
       SessionProjector.layer.pipe(
+        Layer.provide(Layer.succeed(CodeModeRepl.Service, {} as never)),
         Layer.provide(Layer.succeed(Bus.Service, bus)),
         Layer.provide(Layer.succeed(Database.Service, { db: undefined } as unknown as Database.Interface)),
       ),

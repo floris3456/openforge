@@ -10,6 +10,7 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import type { FileSystem } from "@opencode/core/filesystem"
 import { Instance } from "@opencode/core/instance"
 import { Location } from "@opencode/core/location"
+import { makeLocationServiceMap } from "../fixture/location-service-map"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
 import { KV } from "@opencode/core/kv"
@@ -67,7 +68,7 @@ const locations = makeGlobalNode({
         ...store,
         get: (sessionID) => Effect.suspend(() => (reads.push(sessionID), store.get(sessionID))),
       })
-      const map: Context.Service.Shape<typeof LocationServiceMap.Service> = yield* LocationServiceMap.make(
+      const map: Context.Service.Shape<typeof LocationServiceMap.Service> = yield* makeLocationServiceMap(
         (ref: Location.Ref) =>
           LayerNode.compile(PacerProject.node, {
             shared: Node.tags.values.global,

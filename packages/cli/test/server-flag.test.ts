@@ -84,6 +84,7 @@ const COMMANDS: Record<string, string[]> = {
   "machine add": ["devbox"],
   "machine list": [],
   "machine remove": ["devbox"],
+  "machine update": ["devbox"],
 }
 
 /** Those that ask for a terminal before they look for their server. */

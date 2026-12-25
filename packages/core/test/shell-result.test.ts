@@ -44,7 +44,8 @@ describe("a ! command's notice", () => {
     )
     expect(notice.metadata.state).toBe("error")
     expect(notice.text).toContain(
-      'state="error" command="make test">\nFailed: the tool runner stopped unexpectedly\n</background-result>',
+      // openforge: since v2.5.1 a command that wrote nothing says so, also when it failed.
+      'state="error" command="make test">\n(no output)\n\nFailed: the tool runner stopped unexpectedly\n</background-result>',
     )
     expect(notice.text).not.toContain("Cancelled")
   })
@@ -83,9 +84,7 @@ describe("ShellResult.interrupted", () => {
   })
 
   test("says once that there was no output, and that a command still stopping is not done", () => {
-    expect(
-      ShellResult.interrupted({ info: info("running"), capture: { output: "(no output)", truncated: false } }),
-    ).toEqual({
+    expect(ShellResult.interrupted({ info: info("running"), capture: { output: "", truncated: false } })).toEqual({
       output: "",
       notice:
         "[no output; output file: /tmp/sh_result.out]\n\nCommand interrupted by the user (shell ID: sh_result); it is still being stopped.",

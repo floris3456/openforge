@@ -4,7 +4,15 @@ import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "s
 import type { PromptComment } from "./comment-note"
 import type { PromptHistoryComment } from "./history/entry"
 import { isCommentItem, type ContextItem, type ImageAttachmentPart, type Prompt } from "./state"
-import { appendPrompt, clonePrompt, isAttachment, promptLength, serializePrompt } from "./prompt-parts"
+import {
+  appendPrompt,
+  clonePrompt,
+  collectAttachmentMentions,
+  isAttachment,
+  pathAttachmentReferences,
+  promptLength,
+  serializePrompt,
+} from "./prompt-parts"
 import type {
   ComposerAdapter,
   ComposerDelivery,
@@ -17,6 +25,7 @@ import { getDirectory, getFilename } from "@opencode/util/path"
 import { setCursorPosition } from "./editor/dom"
 import { blobDataUrl, resolveBlobUrl } from "@/runtime/persistence/drafts"
 import type { ModelSelection } from "@/providers/models/selection"
+import { normalizeVariant } from "@/providers/models/variant"
 import {
   composerSubmitTarget,
   createComposerSubmitState,
@@ -39,6 +48,11 @@ import {
 
 // The model each session was last switched to from this client, by session ID.
 const switched = new Map<string, string>()
+
+/** Clears the cached local switch for a session once the server reports its durable model. */
+export function clearSwitchedModel(sessionID: string) {
+  switched.delete(sessionID)
+}
 
 // The optimistic busy status of each session, by session ID. Module-wide, because a new session's first prompt and
 // the follow-ups sent from its own composer go through different submit machines. A session left out is `server`.
@@ -599,23 +613,31 @@ function submissionText(prompt: Prompt) {
 function handoffMessage(
   value: Pick<ComposerSubmission, "id" | "prompt" | "context" | "images"> & { selection?: ComposerSelection },
 ): SessionMessageUser {
-  const text = trimEndingBreaks(submissionText(serializePrompt(value.prompt)))
+  const serialized = serializePrompt(value.prompt)
+  const text = trimEndingBreaks(submissionText(serialized))
+  const attachmentMentions = collectAttachmentMentions(serialized)
 
   return {
     id: value.id,
     type: "user",
     text,
-    files: value.images.map((image) => ({
-      data: "",
-      mime: image.mime,
-      source: { type: "uri", uri: image.blob.url },
-      name: image.sourcePath ?? image.filename,
-    })),
+    files: value.images.flatMap((image) => {
+      const base = {
+        data: "",
+        mime: image.mime,
+        source: { type: "uri" as const, uri: image.blob.url },
+        name: image.sourcePath ?? image.filename,
+      }
+
+      const mentions = attachmentMentions.get(image.id)
+
+      if (!mentions?.length) return [base]
+
+      return mentions.map((mention) => ({ ...base, mention }))
+    }),
     metadata: {
       displayText: text,
-      attachments: value.prompt.flatMap((part) =>
-        part.type === "path" ? [{ name: part.filename, mime: part.mime, path: part.path }] : [],
-      ),
+      attachments: pathAttachmentReferences(value.prompt, attachmentMentions),
       comments: value.context.flatMap((item): PromptComment[] => {
         if (item.type === "quote") return [quoteComment(item)]
 
@@ -915,8 +937,11 @@ async function applySelection(
 
     // Skip an unchanged model so a send never waits on that request. An agent switch or a revert can move the
     // model, and cached SSE state may lag this client's earlier switch, which must also match.
-    const model = `${selection.model.providerID}/${selection.model.modelID}/${selection.variant ?? ""}`
-    const saved = current?.model && `${current.model.providerID}/${current.model.id}/${current.model.variant ?? ""}`
+    const model = `${selection.model.providerID}/${selection.model.modelID}/${normalizeVariant(selection.variant) ?? ""}`
+
+    const saved =
+      current?.model &&
+      `${current.model.providerID}/${current.model.id}/${normalizeVariant(current.model.variant) ?? ""}`
 
     if (
       current?.agent === selection.agent &&

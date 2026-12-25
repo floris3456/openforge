@@ -1,4 +1,4 @@
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { useTheme } from "../context/theme"
 import { Spinner } from "./spinner"
 import { stringWidth } from "../util/string-width"

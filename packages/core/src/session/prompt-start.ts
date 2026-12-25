@@ -1,8 +1,8 @@
 export * as SessionPromptStart from "./prompt-start.js"
 
 import { createHash } from "node:crypto"
-import { AIError, isContextOverflowFailure, type LanguageModel, SystemPart, ToolDefinition } from "@opencode/ai/effect"
-import { StartBinding } from "@opencode/ai/protocols"
+import { AIError, type LanguageModel, SystemPart, ToolDefinition } from "@opencode/ai/effect"
+import { StartBinding } from "@opencode/ai/openforge"
 import type { SessionRequestKind } from "@opencode/plugin/effect/session"
 import type { Agent } from "@opencode/schema/agent"
 import { createPatch, diffArrays } from "diff"
@@ -650,9 +650,18 @@ function inputChanges(previous: ToolDefinition, current: ToolDefinition) {
   const named = (label: string, names: ReadonlyArray<string>) =>
     names.length === 0 ? [] : [`${label} ${names.map((name) => `\`${name}\``).join(", ")}`]
   const changes = [
-    ...named("new", Object.keys(after).filter((name) => !(name in before))),
-    ...named("gone", Object.keys(before).filter((name) => !(name in after))),
-    ...named("changed", Object.keys(after).filter((name) => name in before && !equal(before[name], after[name]))),
+    ...named(
+      "new",
+      Object.keys(after).filter((name) => !(name in before)),
+    ),
+    ...named(
+      "gone",
+      Object.keys(before).filter((name) => !(name in after)),
+    ),
+    ...named(
+      "changed",
+      Object.keys(after).filter((name) => name in before && !equal(before[name], after[name])),
+    ),
   ]
   return changes.length === 0
     ? "Its input changed; its fields are the same."
@@ -689,7 +698,7 @@ function staying(
 export const toolsRefused = (failure: unknown, fresh: boolean) =>
   failure instanceof AIError &&
   failure.reason.http?.status === 400 &&
-  !isContextOverflowFailure(failure) &&
+  failure.reason._tag !== "ContextOverflow" &&
   (fresh || /tool|role|system/i.test(`${failure.reason.message} ${failure.reason.body ?? ""}`))
 
 /**

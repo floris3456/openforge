@@ -8,6 +8,7 @@ describe("Mime.detect", () => {
     [Uint8Array.of(65), "text/plain"],
     [Uint8Array.of(0xff), "application/octet-stream"],
     [Uint8Array.of(0xe2, 0x82), "text/plain"], // A sample may end inside a UTF-8 character.
+    [Uint8Array.of(0xff, 0xfe, 0x61, 0x00), "application/octet-stream"], // A UTF-16LE byte order mark is not MPEG audio.
   ] as const)("leaves samples without media headers to the text fallback: %j", (bytes, mime) => {
     expect(Mime.detectMedia(bytes)).toBeUndefined()
     expect(Mime.detect(bytes)).toBe(mime)
@@ -67,6 +68,20 @@ describe("Mime.detect", () => {
       expect(Mime.detectMedia(Buffer.from(text, "latin1"))).toBeUndefined()
   })
 
+  test.each([
+    ["ID3\x04\0\0\0\0\0\0", "audio/mpeg"],
+    ["\xff\xfb\x90\x64", "audio/mpeg"],
+    ["RIFF\0\0\0\0WAVEfmt ", "audio/wav"],
+    ["\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webm", "video/webm"],
+    ["\x1a\x45\xdf\xa3\xa3\x42\x86\x81\x01\x42\x82\x88matroska", "video/x-matroska"],
+    ["OggS\0\x02", "audio/ogg"],
+    ["fLaC\0\0\0\x22", "audio/flac"],
+    ["\xff\xf1\x50\x80", "audio/aac"],
+    ["FORM\0\0\0\0AIFFCOMM", "audio/aiff"],
+  ] as const)("detects audio and video containers: %j", (header, mime) => {
+    expect(Mime.detect(Buffer.from(header, "latin1"))).toBe(mime)
+  })
+
   test("tells ISO-BMFF brands apart", () => {
     expect(Mime.detect(ftyp("000000206674797061766966000000004d695072617669666d6961666d696631"))).toBe("image/avif")
     expect(Mime.detect(ftyp("000000186674797061766973000000006d73663161766973"))).toBe("image/avif")
@@ -76,5 +91,34 @@ describe("Mime.detect", () => {
     expect(Mime.detect(ftyp("000000206674797069736f6d0000020069736f6d69736f32617663316d703431"))).toBe("video/mp4")
     expect(Mime.detect(ftyp("00000014667479707174202000000200717420200000000877696465"))).toBe("video/quicktime")
     expect(Mime.detect(ftyp("0000001c667479704d344120000002004d34412069736f6d69736f3200000008"))).toBe("audio/mp4")
+  })
+})
+
+describe("Mime.isValidBase64", () => {
+  // Longer than one slice of what is decoded at once.
+  const long = Buffer.alloc(150_001, 7).toString("base64")
+  test.each([
+    ["AAAA", true],
+    ["AA==", true],
+    ["AAA=", true],
+    ["AA", true],
+    ["AA\n==", true],
+    [" AAAA ", true],
+    [long, true],
+    [long.replace(/.{76}/g, "$&\n"), true],
+    ["", false],
+    [" ", false],
+    ["A", false],
+    ["AAAAA", false],
+    ["AA=", false],
+    ["AA=A", false],
+    ["AA==AA==", false],
+    ["-_-_", false],
+    ["not base64!", false],
+    [`${long.slice(0, 65_536)}!${long.slice(65_537)}`, false],
+    [`${long.slice(0, 65_534)}==${long.slice(65_536)}`, false],
+    [`${long}AAAA`, false],
+  ])("%#", (value, valid) => {
+    expect(Mime.isValidBase64(value)).toBe(valid)
   })
 })

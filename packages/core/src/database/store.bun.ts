@@ -11,8 +11,6 @@ import { StoreThread } from "./store-thread.js"
 // than in 0.0.141 (task yqb6fzdcez1z). Every other store keeps upstream's adapter, whose statements run on the thread
 // that sends them.
 
-export { supportsForeignKeyToggle, supportsTuningPragmas } from "./sqlite.bun.js"
-
 /** The switch: the service's statements run on a store thread of their own. */
 export const onStoreThread = () => process.env.OPENFORGE_STORE_THREAD === "1"
 

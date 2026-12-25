@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { AIError, HttpContext, isRetryable, TransportError, UnknownProviderError } from "@opencode/ai/effect"
-import { classifyProviderFailure } from "@opencode/ai/route"
+import { AIError, HttpContext } from "@opencode/ai/effect"
+import { classifyProviderFailure } from "@opencode/ai/openforge"
 import { PacerAnswers } from "@opencode/core/pacer/answers"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { Model } from "@opencode/schema/model"
@@ -55,8 +55,8 @@ describe("PacerAnswers.compactAsk", () => {
   test("reads CPP's ask to compact before a move, with its models on the chat's provider, first first", () => {
     const failure = move()
     // Upstream reads a 409 as a provider failure worth retrying, which would resend without compacting.
-    expect(failure.reason._tag).toBe("ProviderInternal")
-    expect(isRetryable(failure)).toBe(true)
+    expect(failure.reason).toMatchObject({ _tag: "Provider", problem: "internal" })
+    expect(failure.isRetryable).toBe(true)
     expect(PacerAnswers.compactAsk(chat, failure)?.reason).toBe("move")
     expect(ids(PacerAnswers.compactAsk(chat, failure))).toEqual([
       ["cliproxypacer", "haiku-test"],
@@ -103,7 +103,9 @@ describe("PacerAnswers.compactAsk", () => {
 const other = Model.Ref.make({ id: Model.ID.make("claude-test-1"), providerID: Provider.ID.make("anthropic") })
 const cppDown = "CPP is down: the active instance could not be reached from here"
 const transport = (fields: { readonly operation: "request" | "read"; readonly code?: string }) =>
-  new AIError({ reason: new TransportError({ message: "transport", transport: "http", ...fields }) })
+  new AIError({ reason: new AIError.Network({ message: "transport", transport: "http", ...fields }) })
+// openforge: since v2.6.7 a time that ran out is a reason of its own, no longer a transport's code.
+const timedOut = new AIError({ reason: new AIError.Timeout({ message: "timed out", operation: "request" }) })
 
 // pair_health.rs's answer for a model whose accounts the pair's network rule blocks: before its code, and since.
 const blockedBefore =
@@ -152,7 +154,7 @@ describe("PacerAnswers.outage", () => {
   })
 
   test("is not a timeout, a cut stream, CPP's other 503s, a 429, or another provider's failure", () => {
-    expect(PacerAnswers.outage(chat, transport({ operation: "request", code: "Timeout" }))).toBe(false)
+    expect(PacerAnswers.outage(chat, timedOut)).toBe(false)
     expect(PacerAnswers.outage(chat, transport({ operation: "read", code: "ECONNRESET" }))).toBe(false)
     expect(
       PacerAnswers.outage(
@@ -361,7 +363,9 @@ describe("PacerAnswers.repeatable", () => {
     expect(
       PacerAnswers.repeatable(
         chat,
-        new AIError({ reason: new UnknownProviderError({ message: "CommandCode stream ended before it finished" }) }),
+        new AIError({
+          reason: new AIError.Provider({ problem: "unknown", message: "CommandCode stream ended before it finished" }),
+        }),
       ),
     ).toBe(true)
   })
@@ -375,7 +379,7 @@ describe("PacerAnswers.repeatable", () => {
       ),
     ).toBe(false)
     expect(PacerAnswers.repeatable(chat, transport({ operation: "request", code: "ECONNREFUSED" }))).toBe(false)
-    expect(PacerAnswers.repeatable(chat, transport({ operation: "request", code: "Timeout" }))).toBe(false)
+    expect(PacerAnswers.repeatable(chat, timedOut)).toBe(false)
     expect(PacerAnswers.repeatable(chat, transport({ operation: "read", code: "ECONNRESET" }))).toBe(false)
     expect(
       PacerAnswers.repeatable(chat, answer(429, { error: { code: "model_cooldown", message: "cooling down" } })),

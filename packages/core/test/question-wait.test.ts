@@ -6,10 +6,9 @@ import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { eq } from "drizzle-orm"
 import { Context, Deferred, Effect, Exit, Layer, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { LanguageModel, type LLMEvent, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
-import { LLMClient } from "@opencode/ai/route"
-import { TestLLM } from "@opencode/ai/testing"
+import { AI, type StreamEvent, type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
+import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Agent } from "@opencode/core/agent"
@@ -28,6 +27,7 @@ import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
+import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Provider } from "@opencode/core/provider"
@@ -38,10 +38,12 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { SessionTable } from "@opencode/core/session/sql"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { MemoryHeld } from "@opencode/core/memory/held"
 import { MemoryOrders } from "@opencode/core/memory/orders"
+import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { Tool } from "@opencode/core/tool"
@@ -54,7 +56,9 @@ import { tmpdirScoped } from "./fixture/tmpdir"
 import { record, transcript } from "./fixture/continuity"
 import { testEffect } from "./lib/effect"
 import { catalogOf } from "./memory/fixture"
+import { waitUntil } from "./lib/eventually"
 import { registerToolPlugin } from "./lib/tool"
+import { languageModel } from "../../ai/test/lib/model"
 
 // Questions don't block (the workspace's spec docs/specs/questions-dont-block.md, section 4): with `question.wait:
 // background`, the default, a chat's question stops holding the chat when one of its background subagents ends its
@@ -91,6 +95,7 @@ const plugins = makeLocationNode({
     Form.node,
     Session.node,
     SessionOpenQuestions.node,
+    MemoryQuestionCheck.node,
     Job.node,
     SessionArrivals.node,
     SubagentJob.node,
@@ -106,16 +111,65 @@ const plugins = makeLocationNode({
   ],
 })
 
+/** A folder whose plugins, and with them its agents and tools, never get ready: `waits` once a turn waits for them. */
+const unready = () => {
+  const waits = Deferred.makeUnsafe<void>()
+  const folder = { closing: Effect.void as Effect.Effect<void> }
+  const replacements: LayerNode.Replacements = [
+    PluginSupervisor.node.replace(
+      makeLocationNode({
+        name: "test/question-wait-unready",
+        layer: Layer.effectDiscard(
+          Effect.gen(function* () {
+            const plugins = yield* Plugin.Service
+            yield* plugins.hold()
+            // The folder's other services close after its plugins, and the turns are only interrupted after them all.
+            yield* Effect.addFinalizer(() => folder.closing)
+            yield* Effect.addFinalizer(plugins.close)
+          }),
+        ),
+        deps: [Plugin.node],
+      }),
+    ),
+    Plugin.node.replace(
+      Plugin.node.mapLayer((layer) =>
+        layer.pipe(
+          Layer.flatMap((context) => {
+            const plugins = Context.get(context, Plugin.Service)
+            const turn = Effect.currentSpan.pipe(
+              Effect.filterOrFail((span) => span.name === "SessionRunner.drain"),
+              Effect.andThen(Deferred.succeed(waits, undefined)),
+              Effect.ignore,
+            )
+            return Layer.succeed(Plugin.Service, {
+              ...plugins,
+              awaitActivation: Effect.andThen(turn, plugins.awaitActivation),
+            })
+          }),
+        ),
+      ),
+    ),
+  ]
+  return { waits, folder, replacements }
+}
+
 const fixedModel = SessionRunnerModel.node.replace(
   Layer.succeed(SessionRunnerModel.Service, {
     select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
     resolve: () =>
       Effect.succeed(
-        SessionRunnerModel.resolved(LanguageModel.make({ id: "model", provider: "test", route: OpenAIChat.route }), {
-          capabilities: { tools: true, input: ["text"], output: ["text"] },
-          cost: [],
-          limit: { context: 200_000, output: 32_000 },
-        }),
+        SessionRunnerModel.resolved(
+          languageModel({
+            id: "model",
+            provider: "test",
+            api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+          }),
+          {
+            capabilities: { tools: true, input: ["text"], output: ["text"] },
+            cost: [],
+            limit: { context: 200_000, output: 32_000 },
+          },
+        ),
       ),
   }),
 )
@@ -130,13 +184,15 @@ const nodes = LayerNode.group([
   SessionRestart.node,
   SessionContinuity.node,
   LocationServiceMap.node,
-  LayerNodePlatform.llmClient,
+  LayerNodePlatform.aiClient,
 ])
 
-const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer(), tempGlobalLayer))
+const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer(), tempGlobalLayer))
 
 /** Starts a service generation over the shared database; `stop` is the SIGTERM. */
-const start = (options: { readonly paused?: boolean; readonly keepGoing?: boolean } = {}) =>
+const start = (
+  options: { readonly paused?: boolean; readonly keepGoing?: boolean; readonly replacements?: LayerNode.Replacements } = {},
+) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     const llm = yield* TestLLM.Test
@@ -147,7 +203,7 @@ const start = (options: { readonly paused?: boolean; readonly keepGoing?: boolea
       AppNodeBuilder.build(nodes, [
         Database.node.replace(Layer.succeed(Database.Service, database)),
         Global.node.replace(Layer.succeed(Global.Service, global)),
-        LayerNodePlatform.llmClient.replace(ServiceClient.llm(Layer.succeed(LLMClient.Service, llm))),
+        LayerNodePlatform.aiClient.replace(ServiceClient.llm(Layer.succeed(AI.Service, TestAI.make(llm)))),
         SessionContinuity.node.replace(SessionContinuity.configured({ paused: options.paused })),
         PluginSupervisor.node.replace(plugins),
         ...(options.keepGoing
@@ -162,6 +218,7 @@ const start = (options: { readonly paused?: boolean; readonly keepGoing?: boolea
           : []),
         offlineModels,
         fixedModel,
+        ...(options.replacements ?? []),
       ]),
       scope,
     )
@@ -197,13 +254,13 @@ const createSession = (generation: Generation, config?: unknown) =>
   })
 
 /** A reply that streams its first event, then waits for `release` before the rest. */
-const held = (release: Deferred.Deferred<void>, events: ReadonlyArray<LLMEvent>) =>
+const held = (release: Deferred.Deferred<void>, events: ReadonlyArray<StreamEvent>) =>
   Stream.concat(
     Stream.fromIterable(events.slice(0, 1)),
     Stream.fromEffect(Deferred.await(release)).pipe(Stream.flatMap(() => Stream.fromIterable(events.slice(1)))),
   )
 
-const isChild = (request: LLMRequest) => request.headers?.["x-opencode-parent-session-id"] !== undefined
+const isChild = (request: LLMRequest) => request.http?.headers?.["x-opencode-parent-session-id"] !== undefined
 
 /** Answers the chat's requests and its subagent's from separate scripts; gives when each came, in clock time. */
 const script = (llm: TestLLM.TestInterface, parent: TestLLM.Response[], child: TestLLM.Response[] = []) =>
@@ -556,6 +613,46 @@ describe("questions don't block", () => {
       const requests = yield* parentRequests(llm)
       expect(requests).toHaveLength(4)
       expect(requests[3]).toContain(quoted(ANSWERED))
+    }),
+  )
+
+  // The turn it goes on with waits for its folder's plugins then; let go as they closed, it found no agent and failed.
+  it.effect("a question survives a service that is stopped again before the folder's plugins were ready", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.toolCall("call_question", "question", question), TestLLM.text("thanks", "t1")])
+      const first = yield* start()
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "ask me" })
+      const asked = yield* first.events.waitFor(Form.Event.Created)
+      expect((yield* first.continuity.pause()).paused).toBe(true)
+      yield* first.stop
+
+      const { waits, folder, replacements } = unready()
+      const second = yield* start({ replacements })
+      folder.closing = waitUntil(Effect.map(second.sessions.active, (active) => !active.has(session.id))).pipe(
+        Effect.orDie,
+      )
+      yield* Deferred.await(waits)
+      yield* second.stop
+      // Kept for the next start: neither ended nor let go.
+      const { db } = yield* Database.Service
+      const kept = yield* db
+        .select({ outcome: SessionTable.idle_outcome, claimed: SessionTable.time_suspended })
+        .from(SessionTable)
+        .where(eq(SessionTable.id, session.id))
+        .get()
+      expect(kept).toEqual({ outcome: null, claimed: expect.any(Number) })
+
+      const third = yield* start()
+      const again = yield* third.events.waitFor(Form.Event.Created)
+      expect(again.data.form.id).toBe(asked.data.form.id)
+      const form = yield* third.form(session.location)
+      yield* form.reply({ id: again.data.form.id, answer: { q0: "Yes" } })
+      yield* succeededTimes(third, session.id, 1)
+      const requests = yield* parentRequests(llm)
+      expect(requests).toHaveLength(2)
+      expect(requests[1]).toContain(quoted('User has answered your questions: "Continue?"="Yes"'))
     }),
   )
 

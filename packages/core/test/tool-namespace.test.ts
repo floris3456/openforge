@@ -18,7 +18,7 @@ import { OpenCodeTools } from "@opencode/core/tool/plugin/opencode"
 import { Model } from "@opencode/schema/model"
 import { Effect, Layer } from "effect"
 import { testEffect } from "./lib/effect"
-import { toolIdentity } from "./lib/tool"
+import { codeModeListings, toolIdentity } from "./lib/tool"
 import { PluginTestLayer } from "./plugin/fixture"
 
 // Flags read config once a config event reaches them, so the artifacts flag is turned on where the layer is built.
@@ -40,7 +40,7 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
     const session = yield* sessions.create({ location: Location.Ref.make({ directory: location.directory }) })
     const registry = yield* Tool.Service
     const snapshot = yield* registry.snapshot()
-    const catalog = CodeModeCatalog.summarize(snapshot.codeModeCatalog ?? { tools: [] }, { budget: Infinity })
+    const catalog = snapshot.codeModeCatalog ?? { tools: [] }
     const hooks = yield* PluginHooks.Service
     const event = yield* hooks.trigger("session", "context", {
       sessionID: session.id,
@@ -51,11 +51,11 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
       agent: toolIdentity.agent,
       tools: { execute: { description: "execute", input: {} } },
     })
-    const rendered = CodeModeInstructions.render(catalog)
+    const rendered = CodeModeInstructions.render(CodeModeCatalog.build(catalog, { whole: Infinity }))
 
-    expect(catalog.namespaces.map((namespace) => namespace.name)).toContain("openforge")
-    expect(catalog.namespaces.map((namespace) => namespace.name)).not.toContain("opencode")
-    expect(catalog.namespaces.flatMap((namespace) => namespace.entries.map((entry) => entry.path))).toEqual(
+    expect(catalog.tools.map((entry) => entry.name)).toContain("openforge")
+    expect(catalog.tools.map((entry) => entry.name)).not.toContain("opencode")
+    expect(codeModeListings(catalog).map((item) => item.path)).toEqual(
       expect.arrayContaining([
         "openforge.session.move",
         "openforge.models",
@@ -64,7 +64,9 @@ it.effect("the model sees openforge's own tools under openforge, never opencode"
         "automation.create",
       ]),
     )
-    expect(rendered).toContain("- openforge (")
+    // openforge: since v2.6.7 a group's line has no count of its tools: a tool more or less leaves a chat's start as it
+    // was.
+    expect(rendered).toContain("\n- openforge // ")
     expect(rendered).not.toMatch(/\bopencode\b/)
     // These tools add nothing to the system prompt, so no name of theirs can stand there.
     expect(event.system).toEqual([])

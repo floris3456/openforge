@@ -4,8 +4,8 @@ import { Flag } from "@opencode/core/flag"
 import os from "os"
 import path from "path"
 import { afterAll, describe, expect } from "bun:test"
-import { LanguageModel, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -74,6 +74,7 @@ import { permissionLayer } from "../lib/permission"
 import { registerToolPlugin } from "../lib/tool"
 import { texts } from "../pacer/memory-harness"
 import { catalogOf, codeModeList, endpointAt, key, pacerToolsNode, poll, primeTools, startProxied } from "./fixture"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // Task plans' enforcement through the real runner (the workspace's spec `docs/specs/task-plans.md`, sections 6, 8 and
 // 10): an edit, write or patch in a chat in no task changes nothing, and a turn inside a task that changed something
@@ -99,14 +100,18 @@ const endpointRef = Effect.runSync(SubscriptionRef.make<PacerEndpoint.Endpoint |
 const catalogRef = Effect.runSync(SubscriptionRef.make<PacerModels.Catalog | undefined>(planned()))
 
 const requests: LLMRequest[] = []
-const testLLM = TestLLM.testLayer({
+const testLLM = TestLLM.layer({
   fallback: TestLLM.text("Done.", "done"),
   transformRequest: (request) => {
     requests.push(request)
     return request
   },
 })
-const model = LanguageModel.make({ id: "fake-model", provider: "fake", route: OpenAIChat.route })
+const model = languageModel({
+  id: "fake-model",
+  provider: "fake",
+  api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+})
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: () =>
@@ -182,7 +187,7 @@ const files = makeLocationNode({
 const memoryTools = pacerToolsNode("test/task-plans-pacer-tools")
 const replacements: LayerNode.Replacements = [
   Snapshot.node.replace(Snapshot.noopLayer),
-  LayerNodePlatform.llmClient.replace(testLLM),
+  LayerNodePlatform.aiClient.replace(testLLM),
   SessionRunnerModel.node.replace(models),
   InstructionBuiltIns.node.replace(Layer.mock(InstructionBuiltIns.Service, none)),
   InstructionDiscovery.node.replace(
@@ -213,6 +218,8 @@ const execution = Layer.effect(
       isActive: coordinator.isActive,
       resume: coordinator.run,
       wake: coordinator.wake,
+      // The in-memory doorbell never hears the database ring, so a poke rings it.
+      poke: coordinator.wake,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
     })
@@ -393,6 +400,17 @@ const setup = Effect.fnUntraced(function* (
     requests: () => requests.slice(started),
     prompt: (text: string) =>
       session.prompt({ sessionID, text, resume: false }).pipe(Effect.andThen(session.resume(sessionID))),
+    /** An automation's prompt, as it is admitted. */
+    automated: (text: string) =>
+      session
+        .synthetic({
+          sessionID,
+          text,
+          description: 'Automation "Check"',
+          metadata: { source: "automation" },
+          resume: false,
+        })
+        .pipe(Effect.andThen(session.resume(sessionID))),
     /** The checks the chat holds, in order. */
     checks: () =>
       session
@@ -719,6 +737,21 @@ describe("the check at the end of a turn", () => {
           TestLLM.text("It goes on.", `goes-on-${turn}`),
         )
         yield* h.prompt(`run the tests, turn ${turn}`)
+      }
+      expect(yield* h.checks()).toHaveLength(2)
+    }),
+  )
+
+  it.live("comes again in a turn an automation starts", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ inside: "task" })
+      for (const turn of ["one", "two"]) {
+        yield* h.llm.push(
+          TestLLM.toolCall(`call-${turn}`, "shell", { command: "bun test" }),
+          TestLLM.text("Ran.", `ran-${turn}`),
+          TestLLM.text("It goes on.", `goes-on-${turn}`),
+        )
+        yield* h.automated(`run the tests, turn ${turn}`)
       }
       expect(yield* h.checks()).toHaveLength(2)
     }),

@@ -1,12 +1,12 @@
 import { afterAll, expect } from "bun:test"
-import { LLMClient } from "@opencode/ai/effect"
-import { OpenAICompatible } from "@opencode/ai/providers"
-import { EventLoop, RequestExecutor } from "@opencode/ai/route"
+import { AI } from "@opencode/ai/effect"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
+import { EventLoop } from "@opencode/ai/openforge"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { PacerSummaries } from "@opencode/core/pacer/summaries"
@@ -17,6 +17,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionCompaction } from "@opencode/core/session/compaction"
 import { SessionEvent } from "@opencode/core/session/event"
+import { SessionBlob } from "@opencode/core/session/blob"
 import { SessionHistory } from "@opencode/core/session/history"
 import { InstructionState } from "@opencode/core/session/instruction-state"
 import { SessionMessage } from "@opencode/core/session/message"
@@ -24,8 +25,8 @@ import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import {
-  BlobRefTable,
-  BlobTable,
+  LegacyBlobRefTable,
+  LegacyBlobTable,
   SessionMessageTable,
   SessionPartTable,
   SessionTable,
@@ -107,7 +108,7 @@ const server = Bun.serve({
 afterAll(() => server.stop(true))
 
 const model = SessionRunnerModel.resolved(
-  OpenAICompatible.configure({ apiKey: "fixture", baseURL: `http://127.0.0.1:${server.port}/v1` }).model("fixture"),
+  openaiCompatible({ apiKey: "fixture", baseURL: `http://127.0.0.1:${server.port}/v1` }).model("fixture"),
   {
     capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
     cost: [],
@@ -125,13 +126,11 @@ const it = testEffect(
       SessionCompaction.node,
       SessionModelRequest.node,
       PluginHooks.node,
-      llmClient,
+      aiClient,
     ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
-      llmClient.replace(
-        LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.provide(FetchHttpClient.layer)),
-      ),
+      aiClient.replace(AI.layer.pipe(Layer.provide(FetchHttpClient.layer))),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
       SessionRunnerModel.node.replace(
         Layer.mock(SessionRunnerModel.Service)({
@@ -158,7 +157,7 @@ const prose = (seed: number, length: number) =>
 /** A PNG's worth of bytes that differ by `seed`, and the hash its blob is stored under. */
 const picture = (seed: number) => {
   const data = Buffer.from(new Uint8Array(180_000).map((_, index) => (index * 31 + seed * 17) & 255))
-  return { data, hash: new Bun.CryptoHasher("sha256").update(data).digest("hex") }
+  return { data, hash: SessionBlob.hashBytes(data) }
 }
 
 /** `exchanges` of a prompt and an answer that read a file, stored as a chat's history the way the projector stores it. */
@@ -185,14 +184,14 @@ const storeChat = Effect.fnUntraced(function* (name: string, exchanges: number, 
     pictures,
     ([index, item]) =>
       db
-        .insert(BlobTable)
+        .insert(LegacyBlobTable)
         .values({ hash: item.hash, mime: "image/png", bytes: item.data.byteLength, data: item.data, time_created: 0 })
         .onConflictDoNothing()
         .run()
         .pipe(
           Effect.andThen(
             db
-              .insert(BlobRefTable)
+              .insert(LegacyBlobRefTable)
               .values({
                 session_id: id,
                 message_id: messageID(name, index * 2 + 1),
@@ -293,7 +292,7 @@ const storeChat = Effect.fnUntraced(function* (name: string, exchanges: number, 
 /** Loads the chat's history and compacts it as the runner does when it delivers `/compact`. */
 const compact = Effect.fnUntraced(function* (session: Session.Info) {
   const db = (yield* Database.Service).db
-  const messages = yield* SessionHistory.load(db, session.id, model.ref)
+  const messages = yield* SessionHistory.load(db, session.id, { ref: model.ref })
   const inputID = SessionMessage.ID.make(`msg_compact_${session.id}`)
   yield* (yield* Bus.Service).publish(SessionEvent.Compaction.Started, {
     sessionID: session.id,
@@ -357,7 +356,7 @@ it.live("a small chat's history load and request never give way", () =>
     const db = (yield* Database.Service).db
     yield* InstructionState.initialize(db, session.id, 0, {})
     const calls = EventLoop.counts.calls
-    yield* SessionHistory.entriesForRunner(db, session.id, [], model.ref)
+    yield* SessionHistory.entriesForRunner(db, session.id, [], { ref: model.ref })
     // The summary request goes through the client as a step's request does: prepared, lowered, encoded and sent.
     expect(yield* compact(session)).toEqual({ status: "completed" })
     expect(bodies).toHaveLength(1)

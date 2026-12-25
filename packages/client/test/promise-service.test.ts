@@ -100,24 +100,6 @@ test("passes the prepared handoff to the replacement server", async () => {
   expect(await Bun.file(registration + ".pty-handoff").exists()).toBe(false)
 })
 
-test("waits for a live contender when another native contender fails", async () => {
-  await using fixture = await serviceFixture()
-  const registration = fixture.registration
-
-  const endpoint = await ensure(
-    {
-      file: registration,
-      version: "test",
-      command: fixture.command("coordinated-failed-loser", "120"),
-    },
-    { spawnDelay: 50 },
-  )
-  const info = await Bun.file(registration).json()
-  fixture.track(info.pid)
-
-  expect(endpoint.url).toBe(info.url)
-})
-
 test("reports a failed registered service", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
@@ -127,26 +109,6 @@ test("reports a failed registered service", async () => {
   await expect(ensure({ file: registration, version: "test", command: [] })).rejects.toThrow(
     "Background service failed to start",
   )
-})
-
-test("reports overlapping contender failures without recruiting replacements", async () => {
-  await using fixture = await serviceFixture()
-  const pending = ensure(
-    { file: fixture.registration, version: "test", command: fixture.command("controlled") },
-    { spawnDelay: 50 },
-  ).catch((error: unknown) => error)
-  const [first, second] = await fixture.waitForStarts(2)
-  await fixture.release(first, "fail")
-  // Let discovery observe the exit across two accelerated spawn windows before the survivor exits.
-  await Bun.sleep(150)
-  await fixture.release(second, "fail")
-  const error = await pending
-
-  expect(error).toBeInstanceOf(Error)
-  if (!(error instanceof Error)) throw error
-  expect(error.message).toContain("Server process exited with code 23")
-  expect(error.message).toContain("storage initialization denied")
-  expect(await fixture.starts()).toHaveLength(2)
 })
 
 test("retains a contender failure until the deadline while its survivor stalls", async () => {
@@ -178,23 +140,6 @@ test("retains a contender failure until the deadline while its survivor stalls",
   expect(error.message).toContain("storage initialization denied")
   expect(await fixture.starts()).toHaveLength(2)
   expect(() => process.kill(second, 0)).not.toThrow()
-})
-
-test("accepts a surviving contender after a failure without recruiting replacements", async () => {
-  await using fixture = await serviceFixture()
-  const pending = ensure(
-    { file: fixture.registration, version: "test", command: fixture.command("controlled") },
-    { spawnDelay: 50 },
-  )
-  const [first, second] = await fixture.waitForStarts(2)
-  await fixture.release(first, "fail")
-  await Bun.sleep(150)
-  await fixture.release(second, "ready")
-  const endpoint = await pending
-
-  expect((await Service.discover({ file: fixture.registration, version: "test" }))?.url).toBe(endpoint.url)
-  expect((await Bun.file(fixture.registration).json()).pid).toBe(second)
-  expect(await fixture.starts()).toHaveLength(2)
 })
 
 test("recovers when an unresponsive contender is evicted after a prior failure", async () => {

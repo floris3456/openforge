@@ -9,10 +9,16 @@ import { Context, type Effect, type Exit } from "effect"
 export interface Interface {
   readonly activate: (plugins: readonly Generation[], failures?: readonly Failure[]) => Effect.Effect<void>
   readonly list: () => Effect.Effect<Plugin.Info[]>
-  /** An active plugin's prebuilt `./gui-experimental` bundle, or undefined when it exports none. */
-  readonly gui: (id: Plugin.ID) => Effect.Effect<Plugin.GuiBundle | undefined>
+  /** An active plugin's `./gui-experimental` descriptor, or undefined when it exports none. */
+  readonly gui: (
+    id: Plugin.ID,
+    options?: { readonly includeFiles?: boolean; readonly revision?: string },
+  ) => Effect.Effect<Plugin.GuiBundle | undefined>
   readonly close: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<void>
-  /** Wait for announced updates and activation to settle; failures remain in the inventory. */
+  /**
+   * Wait for announced updates and activation to settle; failures remain in the inventory.
+   * openforge: once the plugins are closed it interrupts, but for a plugin's own finalizers.
+   */
   readonly awaitActivation: Effect.Effect<void>
   /** Keep readiness pending while preparing an update. Run the returned Effect to release it. */
   readonly hold: () => Effect.Effect<Effect.Effect<void>>
@@ -25,11 +31,11 @@ export type Generation = PluginDefinition & {
   readonly source?: Plugin.Source
   readonly features?: Plugin.Features
   /**
-   * The package's `./gui-experimental` bundle: its file URL, the plugin's options, and an opaque revision that changes
-   * with the plugin, its options or the bundle's content. A change to the bundle alone reloads it in the app without
-   * restarting the server entry.
+   * The package's Psychoscript `./gui-experimental` manifest descriptor: its directory, `plugin.toml` path, options,
+   * and an opaque revision that changes with the plugin, its options or its manifest. A change to the manifest alone
+   * reloads the GUI in the app without restarting the server entry.
    */
-  readonly gui?: { readonly file: string; readonly revision: string; readonly options: Plugin.GuiBundle["options"] }
+  readonly gui?: Plugin.GuiBundle
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Plugin") {}

@@ -2,7 +2,7 @@ import { expect } from "bun:test"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { and, eq } from "drizzle-orm"
-import { LLMEvent } from "@opencode/ai/effect"
+import { StreamEvent } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
@@ -17,7 +17,7 @@ import { Session } from "@opencode/core/session"
 import { SessionHistory } from "@opencode/core/session/history"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionProjector } from "@opencode/core/session/projector"
-import { createLLMEventPublisher } from "@opencode/core/session/runner/publish-llm-event"
+import { createStreamEventPublisher } from "@opencode/core/session/runner/publish-stream-event"
 import { SessionThinkingRoute } from "@opencode/core/session/thinking-route"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -36,7 +36,7 @@ const it = testEffect(
 )
 
 /** A recorded stream: each event at its milliseconds since the request went. */
-type Recorded = ReadonlyArray<readonly [number, LLMEvent]>
+type Recorded = ReadonlyArray<readonly [number, StreamEvent]>
 
 /** Plays `stream` through a step's publisher into the store; the step's answer began at `responded`, and its request
  *  reached the model at `reached`. The reasoning parts' times, relative to the request's start. */
@@ -69,12 +69,12 @@ const record = (
     const started = 1_000_000
     yield* TestClock.setTime(started)
     const came: { tokens: number; came: SessionThinkingRoute.Came | undefined }[] = []
-    const publisher = createLLMEventPublisher(bus, {
+    const publisher = createStreamEventPublisher(bus, {
       sessionID,
       assistantMessageID,
       agent: Agent.defaultID,
       model: { id: Model.ID.make("test-model"), providerID: Provider.ID.opencode },
-      providerMetadataKey: "openai",
+      metadataKey: "openai",
       started,
       ...(responded === undefined ? {} : { responded: () => started + responded }),
       ...(reached === undefined ? {} : { reached: () => started + reached }),
@@ -115,9 +115,8 @@ const record = (
     }
   })
 
-const finish = LLMEvent.stepFinish({
-  index: 0,
-  reason: { normalized: "stop" },
+const finish = StreamEvent.finish({
+  reason: "stop",
   usage: { inputTokens: 10, outputTokens: 5121 },
 })
 
@@ -129,12 +128,12 @@ it.effect("a summary that comes in one burst is timed from when the request reac
     const times = yield* play(
       Session.ID.make("ses_reasoning_neon_reached"),
       [
-        [5_041, LLMEvent.reasoningStart({ id: "rs_0" })],
-        [5_041, LLMEvent.reasoningDelta({ id: "rs_0", text: "**Counting the sheep**\n\nNine remain..." })],
-        [5_042, LLMEvent.reasoningEnd({ id: "rs_0" })],
-        [5_042, LLMEvent.textStart({ id: "msg_1" })],
-        [5_042, LLMEvent.textDelta({ id: "msg_1", text: "The farmer has 18 sheep." })],
-        [5_063, LLMEvent.textEnd({ id: "msg_1" })],
+        [5_041, StreamEvent.reasoningStart({ id: "rs_0" })],
+        [5_041, StreamEvent.reasoningDelta({ id: "rs_0", text: "**Counting the sheep**\n\nNine remain..." })],
+        [5_042, StreamEvent.reasoningEnd({ id: "rs_0" })],
+        [5_042, StreamEvent.textStart({ id: "msg_1" })],
+        [5_042, StreamEvent.textDelta({ id: "msg_1", text: "The farmer has 18 sheep." })],
+        [5_063, StreamEvent.textEnd({ id: "msg_1" })],
         [5_064, finish],
       ],
       4_696,
@@ -153,11 +152,11 @@ it.effect(
       const times = yield* play(
         Session.ID.make("ses_reasoning_neon_opened"),
         [
-          [3_874, LLMEvent.reasoningStart({ id: "rs_0" })],
-          [4_408, LLMEvent.reasoningDelta({ id: "rs_0", text: "**Counting the sheep**\n\nNine remain..." })],
-          [4_410, LLMEvent.reasoningEnd({ id: "rs_0" })],
-          [4_410, LLMEvent.textStart({ id: "msg_1" })],
-          [4_431, LLMEvent.textEnd({ id: "msg_1" })],
+          [3_874, StreamEvent.reasoningStart({ id: "rs_0" })],
+          [4_408, StreamEvent.reasoningDelta({ id: "rs_0", text: "**Counting the sheep**\n\nNine remain..." })],
+          [4_410, StreamEvent.reasoningEnd({ id: "rs_0" })],
+          [4_410, StreamEvent.textStart({ id: "msg_1" })],
+          [4_431, StreamEvent.textEnd({ id: "msg_1" })],
           [4_433, finish],
         ],
         3_874,
@@ -173,12 +172,12 @@ it.effect("streamed reasoning keeps the answer's start, whatever the proxy's wai
     const times = yield* play(
       Session.ID.make("ses_reasoning_claude_reached"),
       [
-        [1_200, LLMEvent.reasoningStart({ id: "thinking" })],
-        [1_200, LLMEvent.reasoningDelta({ id: "thinking", text: "Let me count" })],
-        [3_500, LLMEvent.reasoningDelta({ id: "thinking", text: " the sheep." })],
-        [6_000, LLMEvent.reasoningEnd({ id: "thinking" })],
-        [6_100, LLMEvent.textStart({ id: "text" })],
-        [6_200, LLMEvent.textEnd({ id: "text" })],
+        [1_200, StreamEvent.reasoningStart({ id: "thinking" })],
+        [1_200, StreamEvent.reasoningDelta({ id: "thinking", text: "Let me count" })],
+        [3_500, StreamEvent.reasoningDelta({ id: "thinking", text: " the sheep." })],
+        [6_000, StreamEvent.reasoningEnd({ id: "thinking" })],
+        [6_100, StreamEvent.textStart({ id: "text" })],
+        [6_200, StreamEvent.textEnd({ id: "text" })],
         [6_200, finish],
       ],
       900,
@@ -193,11 +192,11 @@ it.effect("a burst after another part starts where that part ended, not when the
     const times = yield* play(
       Session.ID.make("ses_reasoning_burst_after"),
       [
-        [1_000, LLMEvent.textStart({ id: "t1" })],
-        [1_500, LLMEvent.textEnd({ id: "t1" })],
-        [7_000, LLMEvent.reasoningStart({ id: "r" })],
-        [7_000, LLMEvent.reasoningDelta({ id: "r", text: "Whole." })],
-        [7_001, LLMEvent.reasoningEnd({ id: "r" })],
+        [1_000, StreamEvent.textStart({ id: "t1" })],
+        [1_500, StreamEvent.textEnd({ id: "t1" })],
+        [7_000, StreamEvent.reasoningStart({ id: "r" })],
+        [7_000, StreamEvent.reasoningDelta({ id: "r", text: "Whole." })],
+        [7_001, StreamEvent.reasoningEnd({ id: "r" })],
         [7_002, finish],
       ],
       900,
@@ -214,12 +213,12 @@ it.effect("a summary that comes in one burst, without the request's arrival, is 
     const times = yield* play(
       Session.ID.make("ses_reasoning_neon"),
       [
-        [30_304, LLMEvent.reasoningStart({ id: "rs_0" })],
-        [30_304, LLMEvent.reasoningDelta({ id: "rs_0", text: "**Checking the cubes**\n\nTrying each x..." })],
-        [30_304, LLMEvent.reasoningEnd({ id: "rs_0" })],
-        [30_305, LLMEvent.textStart({ id: "msg_1" })],
-        [30_305, LLMEvent.textDelta({ id: "msg_1", text: "(3, 0), (0, -3)" })],
-        [30_408, LLMEvent.textEnd({ id: "msg_1" })],
+        [30_304, StreamEvent.reasoningStart({ id: "rs_0" })],
+        [30_304, StreamEvent.reasoningDelta({ id: "rs_0", text: "**Checking the cubes**\n\nTrying each x..." })],
+        [30_304, StreamEvent.reasoningEnd({ id: "rs_0" })],
+        [30_305, StreamEvent.textStart({ id: "msg_1" })],
+        [30_305, StreamEvent.textDelta({ id: "msg_1", text: "(3, 0), (0, -3)" })],
+        [30_408, StreamEvent.textEnd({ id: "msg_1" })],
         [30_409, finish],
       ],
       3_804,
@@ -234,13 +233,13 @@ it.effect("reasoning that streams as the model thinks keeps its span from the an
     const times = yield* play(
       Session.ID.make("ses_reasoning_claude"),
       [
-        [1_200, LLMEvent.reasoningStart({ id: "thinking" })],
-        [1_200, LLMEvent.reasoningDelta({ id: "thinking", text: "Let me count" })],
-        [3_500, LLMEvent.reasoningDelta({ id: "thinking", text: " the sheep." })],
-        [6_000, LLMEvent.reasoningEnd({ id: "thinking" })],
-        [6_100, LLMEvent.textStart({ id: "text" })],
-        [6_100, LLMEvent.textDelta({ id: "text", text: "Eight." })],
-        [6_200, LLMEvent.textEnd({ id: "text" })],
+        [1_200, StreamEvent.reasoningStart({ id: "thinking" })],
+        [1_200, StreamEvent.reasoningDelta({ id: "thinking", text: "Let me count" })],
+        [3_500, StreamEvent.reasoningDelta({ id: "thinking", text: " the sheep." })],
+        [6_000, StreamEvent.reasoningEnd({ id: "thinking" })],
+        [6_100, StreamEvent.textStart({ id: "text" })],
+        [6_100, StreamEvent.textDelta({ id: "text", text: "Eight." })],
+        [6_200, StreamEvent.textEnd({ id: "text" })],
         [6_200, finish],
       ],
       900,
@@ -254,20 +253,20 @@ it.effect("interleaved thinking starts where the part before it ended, and ends 
     const times = yield* play(
       Session.ID.make("ses_reasoning_interleaved"),
       [
-        [1_000, LLMEvent.reasoningStart({ id: "r1" })],
-        [1_000, LLMEvent.reasoningDelta({ id: "r1", text: "First." })],
-        [2_000, LLMEvent.reasoningEnd({ id: "r1" })],
-        [2_000, LLMEvent.textStart({ id: "t1" })],
-        [2_000, LLMEvent.textDelta({ id: "t1", text: "Looking." })],
-        [2_500, LLMEvent.textEnd({ id: "t1" })],
+        [1_000, StreamEvent.reasoningStart({ id: "r1" })],
+        [1_000, StreamEvent.reasoningDelta({ id: "r1", text: "First." })],
+        [2_000, StreamEvent.reasoningEnd({ id: "r1" })],
+        [2_000, StreamEvent.textStart({ id: "t1" })],
+        [2_000, StreamEvent.textDelta({ id: "t1", text: "Looking." })],
+        [2_500, StreamEvent.textEnd({ id: "t1" })],
         // The second thought comes whole at 9,000 ms: the model thought from 2,500 ms on.
-        [9_000, LLMEvent.reasoningStart({ id: "r2" })],
-        [9_000, LLMEvent.reasoningDelta({ id: "r2", text: "Second." })],
+        [9_000, StreamEvent.reasoningStart({ id: "r2" })],
+        [9_000, StreamEvent.reasoningDelta({ id: "r2", text: "Second." })],
         // Its reply begins before the provider closes the reasoning.
-        [9_100, LLMEvent.textStart({ id: "t2" })],
-        [9_100, LLMEvent.textDelta({ id: "t2", text: "Done." })],
-        [9_400, LLMEvent.reasoningEnd({ id: "r2" })],
-        [9_500, LLMEvent.textEnd({ id: "t2" })],
+        [9_100, StreamEvent.textStart({ id: "t2" })],
+        [9_100, StreamEvent.textDelta({ id: "t2", text: "Done." })],
+        [9_400, StreamEvent.reasoningEnd({ id: "r2" })],
+        [9_500, StreamEvent.textEnd({ id: "t2" })],
         [9_500, finish],
       ],
       500,
@@ -282,9 +281,9 @@ it.effect("interleaved thinking starts where the part before it ended, and ends 
 it.effect("without the answer's start, a step's first reasoning is timed from the request", () =>
   Effect.gen(function* () {
     const times = yield* play(Session.ID.make("ses_reasoning_no_answer_time"), [
-      [4_000, LLMEvent.reasoningStart({ id: "r" })],
-      [4_000, LLMEvent.reasoningDelta({ id: "r", text: "Done thinking." })],
-      [4_000, LLMEvent.reasoningEnd({ id: "r" })],
+      [4_000, StreamEvent.reasoningStart({ id: "r" })],
+      [4_000, StreamEvent.reasoningDelta({ id: "r", text: "Done thinking." })],
+      [4_000, StreamEvent.reasoningEnd({ id: "r" })],
       [4_001, finish],
     ])
     expect(times).toEqual([{ created: 0, completed: 4_000 }])
@@ -292,9 +291,8 @@ it.effect("without the answer's start, a step's first reasoning is timed from th
 )
 
 const counted = (reasoningTokens: number) =>
-  LLMEvent.stepFinish({
-    index: 0,
-    reason: { normalized: "stop" },
+  StreamEvent.finish({
+    reason: "stop",
     usage: { inputTokens: 10, outputTokens: reasoningTokens + 40, reasoningTokens },
   })
 const piece =
@@ -303,32 +301,32 @@ const piece =
 // Gemini 4 Neon with a server that hands its summaries on as they come: the first 4 s after the request, then one every
 // few seconds. It sums up thinking already done.
 const pieces: Recorded = [
-  [4_000, LLMEvent.reasoningStart({ id: "rs_0" })],
-  [4_001, LLMEvent.reasoningDelta({ id: "rs_0", text: piece })],
-  [8_500, LLMEvent.reasoningDelta({ id: "rs_0", text: piece })],
-  [13_000, LLMEvent.reasoningDelta({ id: "rs_0", text: piece })],
-  [15_000, LLMEvent.reasoningEnd({ id: "rs_0" })],
-  [15_001, LLMEvent.textStart({ id: "msg_1" })],
-  [16_000, LLMEvent.textEnd({ id: "msg_1" })],
+  [4_000, StreamEvent.reasoningStart({ id: "rs_0" })],
+  [4_001, StreamEvent.reasoningDelta({ id: "rs_0", text: piece })],
+  [8_500, StreamEvent.reasoningDelta({ id: "rs_0", text: piece })],
+  [13_000, StreamEvent.reasoningDelta({ id: "rs_0", text: piece })],
+  [15_000, StreamEvent.reasoningEnd({ id: "rs_0" })],
+  [15_001, StreamEvent.textStart({ id: "msg_1" })],
+  [16_000, StreamEvent.textEnd({ id: "msg_1" })],
   [16_001, counted(1_800)],
 ]
 // The same from a server that holds them back until the thinking is over.
 const whole: Recorded = [
-  [15_000, LLMEvent.reasoningStart({ id: "rs_0" })],
-  [15_000, LLMEvent.reasoningDelta({ id: "rs_0", text: piece + piece + piece })],
-  [15_002, LLMEvent.reasoningEnd({ id: "rs_0" })],
-  [15_002, LLMEvent.textStart({ id: "msg_1" })],
-  [16_000, LLMEvent.textEnd({ id: "msg_1" })],
+  [15_000, StreamEvent.reasoningStart({ id: "rs_0" })],
+  [15_000, StreamEvent.reasoningDelta({ id: "rs_0", text: piece + piece + piece })],
+  [15_002, StreamEvent.reasoningEnd({ id: "rs_0" })],
+  [15_002, StreamEvent.textStart({ id: "msg_1" })],
+  [16_000, StreamEvent.textEnd({ id: "msg_1" })],
   [16_001, counted(1_800)],
 ]
 // Claude: the block opens as it begins to think, its text streams.
 const streamed: Recorded = [
-  [1_200, LLMEvent.reasoningStart({ id: "thinking" })],
-  [2_400, LLMEvent.reasoningDelta({ id: "thinking", text: "Let me count" })],
-  [4_500, LLMEvent.reasoningDelta({ id: "thinking", text: " the sheep." })],
-  [6_000, LLMEvent.reasoningEnd({ id: "thinking" })],
-  [6_100, LLMEvent.textStart({ id: "text" })],
-  [6_200, LLMEvent.textEnd({ id: "text" })],
+  [1_200, StreamEvent.reasoningStart({ id: "thinking" })],
+  [2_400, StreamEvent.reasoningDelta({ id: "thinking", text: "Let me count" })],
+  [4_500, StreamEvent.reasoningDelta({ id: "thinking", text: " the sheep." })],
+  [6_000, StreamEvent.reasoningEnd({ id: "thinking" })],
+  [6_100, StreamEvent.textStart({ id: "text" })],
+  [6_200, StreamEvent.textEnd({ id: "text" })],
   [6_200, counted(600)],
 ]
 
@@ -399,11 +397,11 @@ it.effect("thinking whose text comes in one piece at its end keeps its block's s
     // Claude Opus 5.6 through CLIProxyPacer, 23 Dec 2026 (run/evidence/kpdaqaayna23/live/opus-1.json): the block opened
     // at 1,031 ms, its summary of 667 thinking tokens came with its end.
     const stream: Recorded = [
-      [1_031, LLMEvent.reasoningStart({ id: "thinking" })],
-      [7_480, LLMEvent.reasoningDelta({ id: "thinking", text: piece })],
-      [7_489, LLMEvent.reasoningEnd({ id: "thinking" })],
-      [7_490, LLMEvent.textStart({ id: "text" })],
-      [7_547, LLMEvent.textEnd({ id: "text" })],
+      [1_031, StreamEvent.reasoningStart({ id: "thinking" })],
+      [7_480, StreamEvent.reasoningDelta({ id: "thinking", text: piece })],
+      [7_489, StreamEvent.reasoningEnd({ id: "thinking" })],
+      [7_490, StreamEvent.textStart({ id: "text" })],
+      [7_547, StreamEvent.textEnd({ id: "text" })],
       [7_547, counted(667)],
     ]
     const step = yield* record(Session.ID.make("ses_one_piece"), stream, 1_030, 14)
@@ -418,9 +416,9 @@ it.effect("thinking whose text comes in one piece at its end keeps its block's s
 
 // It came at once after 4 s, but the busy computer took 90 ms to read it.
 const slowly: Recorded = [
-  [4_000, LLMEvent.reasoningStart({ id: "r" })],
-  [4_060, LLMEvent.reasoningDelta({ id: "r", text: "Two and two are four." })],
-  [4_090, LLMEvent.reasoningEnd({ id: "r" })],
+  [4_000, StreamEvent.reasoningStart({ id: "r" })],
+  [4_060, StreamEvent.reasoningDelta({ id: "r", text: "Two and two are four." })],
+  [4_090, StreamEvent.reasoningEnd({ id: "r" })],
   [4_100, counted(400)],
 ]
 
@@ -441,8 +439,8 @@ it.effect("a short thought after a long wait stays short on a route that shows i
 it.effect("a step whose thinking only its count shows records when it could begin, and tells the same", () =>
   Effect.gen(function* () {
     const silent: Recorded = [
-      [9_000, LLMEvent.textStart({ id: "msg_1" })],
-      [9_500, LLMEvent.textEnd({ id: "msg_1" })],
+      [9_000, StreamEvent.textStart({ id: "msg_1" })],
+      [9_500, StreamEvent.textEnd({ id: "msg_1" })],
       [9_501, counted(900)],
     ]
     const step = yield* record(Session.ID.make("ses_silent"), silent, 8_990, 600, true)

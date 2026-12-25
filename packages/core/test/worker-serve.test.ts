@@ -18,6 +18,7 @@ import { Link } from "../src/machine/link"
 import { environmentConformance } from "./lib/environment-conformance"
 import { tmpdir } from "./fixture/tmpdir"
 import { service, start } from "../../runner/test/fixture/admission"
+import { alive, ends, script, started as begun, sweep } from "../../runner/test/fixture/process-session"
 
 type Message = MachineExtension.FromWorkerAny | Hello
 
@@ -202,6 +203,40 @@ describe("worker", () => {
     },
   )
 
+  test.skipIf(process.platform !== "linux")(
+    "says that memory ended a command that nothing holds at its start, also when the worker is slow to go on",
+    async () => {
+      await using dir = await tmpdir()
+      const machine = path.join(dir.path, "vmstat")
+      await fs.writeFile(machine, "oom_kill 1\n")
+      let slow = 0
+      const worker = WorkerServe.make({
+        memory: {
+          groups: dir.path,
+          // Asked for as the count is about to be read: by then a command that was started already has ended.
+          get machine() {
+            Bun.sleepSync(slow)
+            return machine
+          },
+        },
+      })
+      const wire = link()
+      const served = worker.connect(wire.end)
+      const run = id()
+      slow = 300
+      served.receive({
+        type: "start",
+        id: run,
+        argv: ["env", "sh", "-c", `echo "oom_kill 2" > ${machine}; kill -9 $$`],
+        cwd: os.tmpdir(),
+        env: {},
+        stdin: false,
+      })
+      await wire.until(is("exit", (message) => message.id === run))
+      expect(text(wire.messages, run)).toContain("ended this command because memory ran out")
+    },
+  )
+
   test("writes a copy of a command's output where x-output says, and removes week-old copies there", async () => {
     await using tmp = await tmpdir()
     const folder = path.join(tmp.path, "shell")
@@ -337,7 +372,10 @@ describe("worker", () => {
       return { found, first: search!.split(":").filter((folder) => folder !== tools)[0] }
     }
     const base = path.join(tmp.path, "project")
-    expect(await run({ base, within: "", folders: ["gone", "bin"] })).toEqual({ found: tool, first: path.dirname(tool) })
+    expect(await run({ base, within: "", folders: ["gone", "bin"] })).toEqual({
+      found: tool,
+      first: path.dirname(tool),
+    })
     // Only for the process it names, and only where the folder is.
     expect((await run()).found).toBe("none")
     expect((await run({ base: path.join(tmp.path, "elsewhere"), within: "", folders: ["bin"] })).found).toBe("none")
@@ -489,6 +527,34 @@ describe("worker", () => {
       }
     },
   )
+
+  // `timeout` makes a process group of its own, so a signal to the command's group alone leaves it running with all it
+  // started (workspace task 0evh5178982s). The home's service sends the same for a stop and at a command's own limit.
+  for (const way of ["a `kill` of its number from outside", "the home's stop"])
+    for (const ignore of [false, true])
+      test.skipIf(process.platform === "win32")(
+        `${way} ends what a command started in a group of its own${ignore ? ", even what ignores a SIGTERM" : ""}, and not what has a session of its own`,
+        async () => {
+          await using tmp = await tmpdir()
+          const worker = WorkerServe.make({ killAfter: 200 })
+          const wire = link()
+          const served = worker.connect(wire.end)
+          const run = id()
+          const argv = ["sh", "-c", script(tmp.path, { ignore })]
+          served.receive({ type: "start", id: run, argv, cwd: os.tmpdir(), env: {}, stdin: false })
+          const started = await wire.until(is("started", (message) => message.id === run))
+          const { inner, apart } = await begun(tmp.path)
+          try {
+            if (way === "the home's stop") served.receive({ type: "kill", id: run, signal: "SIGTERM" })
+            else process.kill(started.pid, "SIGTERM")
+            await wire.until(is("exit", (message) => message.id === run))
+            expect(await ends(inner)).toBe(true)
+            expect(alive(apart)).toBe(true)
+          } finally {
+            sweep(inner, apart, started.pid)
+          }
+        },
+      )
 
   test("runs a terminal", async () => {
     const worker = WorkerServe.make()

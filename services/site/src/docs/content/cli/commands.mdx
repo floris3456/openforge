@@ -719,11 +719,35 @@ when that release was left, which lacks everything stored since then:
 $ openforge upgrade 0.1.0 --restore-database
 ```
 
+The three newest releases stay installed; an older one goes with its copy. To
+keep one longer, mark it with [`release keep`](#release).
+
 View all flags.
 
 ```bash
 $ openforge upgrade --help
 ```
+
+## release
+
+Lists the releases kept on this machine: which one is in use, which are marked
+to keep, and when each one's database copy was made.
+
+```bash
+$ openforge release list
+```
+
+Keep a release and its database copy, however many newer ones are installed, so
+that you can still go back to it. `unkeep` takes the mark off; the release then
+goes after a later upgrade, once three newer ones are installed.
+
+```bash
+$ openforge release keep 0.1.0
+$ openforge release unkeep 0.1.0
+```
+
+A release from before this command doesn't know the mark: while one is in use,
+its own upgrades may remove a marked release.
 
 ## uninstall
 

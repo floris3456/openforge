@@ -30,4 +30,6 @@ export const files = (version: string, service: string, machine?: string) => {
  * when it has one. Earlier releases had one daemon per service, named by its key alone.
  */
 export const key = (service: string, machine?: string) =>
-  machine === undefined ? service : `${service}-${crypto.createHash("sha256").update(machine).digest("hex").slice(0, 12)}`
+  machine === undefined
+    ? service
+    : `${service}-${crypto.createHash("sha256").update(machine).digest("hex").slice(0, 12)}`

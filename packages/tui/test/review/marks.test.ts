@@ -84,13 +84,28 @@ describe("marks from cells", () => {
   })
 
   test("an outline needs 3 points, its box their bounds, at most 64 kept", () => {
-    expect(outline([[1, 1], [5, 5]])).toBeUndefined()
-    expect(outline([[10, 20], [40, 20], [25, 60]])).toEqual({
+    expect(
+      outline([
+        [1, 1],
+        [5, 5],
+      ]),
+    ).toBeUndefined()
+    expect(
+      outline([
+        [10, 20],
+        [40, 20],
+        [25, 60],
+      ]),
+    ).toEqual({
       x: 10,
       y: 20,
       w: 30,
       h: 40,
-      points: [[10, 20], [40, 20], [25, 60]],
+      points: [
+        [10, 20],
+        [40, 20],
+        [25, 60],
+      ],
     })
     const many = Array.from({ length: 70 }, (_, at) => [at, at % 2] as const)
     expect(outline(many)?.points).toHaveLength(64)
@@ -100,7 +115,20 @@ describe("marks from cells", () => {
     const marks = [
       { id: "big", shape: { x: 0, y: 0, w: 500, h: 500 } },
       { id: "small", shape: { x: 100, y: 100, w: 50, h: 50 } },
-      { id: "tri", shape: { x: 600, y: 0, w: 100, h: 100, points: [[600, 0], [700, 0], [600, 100]] as const } },
+      {
+        id: "tri",
+        shape: {
+          x: 600,
+          y: 0,
+          w: 100,
+          h: 100,
+          points: [
+            [600, 0],
+            [700, 0],
+            [600, 100],
+          ] as const,
+        },
+      },
     ]
     expect(markAt(marks, [120, 120])?.id).toBe("small")
     expect(markAt(marks, [300, 300])?.id).toBe("big")
@@ -123,14 +151,22 @@ describe("marks by key", () => {
   })
 
   test("an outline moves with its points", () => {
-    const tri = outline([[10, 20], [40, 20], [25, 60]])!
+    const tri = outline([
+      [10, 20],
+      [40, 20],
+      [25, 60],
+    ])!
     const view = viewOf(PICTURE, ROOM, 2, { x: 0, y: 0 })
     expect(nudge(tri, PICTURE, view, "move", [1, 1])).toEqual({
       x: 11,
       y: 21,
       w: 30,
       h: 40,
-      points: [[11, 21], [41, 21], [26, 61]],
+      points: [
+        [11, 21],
+        [41, 21],
+        [26, 61],
+      ],
     })
   })
 
@@ -160,7 +196,14 @@ describe("drawing into the pixels", () => {
         closed: true,
         color: [0, 128, 255],
       },
-      { points: [[-50, -50], [-40, -40]], closed: false, color: [255, 0, 0] },
+      {
+        points: [
+          [-50, -50],
+          [-40, -40],
+        ],
+        closed: false,
+        color: [255, 0, 0],
+      },
     ])
     const at = (x: number, y: number) => Array.from(rgba.slice((y * width + x) * 4, (y * width + x) * 4 + 4))
     expect(at(10, 5)).toEqual([0, 128, 255, 255])

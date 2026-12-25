@@ -14,6 +14,8 @@ import { discoverPluginRuntimeSpecifiers, pluginRuntimeLoaderCode } from "@openc
 import { buildAppArchive } from "./app-assets"
 import { verifyArtifact, verifySimulationGraph } from "./verify-artifact"
 import { resolveOpencodePty } from "./opencode-pty"
+import { resolveRipgrep } from "./ripgrep"
+import { verifyWatcherLibrary, watcherLibrary } from "./watcher-library"
 import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, modelsSnapshotPlugin } from "../../core/script/models-snapshot"
 
@@ -34,6 +36,8 @@ const baselineFlag = process.argv.includes("--baseline")
 const requestedTargets = process.env.OPENCODE_TARGET?.split(",")
 const skipInstall = process.argv.includes("--skip-install")
 const skipWebUi = process.argv.includes("--skip-web-ui")
+// For builds without network access that put their own rg on PATH, such as Nix.
+const skipRipgrep = process.argv.includes("--skip-ripgrep")
 const solidPlugin = createSolidTransformPlugin()
 const highlights = Script.preview ? undefined : embed(process.env.OPENCODE_RELEASE_NOTES)
 const releaseAssets = new Map<string, Promise<Map<string, string>>>()
@@ -65,8 +69,9 @@ const targets =
     : singleFlag
       ? allTargets.filter((item) => {
           if (item.os !== process.platform || item.arch !== process.arch) return false
-          if (item.avx2 === false) return baselineFlag
-          return item.abi === undefined
+          if (item.abi !== undefined) return false
+          if (item.arch === "arm64") return true
+          return baselineFlag ? item.avx2 === false : item.avx2 !== false
         })
       : allTargets
 if (!targets.length || (requestedTargets !== undefined && targets.length !== requestedTargets.length))
@@ -148,6 +153,19 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
       }))
     },
   }
+  const ripgrep = skipRipgrep ? undefined : await resolveRipgrep(item)
+  const ripgrepPlugin: BunPlugin = {
+    name: "ripgrep-binary",
+    setup(build) {
+      build.onLoad({ filter: /ripgrep[/\\]bundled\.ts$/ }, () => ({
+        loader: "js",
+        contents: ripgrep
+          ? `import file from ${JSON.stringify(ripgrep.path.replaceAll("\\", "/"))} with { type: "file" }
+export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
+          : "export default undefined",
+      }))
+    },
+  }
   const simulationInputs = new Set<string>()
   const simulationGraphPlugin: BunPlugin = {
     name: "opencode-simulation-graph",
@@ -158,7 +176,9 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
       )
     },
   }
-  const parcelWatcherPackage = `@parcel/watcher-${item.os}-${item.arch}${item.os === "linux" ? `-${item.abi ?? "glibc"}` : ""}`
+  // openforge: Linux has our own build of the watch library (packages/core/src/filesystem/watcher-binding.ts).
+  const ownWatcher = item.os === "linux" ? await watcherLibrary(item) : undefined
+  const parcelWatcherPackage = ownWatcher ?? `@parcel/watcher-${item.os}-${item.arch}`
   const parcelWatcherPlugin: BunPlugin = {
     name: "parcel-watcher-binding",
     setup(build) {
@@ -204,6 +224,7 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
       parcelWatcherPlugin,
       irohBindingPlugin,
       opencodePtyPlugin,
+      ripgrepPlugin,
       pluginRuntimePlugin,
       wsReexportPlugin,
       simulationGraphPlugin,
@@ -254,7 +275,14 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
   // The files the binary is built from, beside the artifact folder that verifyArtifact checks.
   await Bun.write(path.join(outdir, `${name}.inputs.json`), JSON.stringify(Object.keys(result.metafile!.inputs)))
   verifySimulationGraph(simulationInputs)
-  await NativeArch.verify(path.join(outdir, name, "bin", item.os === "win32" ? `${binary}.exe` : binary), item.arch)
+  const executableName = item.os === "win32" ? `${binary}.exe` : binary
+  const binDir = path.join(outdir, name, "bin")
+  // Bun writes external chunk *.map files alongside the compiled binary when splitting + sourcemap are enabled on dev.
+  for (const file of new Bun.Glob("*.map").scanSync({ cwd: binDir })) {
+    await rm(path.join(binDir, file), { force: true })
+  }
+  await NativeArch.verify(path.join(binDir, executableName), item.arch)
+  if (ownWatcher) await verifyWatcherLibrary(path.join(binDir, executableName), ownWatcher)
 
   await Bun.write(
     path.join(outdir, name, "package.json"),
@@ -266,6 +294,7 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
         repository: { type: "git", url: "git+https://github.com/anomalyco/opencode.git" },
         os: [item.os],
         cpu: [item.arch],
+        files: [`bin/${executableName}`],
       },
       null,
       2,

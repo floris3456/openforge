@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { EventLoop } from "@opencode/ai/route"
+import { EventLoop } from "@opencode/ai/openforge"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"

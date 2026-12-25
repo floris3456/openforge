@@ -13,7 +13,9 @@ export type Info = {
   readonly username: string
 }
 
+/** openforge: how long a paired device stays signed in. Upstream's sessions last until the password changes. */
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
+export const FILE_TICKET_TTL_SECONDS = 60 * 60
 
 /** The basic-auth user. */
 export const USERNAME = "openforge"
@@ -43,16 +45,21 @@ export function required(config: Info) {
   return passwordOf(config) !== undefined
 }
 
+export function accepts(username: string, config: Info) {
+  return username === config.username || username === LEGACY_USERNAME
+}
+
 // Session tokens issued by pairing links are accepted anywhere the password is.
 export function authorized(credentials: DecodedCredentials, config: Info) {
   const expected = passwordOf(config)
   if (expected === undefined) return false
-  if (credentials.username !== config.username && credentials.username !== LEGACY_USERNAME) return false
+  if (!accepts(credentials.username, config)) return false
   const password = Redacted.value(credentials.password)
   return equalSecret(password, expected) || verifySession(password, config)
 }
 
 // Sessions are signed with a key derived from the server password, so rotating the password revokes every session.
+// A token is `<seconds>.<mac>`: when it ends, and the signature over that.
 export function issueSession(config: Info, now = Date.now()) {
   const password = passwordOf(config)
   if (password === undefined) return
@@ -61,24 +68,53 @@ export function issueSession(config: Info, now = Date.now()) {
 }
 
 export function verifySession(token: string, config: Info, now = Date.now()) {
+  return sessionEnd(token, config, now) !== undefined
+}
+
+/** When a session token that is still good ends, in milliseconds; undefined for one that isn't. */
+export function sessionEnd(token: string, config: Info, now = Date.now()) {
+  const password = passwordOf(config)
+  if (password === undefined) return
+  const expires = verifySignature(token, (timestamp) => sign(password, timestamp))
+  return expires !== undefined && expires * 1000 > now ? expires * 1000 : undefined
+}
+
+// File tickets stand in for credentials on media URLs, which cannot carry a header. Each is signed with its own key
+// over its expiry and the exact machine path, so it reads that one file, can't pass as a session or the reverse, and
+// is revoked with the password like a session. `expires` is in milliseconds, as the API reports times.
+// openforge: a ticket a paired device asks for ends with its session at the latest, `until`.
+export function issueFileTicket(config: Info, path: string, now = Date.now(), until = Infinity) {
+  const password = passwordOf(config)
+  if (password === undefined) return
+  const expires = String(Math.floor(Math.min(now / 1000 + FILE_TICKET_TTL_SECONDS, until / 1000)))
+  return {
+    ticket: `${expires}.${sign(password, `${expires}\n${path}`, FILE_TICKET_KEY)}`,
+    expires: Number(expires) * 1000,
+  }
+}
+
+export function verifyFileTicket(ticket: string, path: string, config: Info, now = Date.now()) {
   const password = passwordOf(config)
   if (password === undefined) return false
+  const expires = verifySignature(ticket, (timestamp) => sign(password, `${timestamp}\n${path}`, FILE_TICKET_KEY))
+  return expires !== undefined && expires * 1000 > now
+}
+
+function verifySignature(token: string, mac: (timestamp: string) => string) {
   const parts = token.split(".")
-  if (parts.length !== 2 || !/^\d+$/.test(parts[0])) return false
-  const expires = Number(parts[0])
-  if (!Number.isSafeInteger(expires) || expires * 1000 <= now) return false
-  const expected = Buffer.from(sign(password, parts[0]))
+  if (parts.length !== 2 || !/^\d+$/.test(parts[0])) return undefined
+  const timestamp = Number(parts[0])
+  if (!Number.isSafeInteger(timestamp)) return undefined
+  const expected = Buffer.from(mac(parts[0]))
   const actual = Buffer.from(parts[1])
-  return actual.length === expected.length && timingSafeEqual(actual, expected)
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return undefined
+  return timestamp
 }
 
-// Browsers share cookies across ports on the same host, so the name carries the port to keep local servers apart.
-export function sessionCookieName(host: string | undefined) {
-  const port = URL.parse(`http://${host ?? ""}`)?.port
-  return port ? `opencode_session_${port}` : "opencode_session"
-}
+const SESSION_KEY = "opencode-session-v1"
+const FILE_TICKET_KEY = "opencode-machine-file-v1"
 
-function sign(password: string, payload: string) {
-  const key = createHmac("sha256", password).update("opencode-session-v1").digest()
+function sign(password: string, payload: string, label = SESSION_KEY) {
+  const key = createHmac("sha256", password).update(label).digest()
   return createHmac("sha256", key).update(payload).digest("base64url")
 }

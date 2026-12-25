@@ -60,7 +60,6 @@
     {
       "files": [
         "packages/app/**",
-        "packages/desktop/**",
         "packages/gui-plugins/**",
         "packages/plugin/src/gui/**",
         "packages/ui/**",
@@ -89,19 +88,30 @@
       }
     },
     {
-      "files": [
-        "packages/app/**",
-        "packages/desktop/**",
-        "packages/gui-plugins/**",
-        "packages/plugin/src/gui/**",
-        "packages/session-ui/**"
-      ],
+      "files": ["packages/app/**", "packages/gui-plugins/**", "packages/plugin/src/gui/**", "packages/session-ui/**"],
       "rules": {
         "anti-slop-effect/no-manual-effect-error-tag": "warn",
         "anti-slop-effect/no-manual-tag-comparison": "warn",
         "anti-slop-effect/no-manual-tagged-construction": "warn",
         "anti-slop-effect/no-service-constructor-imports": "warn",
         "anti-slop-effect/prefer-effect-match": "warn"
+      }
+    },
+    {
+      "files": ["packages/tui/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@opentui/solid",
+                "importNames": ["useTerminalDimensions", "onResize"],
+                "message": "Each call adds a renderer resize listener. Use useTerminalDimensions from src/util/terminal-dimensions, which shares one listener per renderer."
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -188,7 +198,9 @@
     "**/.sst",
     "**/*.d.ts",
     "**/sdk.gen.ts",
+    "packages/core/src/provider-packages.generated.ts",
     "packages/cli-rs/**",
+    "packages/desktop/**",
     "packages/plugins/figma/skills/**",
     ".agent/**",
     ".agents/**",

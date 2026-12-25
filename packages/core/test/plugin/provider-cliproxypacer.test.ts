@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
-import { AIError, ai, ImageClient, Message } from "@opencode/ai/effect"
+import { AI, AIError, ai, Message } from "@opencode/ai/effect"
 import * as CompatibleImages from "@opencode/ai/providers/openai-compatible/images"
-import { LLMClient, RequestExecutor } from "@opencode/ai/route"
+import { baseURLOf } from "@opencode/ai/openforge"
 import { Cause, Clock, Effect, Layer, Schedule, Schema, Stream, SubscriptionRef } from "effect"
 import { Headers, HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -32,7 +32,7 @@ const it = testEffect(PluginTestLayer)
 const decodeConfig = Schema.decodeUnknownSync(Info)
 const providerID = Provider.ID.make("cliproxypacer")
 const MESSAGES = "@opencode/ai/providers/anthropic-compatible"
-const RESPONSES = "@opencode/ai/providers/openai-compatible-responses"
+const RESPONSES = "@opencode/ai/providers/openai-compatible/responses"
 const IMAGES = "@opencode/ai/providers/openai-compatible/images"
 const usd = Money.USDPerMillionTokens.make
 const rates = (input: number, output: number, read: number, write: number, write1h?: number) => ({
@@ -145,22 +145,24 @@ const eventually = <A, R>(effect: Effect.Effect<A, never, R>, predicate: (value:
     Effect.retry({ times: 3000, schedule: Schedule.spaced("1 millis") }),
   )
 
-/** What a request of this model would carry: its URL, and the auth headers. */
+/** What a request of this model carries: its base URL, and the auth headers. */
 const resolved = Effect.fn(function* (info: Model.Info, credential?: Credential.Value) {
   const model = yield* ModelResolver.fromCatalogModel(info, credential)
-  const headers = yield* model.route.auth.apply({
-    request: ai.request({ model, prompt: "Hello" }),
-    method: "POST",
-    url: `${model.route.endpoint.baseURL}/x`,
-    body: "{}",
-    headers: Headers.empty,
-  })
-  const header = (name: string): string | undefined => headers[name]
-  return {
-    baseURL: model.route.endpoint.baseURL,
-    authorization: header("authorization"),
-    apiKey: header("x-api-key"),
-  }
+  const sent: Headers.Headers[] = []
+  yield* ai.stream(ai.request({ model, prompt: "Hello" })).pipe(
+    Stream.runDrain,
+    Effect.provide(AI.layer.pipe(Layer.fresh)),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make((request) => {
+        sent.push(request.headers)
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}", { status: 400 })))
+      }),
+    ),
+    Effect.flip,
+  )
+  const header = (name: string): string | undefined => required(sent[0])[name]
+  return { baseURL: baseURLOf(model), authorization: header("authorization"), apiKey: header("x-api-key") }
 })
 
 function required<T>(value: T | undefined): T {
@@ -362,10 +364,7 @@ describe("CLIProxyPacerPlugin", () => {
           model: CompatibleImages.model(image.modelID ?? image.id, image.settings as never),
           prompt: "A dot",
         })
-        .pipe(
-          Effect.provide(ImageClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.fresh)),
-          Effect.provideService(HttpClient.HttpClient, http),
-        )
+        .pipe(Effect.provide(AI.layer.pipe(Layer.fresh)), Effect.provideService(HttpClient.HttpClient, http))
       expect(response.images).toHaveLength(1)
       expect(requests).toEqual([
         {
@@ -536,12 +535,14 @@ const failed = Effect.fn(function* (id: string, http: HttpClient.HttpClient) {
   yield* addPlugin(yield* fakeCPP(configKey, catalog))
   const info = required((yield* listed).find((model) => String(model.id) === id))
   const model = yield* ModelResolver.fromCatalogModel(info)
-  const failure = yield* LLMClient.stream(ai.request({ model, prompt: "Hello" })).pipe(
-    Stream.runDrain,
-    Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.fresh)),
-    Effect.provideService(HttpClient.HttpClient, http),
-    Effect.flip,
-  )
+  const failure = yield* ai
+    .stream(ai.request({ model, prompt: "Hello" }))
+    .pipe(
+      Stream.runDrain,
+      Effect.provide(AI.layer.pipe(Layer.fresh)),
+      Effect.provideService(HttpClient.HttpClient, http),
+      Effect.flip,
+    )
   if (!(failure instanceof AIError)) return yield* Effect.die(failure)
   return { model: Model.Ref.make({ id: info.id, providerID }), failure }
 })
@@ -583,7 +584,7 @@ const decided = Effect.fn(function* (
       agent: Agent.defaultID,
       model,
       hook: options.hook ?? (() => Effect.void),
-      retry: SessionRunnerRetry.isRetryable(failure),
+      retry: failure.isRetryable,
     })
     decisions.push(decision)
     times.push((yield* Clock.currentTimeMillis) - begun)
@@ -764,7 +765,7 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
           "claude-test-1",
           failing(Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" })),
         )
-        expect(failure.reason).toMatchObject({ _tag: "Transport", operation: "request", code: "ECONNREFUSED" })
+        expect(failure.reason).toMatchObject({ _tag: "Network", operation: "request", code: "ECONNREFUSED" })
         const { decisions, times } = yield* decided(model, Array(400).fill(failure), { wait: true })
         expect(decisions.at(-1)).toEqual({ retry: false })
         expect(times.at(-2)).toBeLessThan(MINUTES_30)
@@ -816,7 +817,8 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
           expect(decisions.at(-1)).toEqual({ retry: false })
         }
         const timeout = yield* failed("claude-test-1", failing(new Cause.TimeoutError("timed out")))
-        expect(timeout.failure.reason).toMatchObject({ _tag: "Transport", code: "Timeout" })
+        // openforge: since v2.6.7 a time that ran out is a reason of its own, no longer a transport's code.
+        expect(timeout.failure.reason).toMatchObject({ _tag: "Timeout" })
         expect(
           (yield* decided(timeout.model, Array(20).fill(timeout.failure), { wait: true })).decisions.map(
             (decision) => decision.retry,
@@ -831,7 +833,7 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
         "claude-test-1",
         answering(answer(502, cppDownMessages, { "x-should-retry": "false" })),
       )
-      expect(SessionRunnerRetry.isRetryable(failure)).toBe(false)
+      expect(failure.isRetryable).toBe(false)
       const retried = (event: PluginHooks.Domains["session"]["retry"]) =>
         Effect.sync(() => {
           event.decision = { retry: true, delay: 10_000 }
@@ -900,7 +902,8 @@ describe("CLIProxyPacer's answers (spec, section 2)", () => {
         ["gpt-test-1", sse(...responsesStart)],
       ] as const) {
         const { failure, decisions } = yield* answered(id, reply)
-        expect(failure.reason._tag).toBe("InvalidProviderOutput")
+        // openforge: since v2.6.7 an answer that stops before its end has a name of its own; it is still tried again.
+        expect(failure.reason).toMatchObject({ _tag: "Provider", problem: "incomplete-stream" })
         expect(decisions).toMatchObject([{ retry: true, attempt: 2 }])
       }
     }),
@@ -968,7 +971,7 @@ const replayed = Effect.fn(function* (model: Model.Ref, failure: AIError, attemp
       agent: Agent.defaultID,
       model,
       hook: () => Effect.void,
-      retry: SessionRunnerRetry.isRetryable(failure),
+      retry: failure.isRetryable,
     })
     if (!decision.retry) break
     yield* TestClock.adjust(decision.delay)
@@ -1052,7 +1055,7 @@ describe("the same answer to the same request, sent again (production, 20 Nov an
         agent: Agent.defaultID,
         model,
         hook: () => Effect.void,
-        retry: SessionRunnerRetry.isRetryable(failure),
+        retry: failure.isRetryable,
       })
       const decisions = [yield* send, yield* send]
       decide.changed()
@@ -1096,12 +1099,9 @@ describe("CLIProxyPacer's Claude models", () => {
           ["message_stop", { type: "message_stop" }],
         )
         const http = HttpClient.make((request) => Effect.sync(() => HttpClientResponse.fromWeb(request, reply())))
-        const response = yield* LLMClient.generate(
-          ai.request({ model: yield* ModelResolver.fromCatalogModel(info), prompt: "Hello" }),
-        ).pipe(
-          Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.fresh)),
-          Effect.provideService(HttpClient.HttpClient, http),
-        )
+        const response = yield* ai
+          .generate(ai.request({ model: yield* ModelResolver.fromCatalogModel(info), prompt: "Hello" }))
+          .pipe(Effect.provide(AI.layer.pipe(Layer.fresh)), Effect.provideService(HttpClient.HttpClient, http))
         return SessionUsage.record(response.usage, info.cost).cost
       })
       // 2 in at $3, 1,000 read at $0.30 and 5 out at $15 a million, and the writes at $3.75 and $6.
@@ -1201,13 +1201,10 @@ describe("CLIProxyPacer's unpriced models", () => {
         const info = required(models.find((model) => String(model.id) === id))
         expect(info.cost).toEqual([])
         const http = HttpClient.make((request) => Effect.sync(() => HttpClientResponse.fromWeb(request, reply())))
-        const response = yield* LLMClient.generate(
-          ai.request({ model: yield* ModelResolver.fromCatalogModel(info), prompt: "Hello" }),
-        ).pipe(
-          Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.fresh)),
-          Effect.provideService(HttpClient.HttpClient, http),
-        )
-        expect(response.text).toBe("Hello")
+        const response = yield* ai
+          .generate(ai.request({ model: yield* ModelResolver.fromCatalogModel(info), prompt: "Hello" }))
+          .pipe(Effect.provide(AI.layer.pipe(Layer.fresh)), Effect.provideService(HttpClient.HttpClient, http))
+        expect(Message.text(response.message)).toBe("Hello")
         // A step records its answer's usage with the model's cost (step.ts), which the runner takes from the catalog.
         expect(SessionUsage.record(response.usage, info.cost)).toEqual({ tokens, cost: Money.USD.zero })
       }
@@ -1241,12 +1238,14 @@ describe("CLIProxyPacer's Claude models whose name has an ending", () => {
       for (const info of yield* listed) {
         const model = yield* ModelResolver.fromCatalogModel(info)
         const messages = [Message.user("Before."), Message.system("Update."), Message.assistant("After.")]
-        yield* LLMClient.stream(ai.request({ model, messages })).pipe(
-          Stream.runDrain,
-          Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.fresh)),
-          Effect.provideService(HttpClient.HttpClient, http),
-          Effect.flip,
-        )
+        yield* ai
+          .stream(ai.request({ model, messages }))
+          .pipe(
+            Stream.runDrain,
+            Effect.provide(AI.layer.pipe(Layer.fresh)),
+            Effect.provideService(HttpClient.HttpClient, http),
+            Effect.flip,
+          )
       }
       const drop = { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } }
       expect(

@@ -3,7 +3,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { inspect } from "node:util"
-import { Cause, Deferred, Effect, Exit, PlatformError, Redacted, Scope, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, Layer, PlatformError, Redacted, Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -12,8 +12,11 @@ import { Teardown } from "@opencode/util/teardown"
 import { pidIn } from "../fixture/pid-file"
 import { appExecutionAlias } from "../fixture/app-execution-alias"
 import { testEffect } from "../lib/effect"
+import { ends, script, started, sweep } from "../../../runner/test/fixture/process-session"
 
-const live = LayerNode.compile(CrossSpawnSpawner.node)
+const live = LayerNode.compile(CrossSpawnSpawner.node).pipe(
+  Layer.provideMerge(Layer.succeed(CrossSpawnSpawner.CaptureDeadline, "300 millis")),
+)
 const fx = testEffect(live)
 const pwsh = appExecutionAlias("pwsh.exe")
 
@@ -323,6 +326,45 @@ describe("cross-spawn spawner", () => {
       30_000,
     )
 
+    // `timeout` makes a process group of its own, in the session of the child (workspace task 0evh5178982s).
+    for (const [way, stop] of [
+      ["a signal that killed the leader", (_kill, pid) => Effect.sync(() => process.kill(pid, "SIGTERM"))],
+      ["a kill", (kill) => kill],
+      ["closing its scope", () => Effect.void],
+    ] as ReadonlyArray<
+      [string, (kill: Effect.Effect<unknown, unknown>, pid: number) => Effect.Effect<unknown, unknown>]
+    >)
+      groupTest(
+        `${way} ends what a detached child started in a group of its own, and not what has a session of its own`,
+        Effect.gen(function* () {
+          const tmp = yield* Effect.acquireRelease(
+            Effect.promise(() => tmpdir()),
+            (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+          )
+          const test = yield* Scope.Scope
+          const pids = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const handle = yield* ChildProcess.make("sh", ["-c", script(tmp.path, { ignore: true })], {
+                stdin: "ignore",
+                detached: true,
+                forceKillAfter: 200,
+              })
+              const pids = yield* Effect.promise(() => started(tmp.path))
+              yield* Scope.addFinalizer(
+                test,
+                Effect.sync(() => sweep(pids.inner, pids.apart)),
+              )
+              yield* stop(handle.kill({ forceKillAfter: 200 }), Number(handle.pid))
+              if (way !== "closing its scope") yield* Effect.exit(handle.exitCode)
+              return pids
+            }),
+          )
+          expect(yield* Effect.promise(() => ends(pids.inner))).toBe(true)
+          expect(alive(pids.apart)).toBe(true)
+        }),
+        30_000,
+      )
+
     fx.effect(
       "kills a running process",
       Effect.gen(function* () {
@@ -538,6 +580,28 @@ describe("cross-spawn spawner", () => {
           ),
         )
         expect(code).toBe(ChildProcessSpawner.ExitCode(0))
+      }),
+    )
+
+    fx.effect(
+      "fails with a PlatformError for a line break sent to a cmd script on Windows",
+      Effect.gen(function* () {
+        if (process.platform !== "win32") return
+
+        const tmp = yield* Effect.acquireRelease(
+          Effect.promise(() => tmpdir()),
+          (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+        )
+        const file = path.join(tmp.path, "echo.cmd")
+        yield* Effect.promise(() => fs.writeFile(file, "@echo off\r\necho %*\r\n"))
+
+        const exit = yield* Effect.exit(
+          ChildProcessSpawner.ChildProcessSpawner.use((svc) => svc.exitCode(ChildProcess.make(file, ["one\ntwo"]))),
+        )
+        expect(Exit.isFailure(exit)).toBe(true)
+        if (Exit.isSuccess(exit)) return
+        expect(Cause.hasDies(exit.cause)).toBe(false)
+        expect(PlatformError.isPlatformError(Cause.squash(exit.cause))).toBe(true)
       }),
     )
 

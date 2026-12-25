@@ -3,7 +3,8 @@ import { decisionView, wordsLines, wordsLonger, wordsRoom, wordsSize, wordsWhole
 
 // The words over a review's pane: a few lines, and all of them once opened, so that none is out of reach.
 
-const PATH = "run/evidence/3kx0b2ndq4vw/3/pictures/the-dashboard-with-a-dark-dash-and-one-single-warning-light-lit-in-it.png"
+const PATH =
+  "run/evidence/3kx0b2ndq4vw/3/pictures/the-dashboard-with-a-dark-dash-and-one-single-warning-light-lit-in-it.png"
 const LONG = `${"The warning light now reads at a glance. ".repeat(12)}See ${PATH} for the whole page.`
 const words = (text: string) => ({ title: "Result · view.png", lines: [text] })
 const bare = (text: string) => text.replaceAll(/\s/g, "")
@@ -81,7 +82,12 @@ describe("the words over a pane", () => {
   })
 
   test("a decision whose question and options alone are longer than its pane scrolls as a whole, and says so", () => {
-    const item = { name: "Which?", question: "Which? ".repeat(30).trim(), options: Array(4).fill("An option. ".repeat(12)), comment: LONG }
+    const item = {
+      name: "Which?",
+      question: "Which? ".repeat(30).trim(),
+      options: Array(4).fill("An option. ".repeat(12)),
+      comment: LONG,
+    }
     const seen = new Set<number>()
     const { last, page } = decisionView(item, { width: 78, rows: 13, from: 0 })
     for (let from = 0; ; from = Math.min(last, from + page)) {

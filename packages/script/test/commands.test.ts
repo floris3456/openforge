@@ -22,9 +22,6 @@ const wrong = new RegExp(
 /** What keeps upstream's name, and why. */
 const KEPT: Record<string, string> = {
   "tui/src/feature-plugins/system/storybook/highlights.tsx: opencode pair": "a picture of upstream's changelog",
-  "core/src/codemode/fetch.ts: opencode api":
-    "no text: what a permission rule is held against, in builds we don't release",
-  "schema/src/config/flag.ts: opencode api": "names that rule",
 }
 
 const read = async (pattern: string) =>

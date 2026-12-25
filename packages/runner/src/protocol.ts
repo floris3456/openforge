@@ -52,7 +52,7 @@ export type Exit = typeof Exit.Type
 export const Command = Schema.Struct({
   id: Schema.String,
   pid: Schema.Number,
-  /** The command's process group; the client stops it itself if the runner dies. */
+  /** The command's process group and its session, by one number; the client stops it itself if the runner dies. */
   pgid: Schema.Number,
   started: Schema.Number,
   deadline: Schema.NullOr(Schema.Number),

@@ -99,7 +99,7 @@ describe("FileWatch", () => {
       )
       yield* fileWatch.watch(input)
       yield* test.emit({ path: target, type: "update" })
-      // The event says what stands there when the watch looks, so the file stays until it has.
+      // The watch checks whether the file exists when it handles an update, so remove it only once the first is published.
       yield* Deferred.await(first)
       yield* Effect.promise(() => fs.rm(target))
       yield* test.emit({ path: target, type: "update" })

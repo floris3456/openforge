@@ -1,6 +1,5 @@
 import { describe, expect } from "bun:test"
-import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
@@ -30,6 +29,7 @@ import { SessionStore } from "@opencode/core/session/store"
 import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { Tool } from "@opencode/core/tool"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
+import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -38,6 +38,7 @@ import { imagePassthrough } from "./lib/image"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
 import { registerToolPlugin, toolIdentity } from "./lib/tool"
+import { languageModel } from "../../ai/test/lib/model"
 
 // Workspace task qty37j716xs8: a subagent (a chat with a parent, whatever agent it runs) is offered no question tool,
 // which would put its question on the person's screen. Its instructions say so; in a project, where a reply's header
@@ -71,7 +72,15 @@ const questionTool = makeLocationNode({
       )
     }),
   ),
-  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node, PacerModels.node],
+  deps: [
+    Tool.node,
+    Permission.node,
+    Form.node,
+    Config.node,
+    SessionOpenQuestions.node,
+    PacerModels.node,
+    MemoryQuestionCheck.node,
+  ],
 })
 
 const it = testEffect(
@@ -100,6 +109,9 @@ const it = testEffect(
         }),
       ),
       PacerModels.node.replace(Layer.mock(PacerModels.Service, { get: () => Effect.undefined })),
+      MemoryQuestionCheck.node.replace(
+        Layer.mock(MemoryQuestionCheck.Service, { check: () => Effect.succeed(undefined) }),
+      ),
       SessionOpenQuestions.node.replace(
         Layer.mock(SessionOpenQuestions.Service, { arrived: () => Effect.never, withdraw: () => Effect.void }),
       ),
@@ -109,7 +121,11 @@ const it = testEffect(
           resolve: () =>
             Effect.succeed(
               SessionRunnerModel.resolved(
-                LanguageModel.make({ id: "test", provider: "test", route: OpenAIChat.route }),
+                languageModel({
+                  id: "test",
+                  provider: "test",
+                  api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+                }),
                 {
                   capabilities: { tools: true, input: ["text"], output: ["text"] },
                   cost: [],

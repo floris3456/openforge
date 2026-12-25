@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { describe, expect, test } from "bun:test"
-import { Media, Message } from "@opencode/ai/effect"
+import { Media, Message, TextPart } from "@opencode/ai/effect"
 import { SessionSender } from "@opencode/core/session/sender"
 import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import { FileAttachment } from "@opencode/schema/prompt"
@@ -159,6 +159,6 @@ describe("SessionSender.list", () => {
     expect(listed).toEqual(many.slice(-64).map((message) => `unknown:${print(message.text)}`))
     expect(listed.join(", ").length).toBeLessThan(2_000)
     const picture = { type: "media" as const, media: Media.base64("AAAA", "image/png") }
-    expect(list([], [Message.make({ role: "user", content: [Message.text(" \n"), picture] })])).toEqual([])
+    expect(list([], [Message.make({ role: "user", content: [TextPart.make(" \n"), picture] })])).toEqual([])
   })
 })

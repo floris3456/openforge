@@ -2,8 +2,7 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 import { afterAll, describe, expect } from "bun:test"
-import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -65,6 +64,7 @@ import { imagePassthrough } from "../lib/image"
 import { permissionLayer } from "../lib/permission"
 import { registerToolPlugin } from "../lib/tool"
 import { catalogOf, codeModeList, endpointAt, key, pacerToolsNode, primeTools, startProxied } from "./fixture"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // Pictures in hand-ins (the workspace's spec `docs/specs/picture-hand-ins.md`, section 2), through the real runner: a
 // helper that looked at a picture its work made since its task went active, and hands the task in without items, is
@@ -87,8 +87,12 @@ const configs = Effect.runSync(Layer.build(Config.testLayer()).pipe(Effect.scope
 const endpointRef = Effect.runSync(SubscriptionRef.make<PacerEndpoint.Endpoint | undefined>(endpointAt(server.origin)))
 const catalogRef = Effect.runSync(SubscriptionRef.make<PacerModels.Catalog | undefined>(reviewing()))
 
-const testLLM = TestLLM.testLayer({ fallback: TestLLM.text("Done.", "done") })
-const model = LanguageModel.make({ id: "fake-model", provider: "fake", route: OpenAIChat.route })
+const testLLM = TestLLM.layer({ fallback: TestLLM.text("Done.", "done") })
+const model = languageModel({
+  id: "fake-model",
+  provider: "fake",
+  api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+})
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: () =>
@@ -141,7 +145,7 @@ const readTool = makeLocationNode({
 const memoryTools = pacerToolsNode("test/hand-in-pacer-tools")
 const replacements: LayerNode.Replacements = [
   Snapshot.node.replace(Snapshot.noopLayer),
-  LayerNodePlatform.llmClient.replace(testLLM),
+  LayerNodePlatform.aiClient.replace(testLLM),
   SessionRunnerModel.node.replace(models),
   InstructionBuiltIns.node.replace(Layer.mock(InstructionBuiltIns.Service, none)),
   InstructionDiscovery.node.replace(
@@ -172,6 +176,8 @@ const execution = Layer.effect(
       isActive: coordinator.isActive,
       resume: coordinator.run,
       wake: coordinator.wake,
+      // The in-memory doorbell never hears the database ring, so a poke rings it.
+      poke: coordinator.wake,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
     })

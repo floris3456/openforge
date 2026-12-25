@@ -5,9 +5,10 @@ import path from "node:path"
 import { PublicSessionTransfer } from "@opencode/protocol/groups/session"
 import { Effect, Schema } from "effect"
 import { HttpServer } from "effect/http"
-import { EventLoop } from "../../ai/src/route"
+import { EventLoop } from "../../ai/src/openforge"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
+import { waitUntil } from "../../core/test/lib/eventually"
 import { ServerFetch } from "../src/fetch"
 import { ServerProcess } from "../src/process"
 
@@ -167,6 +168,8 @@ it.live(
         return EventLoop.counts.calls - calls
       })
       const before = buffers()
+      // On a busy machine this comes some seconds after the client has left; what never goes fails the wait.
+      const letGo = waitUntil(Effect.sync(() => buffers() - before < count / 100))
 
       const reading = new AbortController()
       const began = EventLoop.counts.calls
@@ -180,7 +183,7 @@ it.live(
       expect(yield* Effect.promise(() => gone)).toBe("gone")
       expect(yield* quiet).toBeLessThan(10)
       expect(EventLoop.counts.calls - began).toBeLessThan(count)
-      expect(buffers() - before).toBeLessThan(count / 100)
+      yield* letGo
 
       const sending = new AbortController()
       const response = yield* Effect.promise(() => ask(url, { signal: sending.signal }))
@@ -190,7 +193,7 @@ it.live(
       sending.abort()
       yield* Effect.promise(() => body.closed.catch(() => undefined))
       expect(yield* quiet).toBeLessThan(10)
-      expect(buffers() - before).toBeLessThan(count / 100)
+      yield* letGo
     }),
   120_000,
 )

@@ -5,7 +5,6 @@ import { TestClock } from "effect/testing"
 import { Money } from "@opencode/schema/money"
 import { Session as SessionInfo } from "@opencode/schema/session"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
@@ -26,7 +25,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionBlob } from "@opencode/core/session/blob"
 import { SessionMessage } from "@opencode/core/session/message"
-import { BlobRefTable, BlobTable, SessionTable } from "@opencode/core/session/sql"
+import { LegacyBlobRefTable, LegacyBlobTable, SessionTable } from "@opencode/core/session/sql"
 import { Tool } from "@opencode/core/tool"
 import { PacerToolsPlugin } from "@opencode/core/tool/plugin/pacer-tools"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -37,6 +36,7 @@ import { tmpdirScoped } from "./fixture/tmpdir"
 import { imagePassthrough } from "./lib/image"
 import { permissionLayer } from "./lib/permission"
 import {
+  codeModeListed,
   codeModeListings,
   executeTool,
   registerToolPlugin,
@@ -538,10 +538,7 @@ describe("PacerToolsPlugin in Code Mode", () => {
         catalog: catalogOf(true, { moon_phase: { ...placed, pinned: true, definition } }),
       })
       const snapshot = yield* waitForCodeModeTool(h.registry, "moon_phase")
-      const shown = (budget: number) =>
-        CodeModeCatalog.summarize(snapshot.codeModeCatalog!, { budget }).namespaces.flatMap((namespace) =>
-          namespace.entries.map((entry) => entry.path),
-        )
+      const shown = (whole: number) => codeModeListed(snapshot.codeModeCatalog!, { whole })
       // The web tools, unpinned ones, are not listed; the pinned one is, whatever the budget.
       expect(shown(0)).toEqual(["moon_phase"])
       expect(shown(Infinity)).toContain("moon_phase")
@@ -834,12 +831,12 @@ describe("PacerToolsPlugin files", () => {
         .pipe(Effect.orDie)
       const hash = sha(png)
       yield* db
-        .insert(BlobTable)
+        .insert(LegacyBlobTable)
         .values({ hash, mime: "image/png", bytes: png.length, width: 1, height: 1, data: png })
         .run()
         .pipe(Effect.orDie)
       yield* db
-        .insert(BlobRefTable)
+        .insert(LegacyBlobRefTable)
         .values({ session_id: sessionID, message_id: SessionMessage.ID.make("msg_image_bank"), hash, seq: 0 })
         .run()
         .pipe(Effect.orDie)

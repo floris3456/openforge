@@ -6,21 +6,23 @@ import {
   ToolResultPart,
   type AssistantMessage,
   type MediaPart,
-  type ProviderMetadata,
-  type TextPart,
+  type NativeMetadata,
+  TextPart,
 } from "@opencode/ai/effect"
-import { StartBinding } from "@opencode/ai/protocols"
+import { StartBinding } from "@opencode/ai/openforge"
+import type { Credential } from "@opencode/schema/credential"
 import type { Model } from "@opencode/schema/model"
 import { Option, Schema } from "effect"
 import { fileURLToPath } from "url"
 import { ImageBudget } from "../../image/budget.js"
+import { Mime } from "../../mime.js"
 import { SessionMessage } from "../message.js"
 import { SessionCompactionBackground } from "../compaction-background.js"
 import { SessionCompactionSkills } from "../compaction-skills.js"
 import { SessionCompactionSubagents } from "../compaction-subagents.js"
 import { SessionHistory } from "../history.js"
 import { SessionRecentText } from "../recent-text.js"
-import type { FileAttachment } from "@opencode/schema/prompt"
+import type { FileAttachment, Prompt } from "@opencode/schema/prompt"
 
 /**
  * openforge: set on a summary compaction's metadata when it is written, so that its checkpoint says to check the summary.
@@ -72,30 +74,44 @@ const directoryAttachment = (file: FileAttachment): TextPart => ({
     .join("\n")}`,
 })
 
-// `line`: openforge's line before an optimized image, fixed on arrival (ImageBank).
+const isMediaAttachment = (file: FileAttachment) =>
+  imageMimes.has(file.mime) || file.mime === "application/pdf" || Mime.audioVideo.has(file.mime)
+
+export const canInline = (file: FileAttachment) =>
+  file.mime === "text/plain" || file.mime === "application/x-directory" || isMediaAttachment(file)
+
+// `line`: openforge's line before an optimized image, fixed on arrival (ImageBank). Upstream also names an inline file
+// before it (`mediaLabel`); that would change what a running chat has sent, so an inline file has no such line here.
 const attachmentContent = (file: FileAttachment, line?: string): Array<TextPart | MediaPart> => {
   if (file.mime === "text/plain") return [textAttachment(file)]
   if (file.mime === "application/x-directory") return [directoryAttachment(file)]
-  if (imageMimes.has(file.mime) || file.mime === "application/pdf") {
+  if (isMediaAttachment(file)) {
     const location = attachmentLocation(file)
     return [
-      ...(location === undefined ? [] : [Message.text(`Attached file: ${location}`)]),
-      ...(line === undefined ? [] : [Message.text(line)]),
+      ...(location === undefined ? [] : [TextPart.make(`Attached file: ${location}`)]),
+      ...(line === undefined ? [] : [TextPart.make(line)]),
       media(file),
     ]
   }
   return []
 }
 
+/** openforge: `text` is the message's with its pastes in place, `lines` what stands before each optimized image. */
+export const userContent = (message: Prompt, text = message.text, lines: ReadonlyArray<string | undefined> = []) => [
+  ...(message.skills ?? []).flatMap((skill) => (skill.text === undefined ? [] : [TextPart.make(skill.text)])),
+  ...(message.text === "" ? [] : [TextPart.make(text)]),
+  ...userAttachmentContent(message.files ?? [], lines),
+]
+
 const userAttachmentContent = (files: readonly FileAttachment[], lines: ReadonlyArray<string | undefined>) => {
   const eligible = files.filter(
-    (file) => imageMimes.has(file.mime) && file.source.type === "inline" && file.mention?.text,
+    (file) => isMediaAttachment(file) && file.source.type === "inline" && file.mention?.text,
   )
   if (eligible.length < 2) return files.flatMap((file, index) => attachmentContent(file, lines[index]))
 
   const seen = new Map<string, Set<string>>()
   return files.flatMap((file, index) => {
-    if (!imageMimes.has(file.mime) || file.source.type !== "inline" || !file.mention?.text)
+    if (!isMediaAttachment(file) || file.source.type !== "inline" || !file.mention?.text)
       return attachmentContent(file, lines[index])
     const metadata = JSON.stringify([file.mime, file.name ?? null, file.description ?? null, file.mention.text])
     const payloads = seen.get(metadata) ?? new Set<string>()
@@ -106,42 +122,58 @@ const userAttachmentContent = (files: readonly FileAttachment[], lines: Readonly
   })
 }
 
+/** Internal native marker recording that a hosted tool's text content is encoded JSON for verbatim replay. */
+export const HOSTED_JSON_RESULT_KEY = "$opencodeJsonResult"
+
 const decodeToolInput = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 const decodeNativeWindow = Schema.decodeUnknownSync(SessionHistory.NativeWindow)
 
-const providerMetadata = (
-  provider: string,
-  state: Record<string, unknown> | undefined,
-): ProviderMetadata | undefined => (state === undefined ? undefined : { [provider]: state })
+const stripHostedJsonMarker = (state: Record<string, unknown> | undefined) => {
+  if (state === undefined || !(HOSTED_JSON_RESULT_KEY in state)) return state
+  const entries = Object.entries(state).filter(([key]) => key !== HOSTED_JSON_RESULT_KEY)
+  return entries.length === 0 ? undefined : Object.fromEntries(entries)
+}
+
+const nativeMetadata = (provider: string, state: Record<string, unknown> | undefined): NativeMetadata | undefined =>
+  state === undefined ? undefined : { [provider]: state }
+
+// openforge: a part without provider state has no key for it: hooks see such a part as it is, where every other is
+// copied under the key's earlier name and back (`SessionHookMessage`).
+const withNative = (native: NativeMetadata | undefined) => (native === undefined ? {} : { native })
 
 const toolInput = (tool: SessionMessage.AssistantTool) =>
   tool.state.status === "streaming"
     ? Option.getOrElse(decodeToolInput(tool.state.input), () => tool.state.input)
     : tool.state.input
 
-const toolCall = (tool: SessionMessage.AssistantTool, providerMetadata: ProviderMetadata | undefined): ToolCallPart =>
+const toolCall = (tool: SessionMessage.AssistantTool, native: NativeMetadata | undefined): ToolCallPart =>
   ToolCallPart.make({
     id: tool.id,
     name: tool.name,
     input: toolInput(tool),
     providerExecuted: tool.executed,
-    providerMetadata,
+    ...withNative(native),
   })
 
-const toolResult = (tool: SessionMessage.AssistantTool, providerMetadata: ProviderMetadata | undefined) => {
+const completedResult = (content: SessionMessage.ToolStateCompleted["content"], jsonResult: boolean) => {
+  const single = content.length === 1 ? content[0] : undefined
+  if (single?.type !== "text") return { type: "content" as const, value: content }
+  if (jsonResult) {
+    const parsed = decodeToolInput(single.text)
+    if (Option.isSome(parsed)) return { type: "json" as const, value: parsed.value }
+  }
+  return { type: "text" as const, value: single.text }
+}
+
+const toolResult = (tool: SessionMessage.AssistantTool, native: NativeMetadata | undefined, jsonResult = false) => {
   if (tool.state.status === "completed") {
     // TODO: Materialize remote and managed URIs before provider-history lowering.
-    const content = tool.state.content
-    const single = content.length === 1 ? content[0] : undefined
     return ToolResultPart.make({
       id: tool.id,
       name: tool.name,
-      result:
-        single?.type === "text"
-          ? { type: "text" as const, value: single.text }
-          : { type: "content" as const, value: content },
+      result: completedResult(tool.state.content, jsonResult),
       providerExecuted: tool.executed,
-      providerMetadata,
+      ...withNative(native),
     })
   }
   if (tool.state.status === "error") {
@@ -151,7 +183,7 @@ const toolResult = (tool: SessionMessage.AssistantTool, providerMetadata: Provid
       result: { error: tool.state.error, content: tool.state.content ?? [] },
       resultType: "error",
       providerExecuted: tool.executed,
-      providerMetadata,
+      ...withNative(native),
     })
   }
 }
@@ -173,12 +205,15 @@ const reads = (model: string, from: string) => {
 const assistant = (
   message: SessionMessage.Assistant,
   model: Model.Ref,
-  providerMetadataKey: string,
+  metadataKey: string,
   shares: boolean | undefined,
+  credentialID: Credential.ID | undefined,
 ) => {
   const sameProvider = message.model.providerID === model.providerID
   const sameModel =
     sameProvider && (message.model.id === model.id || (shares === true && reads(model.id, message.model.id)))
+  // Item IDs, encrypted reasoning and signatures belong to the model and the account that produced them.
+  const canReplay = sameModel && SessionHistory.sameCredential(message.credentialID, credentialID)
   // A failed stream is retried from what had already happened: the local calls that ran and everything
   // before them. Cutting after a local call's result keeps the retried request from ending on an assistant
   // reply; hosted calls after it are provider-side reads, so the retry can redo them.
@@ -208,7 +243,7 @@ const assistant = (
         {
           type: "text",
           text: item.text,
-          providerMetadata: sameModel && item !== tail ? providerMetadata(providerMetadataKey, item.native) : undefined,
+          ...withNative(canReplay && item !== tail ? nativeMetadata(metadataKey, item.native) : undefined),
         },
       ]
     // Let the destination adapter handle readable reasoning after a model/provider switch.
@@ -220,37 +255,39 @@ const assistant = (
           .some((after) => after.type === "tool" || (after.type === "text" && after.text.trim() !== ""))
       )
         return []
-      return sameModel
+      return canReplay
         ? [
             {
               type: "reasoning",
               text: item.text,
-              providerMetadata: providerMetadata(providerMetadataKey, item.native),
+              ...withNative(nativeMetadata(metadataKey, item.native)),
             },
           ]
         : item.text.length > 0
           ? [{ type: "reasoning", text: item.text }]
           : []
     }
+    const hostedJson = item.executed === true && item.native?.[HOSTED_JSON_RESULT_KEY] === true
+    const toolNative = stripHostedJsonMarker(item.native)
     // Call-side metadata is model-scoped proof of generation (Gemini thought
     // signatures, OpenAI encrypted reasoning): only the producing model may
     // replay it.
-    const call = toolCall(item, sameModel ? providerMetadata(providerMetadataKey, item.native) : undefined)
+    const call = toolCall(item, canReplay ? nativeMetadata(metadataKey, toolNative) : undefined)
     if (item.executed !== true) return [call]
     // Hosted tools (e.g. google_search) run inside the provider, so their
     // native data is provider-format result data rather than model-scoped
     // proof: it stays replayable across models of the same provider.
-    const result = toolResult(item, sameProvider ? providerMetadata(providerMetadataKey, item.native) : undefined)
+    const result = toolResult(item, sameProvider ? nativeMetadata(metadataKey, toolNative) : undefined, hostedJson)
     return result ? [call, result] : [call]
   })
   const meaningful = content.filter((part) => {
     if (part.type === "text") return cut ? part.text.trim() !== "" : part.text !== ""
     if (part.type !== "reasoning") return true
-    return part.text !== "" || (part.providerMetadata !== undefined && Object.keys(part.providerMetadata).length > 0)
+    return part.text !== "" || (part.native !== undefined && Object.keys(part.native).length > 0)
   })
   const results = items
     .filter((item): item is SessionMessage.AssistantTool => item.type === "tool" && item.executed !== true)
-    .map((item) => toolResult(item, sameModel ? providerMetadata(providerMetadataKey, item.native) : undefined))
+    .map((item) => toolResult(item, canReplay ? nativeMetadata(metadataKey, item.native) : undefined))
     .filter((message) => message !== undefined)
     .map(Message.tool)
   if (meaningful.length === 0) return results
@@ -261,6 +298,7 @@ const EFFORT_VARIANTS = new Set<string>(ReasoningEfforts)
 
 const variantEffort = (variant: Model.VariantID | undefined) => {
   if (variant === undefined || variant === "default") return { effort: undefined }
+  if (variant === "persistent") return { effort: "disabled" }
   return EFFORT_VARIANTS.has(variant) ? { effort: variant } : undefined
 }
 
@@ -278,8 +316,9 @@ const modelSwitched = (message: SessionMessage.ModelSelected, model: Model.Ref):
 function toLLMMessage(
   message: SessionMessage.Info,
   model: Model.Ref,
-  providerMetadataKey: string,
+  metadataKey: string,
   shares: boolean | undefined,
+  credentialID?: Credential.ID,
 ): Message[] {
   switch (message.type) {
     case "agent-switched":
@@ -296,11 +335,7 @@ function toLLMMessage(
         }),
       ]
     case "user":
-      const content = [
-        ...(message.skills ?? []).flatMap((skill) => (skill.text === undefined ? [] : [Message.text(skill.text)])),
-        ...(message.text === "" ? [] : [Message.text(withPastes(message))]),
-        ...userAttachmentContent(message.files ?? [], ImageBudget.userLines(message)),
-      ]
+      const content = userContent(message, withPastes(message), ImageBudget.userLines(message))
       if (content.length === 0) return []
       return [
         Message.make({
@@ -336,7 +371,7 @@ function toLLMMessage(
         }),
       ]
     case "assistant":
-      return assistant(message, model, providerMetadataKey, shares)
+      return assistant(message, model, metadataKey, shares, credentialID)
     case "compaction": {
       if (message.status !== "completed") return []
       const lists = [
@@ -408,7 +443,9 @@ export const withPastes = (message: SessionMessage.User) =>
 export const toLLMMessages = (
   messages: readonly SessionMessage.Info[],
   model: Model.Ref,
-  providerMetadataKey: string = model.providerID,
+  metadataKey: string = model.providerID,
   /** openforge: the messages carry the reasoning of other models of the maker (`SessionPromptStart.Point.shares`). */
   shares?: boolean,
-) => messages.flatMap((message) => toLLMMessage(message, model, providerMetadataKey, shares))
+  /** The stored credential serving the request; see {@link SessionHistory.sameCredential}. */
+  credentialID?: Credential.ID,
+) => messages.flatMap((message) => toLLMMessage(message, model, metadataKey, shares, credentialID))

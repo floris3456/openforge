@@ -170,6 +170,33 @@ describe("DigitalOceanPlugin", () => {
     }),
   )
 
+  it.effect("refreshes on every interval after a slow load", () =>
+    Effect.gen(function* () {
+      const fixture = yield* discovery
+      yield* oauthCredential()
+      yield* fixture.install
+      yield* drain
+      expect(fixture.remote.requests).toHaveLength(1)
+
+      const gate = yield* Deferred.make<void>()
+      fixture.remote.gate = gate
+      yield* TestClock.adjust("10 minutes")
+      yield* drain
+      expect(fixture.remote.requests).toHaveLength(2)
+
+      // The second load takes five seconds, so it is delivered just after the tick that started it.
+      yield* TestClock.adjust("5 seconds")
+      yield* Deferred.succeed(gate, undefined)
+      yield* drain
+      fixture.remote.gate = undefined
+      expect(fixture.remote.requests).toHaveLength(2)
+
+      yield* TestClock.adjust("10 minutes")
+      yield* drain
+      expect(fixture.remote.requests).toHaveLength(3)
+    }),
+  )
+
   it.effect("loads on credential changes and clears the previous account's routers", () =>
     Effect.gen(function* () {
       const fixture = yield* discovery
@@ -235,6 +262,32 @@ describe("DigitalOceanPlugin", () => {
     }),
   )
 
+  it.effect("revokes the access token when the login is removed", () =>
+    Effect.gen(function* () {
+      const fixture = yield* discovery
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const credential = yield* oauthCredential()
+      yield* fixture.install
+      yield* drain
+      fixture.remote.body = {}
+      yield* integrations.connection.remove(credential.id)
+
+      const revoke = fixture.remote.requests.at(-1)
+      if (!revoke) throw new Error("Expected a revoke request")
+      expect(revoke).toMatchObject({
+        method: "POST",
+        url: "https://cloud.digitalocean.com/v1/oauth/revoke",
+        headers: { authorization: "Bearer do-token", "content-type": "application/x-www-form-urlencoded" },
+      })
+      const body = yield* HttpClientRequest.toWeb(revoke).pipe(Effect.orDie)
+      expect(Object.fromEntries(new URLSearchParams(yield* Effect.promise(() => body.text())))).toEqual({
+        token: "do-token",
+      })
+      expect(yield* credentials.list(integrationID)).toEqual([])
+    }),
+  )
+
   it.live("completes browser OAuth independently of router discovery and releases the listener", () =>
     Effect.gen(function* () {
       const fixture = yield* discovery
@@ -249,7 +302,7 @@ describe("DigitalOceanPlugin", () => {
       expect(url.searchParams.get("response_type")).toBe("token")
       expect(url.searchParams.get("client_id")).toBe("b1a6c5158156caac821fd1b30253ca8acb52454a48fa744420e41889cb589f82")
       expect(url.searchParams.get("scope")).toBe("genai:read inference:query")
-      expect(url.searchParams.get("redirect_uri")).toBe("http://localhost:1456/auth/callback")
+      expect(url.searchParams.get("redirect_uri")).toBe(answered("http://localhost:1456/auth/callback").href)
       expect(url.searchParams.get("state")).toBeTruthy()
       const page = yield* Effect.promise(() =>
         fetch(answered("http://localhost:1456/auth/callback"), { headers: { Connection: "close" } }).then((res) =>

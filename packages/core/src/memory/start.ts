@@ -13,6 +13,7 @@ import { PacerProject } from "../pacer/project.js"
 import { SessionEvent } from "../session/event.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SessionMessageTable } from "../session/sql.js"
+import { SessionTaskInput } from "../session/task-input.js"
 import { MemoryClient } from "./client.js"
 import { MemoryFollowed } from "./followed.js"
 import { MemoryKnown } from "./known.js"
@@ -225,7 +226,7 @@ const layer = Layer.effect(
       const row = yield* db
         .select({ text: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.text')` })
         .from(SessionMessageTable)
-        .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "user")))
+        .where(and(eq(SessionMessageTable.session_id, sessionID), SessionTaskInput.row))
         .orderBy(desc(SessionMessageTable.seq))
         .limit(1)
         .get()

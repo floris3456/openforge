@@ -10,8 +10,15 @@ import { useTuiApp, useTuiPaths } from "./runtime"
 
 type Options<Value extends object> = {
   readonly initial: Value
+  /** Store server-owned IDs separately for each explicit endpoint. */
+  readonly perServer?: boolean
   /** Reconcile key for arrays inside the stored value, preserving item identity across updates. Defaults to "id". */
   readonly key?: string
+  /**
+   * openforge: a change shows here at once and not only when it is written, for a store that the next key reads. Each
+   * mutation then runs more than once: it may change nothing but its draft, and nothing more in one that has it already.
+   */
+  readonly immediate?: boolean
 }
 
 type Entry<Value extends object> = readonly [Store<Value>, (mutation: (draft: Value) => void) => Promise<void>]
@@ -46,7 +53,7 @@ function segment(value: string) {
   return value
 }
 
-export function createStorage(root: string, channel: string) {
+export function createStorage(root: string, channel: string, serverKey?: string) {
   const entries = new Map<string, { readonly value: Entry<object>; readonly reload: () => void }>()
   const memories = new Map<string, MemoryEntry<object>>()
   const pending = new Set<Promise<void>>()
@@ -56,7 +63,8 @@ export function createStorage(root: string, channel: string) {
 
   const storage: Storage = {
     store<Value extends object>(key: string, options: Options<Value>) {
-      const file = path.join(directory, segment(key) + ".json")
+      const suffix = options.perServer && serverKey ? "-" + segment(serverKey) : ""
+      const file = path.join(directory, segment(key) + suffix + ".json")
       const existing = entries.get(file)
       if (existing) return existing.value as Entry<Value>
 
@@ -69,11 +77,35 @@ export function createStorage(root: string, channel: string) {
       }
       const [store, setStore] = createStore(load())
       const merge = (next: Value) => reconcile(next, { key: options.key })
-      const reload = () => batch(() => setStore(merge(load())))
+      // openforge: the file as last read or written, and the changes of an `immediate` store that it doesn't have yet, in
+      // order. The store shows it with them.
+      let written = load()
+      const unwritten = new Set<(draft: Value) => void>()
+      const show = (value: Value) => {
+        written = value
+        const shown = [...unwritten].reduce((shown, mutation) => {
+          const draft = clone(shown)
+          try {
+            mutation(draft)
+            return draft
+          } catch {
+            // Its write tells of it.
+            return shown
+          }
+        }, clone(written))
+        batch(() => setStore(merge(shown)))
+      }
+      const reload = () => show(load())
       // openforge: this process's writes line up here, in order. The lock, there for other processes, is polled with
       // growing pauses: writes that met at it came out of order and up to 2 s late.
       let last: Promise<unknown> = Promise.resolve()
-      const update = (mutation: (draft: Value) => void) => {
+      const update = (change: (draft: Value) => void) => {
+        // Its own function, so that the same change asked for twice counts twice.
+        const mutation = (draft: Value) => change(draft)
+        if (options.immediate) {
+          unwritten.add(mutation)
+          show(written)
+        }
         // The whole of it, with its wait for the lock and the lock's release, is waited for as the window closes.
         const operation = OpenWrites.track(
           last.then(() =>
@@ -84,10 +116,14 @@ export function createStorage(root: string, channel: string) {
                 mutation(draft)
                 const next = clone(draft)
                 await writeJsonAtomic(file, next)
-                batch(() => setStore(merge(next)))
+                unwritten.delete(mutation)
+                show(next)
               },
               { dir: locks },
-            ),
+            ).catch((error) => {
+              if (unwritten.delete(mutation)) show(written)
+              throw error
+            }),
           ),
         )
         pending.add(operation)
@@ -142,8 +178,8 @@ export function createStorage(root: string, channel: string) {
 
 const Context = createContext<Storage>()
 
-export function StorageProvider(props: ParentProps) {
-  const result = createStorage(useTuiPaths().state, useTuiApp().channel)
+export function StorageProvider(props: ParentProps<{ serverKey?: string }>) {
+  const result = createStorage(useTuiPaths().state, useTuiApp().channel, props.serverKey)
   onCleanup(result.close)
   return <Context.Provider value={result.storage}>{props.children}</Context.Provider>
 }

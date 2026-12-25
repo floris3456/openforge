@@ -5,13 +5,17 @@ import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
 import { Location } from "@opencode/core/location"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { AbsolutePath } from "@opencode/core/schema"
+import { SessionEnvironment } from "@opencode/core/session/environment"
+import { SessionSchema } from "@opencode/core/session/schema"
 import { Shell } from "@opencode/core/shell"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { Workspace } from "@opencode/core/workspace"
 import { Shell as ShellSchema } from "@opencode/schema/shell"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
+import { withEnv } from "./fixture/env"
 import { hostEnvironmentLayer } from "./fixture/environment"
 import { tempGlobalLayer } from "./fixture/global"
 import { location, tempLocationLayer } from "./fixture/location"
@@ -182,8 +186,93 @@ it.live("does not inherit host process.env when creating a shell in a workspace-
 
     expect(process.env.PATH).toBeDefined()
     expect(capturedEnv).toEqual({
-      TERM: "xterm-256color",
+      TERM: "dumb",
+      NO_COLOR: "1",
+      COLORTERM: "",
+      PAGER: "cat",
+      GIT_PAGER: "cat",
+      GH_PAGER: "cat",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_EDITOR: "false",
+      GIT_SEQUENCE_EDITOR: "false",
+      DEBIAN_FRONTEND: "noninteractive",
+      CARGO_TERM_PROGRESS_WHEN: "never",
+      PIP_NO_INPUT: "1",
+      PIP_PROGRESS_BAR: "off",
       OPENCODE_TERMINAL: "1",
     })
   }),
+)
+
+it.live("applies non-interactive defaults over process and session env while allowing hook overrides", () =>
+  withEnv({ TERM: "xterm-256color", COLORTERM: "truecolor", PAGER: "less -R" }, () =>
+    Effect.gen(function* () {
+      const shell = yield* Shell.Service
+      const environments = yield* SessionEnvironment.Service
+      const hooks = yield* PluginHooks.Service
+      const sessionID = SessionSchema.ID.create()
+      // What the command itself sees, whichever runner starts it.
+      const seen = Effect.fnUntraced(function* (metadata?: { sessionID: SessionSchema.ID }) {
+        const names = ["TERM", "COLORTERM", "PAGER", "GIT_PAGER", "NO_COLOR", "OPENCODE_CUSTOM_SESSION_VAR"]
+        const info = yield* shell.create({
+          shell: "/bin/sh",
+          command: names.map((name) => `echo "${name}=\${${name}-unset}"`).join("; "),
+          timeout: 0,
+          ...(metadata ? { metadata } : {}),
+        })
+        yield* shell.wait(info.id)
+        return (yield* shell.result(info)).capture?.output.trim().split("\n")
+      })
+
+      expect(yield* seen()).toEqual([
+        "TERM=dumb",
+        "COLORTERM=",
+        "PAGER=cat",
+        "GIT_PAGER=cat",
+        "NO_COLOR=1",
+        "OPENCODE_CUSTOM_SESSION_VAR=unset",
+      ])
+
+      yield* environments.set(sessionID, {
+        TERM: "screen-256color",
+        COLORTERM: "24bit",
+        PAGER: "most",
+        GIT_PAGER: "delta",
+        OPENCODE_CUSTOM_SESSION_VAR: "preserved",
+      })
+      expect(yield* seen({ sessionID })).toEqual([
+        "TERM=dumb",
+        "COLORTERM=",
+        "PAGER=cat",
+        "GIT_PAGER=cat",
+        "NO_COLOR=1",
+        "OPENCODE_CUSTOM_SESSION_VAR=preserved",
+      ])
+
+      yield* hooks.register("shell", "create.before", (invocation) =>
+        Effect.sync(() => {
+          invocation.env.TERM = "xterm-256color"
+          invocation.env.PAGER = "less"
+          delete invocation.env.NO_COLOR
+        }),
+      )
+      expect(yield* seen({ sessionID })).toEqual([
+        "TERM=xterm-256color",
+        "COLORTERM=",
+        "PAGER=less",
+        "GIT_PAGER=cat",
+        "NO_COLOR=unset",
+        "OPENCODE_CUSTOM_SESSION_VAR=preserved",
+      ])
+    }).pipe(
+      Effect.provide(
+        AppNodeBuilder.build(LayerNode.group([Shell.node, PluginHooks.node, SessionEnvironment.node]), [
+          Location.node.replace(tempLocationLayer),
+          Global.node.replace(tempGlobalLayer),
+          Config.node.replace(Config.testLayer()),
+          Environment.node.replace(hostEnvironmentLayer),
+        ]),
+      ),
+    ),
+  ),
 )

@@ -9,7 +9,6 @@ import { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
-import { SubagentOwed } from "./subagent-owed.js"
 
 // openforge (workspace task 6nv41bave6g4): who hears of background work that ended with a restart. Every chat is promised
 // to be resumed by its own. One that goes on anyway reads its notice then. For chats asleep, one in each family is told:
@@ -23,6 +22,8 @@ type Recovery = Exclude<Job.Recovery, { kind: "subagent" }>
 export interface Item {
   readonly background: Job.Background
   readonly recovery: Recovery
+  /** Why a video that still ran couldn't be taken over. */
+  readonly failure?: string
 }
 
 export interface Interface {
@@ -30,7 +31,6 @@ export interface Interface {
   readonly told: (owner: SessionSchema.ID) => Effect.Effect<SessionSchema.ID | undefined>
   /** Whether `chat` is woken for what it is told: not one the person stopped, archived or is taking a change back in. */
   readonly wakes: (chat: SessionSchema.ID) => Effect.Effect<boolean>
-  readonly wake: (chat: SessionSchema.ID) => void
   /** Work whose owner has its notice and sleeps on: `deliver` tells `chat` and only then takes its row. */
   readonly add: (chat: SessionSchema.ID, item: Item) => void
   /** Leaves each chat to tell one message for all its subagents. */
@@ -47,8 +47,9 @@ export const make = (deps: {
   readonly jobs: Pick<Job.Interface, "completeBackground" | "deleteBackgroundRow">
   /** The chats whose turn runs or is resumed by this restart. */
   readonly goesOn: ReadonlySet<SessionSchema.ID>
-  /** The chats the restart wakes at its end. */
-  readonly wakes: Set<SessionSchema.ID>
+  /** Whether the chat's doorbell rings, so the restart wakes it at its end. */
+  readonly rings: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
+  readonly ring: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   readonly wakeable: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
 }): Interface => {
   const lost = new Map<SessionSchema.ID, Item[]>()
@@ -61,7 +62,7 @@ export const make = (deps: {
     const seen = new Set<SessionSchema.ID>()
     while (true) {
       if (deps.goesOn.has(session.id)) return session.id
-      if (deps.wakes.has(session.id) && (yield* deps.wakeable(session.id))) return session.id
+      if ((yield* deps.rings(session.id)) && (yield* deps.wakeable(session.id))) return session.id
       seen.add(session.id)
       if (!session.parentID || seen.has(session.parentID)) return session.id
       const parent: SessionSchema.Info | undefined = yield* deps.store.get(session.parentID)
@@ -78,7 +79,7 @@ export const make = (deps: {
       Effect.map(deps.store.get(id), (owner) => describe(chat, id, owner, items)),
     )
     const woken = yield* wakes(chat)
-    // In one transaction: a stop before it finds the rows again, one after it the message, marked as one that wakes.
+    // In one transaction: a stop before it finds the rows again, one after it the message and the doorbell's ring.
     yield* deps.bus.publish(
       SessionEvent.InboxEnqueued,
       {
@@ -89,7 +90,7 @@ export const make = (deps: {
           payload: SessionInbox.SyntheticPayload.make({
             text: [INTRODUCTION, ...lines].join("\n"),
             description: `${owners.size} sleeping ${owners.size === 1 ? "subagent" : "subagents"} lost background work`,
-            metadata: { source: "restart", ...(woken ? { [SubagentOwed.NOTE]: true } : {}) },
+            metadata: { source: "restart" },
             reminder: true,
           }),
           delivery: "steer",
@@ -99,16 +100,14 @@ export const make = (deps: {
         commit: () =>
           Effect.forEach(items, (item) => deps.jobs.deleteBackgroundRow(item.background.notificationID), {
             discard: true,
-          }),
+          }).pipe(Effect.andThen(woken ? deps.ring(chat) : Effect.void)),
       },
     )
-    if (woken) deps.wakes.add(chat)
   })
 
   return {
     told,
     wakes,
-    wake: (chat) => void deps.wakes.add(chat),
     add: (chat, item) => void lost.set(chat, [...(lost.get(chat) ?? []), item]),
     deliver: Effect.suspend(() =>
       Effect.forEach(

@@ -1,7 +1,6 @@
 import { afterAll, describe, expect } from "bun:test"
-import { LLMEvent, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
-import { LanguageModel } from "@opencode/ai/effect"
+import { StreamEvent, type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -74,6 +73,7 @@ import {
   type Received,
 } from "./memory/fixture"
 import { startFakeEmbedding } from "./pacer/memory-embedding"
+import { languageModel } from "../../ai/test/lib/model"
 
 // The start block through the real runner: what each model request holds, over the small memory server. One server
 // for the file; each test works in a project of its own.
@@ -110,7 +110,7 @@ class LLMRequests extends Context.Service<LLMRequests, LLMRequest[]>()("test/Mem
 const testLLM = Layer.unwrap(
   Effect.sync(() => {
     const requests: LLMRequest[] = []
-    return TestLLM.testLayer({
+    return TestLLM.layer({
       fallback: [],
       transformRequest: (request) => {
         requests.push(request)
@@ -120,7 +120,11 @@ const testLLM = Layer.unwrap(
   }),
 )
 
-const model = LanguageModel.make({ id: "fake-model", provider: "fake", route: OpenAIChat.route })
+const model = languageModel({
+  id: "fake-model",
+  provider: "fake",
+  api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+})
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: () =>
@@ -203,7 +207,7 @@ const counting = Layer.effect(
 const replacements: LayerNode.Replacements = [
   Database.node.replace(counting),
   Snapshot.node.replace(Snapshot.noopLayer),
-  LayerNodePlatform.llmClient.replace(testLLM),
+  LayerNodePlatform.aiClient.replace(testLLM),
   SessionRunnerModel.node.replace(models),
   InstructionBuiltIns.node.replace(Layer.mock(InstructionBuiltIns.Service, none)),
   InstructionDiscovery.node.replace(
@@ -233,6 +237,8 @@ const execution = Layer.effect(
       isActive: coordinator.isActive,
       resume: coordinator.run,
       wake: coordinator.wake,
+      // The in-memory doorbell never hears the database ring, so a poke rings it.
+      poke: coordinator.wake,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
     })
@@ -380,6 +386,17 @@ const setup = Effect.fnUntraced(function* (
       ).pipe(Effect.map((written) => written.entry)),
     prompt: (text: string) =>
       session.prompt({ sessionID, text, resume: false }).pipe(Effect.andThen(session.resume(sessionID))),
+    /** An automation's prompt, as it is admitted. */
+    automated: (text: string) =>
+      session
+        .synthetic({
+          sessionID,
+          text,
+          description: 'Automation "Check"',
+          metadata: { source: "automation" },
+          resume: false,
+        })
+        .pipe(Effect.andThen(session.resume(sessionID))),
     /** The start blocks the chat holds, in order. */
     blocks: () =>
       session
@@ -758,6 +775,15 @@ describe("MemoryStart through the runner", () => {
         "x-pacer-chat": h.sessionID,
         "x-pacer-parent-session": PacerSessionID.make(h.lead),
       })
+    }),
+  )
+
+  it.live("gives a chat an automation starts its block, searched with the automation's prompt", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ child: true, agent: "explore" })
+      yield* h.automated("look for the zebra files")
+      expect(h.starts().map((call) => (call.body as { prompt: string }).prompt)).toEqual(["look for the zebra files"])
+      expect(yield* h.blocks()).toHaveLength(1)
     }),
   )
 
@@ -1158,6 +1184,20 @@ describe("MemoryPrompt through the runner", () => {
       // Nothing after the prompt no entry was close to: the next text is the prompt after it.
       expect(last[last.indexOf("zebra lint") + 1]).toBe("and the release tag?")
       expect((yield* h.asked()).map((row) => row.project)).toEqual([h.project])
+    }),
+  )
+
+  it.live("an automation's prompt is asked for as a person's is", () =>
+    Effect.gen(function* () {
+      const h = yield* near()
+      yield* h.write({ kind: "verified", text: "Releases ship through the train.", basis: "b", scope: "global" })
+      yield* h.prompt("zebra lint")
+      yield* h.automated("how do we release")
+      expect(h.prompts().map((call) => (call.body as { prompt: string }).prompt)).toEqual([
+        "zebra lint",
+        "how do we release",
+      ])
+      expect(yield* notices(h)).toHaveLength(1)
     }),
   )
 
@@ -2021,10 +2061,10 @@ const eventually = (label: string, check: () => boolean) =>
 /** A step that says `text` and makes the calls, in order. */
 const step = (text: string, ...calls: ReadonlyArray<readonly [string, Record<string, unknown>]>) =>
   TestLLM.toolCalls(
-    LLMEvent.textStart({ id: "said" }),
-    LLMEvent.textDelta({ id: "said", text }),
-    LLMEvent.textEnd({ id: "said" }),
-    ...calls.map(([name, input], index) => LLMEvent.toolCall({ id: `call-${name}-${index}`, name, input })),
+    StreamEvent.textStart({ id: "said" }),
+    StreamEvent.textDelta({ id: "said", text }),
+    StreamEvent.textEnd({ id: "said" }),
+    ...calls.map(([name, input], index) => StreamEvent.toolCall({ id: `call-${name}-${index}`, name, input })),
   )
 const json = (value: unknown) => JSON.stringify(value)
 describe("MemoryFollowed through the runner", () => {

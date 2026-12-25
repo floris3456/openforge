@@ -9,6 +9,7 @@ import { ConfigProvider } from "./provider.js"
 import { ConfigSandbox } from "./sandbox.js"
 
 export const Color = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/u))
+export const Mode = Schema.Literals(["subagent", "primary", "all"])
 
 /** openforge (workspace spec `docs/specs/nested-agents.md`, section 2): the subagents an agent's chat may have. */
 export interface Subagents extends Schema.Schema.Type<typeof Subagents> {}
@@ -38,7 +39,7 @@ export class Info extends Schema.Class<Info>("Config.Agent")({
   request: ConfigProvider.Request.pipe(optional),
   system: Schema.String.pipe(optional),
   description: Schema.String.pipe(optional),
-  mode: Schema.Literals(["subagent", "primary", "all"]).pipe(optional),
+  mode: Mode.pipe(optional),
   hidden: Schema.Boolean.pipe(optional),
   // An unsupported color, such as a V1 theme name, should not drop the whole agent.
   color: Color.pipe(

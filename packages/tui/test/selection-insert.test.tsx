@@ -53,7 +53,8 @@ async function chat(input: { remote: boolean; desktop?: string }) {
     height: 30,
     args: { sessionID },
     clipboard: clip.service,
-    config: { animations: false, tabs: { mode: "off" } },
+    // Only the clipboard: Linux copies into the primary selection as well by default (highlight-set.test.tsx has that).
+    config: { animations: false, tabs: { mode: "off" }, terminal: { copy: "select" } },
     fetch: async (url) => {
       const location = { directory }
       if (url.pathname === `/api/session/${sessionID}`)

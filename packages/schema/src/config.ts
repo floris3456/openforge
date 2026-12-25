@@ -11,6 +11,7 @@ import { ConfigCodeMode } from "./config/codemode.js"
 import { ConfigCommand } from "./config/command.js"
 import { ConfigExperimental } from "./config/experimental.js"
 import { ConfigFormatter } from "./config/formatter.js"
+import { ConfigIdentity } from "./config/identity.js"
 import { ConfigLSP } from "./config/lsp.js"
 import { ConfigMachines } from "./config/machines.js"
 import { ConfigMCP } from "./config/mcp.js"
@@ -159,13 +160,25 @@ export class Info extends Schema.Class<Info>("Config.Info")({
       "Keep a session's system prompt and tool definitions unchanged until it is compacted; on a model that doesn't tie its reasoning to them, until its cache goes cold (default: true). For sessions on CLIProxyPacer, its own setting decides.",
   }),
   providers: Schema.Record(Schema.String, ConfigProvider.Info).pipe(optional),
+  identities: Schema.Record(Schema.String, ConfigIdentity.Info).pipe(optional).annotate({
+    description:
+      "Named ways to get a token from a company identity provider, which providers and remote MCP servers name in `identity`.",
+  }),
   experimental: ConfigExperimental.Info.pipe(optional),
 }) {}
+
+const AgentPatch = Schema.Struct({
+  model: Schema.NullOr(ConfigModel.Short).pipe(optional),
+})
 
 export const Patch = Schema.Struct({
   shell: Schema.NullOr(Schema.String).pipe(optional),
   /** openforge: `media.image.optimize`, Settings › Session › "Optimize images". */
   media: Schema.Struct({ image: Schema.Struct({ optimize: Schema.Boolean }) }).pipe(optional),
+  agents: Schema.Record(Schema.NonEmptyString, AgentPatch).pipe(optional),
+  experimental: Schema.Struct({
+    mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),
+  }).pipe(optional),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 

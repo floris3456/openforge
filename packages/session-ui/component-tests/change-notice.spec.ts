@@ -1,11 +1,11 @@
-import { expect, story } from "../../stories/playwright/story"
+import { expect, test } from "../../lab/playwright/test"
 
 // Workspace spec change-notices: the web app shows a change of the chat's prompt, a tool or an instruction file as the
 // TUI does at medium, readable at a phone's width too.
 
 const PROMPT = "Prompt changed: the agent's prompt +2 −1, tool read +2 −2, tool subagent (new)"
 
-story(
+test(
   "a change notice opens to its changed lines, marked and readable at 1920, 1280 and 412",
   async ({ mount, page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 })

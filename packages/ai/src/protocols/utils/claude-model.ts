@@ -1,6 +1,7 @@
 import type { LLMRequest } from "../../schema/index.js"
 
 export const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
+export const THINKING_TITLES_BETA = "thinking-display-titles-2026-12-01"
 
 // Accept gateway namespaces, Vertex suffixes and a context window or an effort (`[1m]`, `(high)`) without treating a
 // snapshot date as a minor version. `ending` is what follows the version.
@@ -12,12 +13,12 @@ export const claudeVersion = (id: string) => {
   return { family: match.family, major: Number(match.major), minor: Number(match.minor ?? 0), ending: match.ending }
 }
 
+export const claudeAtLeast = (id: string, major: number, minor = 0) => {
+  const version = claudeVersion(id)
+  return version !== undefined && (version.major > major || (version.major === major && version.minor >= minor))
+}
+
 export const supportsThinkingBlockBinding = (model: {
   readonly id: string
-  readonly compatibility?: LLMRequest["model"]["compatibility"]
-}) => {
-  const override = model.compatibility?.supportsThinkingBlockBinding
-  if (override !== undefined) return override
-  const version = claudeVersion(model.id)
-  return version !== undefined && (version.major > 5 || (version.major === 5 && version.minor >= 1))
-}
+  readonly capabilities?: LLMRequest["model"]["capabilities"]
+}) => model.capabilities?.reasoning?.blockBinding ?? claudeAtLeast(model.id, 5, 1)

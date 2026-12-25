@@ -1,7 +1,6 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { AnthropicMessages } from "@opencode/ai/protocols"
 import { type LanguageModel } from "@opencode/ai/effect"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
@@ -22,6 +21,7 @@ import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import type { Tool } from "@opencode/core/tool"
+import { messagesModel } from "../fixture/ai-models"
 import { gitVcs, location } from "../fixture/location"
 import { noAncestors } from "../fixture/pacer-project"
 import { tmpdirScoped } from "../fixture/tmpdir"
@@ -46,22 +46,17 @@ const withEnv = (catalog: PacerModels.Catalog): PacerModels.Catalog =>
 const capable = withEnv(catalogOf(true))
 
 const transport = SessionModelTransport.Service.of({
-  bind: () => ({ execute: () => Effect.die("unused WebSocket execution") }),
+  context: () => Context.empty(),
   close: () => Effect.void,
   closeAll: Effect.void,
 })
 
 const resolved = (model: string | LanguageModel) =>
-  SessionRunnerModel.resolved(
-    typeof model === "string"
-      ? AnthropicMessages.route.with({ provider: "cliproxypacer" }).model({ id: model })
-      : model,
-    {
-      capabilities: { tools: true, input: ["text"], output: ["text"] },
-      cost: [],
-      limit: { context: 200_000, output: 32_000 },
-    },
-  )
+  SessionRunnerModel.resolved(typeof model === "string" ? messagesModel(model, { provider: "cliproxypacer" }) : model, {
+    capabilities: { tools: true, input: ["text"], output: ["text"] },
+    cost: [],
+    limit: { context: 200_000, output: 32_000 },
+  })
 
 /** Tools whose one call runs `run`. */
 const tools = (run: () => Promise<void> = async () => {}): Tool.Snapshot => ({
@@ -316,7 +311,7 @@ describe("a chat's .env values on its model requests to CLIProxyPacer", () => {
   it.live("sends no header for another provider's model, nor for a repository without a .env value", () =>
     Effect.gen(function* () {
       const h = yield* setup()
-      const other = AnthropicMessages.route.with({ provider: "anthropic" }).model({ id: "claude-sonnet-5" })
+      const other = messagesModel("claude-sonnet-5")
       const onto = h.wire(answered)
       yield* h.send(yield* h.requests.primary(h.input(tools(), other)), onto)
       expect(onto.sent.map(header)).toEqual([undefined])

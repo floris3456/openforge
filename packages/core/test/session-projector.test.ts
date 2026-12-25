@@ -9,7 +9,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Bus } from "@opencode/core/bus"
 import { Event } from "@opencode/schema/event"
-import { EventTable } from "@opencode/core/event/sql"
+import { EventSequenceTable, EventTable } from "@opencode/core/event/sql"
 import { Model } from "@opencode/core/model"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
@@ -19,6 +19,7 @@ import { Session } from "@opencode/core/session"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionMessage } from "@opencode/core/session/message"
 import { Money } from "@opencode/schema/money"
+import { SessionMessageUpdater } from "@opencode/core/session/message-updater"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { fromRow } from "@opencode/core/session/info"
@@ -33,8 +34,8 @@ import { SessionHistory } from "@opencode/core/session/history"
 import { Shell } from "@opencode/schema/shell"
 import {
   InstructionStateTable,
-  BlobRefTable,
-  BlobTable,
+  LegacyBlobRefTable,
+  LegacyBlobTable,
   SessionInboxTable,
   SessionMessageTable,
   SessionPartTable,
@@ -100,6 +101,20 @@ const assistantRow = (
     SessionMessage.Assistant.make({ id, type: "assistant", agent: build, model, content: [], time, ...usage }),
   )
   return { id, session_id: sessionID, type, seq, time_created: DateTime.toEpochMillis(time.created), data }
+}
+
+const idleRow = (
+  id: SessionMessage.ID,
+  seq: number,
+  outcome: SessionMessage.Idle["outcome"],
+  time: DateTime.Utc = created,
+) => {
+  const {
+    id: _,
+    type,
+    ...data
+  } = encodeMessage(SessionMessage.Idle.make({ id, type: "idle", outcome, time: { created: time } }))
+  return { id, session_id: sessionID, type, seq, time_created: DateTime.toEpochMillis(time), data }
 }
 
 const seedSession = (overrides?: Partial<typeof SessionTable.$inferInsert>) =>
@@ -244,6 +259,156 @@ describe("SessionProjector", () => {
       // No instruction update followed the boundary, so the fold survives.
       expect(yield* db.select().from(InstructionStateTable).get().pipe(Effect.orDie)).toMatchObject({ through_seq: 0 })
     }),
+  )
+
+  it.effect("drops the summary a committed revert removed every terminal message for", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession({ time_busy: 15 })
+      const bus = yield* Bus.Service
+      const boundary = SessionMessage.ID.make("msg_boundary")
+      yield* db
+        .insert(SessionMessageTable)
+        .values([assistantRow(boundary, 0)])
+        .run()
+        .pipe(Effect.orDie)
+      // The projector appends the terminal message at the event's durable sequence, so the
+      // boundary has to own seq 0 before the interrupt is projected.
+      yield* Bus.reserveSequence(db, sessionID, 0)
+
+      yield* TestClock.setTime(20)
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "user" })
+      const summary = () =>
+        db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get().pipe(Effect.orDie)
+      const before = yield* summary()
+      if (!before) return yield* Effect.die("Session row missing")
+      expect(fromRow(before).outcome).toBe("interrupted")
+      expect(fromRow(before).time.idle).toEqual(DateTime.makeUnsafe(20))
+
+      yield* bus.publish(SessionEvent.RevertEvent.Staged, {
+        sessionID,
+        revert: { messageID: boundary, files: [] },
+      })
+      yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: boundary })
+
+      expect(yield* db.select({ id: SessionMessageTable.id }).from(SessionMessageTable).all()).toEqual([])
+      const after = yield* summary()
+      if (!after) return yield* Effect.die("Session row missing")
+      expect(fromRow(after).outcome).toBeUndefined()
+      expect(fromRow(after).time.idle).toBeUndefined()
+      // A busy time with no terminal message left would keep reporting the session as running.
+      expect(fromRow(after).time.busy).toBeUndefined()
+    }),
+  )
+
+  it.effect("restores the summary of the newest terminal message a committed revert keeps", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession({ idle_outcome: "interrupted", time_idle: 20, time_busy: 15 })
+      const bus = yield* Bus.Service
+      const boundary = SessionMessage.ID.make("msg_second_turn")
+      yield* db
+        .insert(SessionMessageTable)
+        .values([
+          idleRow(SessionMessage.ID.make("msg_idle_succeeded"), 0, "succeeded", DateTime.makeUnsafe(10)),
+          assistantRow(boundary, 1000),
+          idleRow(SessionMessage.ID.make("msg_idle_interrupted"), 1001, "interrupted", DateTime.makeUnsafe(20)),
+        ])
+        .run()
+        .pipe(Effect.orDie)
+
+      yield* bus.publish(SessionEvent.RevertEvent.Staged, {
+        sessionID,
+        revert: { messageID: boundary, files: [] },
+      })
+      yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: boundary })
+
+      const after = yield* db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get().pipe(Effect.orDie)
+      if (!after) return yield* Effect.die("Session row missing")
+      expect(fromRow(after).outcome).toBe("succeeded")
+      expect(fromRow(after).time.idle).toEqual(DateTime.makeUnsafe(10))
+      // The busy time belonged to the reverted turn and cannot outlive the terminal it followed.
+      expect(fromRow(after).time.busy).toEqual(DateTime.makeUnsafe(10))
+    }),
+  )
+
+  it.effect("keeps a running execution's busy time when a revert commits during it", () =>
+    Effect.gen(function* () {
+      // Started at 30, after the newest terminal at 20, and not ended yet.
+      const db = yield* seedSession({ idle_outcome: "interrupted", time_idle: 20, time_busy: 30 })
+      const bus = yield* Bus.Service
+      const boundary = SessionMessage.ID.make("msg_second_turn")
+      yield* db
+        .insert(SessionMessageTable)
+        .values([
+          idleRow(SessionMessage.ID.make("msg_idle_succeeded"), 0, "succeeded", DateTime.makeUnsafe(10)),
+          assistantRow(boundary, 1000),
+          idleRow(SessionMessage.ID.make("msg_idle_interrupted"), 1001, "interrupted", DateTime.makeUnsafe(20)),
+        ])
+        .run()
+        .pipe(Effect.orDie)
+
+      yield* bus.publish(SessionEvent.RevertEvent.Staged, {
+        sessionID,
+        revert: { messageID: boundary, files: [] },
+      })
+      yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: boundary })
+
+      const after = yield* db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get().pipe(Effect.orDie)
+      if (!after) return yield* Effect.die("Session row missing")
+      expect(fromRow(after).outcome).toBe("succeeded")
+      expect(fromRow(after).time.idle).toEqual(DateTime.makeUnsafe(10))
+      expect(fromRow(after).time.busy).toEqual(DateTime.makeUnsafe(30))
+    }),
+  )
+
+  it.effect("publishes after existing messages when the session counter is missing", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      yield* db.insert(SessionMessageTable).values(assistantRow(SessionMessage.ID.create(), 9)).run()
+
+      const event = yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: "after recovery" })
+      expect(event.durable?.seq).toBe(Event.Seq.make(10))
+      expect(
+        yield* db.select().from(EventSequenceTable).where(eq(EventSequenceTable.aggregate_id, sessionID)).get(),
+      ).toMatchObject({ seq: 10 })
+    }).pipe(Effect.provide(sessionsLayer)),
+  )
+
+  it.effect("respects reserved sequences and retained events without a message projection", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      yield* Bus.reserveSequence(db, sessionID, 8)
+      yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "renamed" })
+      yield* db.update(EventSequenceTable).set({ seq: 0 }).where(eq(EventSequenceTable.aggregate_id, sessionID)).run()
+
+      expect(yield* Bus.latestSequence(db, sessionID)).toBe(9)
+      const event = yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: "after rename" })
+      expect(event.durable?.seq).toBe(Event.Seq.make(10))
+    }),
+  )
+
+  it.effect("keeps batches above pending inputs after a session counter is rewound", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: "first" })
+      yield* bus.publish(SessionEvent.InboxEnqueued, {
+        sessionID,
+        inboxID: SessionMessage.ID.create(),
+        item: { type: "user", payload: { text: "pending" }, delivery: "queue" },
+      })
+      // Without retained events the pending inbox entry is the only record of sequence 1.
+      yield* db.delete(EventTable).where(eq(EventTable.aggregate_id, sessionID)).run()
+      yield* db.update(EventSequenceTable).set({ seq: 0 }).where(eq(EventSequenceTable.aggregate_id, sessionID)).run()
+
+      const events = yield* bus.publishAll([
+        [SessionEvent.Synthetic, { sessionID, text: "second" }],
+        [SessionEvent.Synthetic, { sessionID, text: "third" }],
+      ])
+      expect(events.map((event) => event.durable.seq)).toEqual([Event.Seq.make(2), Event.Seq.make(3)])
+      expect(yield* Bus.latestSequence(db, sessionID)).toBe(3)
+    }).pipe(Effect.provide(sessionsLayer)),
   )
 
   it.effect("orders projected messages and context by durable aggregate sequence", () =>
@@ -591,6 +756,140 @@ describe("SessionProjector", () => {
         .pipe(Effect.orDie)
       expect(decode(rows[0])).not.toHaveProperty("retry")
       expect(decode(rows[1])).not.toHaveProperty("retry")
+    }),
+  )
+
+  it.effect("settles the retry-projection assistant when a user interrupt leaves the backoff", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      const assistantID = SessionMessage.ID.make("msg_retry_interrupted")
+      yield* bus.publish(SessionEvent.Step.Started, {
+        sessionID,
+        assistantMessageID: assistantID,
+        agent: build,
+        model,
+        started: 0,
+      })
+      yield* bus.publish(SessionEvent.RetryScheduled, {
+        sessionID,
+        assistantMessageID: assistantID,
+        attempt: 2,
+        at: 2_000,
+        error: { type: "provider.transport", message: "Disconnected" },
+      })
+
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "user" })
+
+      const row = yield* db
+        .select()
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.id, assistantID))
+        .get()
+        .pipe(Effect.orDie)
+      const message = row && Schema.decodeUnknownSync(SessionMessage.Info)({ ...row.data, id: row.id, type: row.type })
+      expect(message).toMatchObject({
+        type: "assistant",
+        finish: "error",
+        error: { type: "aborted", message: "Step interrupted" },
+        time: { completed: created },
+      })
+      expect(message).not.toHaveProperty("retry")
+    }),
+  )
+
+  it.effect("clears retry from a completed assistant when a user interrupt leaves the backoff", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      const assistantID = SessionMessage.ID.make("msg_retry_after_output")
+      yield* bus.publish(SessionEvent.Step.Started, {
+        sessionID,
+        assistantMessageID: assistantID,
+        agent: build,
+        model,
+        started: 0,
+      })
+      // A failure after partial output completes the step and retries with a fresh assistant.
+      yield* bus.publish(SessionEvent.Step.Failed, {
+        sessionID,
+        assistantMessageID: assistantID,
+        error: { type: "provider.transport", message: "Disconnected" },
+      })
+      yield* bus.publish(SessionEvent.RetryScheduled, {
+        sessionID,
+        assistantMessageID: assistantID,
+        attempt: 2,
+        at: 2_000,
+        error: { type: "provider.transport", message: "Disconnected" },
+      })
+
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "user" })
+
+      const row = yield* db
+        .select()
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.id, assistantID))
+        .get()
+        .pipe(Effect.orDie)
+      const message = row && Schema.decodeUnknownSync(SessionMessage.Info)({ ...row.data, id: row.id, type: row.type })
+      expect(message).toMatchObject({
+        type: "assistant",
+        finish: "error",
+        error: { type: "provider.transport", message: "Disconnected" },
+        time: { completed: created },
+      })
+      expect(message).not.toHaveProperty("retry")
+    }),
+  )
+
+  it.effect("clears retry from a completed assistant when a fresh step starts", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      const retriedID = SessionMessage.ID.make("msg_retry_completed")
+      const nextID = SessionMessage.ID.make("msg_retry_next")
+      yield* bus.publish(SessionEvent.Step.Started, {
+        sessionID,
+        assistantMessageID: retriedID,
+        agent: build,
+        model,
+        started: 0,
+      })
+      yield* bus.publish(SessionEvent.Step.Failed, {
+        sessionID,
+        assistantMessageID: retriedID,
+        error: { type: "provider.transport", message: "Disconnected" },
+      })
+      yield* bus.publish(SessionEvent.RetryScheduled, {
+        sessionID,
+        assistantMessageID: retriedID,
+        attempt: 2,
+        at: 2_000,
+        error: { type: "provider.transport", message: "Disconnected" },
+      })
+      yield* bus.publish(SessionEvent.Step.Started, {
+        sessionID,
+        assistantMessageID: nextID,
+        agent: build,
+        model,
+        started: 1,
+      })
+
+      const rows = yield* db
+        .select()
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.session_id, sessionID))
+        .orderBy(asc(SessionMessageTable.seq))
+        .all()
+        .pipe(Effect.orDie)
+      const messages = rows.map((row) =>
+        Schema.decodeUnknownSync(SessionMessage.Info)({ ...row.data, id: row.id, type: row.type }),
+      )
+      expect(messages[0]).toMatchObject({ id: retriedID, finish: "error", time: { completed: created } })
+      expect(messages[0]).not.toHaveProperty("retry")
+      expect(messages[1]).toMatchObject({ id: nextID, type: "assistant" })
+      expect(messages[1]).not.toHaveProperty("time.completed")
     }),
   )
 
@@ -982,6 +1281,43 @@ describe("SessionProjector", () => {
     }),
   )
 
+  it.effect("does not overwrite a completed assistant with a late step failure", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      const assistantID = SessionMessage.ID.make("msg_completed_before_failure")
+      yield* bus.publish(SessionEvent.Step.Started, {
+        sessionID,
+        assistantMessageID: assistantID,
+        agent: build,
+        model,
+        started: 0,
+      })
+      yield* bus.publish(SessionEvent.Step.Ended, {
+        sessionID,
+        assistantMessageID: assistantID,
+        finish: "stop",
+        cost: Money.USD.make(0),
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      })
+      yield* bus.publish(SessionEvent.Step.Failed, {
+        sessionID,
+        assistantMessageID: assistantID,
+        error: { type: "aborted", message: "The step was interrupted" },
+      })
+
+      const row = yield* db
+        .select()
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.id, assistantID))
+        .get()
+        .pipe(Effect.orDie)
+      const message = row && Schema.decodeUnknownSync(SessionMessage.Info)({ ...row.data, id: row.id, type: row.type })
+      expect(message).toMatchObject({ type: "assistant", finish: "stop", time: { completed: created } })
+      expect(message).not.toHaveProperty("error")
+    }),
+  )
+
   it.effect("does not revive a stale incomplete assistant projection", () =>
     Effect.gen(function* () {
       const db = yield* seedSession()
@@ -1175,7 +1511,7 @@ describe("SessionProjector", () => {
       const pathUri = `/api/media/${hash}`
 
       yield* db
-        .insert(BlobTable)
+        .insert(LegacyBlobTable)
         .values({
           hash,
           mime: "application/pdf",
@@ -1504,11 +1840,12 @@ describe("SessionProjector", () => {
         .get()
         .pipe(Effect.orDie)
       expect(row?.payload).toEqual({ text: "inline", files: [file] })
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
 
+  // openforge: files stay in our store, which has no switch; upstream has a new one behind one (`media_blob`).
   it.effect("stores media once and refs it from inbox, message, and tool rows", () =>
     Effect.gen(function* () {
       const db = yield* seedSession()
@@ -1583,19 +1920,23 @@ describe("SessionProjector", () => {
       expect(
         yield* db
           .select({
-            hash: BlobTable.hash,
-            mime: BlobTable.mime,
-            bytes: BlobTable.bytes,
+            hash: LegacyBlobTable.hash,
+            mime: LegacyBlobTable.mime,
+            bytes: LegacyBlobTable.bytes,
           })
-          .from(BlobTable)
+          .from(LegacyBlobTable)
           .all()
           .pipe(Effect.orDie),
       ).toEqual([{ hash, mime: "image/png", bytes: png.byteLength }])
       expect(
         yield* db
-          .select({ message: BlobRefTable.message_id, hash: BlobRefTable.hash, seq: BlobRefTable.seq })
-          .from(BlobRefTable)
-          .orderBy(asc(BlobRefTable.seq))
+          .select({
+            message: LegacyBlobRefTable.message_id,
+            hash: LegacyBlobRefTable.hash,
+            seq: LegacyBlobRefTable.seq,
+          })
+          .from(LegacyBlobRefTable)
+          .orderBy(asc(LegacyBlobRefTable.seq))
           .all()
           .pipe(Effect.orDie),
       ).toEqual([
@@ -1615,12 +1956,12 @@ describe("SessionProjector", () => {
         sessionID,
         item: { type: "user", payload: { text: "later", files: [attachment("shot.png")] }, delivery: "queue" },
       })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toHaveLength(1)
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
 
       yield* inbox.cancel({ id, sessionID })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
 
@@ -1641,17 +1982,17 @@ describe("SessionProjector", () => {
       yield* deliver(kept, [attachment("shot.png")])
       yield* deliver(reverted, [attachment("notes.txt", text, "text/plain")])
       yield* deliver(shared, [attachment("again.png")])
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toHaveLength(3)
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toHaveLength(3)
 
       yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: reverted })
       expect(
         yield* db
-          .select({ message: BlobRefTable.message_id, hash: BlobRefTable.hash })
-          .from(BlobRefTable)
+          .select({ message: LegacyBlobRefTable.message_id, hash: LegacyBlobRefTable.hash })
+          .from(LegacyBlobRefTable)
           .all()
           .pipe(Effect.orDie),
       ).toEqual([{ message: kept, hash: SessionBlob.hashBytes(png) }])
-      expect(yield* db.select({ hash: BlobTable.hash }).from(BlobTable).all().pipe(Effect.orDie)).toEqual([
+      expect(yield* db.select({ hash: LegacyBlobTable.hash }).from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([
         { hash: SessionBlob.hashBytes(png) },
       ])
     }),
@@ -1676,18 +2017,18 @@ describe("SessionProjector", () => {
         boundary: { type: "through", messageID: id },
       })
       expect(
-        yield* db.select({ session: BlobRefTable.session_id }).from(BlobRefTable).all().pipe(Effect.orDie),
+        yield* db.select({ session: LegacyBlobRefTable.session_id }).from(LegacyBlobRefTable).all().pipe(Effect.orDie),
       ).toEqual(expect.arrayContaining([{ session: sessionID }, { session: childID }]))
 
       yield* bus.publish(SessionEvent.Deleted, { sessionID })
       expect(
-        yield* db.select({ session: BlobRefTable.session_id }).from(BlobRefTable).all().pipe(Effect.orDie),
+        yield* db.select({ session: LegacyBlobRefTable.session_id }).from(LegacyBlobRefTable).all().pipe(Effect.orDie),
       ).toEqual([{ session: childID }])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
 
       yield* bus.publish(SessionEvent.Deleted, { sessionID: childID })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
 
@@ -1728,12 +2069,12 @@ describe("SessionProjector", () => {
 
       yield* bus.publish(SessionEvent.Deleted, { sessionID })
       expect(
-        yield* db.select({ session: BlobRefTable.session_id }).from(BlobRefTable).all().pipe(Effect.orDie),
+        yield* db.select({ session: LegacyBlobRefTable.session_id }).from(LegacyBlobRefTable).all().pipe(Effect.orDie),
       ).toEqual([{ session: childID }])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
 
       yield* bus.publish(SessionEvent.Deleted, { sessionID: childID })
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
 
@@ -1758,12 +2099,12 @@ describe("SessionProjector", () => {
         content: [{ type: "file", uri: `data:image/png;base64,${png.toString("base64")}`, mime: "image/png" }],
         executed: true,
       })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toHaveLength(1)
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
 
       yield* bus.publish(SessionEvent.MessageContentUpdated, { sessionID, messageID: assistantMessageID, content: [] })
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
     }),
   )
 
@@ -2247,12 +2588,18 @@ describe("SessionProjector", () => {
           .all()
           .pipe(Effect.orDie),
       ).toEqual(parentParts)
-      expect(yield* db.select({ hash: BlobTable.hash }).from(BlobTable).all().pipe(Effect.orDie)).toEqual([{ hash }])
+      expect(yield* db.select({ hash: LegacyBlobTable.hash }).from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([
+        { hash },
+      ])
       expect(
         yield* db
-          .select({ session: BlobRefTable.session_id, message: BlobRefTable.message_id, hash: BlobRefTable.hash })
-          .from(BlobRefTable)
-          .orderBy(asc(BlobRefTable.seq))
+          .select({
+            session: LegacyBlobRefTable.session_id,
+            message: LegacyBlobRefTable.message_id,
+            hash: LegacyBlobRefTable.hash,
+          })
+          .from(LegacyBlobRefTable)
+          .orderBy(asc(LegacyBlobRefTable.seq))
           .all()
           .pipe(Effect.orDie),
       ).toEqual(childRows.map((row) => ({ session: childID, message: row.id, hash })))
@@ -2355,8 +2702,12 @@ describe("SessionProjector", () => {
       expect(JSON.stringify(yield* SessionHistory.withParts(db, childRows))).not.toContain(png.toString("base64"))
       expect(
         yield* db
-          .select({ session: BlobRefTable.session_id, message: BlobRefTable.message_id, hash: BlobRefTable.hash })
-          .from(BlobRefTable)
+          .select({
+            session: LegacyBlobRefTable.session_id,
+            message: LegacyBlobRefTable.message_id,
+            hash: LegacyBlobRefTable.hash,
+          })
+          .from(LegacyBlobRefTable)
           .all()
           .pipe(Effect.orDie),
       ).toEqual([{ session: childID, message: childRows[0]!.id, hash: SessionBlob.hashBytes(png) }])
@@ -2387,12 +2738,12 @@ describe("SessionProjector", () => {
         executed: true,
       })
       expect(yield* db.select().from(SessionPartTable).all().pipe(Effect.orDie)).toHaveLength(1)
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toHaveLength(1)
 
       yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: assistantMessageID })
       expect(yield* db.select().from(SessionPartTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobRefTable).all().pipe(Effect.orDie)).toEqual([])
-      expect(yield* db.select().from(BlobTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobRefTable).all().pipe(Effect.orDie)).toEqual([])
+      expect(yield* db.select().from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([])
     }).pipe(Effect.provide(partRows)),
   )
 
@@ -2427,11 +2778,13 @@ describe("SessionProjector", () => {
         { data: { type: "text", text: "rewritten" } },
         { data: { type: "tool", state: { content: [{ type: "file", uri: SessionStored.ref(hash) }] } } },
       ])
-      expect(yield* db.select({ hash: BlobTable.hash }).from(BlobTable).all().pipe(Effect.orDie)).toEqual([{ hash }])
+      expect(yield* db.select({ hash: LegacyBlobTable.hash }).from(LegacyBlobTable).all().pipe(Effect.orDie)).toEqual([
+        { hash },
+      ])
       expect(
         yield* db
-          .select({ message: BlobRefTable.message_id, hash: BlobRefTable.hash })
-          .from(BlobRefTable)
+          .select({ message: LegacyBlobRefTable.message_id, hash: LegacyBlobRefTable.hash })
+          .from(LegacyBlobRefTable)
           .all()
           .pipe(Effect.orDie),
       ).toEqual([{ message: messageID, hash }])
@@ -2637,6 +2990,39 @@ describe("SessionProjector", () => {
       ).toEqual([[0, 1, 2], [0]])
       for (const row of yield* messageRows(db, sessionID))
         if (row.type === "assistant") expect(row.data).toMatchObject({ content: [] })
+    }),
+  )
+
+  it.effect("returns Effect.void from SessionMessageUpdater.update on non-message durable events", () =>
+    Effect.gen(function* () {
+      yield* seedSession()
+      const bus = yield* Bus.Service
+      const event = yield* bus.publish(SessionEvent.Created, {
+        sessionID: Session.ID.make("ses_updater_noop"),
+        projectID: Project.ID.global,
+        location: { directory: AbsolutePath.make("/project") },
+        slug: "updater-noop",
+        version: "test",
+      })
+      const fail = () => Effect.die(new Error("unexpected adapter call"))
+      const adapter: SessionMessageUpdater.Adapter = {
+        getAgent: fail,
+        getModel: fail,
+        getLocation: fail,
+        getCurrentAssistant: fail,
+        getLatestAssistant: fail,
+        getAssistant: fail,
+        getShell: fail,
+        getCompaction: fail,
+        updateAssistant: fail,
+        appendAssistantPart: fail,
+        updateAssistantPart: fail,
+        replaceAssistantParts: fail,
+        updateShell: fail,
+        updateCompaction: fail,
+        appendMessage: fail,
+      }
+      expect(yield* SessionMessageUpdater.update(adapter, event)).toBeUndefined()
     }),
   )
 })

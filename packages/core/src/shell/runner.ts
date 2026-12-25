@@ -13,6 +13,7 @@ import { Shell } from "@opencode/schema/shell"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
+import { ProcessSession } from "@opencode/util/process-session"
 import { Context, Deferred, Effect, Exit, Layer, Option, Queue, Schema, Scope, Stream } from "effect"
 import { App } from "../app.js"
 import { Bus } from "../bus.js"
@@ -116,6 +117,8 @@ export interface Interface {
   readonly stop: (id: Shell.ID) => Effect.Effect<Shell.Info, NotFoundError>
   /** Running commands of one Location. */
   readonly list: (location: Location.Ref) => Effect.Effect<Shell.Info[]>
+  /** Whether a command the chat started still runs, in whichever Location. */
+  readonly runsFor: (sessionID: string) => Effect.Effect<boolean>
   /** Newlines a finished command printed. */
   readonly lines: (id: Shell.ID) => Effect.Effect<number, NotFoundError>
   /** What the result of a sandboxed command that failed says about the sandbox; undefined when unsandboxed. */
@@ -132,8 +135,8 @@ export interface Interface {
   /** Locations with a running command. */
   readonly running: Effect.Effect<ReadonlyArray<Location.Ref>>
   /**
-   * The runners found at start that hold commands, once each has been tried (at most 5 s): a release switch rolls
-   * back when one can't be reached, since its commands would not reach their tool calls.
+   * The runners found at start that hold commands, once each has been tried (at most 5 s from the start): a release
+   * switch rolls back when one can't be reached, since its commands would not reach their tool calls.
    */
   readonly runners: Effect.Effect<ReadonlyArray<Continuity.Runner>>
   /**
@@ -166,7 +169,7 @@ type Entry = {
   readonly key: string
   readonly sandboxNote: string | undefined
   readonly done: Deferred.Deferred<Shell.Info, NotFoundError | RunnerStoppedError>
-  readonly pgid: number | undefined
+  readonly session: ProcessSession.Held | undefined
   control: Control | undefined
   /** The runner connection that reports its end, while it runs in a runner. */
   remote: Remote | undefined
@@ -321,7 +324,7 @@ const layer = (options: Options) =>
         info: Shell.Info
         location: Location.Ref
         sandboxNote?: string
-        pgid?: number
+        session?: ProcessSession.Held
         control?: Control
         exit?: RunnerProtocol.Exit
       }) =>
@@ -332,7 +335,7 @@ const layer = (options: Options) =>
             key: key(input.location),
             sandboxNote: input.sandboxNote,
             done: yield* Deferred.make<Shell.Info, NotFoundError | RunnerStoppedError>(),
-            pgid: input.pgid,
+            session: input.session,
             control: input.control,
             remote: undefined,
             exit: undefined,
@@ -345,11 +348,11 @@ const layer = (options: Options) =>
         })
 
       // A runner went away while commands of it ran: those that finished meanwhile are read from their exit files;
-      // the rest lost their runner, so their groups are stopped here and they are reported failed.
+      // the rest lost their runner, so they are stopped here and they are reported failed.
       const orphaned = Effect.fnUntraced(function* (entry: Entry) {
         const exit = yield* readExit(entry.info.file)
         if (exit) return yield* finish(entry, exit)
-        if (entry.pgid !== undefined) stop(entry.pgid)
+        if (entry.session) stop(entry.session)
         const now = Date.now()
         const printed = yield* Effect.promise(() => count(entry.info.file))
         const failed = exitOf(entry, { status: "failed", error: STOPPED, ended: now, ...printed })
@@ -371,13 +374,13 @@ const layer = (options: Options) =>
         yield* Effect.forEach(running, orphaned, { discard: true })
       })
 
-      const control = (remote: Remote, id: Shell.ID, pgid: number, file: string): Control => ({
+      const control = (remote: Remote, id: Shell.ID, session: ProcessSession.Held, file: string): Control => ({
         signal: (signal, remove) =>
           remote.connection.signal(id, signal, { remove }).pipe(
             Effect.catch(() =>
               Effect.gen(function* () {
-                // The runner is gone; the group is stopped directly.
-                if (signal === "SIGTERM") stop(pgid)
+                // The runner is gone; the command is stopped directly.
+                if (signal === "SIGTERM") stop(session)
                 if (remove) yield* discard(file)
               }),
             ),
@@ -415,7 +418,12 @@ const layer = (options: Options) =>
             const known = entries.get(Shell.ID.make(command.id))
             if (known) {
               if (known.exit || known.removed) return
-              known.control = control(remote, known.info.id, command.pgid, known.info.file)
+              known.control = control(
+                remote,
+                known.info.id,
+                known.session ?? ProcessSession.hold(command.pgid),
+                known.info.file,
+              )
               if (command.exit) return yield* finish(known, command.exit)
               return yield* track(remote, known)
             }
@@ -431,12 +439,13 @@ const layer = (options: Options) =>
               listed.set(info.id, { info, location, sandboxNote, exit: command.exit })
               return
             }
+            const session = ProcessSession.hold(command.pgid)
             const entry = yield* register({
               info,
               location,
               sandboxNote,
-              pgid: command.pgid,
-              control: control(remote, info.id, command.pgid, info.file),
+              session,
+              control: control(remote, info.id, session, info.file),
             })
             yield* track(remote, entry)
           }),
@@ -492,7 +501,9 @@ const layer = (options: Options) =>
       // Commands still running in a runner of this or an earlier release, from before this service started. A folder
       // with no runner, or one closing because nothing runs in it, holds no commands; any other failure is reported.
       const found = new Map<string, Continuity.Runner>()
+      const trying = yield* Deferred.make<void>()
       yield* Effect.promise(() => readdir(RunnerPaths.root(global.state)).catch(() => [] as string[])).pipe(
+        Effect.tap((names) => (names.length === 0 ? Effect.void : Deferred.succeed(trying, undefined))),
         Effect.flatMap((names) =>
           Effect.forEach(
             names,
@@ -500,6 +511,13 @@ const layer = (options: Options) =>
               const directory = path.join(RunnerPaths.root(global.state), name)
               found.set(directory, { version: name, reachable: false, reason: "it did not answer" })
               return connectTo(directory).pipe(
+                // Asking for a command of an earlier service waits for all of these, and with it a restart's recovery of
+                // every chat, so a runner that hangs is given up: its commands read as lost.
+                Effect.timeoutOrElse({
+                  duration: "30 seconds",
+                  orElse: () =>
+                    Effect.fail(new RunnerClient.RunnerError({ reason: "lost", message: "it did not answer" })),
+                }),
                 Effect.match({
                   onSuccess: (remote) => found.set(directory, { version: remote.connection.version, reachable: true }),
                   onFailure: (error) =>
@@ -515,6 +533,13 @@ const layer = (options: Options) =>
         Effect.ensuring(Deferred.succeed(adopted, undefined)),
         Effect.forkIn(scope, { startImmediately: true }),
       )
+      // One wait for all who ask: a restart asks for every chat it takes up, one after the other. With no runner to try
+      // there is no timer, which would keep a Durable Object from hibernating.
+      const tried = yield* Deferred.make<void>()
+      yield* Effect.raceFirst(
+        Deferred.await(adopted),
+        Deferred.await(trying).pipe(Effect.andThen(Effect.sleep("5 seconds"))),
+      ).pipe(Effect.andThen(Deferred.succeed(tried, undefined)), Effect.forkIn(scope, { startImmediately: true }))
 
       // Finished commands of an earlier service, or forgotten since, known only from their exit file.
       const fromDisk = Effect.fnUntraced(function* (id: Shell.ID) {
@@ -587,12 +612,13 @@ const layer = (options: Options) =>
           Effect.catchIf(exiting, () => attempt),
           Effect.mapError((error) => (error instanceof RunnerClient.RunnerError ? failure(error) : error)),
         )
+        const session = ProcessSession.hold(started.command.pgid)
         const entry = yield* register({
           info: { ...input.info, pid: started.command.pid },
           location: input.location,
           sandboxNote: input.sandboxNote,
-          pgid: started.command.pgid,
-          control: control(remote, input.info.id, started.command.pgid, input.info.file),
+          session,
+          control: control(remote, input.info.id, session, input.info.file),
         })
         yield* track(remote, entry)
         yield* bus.publish(Shell.Event.Created, { info: entry.info }, { location: input.location })
@@ -772,6 +798,12 @@ const layer = (options: Options) =>
               .filter((entry) => entry.key === key(location) && !entry.exit && !entry.removed)
               .map((entry) => entry.info),
           ),
+        runsFor: (sessionID) =>
+          Effect.sync(() =>
+            [...entries.values()].some(
+              (entry) => entry.info.metadata.sessionID === sessionID && !entry.exit && !entry.removed,
+            ),
+          ),
         lines: Effect.fnUntraced(function* (id) {
           return (yield* require(id)).exit?.lines ?? 0
         }),
@@ -787,18 +819,14 @@ const layer = (options: Options) =>
             const entry = entries.get(id)
             if (entry) entry.told = true
           }),
-        files: Deferred.await(adopted).pipe(
-          // A runner that hangs doesn't hold the cleanup up.
-          Effect.timeoutOption("30 seconds"),
-          Effect.map(() => new Set([...entries.values()].map((entry) => entry.info.file))),
+        files: Effect.map(
+          Deferred.await(adopted),
+          () => new Set([...entries.values()].map((entry) => entry.info.file)),
         ),
         running: Effect.sync(() =>
           [...entries.values()].flatMap((entry) => (!entry.exit && !entry.removed ? [entry.location] : [])),
         ),
-        runners: Deferred.await(adopted).pipe(
-          Effect.timeoutOption("5 seconds"),
-          Effect.map(() => [...found.values()]),
-        ),
+        runners: Effect.map(Deferred.await(tried), () => [...found.values()]),
         detach: Effect.sync(() => {
           detaching = true
         }),
@@ -885,15 +913,6 @@ async function count(file: string) {
   return { size: info.size, lines }
 }
 
-// SIGTERM to the group now and SIGKILL a moment later, as the runner itself would. A group already gone is fine. The
-// number comes from the runner: a signal to group 0 would go to this service's own, and one to 1 to every process.
-export function stop(pgid: number) {
-  if (!Number.isInteger(pgid) || pgid <= 1) return
-  const kill = (signal: NodeJS.Signals) => {
-    try {
-      process.kill(-pgid, signal)
-    } catch {}
-  }
-  kill("SIGTERM")
-  setTimeout(() => kill("SIGKILL"), RunnerProtocol.KILL_AFTER).unref()
-}
+// SIGTERM to all a command started now and SIGKILL a moment later, as the runner itself would. The number comes from the
+// runner, held while the runner said that the command runs: by now it may be somebody else's (`ProcessSession`).
+export const stop = (session: ProcessSession.Held) => void ProcessSession.end(session, RunnerProtocol.KILL_AFTER)

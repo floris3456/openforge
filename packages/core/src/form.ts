@@ -1,10 +1,25 @@
 export * as Form from "./form.js"
 
 import { Form } from "@opencode/schema/form"
-import { Cache, Cause, Context, Deferred, Duration, Effect, Exit, Layer, Option, Schema, Semaphore } from "effect"
+import {
+  Cache,
+  Cause,
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Schema,
+  Semaphore,
+  Stream,
+} from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "./bus.js"
 import { SessionContinuity } from "./continuity.js"
+import { SessionEvent } from "./session/event.js"
+import { InteractionSettlement } from "./session/interaction-settlement.js"
 import { SessionSchema } from "./session/schema.js"
 
 const RETENTION = Duration.minutes(10)
@@ -472,6 +487,13 @@ export const layer = Layer.effect(
       Effect.andThen(Deferred.succeed(shut, undefined)),
     )
     yield* Effect.addFinalizer(() => close)
+    // Forms live in this Location's cache, so settle them when their Session is deleted.
+    yield* bus.subscribe(SessionEvent.Deleted).pipe(
+      Stream.runForEach((event) =>
+        InteractionSettlement.settle({ sessionID: event.data.sessionID, forms: { list, cancel } }),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    )
 
     return Service.of({ create, ask, askUntil, settled, reopen, get, list, state, reply, cancel, close })
   }),

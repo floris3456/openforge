@@ -10,9 +10,11 @@ import { Bus } from "../bus.js"
 import { EventCommit } from "../event/commit.js"
 import type { EventCall } from "../event/store-call.js"
 import { StoredCommit } from "../event/stored-commit.js"
+import { CodeModeRepl } from "../codemode/repl.js"
 import { MediaFiles } from "../media/files.js"
 // Defines the store-only commit steps the thread runs by name.
 import "../session/store-commits.js"
+import { SessionEvent } from "../session/event.js"
 import { SessionProjector } from "../session/projector.js"
 import { Database } from "./database.js"
 import { EffectDrizzleSqlite } from "./drizzle.js"
@@ -24,6 +26,15 @@ import { SAFE_INTEGERS, VALUES, type Answer } from "./store-protocol.js"
 // thread: EventCommit.run in a BEGIN IMMEDIATE transaction, at once and synchronously, before the thread's next message.
 // Its answer is its sequence; one it declines or that fails is rolled back and answered with none, and the main thread
 // runs it itself, so it fails there as it always did, with the same errors.
+
+// What these do to a chat's scripts, the main thread holds in memory: it runs them itself.
+const MAIN: ReadonlySet<Event.Definition> = new Set([
+  SessionEvent.Deleted,
+  SessionEvent.Forked,
+  SessionEvent.RevertEvent.Staged,
+  SessionEvent.RevertEvent.Cleared,
+  SessionEvent.RevertEvent.Committed,
+])
 
 export interface Events {
   readonly run: (call: EventCall.Call) => Answer
@@ -40,10 +51,12 @@ export const load = async (
   const bus = {
     project: (definition: Event.Definition, projector: Bus.Subscriber) =>
       Effect.sync(() => {
+        if (MAIN.has(definition)) return Effect.void
         const key = definition.durable
           ? Event.versionedType(definition.type, definition.durable.version)
           : definition.type
         projectors.set(key, [...(projectors.get(key) ?? []), projector])
+        return Effect.void
       }),
     subscribe: () => Stream.never,
   } as unknown as Bus.Interface
@@ -63,7 +76,11 @@ export const load = async (
     }),
   ).pipe(Layer.provide(client))
   const runtime = ManagedRuntime.make(
-    SessionProjector.layer.pipe(Layer.provideMerge(database), Layer.provide(Layer.succeed(Bus.Service, bus))),
+    SessionProjector.layer.pipe(
+      Layer.provideMerge(database),
+      Layer.provide(Layer.succeed(Bus.Service, bus)),
+      Layer.provide(Layer.succeed(CodeModeRepl.Service, {} as CodeModeRepl.Interface)),
+    ),
   )
   const db = (await runtime.runPromise(Database.Service)).db
   return {

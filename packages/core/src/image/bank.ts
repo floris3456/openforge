@@ -10,7 +10,7 @@ import { SessionBlob } from "../session/blob.js"
 import { SessionMessage } from "../session/message.js"
 import type { SessionRunnerModel } from "../session/runner/model.js"
 import type { SessionSchema } from "../session/schema.js"
-import { BlobRefTable } from "../session/sql.js"
+import { LegacyBlobRefTable } from "../session/sql.js"
 import { ImageFit } from "./fit.js"
 import { ImageLine } from "@opencode/util/image-line"
 import { ImageTable } from "./sql.js"
@@ -128,7 +128,7 @@ const bank = Effect.fnUntraced(function* (
     .run()
     .pipe(Effect.orDie)
   yield* db
-    .insert(BlobRefTable)
+    .insert(LegacyBlobRefTable)
     .values({ session_id: sessionID, message_id: ORIGINAL_REF, hash: image.hash, seq: 0 })
     .onConflictDoNothing()
     .run()
@@ -164,7 +164,7 @@ export const fork = Effect.fnUntraced(function* (
   const kept = [...new Set(images.flatMap((image) => (image.hash === "" ? [] : [image.hash])))]
   if (kept.length === 0) return
   yield* db
-    .insert(BlobRefTable)
+    .insert(LegacyBlobRefTable)
     .values(
       kept.map((hash) => ({
         session_id: sessionID,

@@ -11,8 +11,7 @@ export const wordsRoom = (width: number) => Math.max(4, Math.min(width - 2, 80))
 const counted = (lines: number, words = "") => `${lines}${words} ${lines === 1 ? "line" : "lines"}`
 
 /** Every line of the words, wrapped to the pane. */
-const allLines = (words: Words, width: number) =>
-  words.lines.flatMap((line) => wrap(line, wordsRoom(width), "break"))
+const allLines = (words: Words, width: number) => words.lines.flatMap((line) => wrap(line, wordsRoom(width), "break"))
 
 /** The words wrapped to the pane, at most `most` lines: a longer text's last one says how many more there are. */
 export const wordsLines = (words: Words, width: number, most: number) =>
@@ -66,7 +65,10 @@ export function wrap(text: string, width: number, long: "cut" | "break" = "cut")
       }
       if (word.length <= width) return [...rows, word]
       if (long === "cut") return [...rows, `${word.slice(0, width - 1)}…`]
-      return [...rows, ...Array.from({ length: Math.ceil(word.length / width) }, (_, at) => word.slice(at * width, (at + 1) * width))]
+      return [
+        ...rows,
+        ...Array.from({ length: Math.ceil(word.length / width) }, (_, at) => word.slice(at * width, (at + 1) * width)),
+      ]
     }, []),
   )
 }
@@ -97,17 +99,28 @@ export type DecisionRow = {
  * words fewer than two rows scroll as a whole.
  */
 export function decisionView(
-  item: { readonly question?: string; readonly name: string; readonly comment?: string; readonly options?: readonly string[] },
+  item: {
+    readonly question?: string
+    readonly name: string
+    readonly comment?: string
+    readonly options?: readonly string[]
+  },
   pane: { readonly width: number; readonly rows: number; readonly from: number; readonly chosen?: number },
 ): { readonly rows: readonly DecisionRow[]; readonly last: number; readonly page: number } {
   const width = Math.max(8, pane.width - 2)
   const gap: DecisionRow = { kind: "gap", text: "" }
-  const question = wrap(item.question ?? item.name, width, "break").map((text): DecisionRow => ({ kind: "question", text }))
-  const words = item.comment ? wrap(item.comment, width, "break").map((text): DecisionRow => ({ kind: "words", text })) : []
+  const question = wrap(item.question ?? item.name, width, "break").map(
+    (text): DecisionRow => ({ kind: "question", text }),
+  )
+  const words = item.comment
+    ? wrap(item.comment, width, "break").map((text): DecisionRow => ({ kind: "words", text }))
+    : []
   const options = (item.options ?? []).map((option, at) =>
-    wrap(`${pane.chosen === at + 1 ? "●" : "○"} ${at + 1}. ${option}${at === 0 ? "  (recommended)" : ""}`, width, "break").map(
-      (text): DecisionRow => ({ kind: "option", text, option: at + 1 }),
-    ),
+    wrap(
+      `${pane.chosen === at + 1 ? "●" : "○"} ${at + 1}. ${option}${at === 0 ? "  (recommended)" : ""}`,
+      width,
+      "break",
+    ).map((text): DecisionRow => ({ kind: "option", text, option: at + 1 })),
   )
   const all = (words: readonly DecisionRow[], apart: boolean) => [
     ...[gap, ...question],

@@ -728,8 +728,8 @@ export const dict = {
   "server.connect.failed":
     "Не можеше да се поврзе. Проверете ја адресата на серверот и лозинката, потоа обидете се повторно.",
   "server.connect.scan": "Скенирај QR код",
-  "server.connect.scan.description": "Насочете ја вашата камера кон QR кодот прикажан од opencode pair.",
-  "server.connect.scan.invalid": "Ова не е OpenCode паринг код. Скенирајте го кодот прикажан од opencode pair.",
+  "server.connect.scan.description": "Насочете ја вашата камера кон QR кодот прикажан од openforge pair.",
+  "server.connect.scan.invalid": "Ова не е OpenCode паринг код. Скенирајте го кодот прикажан од openforge pair.",
   "server.connect.camera": "Парирање со камера",
   "server.connect.camera.starting": "Отворање на камерата…",
   "server.connect.mixedContent":
@@ -823,7 +823,7 @@ export const dict = {
     "MCP сервер {{name}} не е подготвен. Реши ја неговата врска пред да го испратиш прашањето.",
   "workspace.delete.location": "Локација",
   "command.session.location.cycle": "Смени ја локацијата на сесијата",
-  "dialog.provider.anthropic.note": "Директен пристап до моделите Claude преку API-клуч",
+  "dialog.provider.anthropic.note": "Директен пристап до моделите Claude",
   "prompt.toast.uploading.cancelFile": "Откажи го поставувањето на {{filename}}",
   "prompt.toast.uploadFailed.title": "Поставувањето не успеа",
   "prompt.toast.uploading.percent": "{{percent}}%",
@@ -903,7 +903,6 @@ export const dict = {
   "dialog.provider.connected": "Поврзано",
   "dialog.provider.connections.count.one": "{{count}} врска",
   "dialog.provider.connections.count.other": "{{count}} врски",
-  "dialog.provider.claudeAgent.note": "Користете го вашиот Claude план или друга Claude Code најава",
   "dialog.model.unavailable": "{{model}} (недостапен)",
   "dialog.model.chatgptPlan": "Се користи ChatGPT план",
   "dialog.model.chatgptManageUsage": "Управувај со потрошувачката",
@@ -963,7 +962,6 @@ export const dict = {
   "provider.connect.console.connected": "OpenCode е поврзан",
   "provider.connect.console.noModels":
     "Сметката е поврзана, но овој Console работен простор нема достапни модели. Проверете ги неговите поставки во Console, а потоа освежете.",
-  "provider.connect.console.modelsLoading": "Моделите сè уште се вчитуваат. Освежете за да проверите повторно.",
   "provider.connect.console.refresh": "Освежи ги моделите",
   "provider.connect.console.openingBrowser": "Се отвора прелистувачот",
   "provider.connect.remote.label": "на {{server}}",
@@ -1068,10 +1066,11 @@ export const dict = {
   "server.connect.link": "Врска за спарување",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Залепете ја целата врска за спарување од opencode pair или од Поставки → Спарување на компјутерот на серверот.",
+    "Залепете ја целата врска за спарување од openforge pair или од Поставки → Спарување на компјутерот на серверот.",
   "server.connect.password.prompt": "Немате врска за спарување?",
   "server.connect.password.use": "Користи лозинка",
-  "server.connect.password.hint": "За да ја видите, извршете opencode service get password на компјутерот на серверот.",
+  "server.connect.password.hint":
+    "За да ја видите, извршете openforge service get password на компјутерот на серверот.",
   "server.connect.link.prompt": "Имате врска за спарување?",
   "server.connect.link.use": "Користи врска за спарување",
   "server.connect.pair.link":
@@ -1079,11 +1078,11 @@ export const dict = {
   "server.connect.scan.failed":
     "Овој прелистувач не можеше да го прочита QR кодот. Внесете ги деталите за поврзување рачно.",
   "server.connect.link.expired":
-    "Оваа врска за спарување истече или е веќе искористена. Извршете opencode pair за да добиете нова.",
+    "Оваа врска за спарување истече или е веќе искористена. Извршете openforge pair за да добиете нова.",
   "server.connect.link.unreachable":
     "{{url}} не е достапен. Проверете дали овој уред може да го достигне серверот, а потоа обидете се повторно.",
   "server.connect.link.legacy":
-    "Овој код за спарување е од постара верзија на OpenCode. Ажурирајте го OpenCode на серверот, а потоа повторно извршете opencode pair.",
+    "Овој код за спарување е од постара верзија на OpenCode. Ажурирајте го OpenCode на серверот, а потоа повторно извршете openforge pair.",
   "server.connect.camera.native":
     "Оваа страница не може да ја користи камерата преку HTTP. Залепете ја врската за спарување погоре.",
   "dialog.server.signedOut":
@@ -1138,6 +1137,30 @@ export const dict = {
   "session.goLimit.reset": "Се ресетира во {{time}}.",
   "session.goLimit.extraUsage": "Вклучи дополнително користење",
   "session.goLimit.switchFree": "Префрли се на бесплатен модел",
+  "session.goLimit.titleWindow": "Достигнат е лимитот за користење на {{product}} {{name}}.",
+  "session.goLimit.window.fiveHour": "5-часовен",
+  "session.goLimit.window.weekly": "неделен",
+  "session.goLimit.window.monthly": "месечен",
+  "session.goLimit.ownerOrAdmin": "Сопственик или администратор може да вклучи Use balance.",
+  "session.goAccess.ended": "{{product}} заврши.",
+  "session.goAccess.unchanged": "Вашите сесии и поставки остануваат непроменети.",
+  "session.goAccess.lapsed": "{{product}} чека обновување.",
+  "session.goAccess.lapsedPay": "Ќе се врати штом се плати следниот месец.",
+  "session.goAccess.lapsedUpdatePayment": "Ќе се врати откако ќе се ажурира начинот на плаќање.",
+  "session.goAccess.paused": "{{product}} е паузиран до {{date}}.",
+  "session.goAccess.pausedUndated": "{{product}} е паузиран.",
+  "session.goAccess.pausedBody": "Тогаш автоматски ќе продолжи.",
+  "session.goAction.renew": "Обнови {{product}}",
+  "session.goAction.pay": "Плати за следниот месец",
+  "session.goAction.updatePayment": "Ажурирај начин на плаќање",
+  "session.goAction.resume": "Продолжи {{product}}",
+  "session.goAction.extraUsage": "Вклучи Use balance",
+  "session.goAction.upgrade": "Надгради на Go Plus",
+  "session.goAction.addBalance": "Додај салдо",
+  "session.goBalance.goTitle": "Лимитот на OpenCode Go е потрошен.",
+  "session.goBalance.title": "Вашето салдо е празно.",
+  "session.goBalance.empty": "Вашето салдо е потрошено.",
+  "session.goBalance.ownerOrAdmin": "Сопственик или администратор може да додаде салдо.",
   "session.queue.first": "Стави на почетокот на редот",
   "session.queue.undo": "Поништи",
   "session.queue.undoShell": "Излезете од режимот на школка пред да поништите барање во редот",
@@ -1387,8 +1410,6 @@ export const dict = {
   "settings.providers.account.switched.description": "Сега се користи {{account}}.",
   "settings.providers.account.removed.title": "{{account}} е отстранета",
   "settings.providers.account.removed.description": "{{provider}} повеќе нема да ја користи оваа сметка.",
-  "settings.providers.console.available.one": "{{count}} достапен провајдер",
-  "settings.providers.console.available.other": "{{count}} достапни провајдери",
   "settings.providers.tag.account": "Сметка",
   "settings.models.enableAll": "Овозможи ги сите модели",
   "settings.models.disableAll": "Оневозможи ги сите модели",

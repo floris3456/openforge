@@ -16,7 +16,18 @@ import { markBox, placeLabels, wholeLabel } from "./labels"
 import { cellOf, shapePoints, toRoom, viewOf, type Point, type Rgb, type Shape, type Stroke, type View } from "./marks"
 import { firstWords } from "./notes"
 import { MarkedPicture } from "./picture"
-import { decisionView, textColumns, textLines, wordsLines, wordsLonger, wordsRoom, wordsSize, wordsWhole, type DecisionRow, type Words } from "./words"
+import {
+  decisionView,
+  textColumns,
+  textLines,
+  wordsLines,
+  wordsLonger,
+  wordsRoom,
+  wordsSize,
+  wordsWhole,
+  type DecisionRow,
+  type Words,
+} from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version): the panel's panes. A picture
 // with its marks drawn into it and their numbered labels over it; a text by its numbered lines, its notes' lines
@@ -103,40 +114,44 @@ export function PicturePane(props: {
   createEffect(() => props.onView(view()))
 
   // Equal strokes are the same drawing: a pane whose marks didn't change doesn't go to the terminal again.
-  const strokes = createMemo((): Stroke[] => {
-    const current = view()
-    const drawn = props.marks.map((mark) => ({
-      points: shapePoints(current, mark.shape),
-      closed: true,
-      color: rgb(colours.mark(mark)),
-    }))
-    const draft = props.draft
-    if (!draft) return drawn
-    const white = rgb(theme.text.base)
-    if (draft.shape && draft.grid) {
-      const box = draft.shape
-      const thirds = [1, 2].flatMap((part) => {
-        const x = box.x + (box.w * part) / 3
-        const y = box.y + (box.h * part) / 3
-        return [
-          { points: [toRoom(current, x, box.y), toRoom(current, x, box.y + box.h)], closed: false, color: white },
-          { points: [toRoom(current, box.x, y), toRoom(current, box.x + box.w, y)], closed: false, color: white },
-        ]
-      })
-      return [...drawn, { points: shapePoints(current, box), closed: true, color: white }, ...thirds]
-    }
-    if (draft.shape) return [...drawn, { points: shapePoints(current, draft.shape), closed: true, color: white }]
-    if (!draft.points) return drawn
-    return [
-      ...drawn,
-      {
-        points: draft.points.map(([x, y]) => toRoom(current, x, y)),
-        closed: false,
-        color: white,
-        dots: draft.closing ? "first" : "points",
-      },
-    ]
-  }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
+  const strokes = createMemo(
+    (): Stroke[] => {
+      const current = view()
+      const drawn = props.marks.map((mark) => ({
+        points: shapePoints(current, mark.shape),
+        closed: true,
+        color: rgb(colours.mark(mark)),
+      }))
+      const draft = props.draft
+      if (!draft) return drawn
+      const white = rgb(theme.text.base)
+      if (draft.shape && draft.grid) {
+        const box = draft.shape
+        const thirds = [1, 2].flatMap((part) => {
+          const x = box.x + (box.w * part) / 3
+          const y = box.y + (box.h * part) / 3
+          return [
+            { points: [toRoom(current, x, box.y), toRoom(current, x, box.y + box.h)], closed: false, color: white },
+            { points: [toRoom(current, box.x, y), toRoom(current, box.x + box.w, y)], closed: false, color: white },
+          ]
+        })
+        return [...drawn, { points: shapePoints(current, box), closed: true, color: white }, ...thirds]
+      }
+      if (draft.shape) return [...drawn, { points: shapePoints(current, draft.shape), closed: true, color: white }]
+      if (!draft.points) return drawn
+      return [
+        ...drawn,
+        {
+          points: draft.points.map(([x, y]) => toRoom(current, x, y)),
+          closed: false,
+          color: white,
+          dots: draft.closing ? "first" : "points",
+        },
+      ]
+    },
+    undefined,
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
+  )
 
   const local = (event: MouseEvent): Point => [event.x - (root?.screenX ?? 0), event.y - (root?.screenY ?? 0)]
   const mouse = (kind: MouseKind) => (event: MouseEvent) => props.onMouse(kind, local(event), view())
@@ -231,9 +246,7 @@ export function PicturePane(props: {
         if (event.button === 0) mouse("up")(event)
       }}
       onMouseMove={mouse("move")}
-      onMouseScroll={(event: MouseEvent) =>
-        mouse(event.scroll?.direction === "up" ? "wheel-up" : "wheel-down")(event)
-      }
+      onMouseScroll={(event: MouseEvent) => mouse(event.scroll?.direction === "up" ? "wheel-up" : "wheel-down")(event)}
     >
       <Show
         when={props.bytes instanceof Uint8Array && props.file.width && props.file.height}
@@ -486,11 +499,7 @@ export function TextPane(props: {
             </box>
           )}
         </Show>
-        <scrollbox
-          ref={props.onScroll}
-          flexGrow={1}
-          scrollbarOptions={{ visible: false }}
-        >
+        <scrollbox ref={props.onScroll} flexGrow={1} scrollbarOptions={{ visible: false }}>
           <For each={lines()}>
             {(text, at) => {
               const line = () => at() + 1

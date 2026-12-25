@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { LanguageModel, LLMEvent } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
+import { Api } from "@opencode/ai/effect"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
 import { eq } from "drizzle-orm"
-import { DateTime, Effect } from "effect"
+import { Context, DateTime, Effect, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
@@ -22,12 +21,14 @@ import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionProxyRequest } from "@opencode/core/session/proxy-request"
-import { createLLMEventPublisher } from "@opencode/core/session/runner/publish-llm-event"
+import { createStreamEventPublisher } from "@opencode/core/session/runner/publish-stream-event"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { chatModel } from "./fixture/ai-models"
 import { testEffect } from "./lib/effect"
 import { PluginTestLayer } from "./plugin/fixture"
+import { languageModel } from "../../ai/test/lib/model"
 
 // CLIProxyPacer's own form: `<yyyymmddhhmmss>-<auth_index, 16 hex digits>-<request ID, a UUID v7>`.
 const requestID = "019a5c3e-8f21-7b40-9c2d-4e5f60718293"
@@ -132,7 +133,9 @@ const session = Session.Info.make({
   time: { created: DateTime.makeUnsafe(0), updated: DateTime.makeUnsafe(0) },
   location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
 })
-const native = OpenAIChat.route.model({ id: "claude-opus-5-5", provider: "cliproxypacer" })
+const native = chatModel("claude-opus-5-5", { provider: "cliproxypacer" })
+// As `AISDK` gives a model whose requests an AI SDK package sends.
+const aiSDK = Api.make({ name: "ai-sdk", kind: "language", stream: () => Stream.die("unused AI SDK execution") })
 const resolved = (model: typeof native) =>
   SessionRunnerModel.resolved(model, {
     capabilities: { tools: true, input: ["text"], output: ["text"] },
@@ -140,7 +143,7 @@ const resolved = (model: typeof native) =>
     limit: { context: 200_000, output: 32_000 },
   })
 const transport = SessionModelTransport.Service.of({
-  bind: () => ({ execute: () => Effect.die("unused WebSocket execution") }),
+  context: () => Context.empty(),
   close: () => Effect.void,
   closeAll: Effect.void,
 })
@@ -174,7 +177,7 @@ describe("SessionModelRequest proxy request ID", () => {
 
   it.effect("adds nothing on the AI SDK route, where middleware copies the body", () =>
     Effect.gen(function* () {
-      const prepared = yield* prepare(LanguageModel.update(native, { route: { ...native.route, protocol: "ai-sdk" } }))
+      const prepared = yield* prepare(languageModel({ ...native, api: aiSDK }))
       expect(prepared.options.http).toBeUndefined()
       expect(prepared.proxyRequestID).toBeUndefined()
     }),
@@ -223,18 +226,18 @@ projected.effect("the step's message keeps the request ID of its latest attempt"
     const assistantMessageID = SessionMessage.ID.create()
     const attempt = (id: string | undefined) => {
       const seen: { id?: string } = {}
-      const publisher = createLLMEventPublisher(bus, {
+      const publisher = createStreamEventPublisher(bus, {
         sessionID: stepSessionID,
         assistantMessageID,
         agent: Agent.ID.make("build"),
         model: { id: Model.ID.make("claude-opus-5-5"), providerID: Provider.ID.opencode },
-        providerMetadataKey: "openai",
+        metadataKey: "openai",
         started: 0,
         proxyRequestID: () => seen.id,
       })
       // The answer's headers arrive after the publisher is made and before the step starts.
       seen.id = id
-      return publisher.publish(LLMEvent.stepStart({ index: 0 }))
+      return publisher.startAssistant()
     }
     const stored = database.db
       .select()

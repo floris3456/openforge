@@ -1,6 +1,6 @@
 export * as SubagentOwed from "./subagent-owed.js"
 
-import { and, eq, gte, inArray, lt, not, sql } from "drizzle-orm"
+import { and, eq, gte, inArray, lt, sql } from "drizzle-orm"
 import { Effect, Semaphore } from "effect"
 import type { Database } from "../../database/database.js"
 import { KVTable } from "../../kv/sql.js"
@@ -27,10 +27,7 @@ export interface Interface {
   readonly unread: (parent: SessionSchema.ID) => Effect.Effect<ReadonlyArray<SessionMessage.ID>>
 }
 
-/**
- * The metadata of a note that tells an end the parent waits for, silent until the parent is woken for it; and of what a
- * restart wakes a chat for (`RestartLost`), never silent.
- */
+/** The metadata of a note that tells an end the parent waits for, silent until the parent is woken for it. */
 export const NOTE = "owed"
 
 const isNote = and(
@@ -38,18 +35,6 @@ const isNote = and(
   sql`json_extract(${SessionInboxTable.payload}, ${`$.metadata.${NOTE}`}) = 1`,
 )
 const isSilent = sql`coalesce(json_extract(${SessionInboxTable.payload}, '$.metadata.silent'), 0) = 1`
-
-/** The chats woken for a note they haven't read: after a restart nothing else would wake them again. */
-export const woken = (db: Database.Interface["db"]) =>
-  db
-    .selectDistinct({ id: SessionInboxTable.session_id })
-    .from(SessionInboxTable)
-    .where(and(isNote, not(isSilent)))
-    .all()
-    .pipe(
-      Effect.orDie,
-      Effect.map((rows) => rows.map((row) => row.id)),
-    )
 
 const PREFIX = "subagent.owes:"
 const key = (child: SessionSchema.ID) => `${PREFIX}${child}`

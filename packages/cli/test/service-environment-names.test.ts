@@ -32,7 +32,11 @@ const service = [
   "OPENCODE_MODELS_PATH",
   "OPENCODE_MODELS_URL",
   "OPENCODE_REPO_CLONE_GITHUB_BASE_URL",
+  "OPENCODE_SERVICE_BIND_TIMEOUT_MS",
+  "OPENCODE_SERVICE_REGISTRATION_INTERVAL_MS",
   "OPENCODE_SIMULATE",
+  // openforge: new in v2.6.7: the folder a service built from source reads the web app from.
+  "OPENCODE_WEB_DIR",
   "OPENFORGE_KEPT_HISTORY_CHARS",
   "OPENFORGE_KEPT_HISTORY_CHECK",
   "OPENFORGE_MEDIA_WORKER_BUSY_MS",
@@ -52,6 +56,9 @@ const service = [
   "OPENCODE_PARCEL_WATCHER_PATH",
   "OPENCODE_PHOTON_WASM_PATH",
   "OPENCODE_PTY_BIN",
+  "OPENCODE_RIPGREP_PATH",
+  // No variable: what a saved script's file starts with (packages/core/src/codemode/snapshot-file.ts).
+  "OPENCODE_CODEMODE_SNAPSHOT",
 ]
 
 test("each of the product's own variables is a client's or the service's, never undecided", async () => {

@@ -5,6 +5,7 @@ import { Effect } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
+import { Token } from "@opencode/core/util/token"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Job } from "@opencode/core/job"
@@ -22,7 +23,7 @@ import { tempGlobalLayer } from "../fixture/global"
 import { offlineModels } from "../fixture/models"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
-import { toolIdentity } from "../lib/tool"
+import { codeModeListed, toolIdentity } from "../lib/tool"
 
 // openforge's own Code Mode tools, through its real plugins: automation, cd, image, machine, openforge and the rest.
 const it = testEffect(
@@ -63,27 +64,25 @@ describe("openforge's built-in Code Mode catalog", () => {
   it.live("pins none of openforge's own tools", () =>
     Effect.gen(function* () {
       const catalog = yield* builtIns
-      expect(
-        CodeModeCatalog.summarize(catalog, { budget: 0 }).namespaces.flatMap((namespace) =>
-          namespace.entries.map((entry) => entry.path),
-        ),
-      ).toEqual([])
+      expect(codeModeListed(catalog, { whole: 0 })).toEqual([])
     }),
   )
 
   it.live("lists every built-in tool by its namespace's line, at most 1,000 tokens with search's signature", () =>
     Effect.gen(function* () {
-      const summary = CodeModeCatalog.summarize(yield* builtIns)
-      expect(summary.namespaces.map((namespace) => namespace.name)).toEqual(
+      const catalog = yield* builtIns
+      expect(catalog.tools.map((entry) => entry.name)).toEqual(
         expect.arrayContaining(["automation", "machine", "openforge"]),
       )
-      expect(summary.namespaces.every((namespace) => namespace.entries.length === 0)).toBe(true)
-      const text = CodeModeInstructions.render(summary)
+      expect(codeModeListed(catalog)).toEqual([])
+      const text = CodeModeInstructions.render(CodeModeCatalog.build(catalog))
       expect(text).toContain("- search(query: string | {")
-      expect(text).toMatch(/^- openforge \(\d+ tools, none shown\) \/\/ Tools for managing openforge itself/m)
+      // openforge: since v2.6.7 a group's line has no count of its tools: a tool more or less leaves a chat's start as
+      // it was.
+      expect(text).toMatch(/^- openforge \/\/ Tools for managing openforge itself/m)
       expect(text).not.toContain("tools.automation.create(")
       expect(text).not.toContain("tools.openforge.worktree_create(")
-      expect(CodeModeCatalog.cost(text)).toBeLessThanOrEqual(1_000)
+      expect(Token.estimate(text)).toBeLessThanOrEqual(1_000)
     }),
   )
 })
@@ -130,7 +129,8 @@ describe("a program's call with a field its tool doesn't have", () => {
       )
       const nested = yield* said("image.show({ id: 1, zoom: { x: 0, y: 0, width: 9, height: 9, scale: 2 } })")
       expect(nested).toContain("- zoom.scale: Unknown field")
-      expect(nested).toContain("Call it as tools.image.show(")
+      // openforge: since v2.6.7 by the input the tool takes, where ours wrote out the call: a program needs just that.
+      expect(nested).toContain("Expected input: { id?: number; zoom?: {")
       expect(yield* said("machine.list({})")).toBe('{"machines":[]}')
     }),
   )

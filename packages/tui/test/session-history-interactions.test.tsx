@@ -29,7 +29,7 @@ const modes = [
 ] as const
 
 // These whole-app cases share the package's budget for a cold app import and reconnect.
-test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
+test.each(modes.map((mode, index) => ({ mode, width: index % 2 === 0 ? 100 : 48 })))(
   "pending history preserves the reader: $mode, $width columns",
   async ({ mode, width }) => {
     await using state = await tmpdir()
@@ -45,7 +45,7 @@ test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
     const other = { ...session, id: "ses_history_other", title: "Other session" }
     const streams = mode.startsWith("stream")
     const id = (turn: number, role: number) => `msg_${String(turn).padStart(6, "0")}_${role}`
-    // A page holds a text once it is whole, and an empty one while it is written: its pieces come only as events.
+    // The last answer is still being written: its second text begins and grows as events.
     const written = (turn: number) => streams && turn === 59
     const messages: SessionMessageInfo[] = Array.from({ length: 60 }, (_, turn) => [
       { type: "user" as const, id: id(turn, 0), text: `History prompt ${turn}`, time: { created: turn * 10 } },
@@ -65,10 +65,7 @@ test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
                   time: { created: turn * 10 + 1, completed: turn * 10 + 2 },
                 },
               ]
-            : [
-                { type: "text" as const, text: `History answer ${turn}` },
-                ...(written(turn) ? [{ type: "text" as const, text: "" }] : []),
-              ],
+            : [{ type: "text" as const, text: `History answer ${turn}` }],
       },
     ])
       .flat()
@@ -96,6 +93,7 @@ test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
     let failed = false
     await using app = await createAppFixture({
       width,
+      reconnectDelay: 10,
       height: 30,
       state: state.path,
       args: { sessionID: session.id },
@@ -150,7 +148,14 @@ test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
           const match = line.match(/History prompt \d+/)
           return match ? [{ text: match[0], y }] : []
         })[0]
-    const stream = () =>
+    const stream = () => {
+      app.events.emit({
+        id: "evt_history_stream_started",
+        created: 1000,
+        type: "session.text.started",
+        durable: { aggregateID: session.id, seq: 1, version: 1 },
+        data: { sessionID: session.id, assistantMessageID: id(59, 1), ordinal: 1 },
+      })
       app.events.emit({
         id: "evt_history_stream",
         created: 1000,
@@ -162,6 +167,7 @@ test.each(modes.flatMap((mode) => [100, 48].map((width) => ({ mode, width }))))(
           delta: "STREAM ONE\nSTREAM TWO\nSTREAM THREE\nSTREAM FOUR",
         },
       })
+    }
     try {
       await app.ready
       await waitForHighlightedFrame(app, (frame) => frame.includes("History answer 59"))

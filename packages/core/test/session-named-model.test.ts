@@ -57,7 +57,7 @@ const other = Provider.ID.make("other")
 const local = Model.ID.make("local")
 const cpp = Provider.ID.make(PacerEndpoint.id)
 const late = Model.ID.make("claude-haiku-5-5")
-const PACKAGE = "@opencode/ai/providers/openai-compatible-responses"
+const PACKAGE = "@opencode/ai/providers/openai-compatible/responses"
 
 const session = (id: string) =>
   Session.Info.make({

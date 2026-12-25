@@ -1,10 +1,8 @@
 import { Permission } from "@opencode/core/permission"
 import { describe, expect, test } from "bun:test"
-import { LanguageModel, ToolDefinition } from "@opencode/ai/effect"
-import { AnthropicMessages, OpenAIChat, OpenAICompatibleResponses } from "@opencode/ai/protocols"
+import { ToolDefinition } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
-import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -35,8 +33,9 @@ import { ImageTool } from "@opencode/core/tool/plugin/image"
 import { Document, Info } from "@opencode/schema/config"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer, Option, Stream } from "effect"
+import { chatModel, messagesModel, responsesModel } from "./fixture/ai-models"
 import { it, testEffect } from "./lib/effect"
-import { noToolCalls, registerToolPlugin, toolIdentity } from "./lib/tool"
+import { codeModeListings, noToolCalls, registerToolPlugin, toolIdentity } from "./lib/tool"
 
 // Spec image-zoom: for a model whose entry has `zoom`, image.show enlarges the region by the largest whole factor from
 // 4× down that keeps the zoom image, with the ruler's margin when it has one, within the model's box and visual tokens;
@@ -62,10 +61,7 @@ const png = (width: number, height: number, pixel: (x: number, y: number) => rea
 
 /** A smooth picture of this size: a small gradient, enlarged. */
 const picture = (width: number, height: number) =>
-  new Bun.Image(png(64, 48, (x, y) => [x * 4, y * 5, (x + y) * 2]))
-    .resize(width, height)
-    .png()
-    .bytes()
+  new Bun.Image(png(64, 48, (x, y) => [x * 4, y * 5, (x + y) * 2])).resize(width, height).png().bytes()
 
 const decode = (bytes: Uint8Array) => {
   const image = photon.PhotonImage.new_from_byteslice(bytes)
@@ -169,27 +165,30 @@ describe("the ruler", () => {
   test.each([
     ["4×", { x: 70, y: 49, width: 120, height: 80 }, 4],
     ["3×", { x: 70, y: 49, width: 640, height: 300 }, 3],
-  ])("%s: a tick in every token cell, on the centre of the original pixel the cell's border falls in", async (_, region, factor) => {
-    const cut = await zoomed(await picture(1920, 1080), region)
-    expect(cut.factor).toBe(factor)
-    for (const [axis, origin, size, offset] of [
-      ["x", region.x, cut.size.width, 56],
-      ["y", region.y, cut.size.height, 28],
-    ] as const) {
-      const ticks = cut.ticks.filter((tick) => tick.axis === axis)
-      expect(ticks).toHaveLength(Math.ceil(size / 28))
-      ticks.forEach((tick, index) => {
-        const border = offset + index * 28
-        // The pixel it names spans [at − k/2, at + k/2) in the zoom image, and the cell's border falls in it.
-        expect(tick.at).toBe(offset + (tick.value - origin + 0.5) * factor)
-        expect(border).toBeGreaterThanOrEqual(tick.at - factor / 2)
-        expect(border).toBeLessThan(tick.at + factor / 2)
-        expect(tick.major).toBe(index % 4 === 0)
-        if (tick.labelled) expect(tick.major).toBe(true)
-      })
-      expect(ticks.filter((tick) => tick.labelled).length).toBeGreaterThan(0)
-    }
-  })
+  ])(
+    "%s: a tick in every token cell, on the centre of the original pixel the cell's border falls in",
+    async (_, region, factor) => {
+      const cut = await zoomed(await picture(1920, 1080), region)
+      expect(cut.factor).toBe(factor)
+      for (const [axis, origin, size, offset] of [
+        ["x", region.x, cut.size.width, 56],
+        ["y", region.y, cut.size.height, 28],
+      ] as const) {
+        const ticks = cut.ticks.filter((tick) => tick.axis === axis)
+        expect(ticks).toHaveLength(Math.ceil(size / 28))
+        ticks.forEach((tick, index) => {
+          const border = offset + index * 28
+          // The pixel it names spans [at − k/2, at + k/2) in the zoom image, and the cell's border falls in it.
+          expect(tick.at).toBe(offset + (tick.value - origin + 0.5) * factor)
+          expect(border).toBeGreaterThanOrEqual(tick.at - factor / 2)
+          expect(border).toBeLessThan(tick.at + factor / 2)
+          expect(tick.major).toBe(index % 4 === 0)
+          if (tick.labelled) expect(tick.major).toBe(true)
+        })
+        expect(ticks.filter((tick) => tick.labelled).length).toBeGreaterThan(0)
+      }
+    },
+  )
 
   test("a label names the original pixel drawn under its tick, and its tick is drawn in the margin", async () => {
     // Bright one-pixel columns and rows on every 7th pixel: at 4×, a 28-px cell is 7 original pixels, so from an
@@ -339,7 +338,9 @@ describe("gpt-6.3-astra: enlarged within its 4,800 tokens, without a ruler", () 
 })
 
 // A chat's bank and image.show, through the registry, with Optimize images on.
-const optimized = Config.testLayer([new Document({ type: "document", info: new Info({ media: { image: { optimize: true } } }) })])
+const optimized = Config.testLayer([
+  new Document({ type: "document", info: new Info({ media: { image: { optimize: true } } }) }),
+])
 const registryLayer = Layer.merge(
   optimized,
   AppNodeBuilder.build(LayerNode.group([Tool.node, Database.node]), [
@@ -359,7 +360,14 @@ const chat = (id: string) =>
     const sessionID = Session.ID.make(id)
     yield* db
       .insert(SessionTable)
-      .values({ id: sessionID, project_id: Project.ID.global, slug: id, directory: "/project", title: id, version: "test" })
+      .values({
+        id: sessionID,
+        project_id: Project.ID.global,
+        slug: id,
+        directory: "/project",
+        title: id,
+        version: "test",
+      })
       .run()
       .pipe(Effect.orDie)
     return { db, sessionID }
@@ -375,11 +383,14 @@ const show = Effect.fnUntraced(function* (
   const registry = yield* Tool.Service
   const tool = (yield* registry.list()).find((item) => item.id === "image_show")!
   const result = yield* tool
-    .execute(input, { ...toolIdentity, sessionID: bank.sessionID, id: Tool.CallID.make("call_zoom"), progress: () => Effect.void, tool: noToolCalls })
-    .pipe(
-      Effect.provideService(ImageBank.Current, { db: bank.db, sessionID: bank.sessionID, model }),
-      Effect.result,
-    )
+    .execute(input, {
+      ...toolIdentity,
+      sessionID: bank.sessionID,
+      id: Tool.CallID.make("call_zoom"),
+      progress: () => Effect.void,
+      tool: noToolCalls,
+    })
+    .pipe(Effect.provideService(ImageBank.Current, { db: bank.db, sessionID: bank.sessionID, model }), Effect.result)
   if (result._tag === "Failure") return { error: result.failure.message }
   const content = typeof result.success.content === "string" ? [] : (result.success.content ?? [])
   // The zoom arrives in the bank as the request has a tool's images arrive.
@@ -391,8 +402,12 @@ const show = Effect.fnUntraced(function* (
   }
 })
 
-const bankImage = (bank: { readonly db: Database.Interface["db"]; readonly sessionID: Session.ID }, model: ImageFit.Model, name: string, data: Uint8Array) =>
-  ImageBank.arrive(bank.db, bank.sessionID, model, [{ data, mime: "image/png", name }])
+const bankImage = (
+  bank: { readonly db: Database.Interface["db"]; readonly sessionID: Session.ID },
+  model: ImageFit.Model,
+  name: string,
+  data: Uint8Array,
+) => ImageBank.arrive(bank.db, bank.sessionID, model, [{ data, mime: "image/png", name }])
 
 describe("the result", () => {
   it.effect("says what it shows, exactly as measured, enlarged and at its own resolution", () =>
@@ -456,27 +471,29 @@ describe("the result", () => {
     }).pipe(Effect.scoped, Effect.provide(registryLayer)),
   )
 
-  it.effect("deepseek-v4.1-flash: the same text without the ruler's sentences, enlarged and at its own resolution", () =>
-    Effect.gen(function* () {
-      expect(ImageTool.variant(deepseek)?.key).toBe("image_show:deepseek-v4.1-flash")
-      const bank = yield* chat("ses_zoom_deepseek")
-      // Shown at 1512×1134.
-      yield* bankImage(bank, deepseek, "photo.png", yield* Effect.promise(() => picture(4000, 3000)))
-      const enlarged = yield* show(bank, deepseek, { id: 1, zoom: { x: 100, y: 200, width: 300, height: 150 } })
-      expect(enlarged.text).toBe(
-        "Region 795×397 of image 1 (x=100 y=200 300×150 as shown): x 264–1058 and y 529–925 of the original's pixels, enlarged 2× to 1590×794.",
-      )
-      expect(enlarged.file).toMatchObject({ mime: "image/png", name: "zoom of image 1, x 264–1058 y 529–925" })
-      const file = enlarged.file?.type === "file" ? enlarged.file : undefined
-      expect(decode(Buffer.from(file!.uri.split(",")[1], "base64"))).toMatchObject({ width: 1590, height: 794 })
-      // It arrives as image 2, shown as it is: within DeepSeek's limits, so the arrival does not scale it.
-      expect(JSON.stringify(enlarged.arrived)).toContain(
-        "[Image 2: zoom of image 1, x 264–1058 y 529–925, 1590×794, shown at 1590×794; see it again with image.show]",
-      )
-      expect((yield* show(bank, deepseek, { id: 1, zoom: { x: 0, y: 0, width: 500, height: 400 } })).text).toBe(
-        "Region 1323×1059 of image 1 (x=0 y=0 500×400 as shown): x 0–1322 and y 0–1058 of the original's pixels, shown at its own resolution, 1323×1059.",
-      )
-    }).pipe(Effect.scoped, Effect.provide(registryLayer)),
+  it.effect(
+    "deepseek-v4.1-flash: the same text without the ruler's sentences, enlarged and at its own resolution",
+    () =>
+      Effect.gen(function* () {
+        expect(ImageTool.variant(deepseek)?.key).toBe("image_show:deepseek-v4.1-flash")
+        const bank = yield* chat("ses_zoom_deepseek")
+        // Shown at 1512×1134.
+        yield* bankImage(bank, deepseek, "photo.png", yield* Effect.promise(() => picture(4000, 3000)))
+        const enlarged = yield* show(bank, deepseek, { id: 1, zoom: { x: 100, y: 200, width: 300, height: 150 } })
+        expect(enlarged.text).toBe(
+          "Region 795×397 of image 1 (x=100 y=200 300×150 as shown): x 264–1058 and y 529–925 of the original's pixels, enlarged 2× to 1590×794.",
+        )
+        expect(enlarged.file).toMatchObject({ mime: "image/png", name: "zoom of image 1, x 264–1058 y 529–925" })
+        const file = enlarged.file?.type === "file" ? enlarged.file : undefined
+        expect(decode(Buffer.from(file!.uri.split(",")[1], "base64"))).toMatchObject({ width: 1590, height: 794 })
+        // It arrives as image 2, shown as it is: within DeepSeek's limits, so the arrival does not scale it.
+        expect(JSON.stringify(enlarged.arrived)).toContain(
+          "[Image 2: zoom of image 1, x 264–1058 y 529–925, 1590×794, shown at 1590×794; see it again with image.show]",
+        )
+        expect((yield* show(bank, deepseek, { id: 1, zoom: { x: 0, y: 0, width: 500, height: 400 } })).text).toBe(
+          "Region 1323×1059 of image 1 (x=0 y=0 500×400 as shown): x 0–1322 and y 0–1058 of the original's pixels, shown at its own resolution, 1323×1059.",
+        )
+      }).pipe(Effect.scoped, Effect.provide(registryLayer)),
   )
 
   it.effect("deepseek-v4.1-flash: a zoom of a zoom is refused as for Opus", () =>
@@ -513,7 +530,7 @@ const listing = (variant: Tool.Variant | undefined) =>
   Effect.gen(function* () {
     const registry = yield* Tool.Service
     const tools = yield* registry.snapshot(undefined, { variant })
-    return { tools, line: CodeModeCatalog.lookup(tools.codeModeCatalog!)("image.show")!.line }
+    return { tools, line: codeModeListings(tools.codeModeCatalog!).find((item) => item.path === "image.show")!.line }
   })
 
 describe("the description per model", () => {
@@ -522,13 +539,15 @@ describe("the description per model", () => {
       yield* registerToolPlugin(ImageTool.Plugin)
       const first = yield* listing(ImageTool.variant(opus))
       const second = yield* listing(ImageTool.variant(opus))
+      // openforge: since v2.6.7 a listed tool's whole description follows its signature, so that sentence no longer
+      // ends the line.
       expect(first.line).toContain(OPUS_ZOOM)
       expect(first.line).not.toContain("deepseek")
       expect(first.line).not.toContain("scaled down")
       expect(second.line).toBe(first.line)
       expect(second.tools.codeModeCatalog).toBe(first.tools.codeModeCatalog)
-      // The tool's first line, which the catalog shows, stays.
-      expect(first.line).toEndWith(
+      // The description's first sentence stays: it is all the catalog says of a tool it doesn't list with its signature.
+      expect(first.line).toContain(
         "// See this chat's images again, zoom into them, or list them; each result says the scale it is shown at.",
       )
       const switched = yield* listing(ImageTool.variant(deepseek))
@@ -605,21 +624,16 @@ const facts = {
   limit: { context: 1_000_000, output: 32_000 },
 } as const
 const models = {
-  opus: SessionRunnerModel.resolved(
-    AnthropicMessages.route.with({ provider: "cliproxypacer" }).model({ id: "claude-opus-5-5" }),
-    facts,
-  ),
-  newer: SessionRunnerModel.resolved(
-    AnthropicMessages.route.with({ provider: "cliproxypacer" }).model({ id: "claude-opus-5-6" }),
-    facts,
-  ),
+  opus: SessionRunnerModel.resolved(messagesModel("claude-opus-5-5", { provider: "cliproxypacer" }), facts),
+  newer: SessionRunnerModel.resolved(messagesModel("claude-opus-5-6", { provider: "cliproxypacer" }), facts),
   deepseek: SessionRunnerModel.resolved(
-    OpenAICompatibleResponses.route
-      .with({ provider: "cliproxypacer", endpoint: { baseURL: "http://127.0.0.1:8317/v1" } })
-      .model({ id: "deepseek/deepseek-v4.1-flash" }),
+    responsesModel("deepseek/deepseek-v4.1-flash", {
+      provider: "cliproxypacer",
+      baseURL: "http://127.0.0.1:8317/v1",
+    }),
     facts,
   ),
-  other: SessionRunnerModel.resolved(LanguageModel.make({ id: "other", provider: "test", route: OpenAIChat.route }), facts),
+  other: SessionRunnerModel.resolved(chatModel("other", { provider: "test" }), facts),
 }
 let current = models.opus
 const variants: Array<Tool.Variant | undefined> = []
@@ -640,7 +654,10 @@ const selecting = testEffect(
       Bus.node.replace(Bus.configured({ persist: true })),
       Config.node.replace(optimized),
       SessionRunnerModel.node.replace(
-        Layer.mock(SessionRunnerModel.Service)({ select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })), resolve: () => Effect.sync(() => current) }),
+        Layer.mock(SessionRunnerModel.Service)({
+          select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
+          resolve: () => Effect.sync(() => current),
+        }),
       ),
       InstructionBuiltIns.node.replace(
         Layer.mock(InstructionBuiltIns.Service, { load: () => Effect.succeed(Instructions.empty) }),
@@ -659,7 +676,9 @@ const selecting = testEffect(
       ReferenceInstructions.node.replace(
         Layer.mock(ReferenceInstructions.Service, { load: () => Effect.succeed(Instructions.empty) }),
       ),
-      McpInstructions.node.replace(Layer.mock(McpInstructions.Service, { load: () => Effect.succeed(Instructions.empty) })),
+      McpInstructions.node.replace(
+        Layer.mock(McpInstructions.Service, { load: () => Effect.succeed(Instructions.empty) }),
+      ),
       PluginSupervisor.node.replace(Layer.empty),
       Tool.node.replace(
         Layer.mock(Tool.Service, {

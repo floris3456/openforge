@@ -3,6 +3,10 @@ import { createContext, useContext, type ParentProps } from "solid-js"
 import type { PlaceLinks } from "../components/markdown-place-links"
 import type { SessionReferenceMenu } from "../components/markdown-session-links"
 
+/**
+ * Reads a local image, or a video or audio file a message names, as a Blob of its type. Undefined when the path is not
+ * one the host shows.
+ */
 export type ReadMarkdownImage = (path: string, signal: AbortSignal) => Promise<Blob | undefined>
 
 /** Open a local file path linked from markdown. The path is decoded and may be relative or absolute. */

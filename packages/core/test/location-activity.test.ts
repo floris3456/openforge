@@ -32,6 +32,7 @@ import path from "path"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { trackSleeps } from "./lib/clock"
 import { testEffect } from "./lib/effect"
+import { makeLocationServiceMap } from "./fixture/location-service-map"
 
 // Per-workspace experimental.location_idle_timeout, read by each location's Config.
 const idleTimeouts = new Map<string, Duration.Duration | false>()
@@ -42,7 +43,7 @@ const locations = Layer.effect(
   LocationServiceMap.Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
-    const map = yield* LocationServiceMap.make(
+    const map = yield* makeLocationServiceMap(
       (ref: Location.Ref) =>
         // The fixture only exercises these four Location services.
         // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion

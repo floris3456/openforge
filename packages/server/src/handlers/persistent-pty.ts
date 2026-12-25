@@ -1,5 +1,11 @@
+import { ServerHandoff } from "@opencode/core/codemode/handoff-signal"
+import { Location } from "@opencode/core/location"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { PersistentPty } from "@opencode/core/persistent-pty"
+import { Plugin } from "@opencode/core/plugin/service"
 import { PtyTicket } from "@opencode/core/pty/ticket"
+import { Session } from "@opencode/core/session"
+import { ShellSelect } from "@opencode/core/shell/select"
 import {
   ForbiddenError,
   InvalidRequestError,
@@ -11,22 +17,25 @@ import {
   PTY_CONNECT_TOKEN_HEADER,
   PTY_CONNECT_TOKEN_HEADER_VALUE,
 } from "@opencode/protocol/groups/persistent-pty"
-import { Effect, Queue } from "effect"
+import { Cause, Effect, Queue } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { Socket } from "effect/socket"
 import { Api } from "../api"
 import { ServerAuth } from "../auth"
 import { CorsConfig, isAllowedRequestOrigin } from "../cors"
+import { requestRef } from "../location"
 import { authorizedRequest, singleSearchParam } from "../middleware/authorization"
 import { makeArtifact } from "./artifact"
 import { makeAttention } from "./attention"
 import { makeAutoUpdate } from "./auto-update"
-import { makeBlobGet } from "./blob"
+import { makeBlob } from "./blob"
 import { makeBrowserTunnel } from "./experimental/browser-tunnel"
 import { makeAutomation } from "./automation"
 import { makeJob } from "./job"
+import { makeScratch } from "./location"
 import { makeMachine, makeMachineLink } from "./machine"
+import { makePersistentPtyHandoff } from "./persistent-pty-handoff"
 import { makeMediaGet } from "./media"
 import { makePacer } from "./pacer"
 import { makePacerNotices } from "./pacer-notices"
@@ -36,17 +45,33 @@ import { makeSpace } from "./space"
 import { type Outbound, runPtySocket } from "./pty-socket"
 import { makeService } from "./service"
 
+// PersistentPty is machine-wide, but the configured shell lives on a Location.
+// Resolve it there and leave command undefined on failure so PersistentPty keeps its $SHELL fallback.
+const configuredShell = (locations: LocationServiceMap.Interface, ref: Location.Ref) =>
+  Plugin.awaitActivation.pipe(
+    Effect.andThen(ShellSelect.Service.use((shell) => shell.resolve({ priority: "config" }))),
+    Effect.provide(locations.get(ref)),
+    Effect.catchCause((cause) =>
+      Cause.hasInterrupts(cause) ? Effect.failCause(cause).pipe(Effect.orDie) : Effect.succeed(undefined),
+    ),
+  )
+
 export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experimental", (handlers) =>
   Effect.gen(function* () {
     const tickets = yield* PtyTicket.Service
     const cors = yield* CorsConfig
     const auth = yield* ServerAuth.Config
     const pty = yield* PersistentPty.Service
+    const locations = yield* LocationServiceMap.Service
+    const sessions = yield* Session.Service
+    const signal = yield* ServerHandoff.Service
+    const endpoint = yield* makePersistentPtyHandoff({ pty, handoff: signal })
     const artifact = yield* makeArtifact
     const job = yield* makeJob
+    const scratch = yield* makeScratch
     const space = yield* makeSpace
     const mediaGet = yield* makeMediaGet
-    const blobGet = yield* makeBlobGet
+    const blob = yield* makeBlob
     const automation = yield* makeAutomation
     const service = yield* makeService
     const attention = yield* makeAttention
@@ -62,16 +87,25 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
     return (
       handlers
         .handleRaw("media.get", (ctx) => mediaGet(ctx.params.hash, ctx.request))
-        .handleRaw("blob.get", (ctx) => blobGet(ctx.params.id, ctx.request))
+        .handle("blob.list", (ctx) => blob.list(ctx.query))
+        .handleRaw("blob.create", (ctx) => blob.create(ctx.query, ctx.request))
+        .handle("blob.get", (ctx) => blob.get(ctx.params.blobID))
+        .handleRaw("blob.content", (ctx) => blob.content(ctx.params.blobID, ctx.request))
+        .handle("blob.update", (ctx) => blob.update(ctx.params.blobID, ctx.payload))
+        .handle("blob.remove", (ctx) => blob.remove(ctx.params.blobID))
         .handleRaw("browser.tunnel", (ctx) => browserTunnel(ctx.request))
         .handle("job.list", (ctx) => job.list(ctx.query))
-        .handle("job.cancel", (ctx) => job.cancel(ctx.params.id))
+        .handle("job.cancel", (ctx) => job.cancel(ctx.params.id, ctx.query))
         .handleRaw("machine.link", (ctx) => machineLink(ctx.request))
         .handle("machine.list", () => machine.list())
         .handle("machine.add", (ctx) => machine.add(ctx.payload))
         .handle("machine.command", (ctx) => machine.command(ctx.payload))
         .handle("machine.worker", (ctx) => machine.worker(ctx.params.name, ctx.query.service))
         .handle("machine.remove", (ctx) => machine.remove(ctx.params.name))
+        .handle("machine.update", (ctx) => machine.update(ctx.params.name, ctx.payload))
+        .handle("machine.file.ticket", (ctx) => machine.fileTicket(ctx.query.path, ctx.request))
+        .handleRaw("machine.file.read", (ctx) => machine.fileRead(ctx.query.path, ctx.request, ctx.query.ticket))
+        .handle("machine.file.list", (ctx) => machine.fileList(ctx.query.path))
         .handle("push.get", () => push.get())
         .handle("push.device.register", (ctx) => push.register(ctx.params.deviceID, ctx.payload))
         .handle("push.device.remove", (ctx) => push.remove(ctx.params.deviceID))
@@ -83,6 +117,7 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("push.session.set", (ctx) => push.setSessionBell(ctx.params.sessionID, ctx.payload))
         .handle("push.session.remove", (ctx) => push.removeSessionBell(ctx.params.sessionID))
         .handle("push.settings.set", (ctx) => push.setSettings(ctx.payload))
+        .handle("location.scratch", (ctx) => scratch(ctx.request))
         .handle("space.write", (ctx) => space.write(ctx.payload.changes))
         .handle("space.sync", (ctx) => space.sync(ctx.payload.spaces))
         .handle("space.subscribe", (ctx) => space.subscribe(ctx.payload))
@@ -98,10 +133,12 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("artifacts.delete", (ctx) => artifact.remove(ctx.params.artifactID, ctx.query, ctx.request))
         .handleRaw("artifacts.view", (ctx) => artifact.view(ctx.params.artifactID, ctx.query, ctx.request))
         .handle("automation.create", (ctx) => automation.create(ctx.payload))
+        .handle("automation.update", (ctx) => automation.update(ctx.params.automationID, ctx.payload))
         .handle("automation.list", (ctx) => automation.list(ctx.query))
         .handle("automation.get", (ctx) => automation.get(ctx.params.automationID))
         .handle("automation.pause", (ctx) => automation.pause(ctx.params.automationID))
         .handle("automation.resume", (ctx) => automation.resume(ctx.params.automationID))
+        .handle("automation.run", (ctx) => automation.run(ctx.params.automationID))
         .handle("automation.delete", (ctx) => automation.remove(ctx.params.automationID))
         .handle("service.status", () => service.status)
         .handle("service.environment", () => service.environment)
@@ -306,23 +343,28 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         )
         .handle(
           "persistentPty.read",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             return { data: yield* pty.read(ctx.params.sessionID, ctx.query.lines).pipe(mapUnavailable) }
           }),
         )
         .handle(
           "persistentPty.list",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             return { data: yield* pty.list(ctx.params.sessionID).pipe(mapUnavailable) }
           }),
         )
         .handle(
           "persistentPty.create",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
+            const session = yield* sessions
+              .get(ctx.params.sessionID)
+              .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.succeed(undefined)))
             return {
               data: yield* pty
                 .create(ctx.params.sessionID, {
-                  command: ctx.payload.command,
+                  command:
+                    ctx.payload.command ??
+                    (yield* configuredShell(locations, session?.location ?? requestRef(ctx.request))),
                   args: ctx.payload.args,
                   cwd: ctx.payload.cwd,
                   title: ctx.payload.title,
@@ -342,26 +384,27 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         )
         .handle(
           "persistentPty.shutdown",
-          Effect.fn(function* () {
+          Effect.fnUntraced(function* () {
+            yield* endpoint.shutdown
             yield* pty.shutdown().pipe(mapUnavailable)
             return HttpApiSchema.NoContent.make()
           }),
         )
         .handle(
           "persistentPty.handoff",
-          Effect.fn(function* () {
-            return { handoff: yield* pty.handoff().pipe(mapUnavailable) }
+          Effect.fnUntraced(function* () {
+            return yield* endpoint.handoff.pipe(mapUnavailable)
           }),
         )
         .handle(
           "persistentPty.get",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             return { data: yield* pty.get(ctx.params.ptyID).pipe(mapTerminalError) }
           }),
         )
         .handle(
           "persistentPty.update",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             if (ctx.payload.size)
               yield* pty
                 .resize(ctx.params.ptyID, ctx.payload.size.cols, ctx.payload.size.rows, ctx.payload.attachmentID)
@@ -373,20 +416,20 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         )
         .handle(
           "persistentPty.snapshot",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             return { data: yield* pty.snapshot(ctx.params.ptyID).pipe(mapTerminalError) }
           }),
         )
         .handle(
           "persistentPty.remove",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             yield* pty.remove(ctx.params.ptyID).pipe(mapTerminalError)
             return HttpApiSchema.NoContent.make()
           }),
         )
         .handle(
           "persistentPty.connectToken",
-          Effect.fn(function* (ctx) {
+          Effect.fnUntraced(function* (ctx) {
             const request = yield* HttpServerRequest.HttpServerRequest
             if (
               request.headers[PTY_CONNECT_TOKEN_HEADER] !== PTY_CONNECT_TOKEN_HEADER_VALUE ||
@@ -497,6 +540,8 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
                 return pty.input(ctx.params.ptyID, attachmentID, cols, rows, data.subarray(5)).pipe(Effect.ignore)
               },
               detach: () => attachment?.detach(),
+              // Clients ignore text messages they do not know, so this only keeps a proxy from dropping an idle terminal.
+              keepalive: { frame: JSON.stringify({ type: "keepalive" }), interval: "20 seconds" },
             })
             return HttpServerResponse.empty()
           }),

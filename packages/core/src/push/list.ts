@@ -123,16 +123,7 @@ const layer = Layer.effect(
 
     const changed = bus.publish(Push.Event.Updated, {}, { global: true }).pipe(Effect.asVoid)
 
-    const scan = Effect.fn("PushList.scan")(function* (prefix: string) {
-      const entries: KV.Entry[] = []
-      let after: string | undefined
-      while (true) {
-        const page = yield* kv.scan({ prefix, after, limit: 1000 })
-        entries.push(...page.entries)
-        if (!page.next) return entries
-        after = page.next
-      }
-    })
+    const scan = Effect.fn("PushList.scan")((prefix: string) => KV.scanAll(kv, prefix, 1000))
 
     const readDevice = Effect.fn("PushList.readDevice")(function* (id: Push.DeviceID) {
       return decodeStored(yield* kv.get(deviceKey(id)))
@@ -242,7 +233,7 @@ const layer = Layer.effect(
 
     const hasDevices = Effect.fn("PushList.hasDevices")(function* () {
       const page = yield* kv.scan({ prefix: devicePrefix, limit: 1 })
-      return page.entries.length > 0
+      return page.entries.length > 0 || page.next !== undefined
     })
 
     const requireDevice = Effect.fn("PushList.requireDevice")(function* (id: Push.DeviceID) {
@@ -324,7 +315,7 @@ const layer = Layer.effect(
 
     const forgetSession = Effect.fn("PushList.forgetSession")(function* (sessionID: string) {
       let found = (yield* kv.get(sessionKey(sessionID))) !== undefined
-      yield* kv.remove(sessionKey(sessionID))
+      if (found) yield* kv.remove(sessionKey(sessionID))
       for (const stored of yield* readDevices(yield* Clock.currentTimeMillis)) {
         if (!(sessionID in stored.sessions)) continue
         const { [sessionID]: _, ...sessions } = stored.sessions
@@ -353,12 +344,8 @@ const layer = Layer.effect(
     )
 
     const info = Effect.fn("PushList.info")(function* () {
-      const now = yield* Clock.currentTimeMillis
-      return {
-        settings: yield* readSettings(now),
-        devices: (yield* readDevices(now)).map(toDevice),
-        sessions: yield* readSessionBells(now),
-      }
+      const current = yield* targets()
+      return { ...current, devices: current.devices.map(toDevice) }
     })
 
     return Service.of({

@@ -1,7 +1,7 @@
 import type { PacerRequest } from "@opencode/client"
 import { promptless } from "@opencode/schema/pacer"
 import { TextAttributes } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../../../util/terminal-dimensions"
 import { batch, createEffect, createMemo, For, Match, onCleanup, Show, Switch, untrack, useContext } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Keymap } from "../../../context/keymap"

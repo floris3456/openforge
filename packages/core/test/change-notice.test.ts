@@ -204,7 +204,8 @@ describe("change notices", () => {
         now: after,
         tied: { tools: true },
       })!
-      expect(text).toBe(`This chat's system prompt and tool list stay as they were sent until it is compacted; these changes apply from now on:
+      expect(text)
+        .toBe(`This chat's system prompt and tool list stay as they were sent until it is compacted; these changes apply from now on:
 
 The tool search changed; its calls follow its new definition from now on. In its description:
 \`\`\`diff

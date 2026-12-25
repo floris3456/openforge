@@ -1,11 +1,11 @@
 import { expect } from "bun:test"
 import { Effect } from "effect"
 import { ai, LanguageModel, type LLMRequest, Message, ToolDefinition } from "../../src/effect.js"
-import { LLMClient } from "../../src/route/client.js"
 import { OpenAICompatibleResponses as Protocol } from "../../src/protocols/openai-compatible-responses.js"
-import { OpenAICompatibleResponses } from "../../src/providers/index.js"
+import { anthropicCompatible, openaiCompatible } from "../../src/providers.js"
 import { testEffect } from "../lib/effect.js"
 import { dynamicResponse, json, observe, type Call } from "../lib/http.js"
+import { generateResponse } from "../lib/response.js"
 import { sseEvents } from "../lib/sse.js"
 
 // The fork's `/responses/compact` for an Open Responses-compatible endpoint (spec cliproxypacer-server-summaries,
@@ -44,17 +44,14 @@ const it = testEffect(
   ),
 )
 
-const model = OpenAICompatibleResponses.configure({
-  apiKey: "test-key",
-  baseURL: "https://proxy.example/v1",
-  provider: "cliproxypacer",
-}).model("fixture-model")
+const host = { apiKey: "test-key", baseURL: "https://proxy.example/v1", provider: "cliproxypacer" }
+const model = openaiCompatible(host).model("fixture-model", { api: "responses" })
 
 const request = ai.request({
   model,
   system: "You are a coding agent.",
-  promptCacheKey: "fixture-cache-key",
-  generation: { maxTokens: 4_000 },
+  affinity: "fixture-cache-key",
+  maxTokens: 4_000,
   tools: [
     ToolDefinition.make({
       name: "read",
@@ -79,11 +76,8 @@ const request = ai.request({
 it.effect("sends a turn's conversation, instructions and tools to <endpoint>/compact, byte for byte", () =>
   Effect.gen(function* () {
     calls.length = 0
-    yield* LLMClient.generate(request)
-    const compacting = LanguageModel.update(model, {
-      route: model.route.with({ compact: { endpoint: Protocol.compact } }),
-    })
-    const withCompact = { ...request, model: compacting }
+    yield* generateResponse(request)
+    const withCompact = { ...request, model: Protocol.compacting(model) }
     expect(ai.canCompact(withCompact)).toBe(true)
     if (!ai.canCompact(withCompact)) return
     const response = yield* ai.compact(withCompact)
@@ -120,12 +114,12 @@ it.effect("sends a turn's conversation, instructions and tools to <endpoint>/com
 // For a turn that went out in another format, which the endpoint renders back (CLIProxyPacer's Claude chats speak
 // Messages): CLIProxyPacer turns `instructions` into one system block and each text part of a `system` input item into
 // one more (`claude_responses.rs`), so the turn's system parts go as such parts, in order, not joined.
-it.effect("compactSystemParts: the system parts as a first system item, one input_text each; no instructions", () =>
+it.effect("a Messages model: the system parts as a first system item, one input_text each; no instructions", () =>
   Effect.gen(function* () {
-    const withSystem = (system: ReadonlyArray<string>, endpoint: typeof Protocol.compact) =>
+    const withSystem = (system: ReadonlyArray<string>, turn: LanguageModel) =>
       ({
         ...request,
-        model: LanguageModel.update(model, { route: model.route.with({ compact: { endpoint } }) }),
+        model: Protocol.compacting(turn),
         system: system.map((text) => ({ type: "text" as const, text })),
       }) satisfies LLMRequest
     const bodyOf = (compacting: LLMRequest) =>
@@ -135,9 +129,10 @@ it.effect("compactSystemParts: the system parts as a first system item, one inpu
         yield* ai.compact(compacting)
         return JSON.parse(calls[0]!.body) as Record<string, unknown>
       })
+    const messages = anthropicCompatible(host).model("fixture-model")
     const parts = ["You are a coding agent.\n", "# Your Model\n- fixture-model", "", "A worktree hint."]
-    const joined = yield* bodyOf(withSystem(parts, Protocol.compact))
-    const split = yield* bodyOf(withSystem(parts, Protocol.compactSystemParts))
+    const joined = yield* bodyOf(withSystem(parts, model))
+    const split = yield* bodyOf(withSystem(parts, messages))
 
     // The turn's own lowering joins them into a leading developer message (upstream de291ab7b1).
     const [developer, ...conversation] = joined.input as unknown[]
@@ -161,15 +156,16 @@ it.effect("compactSystemParts: the system parts as a first system item, one inpu
       expect(JSON.stringify(split[key])).toBe(JSON.stringify(joined[key]))
 
     // Without system parts: neither the item nor instructions.
-    const bare = yield* bodyOf(withSystem([], Protocol.compactSystemParts))
+    const bare = yield* bodyOf(withSystem([], messages))
     expect(bare).not.toHaveProperty("instructions")
     expect(bare.input).toEqual(conversation)
   }),
 )
 
-it.effect("the route itself still has no compact endpoint: a provider that has one sets it", () =>
+// openforge: since v2.5.1 a model holds an API, not a route: one whose address compacts is made by `compacting`.
+it.effect("the API itself has no compact endpoint: `compacting` gives it to a model whose address does", () =>
   Effect.sync(() => {
     expect(ai.canCompact(request)).toBe(false)
-    expect(model.route.compact).toBeUndefined()
+    expect(ai.canCompact({ ...request, model: Protocol.compacting(model) })).toBe(true)
   }),
 )

@@ -179,7 +179,12 @@ describe("in OpenTUI's input", () => {
     setRendererCapabilities(setup.renderer, { multiplexer: "tmux", terminal: { name: "tmux", version: "3.8" } })
     const keys: string[] = []
     setup.renderer.keyInput.on("keypress", (key: { sequence: string }) => keys.push(key.sequence))
-    const passthrough = createTmuxPassthrough({ renderer: setup.renderer, send: () => {}, again: () => {}, late: () => {} })
+    const passthrough = createTmuxPassthrough({
+      renderer: setup.renderer,
+      send: () => {},
+      again: () => {},
+      late: () => {},
+    })
     const answer = passthrough.ask()
     setup.renderer.stdin.emit("data", Buffer.from(GHOSTTY.join(""), "latin1"))
     expect(await answer).toEqual({

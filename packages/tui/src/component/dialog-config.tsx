@@ -2,10 +2,11 @@ import type { AutoUpdateStatus, PacerSettings } from "@opencode/client"
 import { Attention } from "@opencode/schema/attention"
 import { Schema } from "effect"
 import { createEffect, createMemo, createSignal, on, useContext } from "solid-js"
-import { attentionEventDefaults, useConfig, useNewDesigns, type AttentionEvent } from "../config"
+import { attentionEventDefaults, copyMode, useConfig, useNewDesigns, type AttentionEvent } from "../config"
 import { useOptionalAttention } from "../context/attention"
 import { ClientContext } from "../context/client"
 import { usePacer } from "../context/pacer"
+import { useRichMedia } from "../config/flag"
 import { useThemes } from "../context/theme"
 import { DialogMuted, mutedSummary, type MutedModel } from "../pacer/muted"
 import { AGENT_THEME, themeLabel } from "../theme/agent"
@@ -23,6 +24,8 @@ type Setting = {
   /** Shown below the list while the setting is selected, under the "new-designs" experiment. */
   description: string
   default: unknown
+  /** The default under the `rich_media` flag, when it differs. */
+  richMediaDefault?: unknown
   values?: readonly unknown[]
   labels?: readonly string[]
   step?: number
@@ -277,6 +280,7 @@ export const settings: Setting[] = [
       "For now this works for Claude Opus 5.5 and newer (through Anthropic's Messages API), deepseek-v4.1-flash and gpt-6.3-astra (through Open Responses, as CLIProxyPacer serves them), from any provider; other models keep today's handling. Kept in the service's global config.",
     ].join("\n\n"),
     default: false,
+    richMediaDefault: true,
     values: [false, true],
     labels: ["off", "on"],
     keywords: ["images", "optimize", "zoom", "screenshots", "vision", "originals"],
@@ -459,9 +463,21 @@ export const settings: Setting[] = [
     description: "Whether attached images are previewed in the prompt",
     help: "Shows thumbnails of the images attached to the prompt, above it, before you send them. Clicking one opens it in the image viewer. Inside tmux, with Ghostty 1.4 or later or kitty attached and allow-passthrough on, they are drawn with the terminal's own graphics.",
     default: false,
+    richMediaDefault: true,
     values: [false, true],
     labels: ["off", "on"],
     keywords: ["attachments", "clipboard", "images", "prompt"],
+  },
+  {
+    title: "Shortcut hints",
+    category: "Input",
+    path: ["prompt", "hints"],
+    description: "Whether agent and command shortcuts are shown under the prompt",
+    help: "The line under the prompt that names the keys for switching agents and for the command list. Off leaves that space empty; the keys go on working.",
+    default: true,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["footer hints", "keybind hints", "tab agents", "ctrl+p commands", "prompt"],
   },
   {
     title: "Leader timeout",
@@ -648,10 +664,10 @@ export const settings: Setting[] = [
     category: "Terminal",
     path: ["terminal", "copy"],
     description: "Whether selecting text copies it",
-    help: '"select" copies text to the clipboard as soon as you finish selecting it with the mouse; "manual" copies a selection when you right-click.',
-    default: process.platform === "win32" ? "manual" : "select",
-    values: ["manual", "select"],
-    keywords: ["selection", "clipboard"],
+    help: '"select" copies text to the clipboard as soon as you finish selecting it with the mouse; "manual" copies a selection when you right-click; "primary" copies it for a middle click only, and "both" to the clipboard as well.',
+    default: copyMode({}),
+    values: ["manual", "select", "primary", "both"],
+    keywords: ["selection", "clipboard", "primary selection", "middle click"],
   },
   {
     title: "Compact cold chats first",
@@ -799,6 +815,7 @@ type ServiceConfig = { readonly optimize: boolean }
 export function DialogConfig(props: { current?: string }) {
   const config = useConfig()
   const newDesigns = useNewDesigns()
+  const richMedia = useRichMedia()
   const dialog = useDialog()
   const toast = useToast()
   const themes = useThemes()
@@ -843,7 +860,7 @@ export function DialogConfig(props: { current?: string }) {
       if (!result || typeof result !== "object") return undefined
       return (result as Record<string, unknown>)[key]
     }, config.data)
-    return current ?? setting.default
+    return current ?? (richMedia() && "richMediaDefault" in setting ? setting.richMediaDefault : setting.default)
   }
   const values = (setting: Setting) =>
     themeRow(setting) === "project" || themeRow(setting) === "global"

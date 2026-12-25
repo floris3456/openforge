@@ -32,6 +32,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionArrivals } from "@opencode/core/session/arrivals"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellWrap } from "@opencode/core/shell/wrap"
@@ -68,6 +69,7 @@ const executionNode = makeGlobalNode({
       isActive: () => Effect.succeed(false),
       resume: () => Effect.void,
       wake: () => Effect.void,
+      poke: () => Effect.void,
       interrupt: () => Effect.succeed(false),
       awaitIdle: () => Effect.void,
     }),
@@ -99,6 +101,7 @@ const plugins = makeLocationNode({
     Session.node,
     Job.node,
     SessionArrivals.node,
+    RipgrepBinary.node,
     Shell.node,
     ShellSelect.node,
     SessionContinuity.node,
@@ -326,52 +329,54 @@ describe("the agent's shell commands in the sandbox", () => {
 
   // Workspace spec `docs/specs/enter-remote-folder.md`, section 9: at a home that stands for a folder on a machine, the
   // service's computer stays closed to the agent's commands as it was to a chat on that machine.
-  sandboxed("at a home that stands for a folder on a machine, nothing reads openforge's folders or leaves the sandbox", () =>
-    Effect.gen(function* () {
-      const global = yield* Global.Service
-      fs.mkdirSync(global.data, { recursive: true })
-      const secret = path.join(global.data, "secret.txt")
-      fs.writeFileSync(secret, "secret\n")
-      const homes = (chat: string) => ({ machines: { homes: { [fs.realpathSync(chat)]: "devbox:/root/app" } } })
-      // The home's own config can't open it.
-      yield* withChat(
-        { sandbox: { mode: "off" } },
-        (registry) =>
-          Effect.gen(function* () {
-            const read = yield* executeTool(registry, call({ command: `cat '${secret}'` }))
-            expect(text(read)).not.toContain("secret\n")
-            expect(read).toMatchObject({ status: "completed", metadata: { exit: 1 } })
-            const target = path.join(outside(), "escaped")
-            const out = yield* executeTool(registry, call({ command: `touch '${target}'`, sandbox: false }))
-            expect(out.status).toBe("error")
-            expect(JSON.stringify(out)).toContain("can't leave the sandbox")
-            const offer = yield* offered(registry)
-            expect(offer.description).toContain("This chat's commands can't leave the sandbox.")
-            expect(offer.input).not.toHaveProperty("properties.sandbox")
-            expect(fs.existsSync(target)).toBe(false)
-            const inside = yield* executeTool(registry, call({ command: "touch inside" }))
-            expect(inside).toMatchObject({ status: "completed", metadata: { exit: 0 } })
-            // openforge's process tools are in its folders, so there a command has the system's own. Bash, unlike sh,
-            // looks no further than the first tool on its PATH, even one it can't run.
-            const found = yield* executeTool(
-              registry,
-              call({ command: `bash -c 'pgrep -f "[n]othing-${crypto.randomUUID()}"; echo "exit $?"'` }),
-            )
-            if (Bun.which("pgrep") && Bun.which("bash")) expect(text(found)).toBe("exit 1\n")
-          }),
-        homes,
-      )
-      // Opened by the install, it reads as any chat's commands do.
-      yield* withChat(
-        {},
-        (registry) =>
-          Effect.gen(function* () {
-            const read = yield* executeTool(registry, call({ command: `cat '${secret}'` }))
-            expect(text(read)).toContain("secret")
-          }),
-        (chat) => ({ machines: { ...homes(chat).machines, server_access: true } }),
-      )
-    }),
+  sandboxed(
+    "at a home that stands for a folder on a machine, nothing reads openforge's folders or leaves the sandbox",
+    () =>
+      Effect.gen(function* () {
+        const global = yield* Global.Service
+        fs.mkdirSync(global.data, { recursive: true })
+        const secret = path.join(global.data, "secret.txt")
+        fs.writeFileSync(secret, "secret\n")
+        const homes = (chat: string) => ({ machines: { homes: { [fs.realpathSync(chat)]: "devbox:/root/app" } } })
+        // The home's own config can't open it.
+        yield* withChat(
+          { sandbox: { mode: "off" } },
+          (registry) =>
+            Effect.gen(function* () {
+              const read = yield* executeTool(registry, call({ command: `cat '${secret}'` }))
+              expect(text(read)).not.toContain("secret\n")
+              expect(read).toMatchObject({ status: "completed", metadata: { exit: 1 } })
+              const target = path.join(outside(), "escaped")
+              const out = yield* executeTool(registry, call({ command: `touch '${target}'`, sandbox: false }))
+              expect(out.status).toBe("error")
+              expect(JSON.stringify(out)).toContain("can't leave the sandbox")
+              const offer = yield* offered(registry)
+              expect(offer.description).toContain("This chat's commands can't leave the sandbox.")
+              expect(offer.input).not.toHaveProperty("properties.sandbox")
+              expect(fs.existsSync(target)).toBe(false)
+              const inside = yield* executeTool(registry, call({ command: "touch inside" }))
+              expect(inside).toMatchObject({ status: "completed", metadata: { exit: 0 } })
+              // openforge's process tools are in its folders, so there a command has the system's own. Bash, unlike sh,
+              // looks no further than the first tool on its PATH, even one it can't run.
+              const found = yield* executeTool(
+                registry,
+                call({ command: `bash -c 'pgrep -f "[n]othing-${crypto.randomUUID()}"; echo "exit $?"'` }),
+              )
+              if (Bun.which("pgrep") && Bun.which("bash")) expect(text(found)).toBe("exit 1\n")
+            }),
+          homes,
+        )
+        // Opened by the install, it reads as any chat's commands do.
+        yield* withChat(
+          {},
+          (registry) =>
+            Effect.gen(function* () {
+              const read = yield* executeTool(registry, call({ command: `cat '${secret}'` }))
+              expect(text(read)).toContain("secret")
+            }),
+          (chat) => ({ machines: { ...homes(chat).machines, server_access: true } }),
+        )
+      }),
   )
 
   // The workspace's spec `docs/specs/command-path.md`: the chat at such a home can write its config and the folder.

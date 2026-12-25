@@ -299,6 +299,8 @@ function createSync() {
     const entry: Pending = { promise: Promise.resolve(), invalidated: false, started: !wait }
     state.set(key, entry)
     const run = () => {
+      // Forgotten while it waited: whoever asks again starts a read of its own.
+      if (state.get(key) !== entry) return Promise.resolve()
       entry.started = true
       return load()
     }
@@ -329,6 +331,9 @@ function createSync() {
     pending(key: string) {
       const active = state.get(key)
       return active !== undefined && active !== true
+    },
+    forget(key: string) {
+      state.delete(key)
     },
     invalidate(key?: string) {
       if (key) {
@@ -563,6 +568,9 @@ export function createData(config: CreateDataInput) {
   // the next.
   const sending = new Map<string, Promise<unknown>>()
   const messageLoads = new Map<string, Promise<unknown>>()
+  // The moves that came while a chat's or a family's info was read, by chat; which chats a family holds shows only then.
+  type Move = Pick<SessionInfo, "location" | "projectID" | "subpath">
+  const sessionReads = new Set<Map<string, Move>>()
   const compacting = new Map<string, { id: string; observed: Set<string>; request: Promise<SessionInboxCompaction> }>()
   onCleanup(() => compacting.clear())
 
@@ -675,6 +683,27 @@ export function createData(config: CreateDataInput) {
     })
   }
 
+  // Text and reasoning parts whose start this client saw. A part already open when its message was
+  // read comes back empty and missed its earlier deltas, so it waits for its ended event's full text.
+  // A part that arrives with text already has its prefix, so later deltas still extend it.
+  // openforge: this is for thoughts, and for a text from a service whose deltas don't say their place (`offset`); one that
+  // does needs no start, for a text is read as far as it is written.
+  // openforge: a read keeps what the screen had of a part and the events that came meanwhile, so it doesn't end a
+  // stream this client follows; a lost connection does: `cut` then holds the part, whose text stays as it is until its
+  // ended event, since deltas may have been missed.
+  const streaming = new Set<string>()
+  const cut = new Set<string>()
+  const streamKey = (kind: string, data: { assistantMessageID: string; ordinal: number }) =>
+    `${data.assistantMessageID}:${kind}:${data.ordinal}`
+  const noteStart = (event: OpenCodeEvent) => {
+    if (event.type === "session.text.started") streaming.add(streamKey("text", event.data))
+    if (event.type === "session.reasoning.started") streaming.add(streamKey("reasoning", event.data))
+  }
+  const follows = (key: string, text: string) => streaming.has(key) || (text !== "" && !cut.has(key))
+  const noteEnd = (key: string) => {
+    streaming.delete(key)
+    cut.delete(key)
+  }
   const message = {
     update(sessionID: string, fn: (messages: SessionMessageInfo[], index: Map<string, number>) => void) {
       if (messagesHoldIt) return
@@ -700,12 +729,31 @@ export function createData(config: CreateDataInput) {
         if (current?.status === "running") current.summary = ""
       })
     },
+    // IDs don't follow the transcript: a queued or steered prompt keeps the ID it was admitted with and moves to the
+    // end on delivery, and automation prompts are `msg_aut_*`. So cut at the boundary's place, and say whether it is
+    // among the loaded messages.
     revert(sessionID: string, to: string) {
+      if (!messageIndex.get(sessionID)?.has(to)) return false
       message.update(sessionID, (draft, index) => {
-        const position = draft.findIndex((item) => item.id >= to)
-        if (position === -1) return
+        const position = index.get(to)
+        if (position === undefined) return
         for (const item of draft.splice(position)) index.delete(item.id)
       })
+      return true
+    },
+    // The boundary is older than the loaded history, so all of it was reverted: keep only inputs and read again.
+    revertAll(sessionID: string) {
+      if (!store.session.message[sessionID]?.length) return
+      anchored.delete(sessionID)
+      message.update(sessionID, (draft, index) => {
+        const inputs = new Set(result.session.input.list(sessionID))
+        const remaining = draft.filter((item) => outbox.has(item.id) || inputs.has(item.id))
+        draft.splice(0, draft.length, ...remaining)
+        index.clear()
+        remaining.forEach((item, position) => index.set(item.id, position))
+      })
+      sync.invalidate(`session.message:${sessionID}`)
+      refresh(() => result.session.message.sync(sessionID))
     },
     // Streaming events target one assistant message and, within it, the latest part of a kind.
     // A missing target means the row was never loaded or was evicted; the event is dropped.
@@ -741,6 +789,10 @@ export function createData(config: CreateDataInput) {
     },
     activeAssistant(messages: SessionMessageInfo[]) {
       const item = messages.findLast((item) => item.type === "assistant" && !item.time.completed)
+      return item?.type === "assistant" ? item : undefined
+    },
+    latestAssistant(messages: SessionMessageInfo[]) {
+      const item = messages.findLast((item) => item.type === "assistant")
       return item?.type === "assistant" ? item : undefined
     },
     shell(messages: SessionMessageInfo[], shellID: string) {
@@ -824,8 +876,7 @@ export function createData(config: CreateDataInput) {
   function evictSession(sessionID: string) {
     if (sessionOutbox.has(sessionID)) return
     sync.invalidate(`session.pending:${sessionID}`)
-    sync.invalidate(`session.message:${sessionID}`)
-    messageLoads.delete(sessionID)
+    retireReads(sessionID)
     anchored.delete(sessionID)
     stranded.delete(sessionID)
     lastRead.delete(sessionID)
@@ -848,6 +899,7 @@ export function createData(config: CreateDataInput) {
   }
 
   let deletionEpoch = 0
+  const evictedAt = new Map<string, number>()
   const deletedAt = new Map<string, number>()
 
   function clearDeleted(sessionID: string) {
@@ -870,6 +922,18 @@ export function createData(config: CreateDataInput) {
       setStore("session", "missing", sessionID, true)
       removeSession(sessionID)
     })
+  }
+
+  /** Whether the chat was deleted or its transcript dropped since `started`: what a read asked then belongs to nobody. */
+  const retired = (sessionID: string, started: number) =>
+    Math.max(deletedAt.get(sessionID) ?? 0, evictedAt.get(sessionID) ?? 0) > started
+
+  /** Lets go of the reads of a chat's transcript that run, so that the next one neither waits for them nor meets them. */
+  function retireReads(sessionID: string) {
+    const key = `session.message:${sessionID}`
+    if (sync.pending(key) || messageLoads.has(sessionID)) evictedAt.set(sessionID, ++deletionEpoch)
+    sync.forget(key)
+    messageLoads.delete(sessionID)
   }
 
   function evictMissing(error: unknown): never {
@@ -1018,7 +1082,7 @@ export function createData(config: CreateDataInput) {
     sync.invalidate(`session:${sessionID}`)
     sync.invalidate(`session.family:${sessionID}`)
     sync.invalidate(`session.pending:${sessionID}`)
-    sync.invalidate(`session.message:${sessionID}`)
+    retireReads(sessionID)
     sync.invalidate(`session.permission:${sessionID}`)
     sync.invalidate(`session.form:${sessionID}:`)
     setStore(
@@ -1059,12 +1123,15 @@ export function createData(config: CreateDataInput) {
   ) {
     // What else these events changed is as the last of them left it.
     const { thinking, retry, compactingSince } = store.session
+    read.events.forEach(noteStart)
     const now = { thinking: thinking[sessionID], retry: retry[sessionID], since: compactingSince[sessionID] }
     const result = Reread.replay({
       ...read,
       events: read.events.filter(Reread.ofSession),
       edit: (change) => message.update(sessionID, change),
-      revert: (to) => message.revert(sessionID, to),
+      revert: (to) => {
+        if (!message.revert(sessionID, to)) message.revertAll(sessionID)
+      },
       textAgain: () => message.textAgain(sessionID),
       apply: handleEvent,
     })
@@ -1104,6 +1171,8 @@ export function createData(config: CreateDataInput) {
         activeUpdates = updates
         thinkingUpdates.clear()
         lastRead.clear()
+        streaming.forEach((key) => cut.add(key))
+        streaming.clear()
         refresh(() =>
           api()
             .session.active()
@@ -1224,9 +1293,10 @@ export function createData(config: CreateDataInput) {
         return
       }
       case "session.model.selected": {
-        const previous = event.data.previous ?? store.session.info[event.data.sessionID]?.model
+        const current = store.session.info[event.data.sessionID]?.model
+        const previous = event.data.previous ?? (current ? { ...current } : undefined)
         if (store.session.info[event.data.sessionID])
-          setStore("session", "info", event.data.sessionID, "model", event.data.model)
+          setStore("session", "info", event.data.sessionID, "model", reconcile(event.data.model))
         if (!store.session.message[event.data.sessionID]) return
         message.insert(event.data.sessionID, {
           id: SessionMessage.ID.fromEvent(event.id),
@@ -1310,6 +1380,12 @@ export function createData(config: CreateDataInput) {
           setStore("session", "info", event.data.sessionID, "time", "archived", undefined)
         return
       case "session.moved": {
+        const move = {
+          location: event.data.location,
+          projectID: event.data.projectID,
+          subpath: event.data.subpath,
+        }
+        sessionReads.forEach((moves) => moves.set(event.data.sessionID, move))
         const current = store.session.info[event.data.sessionID]
         if (current) {
           const previous = {
@@ -1317,9 +1393,8 @@ export function createData(config: CreateDataInput) {
             projectID: current.projectID,
             subpath: current.subpath,
           }
-          setStore("session", "info", event.data.sessionID, "location", event.data.location)
-          setStore("session", "info", event.data.sessionID, "projectID", event.data.projectID)
-          setStore("session", "info", event.data.sessionID, "subpath", event.data.subpath)
+          // The whole location: one written into the old would keep what the new one lacks.
+          setStore("session", "info", event.data.sessionID, move)
           message.insert(event.data.sessionID, {
             id: SessionMessage.ID.fromEvent(event.id),
             type: "location-switched",
@@ -1460,6 +1535,7 @@ export function createData(config: CreateDataInput) {
           if (existing?.type === "assistant") {
             existing.agent = event.data.agent
             existing.model = event.data.model
+            existing.credentialID = event.data.credentialID
             existing.retry = undefined
             existing.error = undefined
             existing.finish = undefined
@@ -1475,15 +1551,16 @@ export function createData(config: CreateDataInput) {
             return
           }
           const currentAssistant = message.activeAssistant(draft)
-          if (currentAssistant) {
-            currentAssistant.retry = undefined
-            currentAssistant.time.completed = event.created
-          }
+          if (currentAssistant) currentAssistant.time.completed = event.created
+          // A failed stream can project retry state onto an assistant that already completed.
+          const latestAssistant = message.latestAssistant(draft)
+          if (latestAssistant) latestAssistant.retry = undefined
           message.append(draft, index, {
             id: event.data.assistantMessageID,
             type: "assistant",
             agent: event.data.agent,
             model: event.data.model,
+            credentialID: event.data.credentialID,
             metadata: event.metadata,
             content: [],
             snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,
@@ -1540,15 +1617,24 @@ export function createData(config: CreateDataInput) {
         return
       case "session.text.started":
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
+          noteStart(event)
           assistant.content.push({ type: "text", text: "" })
         })
         return
       case "session.text.delta":
         message.editText(event.data.sessionID, event.data.assistantMessageID, (text) => {
-          text.text += event.data.delta
+          const { delta, offset } = event.data
+          if (offset === undefined) {
+            if (follows(streamKey("text", event.data), text.text)) text.text += delta
+            return
+          }
+          // openforge: it says its place, so only what the text lacks is added, whatever a read held of it. After a gap
+          // the text waits for a read or its end.
+          if (text.text.length >= offset) text.text += delta.slice(text.text.length - offset)
         })
         return
       case "session.text.ended":
+        noteEnd(streamKey("text", event.data))
         message.editText(event.data.sessionID, event.data.assistantMessageID, (text) => {
           text.text = event.data.text
         })
@@ -1618,6 +1704,7 @@ export function createData(config: CreateDataInput) {
         return
       case "session.reasoning.started":
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
+          noteStart(event)
           assistant.content.push({
             type: "reasoning",
             text: "",
@@ -1628,10 +1715,12 @@ export function createData(config: CreateDataInput) {
         return
       case "session.reasoning.delta":
         message.editReasoning(event.data.sessionID, event.data.assistantMessageID, (reasoning) => {
+          if (!follows(streamKey("reasoning", event.data), reasoning.text)) return
           reasoning.text += event.data.delta
         })
         return
       case "session.reasoning.ended":
+        noteEnd(streamKey("reasoning", event.data))
         message.editReasoning(event.data.sessionID, event.data.assistantMessageID, (reasoning) => {
           reasoning.text = event.data.text
           reasoning.time = {
@@ -1680,8 +1769,8 @@ export function createData(config: CreateDataInput) {
         setThinking(event.data.sessionID, undefined)
         if (store.session.retry[event.data.sessionID]) setStore("session", "retry", event.data.sessionID, undefined)
         message.update(event.data.sessionID, (draft) => {
-          const currentAssistant = message.activeAssistant(draft)
-          if (currentAssistant) currentAssistant.retry = undefined
+          const latestAssistant = message.latestAssistant(draft)
+          if (latestAssistant) latestAssistant.retry = undefined
         })
         if (event.type === "session.execution.interrupted" && event.data.reason === "shutdown") return
         // Mirror the projected idle marker so turn boundaries match before the next message read.
@@ -1732,14 +1821,22 @@ export function createData(config: CreateDataInput) {
         if (store.session.info[event.data.sessionID]) {
           setStore("session", "info", event.data.sessionID, "revert", undefined)
         }
-        // The projector also deletes inbox items enqueued at or after the boundary without a cancel event.
-        setStore(
-          "session",
-          "pending",
-          event.data.sessionID,
-          (store.session.pending[event.data.sessionID] ?? []).filter((item) => item.id < event.data.to),
-        )
-        message.revert(event.data.sessionID, event.data.to)
+        // The projector also deletes inbox items enqueued at or after the boundary without a cancel event. Prompt IDs
+        // minted by `ascending()` sort in admission order, so this hides those at once; other IDs (automation prompts
+        // are `msg_aut_*`) do not, in either direction, so read the inbox again to settle what is left.
+        const pending = store.session.pending[event.data.sessionID] ?? []
+        if (pending.length) {
+          setStore(
+            "session",
+            "pending",
+            event.data.sessionID,
+            pending.filter((item) => item.id < event.data.to),
+          )
+          sync.invalidate(`session.pending:${event.data.sessionID}`)
+          refresh(() => result.session.pending.sync(event.data.sessionID))
+        }
+        if (messagesHoldIt || message.revert(event.data.sessionID, event.data.to)) return
+        message.revertAll(event.data.sessionID)
         return
       case "session.compaction.writing":
         if (!store.session.message[event.data.sessionID]) return
@@ -1774,6 +1871,7 @@ export function createData(config: CreateDataInput) {
               status: "completed",
               reason: event.data.reason,
               model: event.data.model,
+              credentialID: event.data.credentialID,
               native: event.data.native,
               summary: event.data.text,
               writer: event.data.writer,
@@ -1791,6 +1889,7 @@ export function createData(config: CreateDataInput) {
             status: "completed",
             reason: event.data.reason,
             model: event.data.model,
+            credentialID: event.data.credentialID,
             native: event.data.native,
             summary: event.data.text,
             writer: event.data.writer,
@@ -2468,25 +2567,31 @@ export function createData(config: CreateDataInput) {
       sync(sessionID: string, options?: { children?: boolean }) {
         return sync.run(options?.children ? `session.family:${sessionID}` : `session:${sessionID}`, async () => {
           const started = deletionEpoch
-          const [info, children] = await Promise.all([
-            api().session.get({ sessionID }).catch(evictMissing),
-            options?.children ? listChildren({ parentID: sessionID, order: "desc", limit: CHILD_PAGE }) : [],
-          ])
-          const sessions = [info, ...children].filter((session) => (deletedAt.get(session.id) ?? 0) <= started)
-          batch(() => {
-            setStore(
-              "session",
-              "info",
-              produce((draft) => {
-                for (const session of sessions) draft[session.id] = session
-              }),
-            )
-            for (const session of sessions) {
-              clearDeleted(session.id)
-              sync.complete(`session:${session.id}`)
-              registerSession(session.id)
-            }
-          })
+          const moves = new Map<string, Move>()
+          sessionReads.add(moves)
+          try {
+            const [info, children] = await Promise.all([
+              api().session.get({ sessionID }).catch(evictMissing),
+              options?.children ? listChildren({ parentID: sessionID, order: "desc", limit: CHILD_PAGE }) : [],
+            ])
+            const sessions = [info, ...children].filter((session) => (deletedAt.get(session.id) ?? 0) <= started)
+            batch(() => {
+              setStore(
+                "session",
+                "info",
+                produce((draft) => {
+                  for (const session of sessions) draft[session.id] = { ...session, ...moves.get(session.id) }
+                }),
+              )
+              for (const session of sessions) {
+                clearDeleted(session.id)
+                sync.complete(`session:${session.id}`)
+                registerSession(session.id)
+              }
+            })
+          } finally {
+            sessionReads.delete(moves)
+          }
         })
       },
       invalidate(sessionID: string) {
@@ -2540,7 +2645,7 @@ export function createData(config: CreateDataInput) {
                   order: "desc",
                 })
                 .catch(evictMissing)
-              if ((deletedAt.get(sessionID) ?? 0) > started) return
+              if (retired(sessionID, started)) return
               const pages = [newest]
               const read = () => pages.flatMap((page) => page.data).toReversed()
               // More than one page arrived while its events were missed, so messages lie between the newest page and
@@ -2550,7 +2655,7 @@ export function createData(config: CreateDataInput) {
                 const next = pages.at(-1)?.cursor.next
                 if (!next || !apart(history(), read())) break
                 pages.push(await api().message.list({ sessionID, limit, cursor: next }).catch(evictMissing))
-                if ((deletedAt.get(sessionID) ?? 0) > started) return
+                if (retired(sessionID, started)) return
               }
               const fetched = read().map(stored)
               // A kept message that was still running may have changed while its events were missed.
@@ -2566,7 +2671,7 @@ export function createData(config: CreateDataInput) {
                   )
                 ).flatMap((item) => (item ? [[item.id, item] as const] : [])),
               )
-              if ((deletedAt.get(sessionID) ?? 0) > started) return
+              if (retired(sessionID, started)) return
               // Same protection as the pending sync: a re-fetch racing an
               // admission must not wipe its local transcript row.
               const ids = new Set(fetched.map((item) => item.id))
@@ -2630,7 +2735,7 @@ export function createData(config: CreateDataInput) {
           if (busy() || !anchored.has(sessionID)) return
           const started = deletionEpoch
           const page = await api().message.list({ sessionID, limit: keep, order: "desc" })
-          if ((deletedAt.get(sessionID) ?? 0) > started || busy() || options?.when?.() === false) return
+          if (retired(sessionID, started) || busy() || options?.when?.() === false) return
           const oldest = page.data.at(-1)
           const held = store.session.message[sessionID] ?? []
           const at = oldest ? held.findIndex((item) => item.id === oldest.id) : -1
@@ -2677,6 +2782,7 @@ export function createData(config: CreateDataInput) {
           }
           const cursor = store.session.messageCursor[sessionID]
           if (!cursor || signal?.aborted) return
+          const started = deletionEpoch
           setStore("session", "messageLoading", sessionID, true)
           const key = `session.message:${sessionID}`
           const request = reads
@@ -2692,7 +2798,7 @@ export function createData(config: CreateDataInput) {
                   },
                   { signal },
                 )
-                if (signal?.aborted) return
+                if (signal?.aborted || retired(sessionID, started)) return
                 pages.push({ seq: response.seq ?? undefined, messages: response.data.map(stored) })
                 next = response.cursor.next ?? undefined
                 if (until ? response.data.some((item) => item.id === until) : !options?.all) break
@@ -2727,7 +2833,9 @@ export function createData(config: CreateDataInput) {
             .catch((error) => {
               if (!signal?.aborted) throw error
             })
-            .finally(() => setStore("session", "messageLoading", sessionID, false))
+            .finally(() => {
+              if (!retired(sessionID, started)) setStore("session", "messageLoading", sessionID, false)
+            })
           track(messageLoads, sessionID, request)
           await request
         },
@@ -2759,7 +2867,10 @@ export function createData(config: CreateDataInput) {
               const started = deletionEpoch
               const list = await api().permission.list({ sessionID }).catch(evictMissing)
               if ((deletedAt.get(sessionID) ?? 0) > started) return
-              setRequests(() => setStore("session", "permission", sessionID, list), meanwhile(key))
+              const events = meanwhile(key)
+              // Most synced sessions have nothing pending; storing an empty list still wakes every family reader.
+              if (!list.length && !events.length && !store.session.permission[sessionID]?.length) return
+              setRequests(() => setStore("session", "permission", sessionID, list), events)
             }),
           )
         },
@@ -2834,7 +2945,9 @@ export function createData(config: CreateDataInput) {
               const started = deletionEpoch
               const list = await api().session.form.list({ sessionID }).catch(evictMissing)
               if ((deletedAt.get(sessionID) ?? 0) > started) return
-              setRequests(() => setStore("session", "form", sessionID, list), meanwhile(about))
+              const events = meanwhile(about)
+              if (!list.length && !events.length && !store.session.form[sessionID]?.length) return
+              setRequests(() => setStore("session", "form", sessionID, list), events)
             }),
           )
         },
@@ -3061,7 +3174,12 @@ export function createData(config: CreateDataInput) {
       if (!Reread.ofSession(details)) return handleEvent(details)
       const held = lastRead.get(details.data.sessionID)
       const does = held ? Reread.late(details, held) : "all"
-      if (does === "nothing") return
+      if (does === "nothing") {
+        // The read held the part before its start came; its pieces come after this.
+        if ("assistantMessageID" in details.data && index(details.data.sessionID).has(details.data.assistantMessageID))
+          noteStart(details)
+        return
+      }
       if (does === "taken back" && details.type === "session.inbox.delivered")
         retractLocal(details.data.sessionID, details.data.inboxID)
       if (does === "text again") message.textAgain(details.data.sessionID)

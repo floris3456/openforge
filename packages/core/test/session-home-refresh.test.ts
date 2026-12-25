@@ -2,8 +2,7 @@ import path from "node:path"
 import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
 import { DateTime, Deferred, Effect, Fiber, Layer } from "effect"
-import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -32,11 +31,12 @@ import { connected, git, sparseHome } from "./fixture/machine-home"
 import { offlineModels } from "./fixture/models"
 import { it } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
+import { languageModel } from "../../ai/test/lib/model"
 
 // Workspace spec `docs/specs/enter-remote-folder.md`, section 9, "Kept current": a chat that starts at a home of a
 // machine's folder brings the home's own files up to date first, as an enter does, and never waits long for it.
 
-const llm = TestLLM.testLayer({ fallback: TestLLM.text("Done", "done") })
+const llm = TestLLM.layer({ fallback: TestLLM.text("Done", "done") })
 
 /**
  * A start waits long enough here for a refresh on a busy computer, which the real 3 seconds may not be. A test of a slow
@@ -54,7 +54,7 @@ const services = (watch: boolean, wait: "patient" | "real" = "patient") =>
         ...(wait === "patient"
           ? [SessionHomeRefresh.node.replace(SessionHomeRefresh.configured({ wait: "15 seconds" }))]
           : []),
-        LayerNodePlatform.llmClient.replace(llm),
+        LayerNodePlatform.aiClient.replace(llm),
         Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
         SessionRunnerModel.node.replace(
           Layer.succeed(SessionRunnerModel.Service, {
@@ -62,7 +62,11 @@ const services = (watch: boolean, wait: "patient" | "real" = "patient") =>
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({ id: "home", provider: "test", route: OpenAIChat.route }),
+                  languageModel({
+                    id: "home",
+                    provider: "test",
+                    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+                  }),
                   {
                     capabilities: { tools: true, input: ["text"], output: ["text"] },
                     cost: [],

@@ -1,5 +1,5 @@
 import type { BoxRenderable, NativeImage } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
 import { createMediaSource } from "../component/media-source"
 import { Keymap } from "../context/keymap"

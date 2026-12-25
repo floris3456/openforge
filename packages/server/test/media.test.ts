@@ -129,6 +129,7 @@ it.live("serves stored media as refs only to clients that opt in", () =>
                 bytes: size(png),
               },
               {
+                // openforge: a text file goes by its reference too; upstream's new store keeps texts in the message.
                 uri: media(text),
                 mime: "text/plain",
                 source: { type: "uri", uri: "file:///workspace/readme.txt" },

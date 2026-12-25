@@ -4,13 +4,17 @@ import {
   ai,
   AIError,
   AssistantMessage,
-  LanguageModel,
+  type HttpMiddleware,
   type LLMRequest,
   type Message,
-  type Usage,
+  Usage,
 } from "@opencode/ai/effect"
-import { AnthropicMessages, OpenAICompatibleResponses, StartBinding } from "@opencode/ai/protocols"
-import type { CompactionRequest, HttpMiddleware } from "@opencode/ai/route"
+import {
+  AnthropicMessages,
+  OpenAICompatibleResponses,
+  protocolOf,
+  type CompactionRequest,
+} from "@opencode/ai/openforge"
 import type { SessionID } from "@opencode/schema/session-id"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { EarlierMessages } from "@opencode/util/earlier-messages"
@@ -42,42 +46,22 @@ export const provider: string = PacerEndpoint.id
 
 /**
  * The request a chat's next step would send, up to the recent part openforge keeps (`session/compaction.ts`), made a
- * `/responses/compact` request to CPP (spec section 3, "The body"): a Responses chat keeps its own route and model, so
+ * `/responses/compact` request to CPP (spec section 3, "The body"): a Responses chat keeps its own API and model, so
  * the body is the start of the step's bytes as far as `/compact` takes them
- * (`OpenAICompatibleResponses.compact`); a Messages chat's is rendered by the Responses protocol at the same address
+ * (`OpenAICompatibleResponses.compacting`); a Messages chat's is rendered by the Responses protocol at the same address
  * with the same key, in the form CPP renders back into the step's own blocks: its system parts as a first `system` item
- * with a part each (`OpenAICompatibleResponses.compactSystemParts`), and its thinking blocks, signed or redacted, as
- * reasoning items in their places ({@link thinking}).
+ * with a part each, and its thinking blocks, signed or redacted, as reasoning items in their places
+ * ({@link thinking}).
  */
 export function responses(request: LLMRequest): LLMRequest & Pick<CompactionRequest, "model"> {
-  const route = request.model.route
-  const model =
-    route.protocol === OpenAICompatibleResponses.route.protocol
-      ? LanguageModel.update(request.model, {
-          route: route.with({ compact: { endpoint: OpenAICompatibleResponses.compact } }),
-        })
-      : OpenAICompatibleResponses.route
-          .with({
-            provider: route.provider ?? request.model.provider,
-            providerMetadataKey: OpenAICompatibleResponses.route.providerMetadataKey,
-            endpoint: { baseURL: route.endpoint.baseURL },
-            auth: route.auth,
-            compact: { endpoint: OpenAICompatibleResponses.compactSystemParts },
-          })
-          .model({
-            id: request.model.id,
-            // CPP turns them back into the step's own messages, whatever the Responses protocol gives this model.
-            capabilities: {
-              tools: { updates: StartBinding.of(request.model)?.tools ? ["add", "replace", "remove"] : [] },
-            },
-          })
-  const key = model.route.providerMetadataKey ?? model.provider
+  const model = OpenAICompatibleResponses.compacting(request.model)
+  const key = model.api.metadataKey ?? model.provider
   const messages =
-    route.protocol === AnthropicMessages.protocol.id
+    protocolOf(request.model) === AnthropicMessages.protocol.id
       ? request.messages.map((message) => thinking(message, request, key))
       : request.messages
   const next = { ...request, model, messages }
-  if (!ai.canCompact(next)) throw new Error("A route with a compact endpoint can compact")
+  if (!ai.canCompact(next)) throw new Error("A model with a compact endpoint can compact")
   return next
 }
 
@@ -104,7 +88,7 @@ function thinking(message: Message, request: LLMRequest, key: string) {
         {
           type: "reasoning",
           text: block.type === "thinking" ? block.thinking : "",
-          providerMetadata: { [key]: { reasoningEncryptedContent: encrypted } },
+          native: { [key]: { reasoningEncryptedContent: encrypted } },
         },
       ]
     }),
@@ -202,7 +186,7 @@ export function sizeOf(
   const bytes = (text: string) => new TextEncoder().encode(text).byteLength
   const written = EarlierMessages.split(summary)?.summary ?? summary
   const estimated = usage.reasoningTokens === undefined && thought
-  const tokens = estimated ? Math.min(output, Token.estimate(written)) : usage.visibleOutputTokens
+  const tokens = estimated ? Math.min(output, Token.estimate(written)) : Usage.visibleOutputTokens(usage)
   const added = tokens > 0 ? Math.round((bytes(summary) - bytes(written)) / (bytes(written) / tokens)) : 0
   return {
     output,
@@ -225,10 +209,11 @@ export function fallback(failure: Failure | unknown) {
   if (!(failure instanceof AIError)) return "it failed"
   if (rootCause(failure) instanceof PacerSummaryStream.Cut) return "its answer broke off"
   const reason = failure.reason
-  if (reason._tag === "InvalidProviderOutput") return "no readable summary"
+  if (reason._tag === "InvalidOutput" || (reason._tag === "Provider" && reason.problem === "incomplete-stream"))
+    return "no readable summary"
   if (reason.http?.status !== undefined && (reason.http.status < 200 || reason.http.status >= 300))
     return `it answered ${PacerSummaryStream.status(reason.http.status)}`
-  if (reason._tag === "Transport") return "it could not be reached"
+  if (reason._tag === "Network" || reason._tag === "Timeout") return "it could not be reached"
   return "it failed"
 }
 

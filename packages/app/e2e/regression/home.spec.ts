@@ -211,6 +211,7 @@ test("the session context menu renames, exports, and deletes a Home session", as
     "Open",
     "Open in background",
     "Rename",
+    "Regenerate title",
     "Copy",
     "Export…",
     "Delete…",
@@ -703,7 +704,7 @@ test("a server whose saved password changes works with the new password", async 
   await page.getByRole("menuitem", { name: "Edit", exact: true }).click()
   const editor = page.getByRole("dialog", { name: "Edit server" })
   await editor.getByPlaceholder("password").fill("new-password")
-  // The server now rejects the old password, as after `opencode service set password`.
+  // The server now rejects the old password, as after `openforge service set password`.
   accepted.password = "new-password"
   await editor.getByRole("button", { name: "Save", exact: true }).click()
   await expect(editor).toHaveCount(0)

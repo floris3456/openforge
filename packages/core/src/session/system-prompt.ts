@@ -2,6 +2,17 @@ export * as SessionSystemPrompt from "./system-prompt.js"
 
 import PROMPT from "./runner/prompt/system.txt"
 
+/** openforge: our own line on parallel calls (`prompt/system.txt`), which full Code Mode's takes the place of. */
+export const PARALLEL_TOOLS_LINE =
+  "- Each tool call re-sends the whole conversation, so a round of calls costs far more than a larger read: before reading or searching, list everything you need and get it in one parallel batch."
+
+export const CODEMODE_PARALLEL_LINE = [
+  "- In Code Mode, every call is a full model turn, so don't spend one on a single read, search, or shell command. Batch everything a decision needs into one script: run independent calls concurrently with `Promise.allSettled` (one failure won't cancel the rest), and run dependent steps sequentially in the same script. Start a new call only when the next step depends on inspecting the result first:",
+  "  ```js",
+  "  const [first, second] = await Promise.allSettled([readOneThing(), searchAnother()])",
+  "  ```",
+].join("\n")
+
 export function make(tools: string[]) {
   return render(PROMPT, tools)
 }

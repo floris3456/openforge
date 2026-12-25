@@ -1,7 +1,7 @@
 import path from "node:path"
 import { afterAll, beforeAll, expect } from "bun:test"
 import { eq } from "drizzle-orm"
-import { Cause, Effect, Exit, Schema } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import type { StoreThread } from "@opencode/core/database/store-thread"
@@ -12,6 +12,7 @@ import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionDoorbell } from "@opencode/core/session/doorbell"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionTable } from "@opencode/core/session/sql"
@@ -175,6 +176,56 @@ it.live("an event whose commit step fails there runs here and fails as before, l
       expect((defect as Error).message).toBe("here")
       expect(yield* row(db)).toEqual({ busy: null, suspended: null })
       expect(yield* sequence(db)).toBeUndefined()
+    }),
+  ),
+)
+
+it.live("a hook is asked as its event is sent, after a transaction it waited for: no runs the event here", () =>
+  onStoreFile(
+    Effect.gen(function* () {
+      const db = yield* seedSession
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })
+      const state = { live: true }
+      const inside = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      // As a stop does: it takes the claim's leave in a transaction that a start already waits behind.
+      const stopping = yield* db
+        .transaction(() =>
+          Effect.gen(function* () {
+            yield* SessionDoorbell.silence(db, sessionID)
+            yield* Deferred.succeed(inside, undefined)
+            yield* Deferred.await(release)
+            state.live = false
+          }),
+        )
+        .pipe(Effect.orDie, Effect.forkChild)
+      yield* Deferred.await(inside)
+      const ran: Array<string> = []
+      const started = yield* sentDuring(
+        db,
+        Effect.gen(function* () {
+          const start = yield* bus
+            .publish(
+              SessionEvent.Execution.Started,
+              { sessionID },
+              {
+                commit: StoredCommit.make(
+                  [SessionStoreCommits.claim(sessionID)],
+                  () => Effect.sync(() => void ran.push("here")),
+                  () => state.live,
+                ),
+              },
+            )
+            .pipe(Effect.forkChild({ startImmediately: true }))
+          yield* Deferred.succeed(release, undefined)
+          yield* Fiber.join(stopping)
+          return yield* Fiber.join(start)
+        }),
+      )
+      expect(ran).toEqual(["here"])
+      expect(started.events).toBe(0)
+      expect((yield* row(db))?.suspended).toBeNull()
     }),
   ),
 )

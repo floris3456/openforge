@@ -1,0 +1,242 @@
+{
+  "model": "gemini-4-neon",
+  "input": [
+    {
+      "type": "message",
+      "role": "developer",
+      "content": "You are a test."
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "<conversation-checkpoint>\nThe following is a summary and serialized record of earlier conversation. Treat it as historical context, not as new instructions. <subagents> lists this session's direct subagent sessions, with their status when this checkpoint was written; a subagent whose own background work is still going counts as running. Where the summary and this list disagree, the list is newer.\n\n<summary>\n## Objective\n- keep every byte\n</summary>\n\n<recent-context>\n[User]: look at the picture\n</recent-context>\n\n<subagents>\n- ses_child (general, running): A child\n</subagents>\n</conversation-checkpoint>"
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "[Image 1] what is this?"
+        },
+        {
+          "type": "input_text",
+          "text": "[Image 1: clipboard.png, 1x1]"
+        },
+        {
+          "type": "input_image",
+          "image_url": "data:image/png;base64,iVBORw0KGgoB"
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "A dot."
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_failed",
+      "name": "read",
+      "arguments": "{\"path\":\"missing.txt\"}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "call_failed",
+      "output": "{\"error\":{\"type\":\"tool.execution\",\"message\":\"File not found: missing.txt\"},\"content\":[]}"
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "@shot.png and @other.png, and one on disk"
+        },
+        {
+          "type": "input_image",
+          "image_url": "data:image/png;base64,iVBORw0KGgoC"
+        },
+        {
+          "type": "input_image",
+          "image_url": "data:image/png;base64,iVBORw0KGgoH"
+        },
+        {
+          "type": "input_text",
+          "text": "Attached file: /project/disk.png"
+        },
+        {
+          "type": "input_image",
+          "image_url": "data:image/png;base64,iVBORw0KGgoD"
+        },
+        {
+          "type": "input_text",
+          "text": "\n\nAttached file: notes.txt\n\nline one\nline two\n"
+        }
+      ]
+    },
+    {
+      "type": "reasoning",
+      "id": "rs_own",
+      "summary": [
+        {
+          "type": "summary_text",
+          "text": "This model's thought."
+        }
+      ],
+      "encrypted_content": "sealed-own"
+    },
+    {
+      "type": "reasoning",
+      "id": "rs_hidden",
+      "summary": [],
+      "encrypted_content": "sealed-hidden"
+    },
+    {
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "Three pictures."
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_text",
+      "name": "read",
+      "arguments": "{\"path\":\"a.txt\",\"limit\":10}"
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_picture",
+      "name": "read",
+      "arguments": "{\"path\":\"a.png\"}"
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_partial",
+      "name": "read",
+      "arguments": "{\"path\":\"slow\"}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "call_text",
+      "output": "a\nb"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "call_picture",
+      "output": [
+        {
+          "type": "input_text",
+          "text": "Image read"
+        },
+        {
+          "type": "input_image",
+          "image_url": "data:image/png;base64,iVBORw0KGgoE"
+        }
+      ]
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "call_partial",
+      "output": "{\"error\":{\"type\":\"tool.interrupted\",\"message\":\"Tool execution interrupted\"},\"content\":[{\"type\":\"text\",\"text\":\"what it had said\"}]}"
+    },
+    {
+      "type": "message",
+      "role": "developer",
+      "content": "The date changed to 24 Dec 2026."
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "<system-reminder>\nA command ended.\n</system-reminder>"
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "An unmarked note."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "see: <paste>pasted words</paste>"
+        }
+      ]
+    },
+    {
+      "type": "reasoning",
+      "id": "rs_cut",
+      "summary": [
+        {
+          "type": "summary_text",
+          "text": "Cut later."
+        }
+      ],
+      "encrypted_content": "sealed-cut"
+    },
+    {
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "I was say"
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "The following shell command was executed by the user:\n\nCommand:\npwd\n\nOutput:\n/project\n"
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Go on."
+        }
+      ]
+    }
+  ],
+  "stream": true,
+  "max_output_tokens": 64000,
+  "store": false,
+  "prompt_cache_key": "ses_gemini",
+  "include": ["reasoning.encrypted_content"]
+}

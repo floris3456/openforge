@@ -6,14 +6,19 @@ import { PTY_CONNECT_PATH, PTY_CONNECT_TICKET_QUERY } from "@opencode/protocol/g
 import { PERSISTENT_PTY_CONNECT_PATH } from "@opencode/protocol/groups/persistent-pty"
 import { MCP_CLIENT_PATH } from "@opencode/protocol/groups/mcp"
 import { BROWSER_TUNNEL_PATH, hasBrowserTunnelUpgrade } from "@opencode/protocol/groups/experimental/browser-tunnel"
-import { isWebSocketUpgrade, MACHINE_LINK_PATH } from "@opencode/protocol/groups/machine"
+import {
+  isWebSocketUpgrade,
+  MACHINE_FILE_READ_PATH,
+  MACHINE_FILE_TICKET_QUERY,
+  MACHINE_LINK_PATH,
+} from "@opencode/protocol/groups/machine"
 import { PAIRING_CONNECT_PATH } from "@opencode/protocol/groups/server"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { Effect, Layer, Redacted } from "effect"
 import { Base64 } from "effect/encoding"
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 
-const AUTH_TOKEN_QUERY = "auth_token"
+export const AUTH_TOKEN_QUERY = "auth_token"
 const WWW_AUTHENTICATE = 'Basic realm="Secure Area"'
 
 function emptyCredential() {
@@ -84,18 +89,23 @@ export function inspectToken(request: HttpServerRequest.HttpServerRequest, path:
 }
 
 export function authorizedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
-  return credentialFromRequest(request).pipe(
-    Effect.map((credential) => ServerAuth.authorized(credential, config) || authorizedSessionCookie(request, config)),
-  )
+  return credentialFromRequest(request).pipe(Effect.map((credential) => ServerAuth.authorized(credential, config)))
 }
 
-function authorizedSessionCookie(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
-  const token = request.cookies[ServerAuth.sessionCookieName(request.headers.host)]
-  if (!token) return false
-  // Same-site pages on other ports still send this cookie, so only same-origin requests may use it.
-  const origin = request.headers.origin
-  if (origin !== undefined && URL.parse(origin)?.host !== request.headers.host) return false
-  return ServerAuth.verifySession(token, config)
+/** Whether the request signs in with a session token issued by a pairing link rather than the server password. */
+export function pairedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
+  return pairedUntil(request, config).pipe(Effect.map((end) => end !== undefined))
+}
+
+/** When the paired session the request signs in with ends, in milliseconds; undefined without one. */
+export function pairedUntil(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
+  return credentialFromRequest(request).pipe(
+    Effect.map((credential) =>
+      ServerAuth.accepts(credential.username, config)
+        ? ServerAuth.sessionEnd(Redacted.value(credential.password), config)
+        : undefined,
+    ),
+  )
 }
 
 export const authorizationLayer = Layer.effect(
@@ -129,6 +139,14 @@ export const authorizationLayer = Layer.effect(
         // request to the route is checked like the rest, and with machines off the handler answers the upgrade as an
         // unknown route.
         if (route.route.path === MACHINE_LINK_PATH && isWebSocketUpgrade(request)) return yield* effect
+        // Media elements cannot send credentials, so a machine file read may carry a signed ticket instead. Verify the
+        // ticket against the router's parsed path here so authorization and handler see the exact same parameters.
+        if (route.route.path === MACHINE_FILE_READ_PATH && (request.method === "GET" || request.method === "HEAD")) {
+          const ticket = singleSearchParam(params, MACHINE_FILE_TICKET_QUERY)
+          const path = singleSearchParam(params, "path")
+          if (ticket !== undefined && path !== undefined && ServerAuth.verifyFileTicket(ticket, path, config))
+            return yield* effect
+        }
         // Browser stream tunnel upgrades authenticate with a short-lived, single-use attachment-bound ticket
         // in the x-opencode-browser-ticket header, consumed atomically by the handler.
         if (route.route.path === BROWSER_TUNNEL_PATH && hasBrowserTunnelUpgrade(request)) return yield* effect

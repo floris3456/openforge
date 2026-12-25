@@ -1,6 +1,6 @@
 export * as SessionInPieces from "./in-pieces.js"
 
-import { EventLoop } from "@opencode/ai/route"
+import { EventLoop } from "@opencode/ai/openforge"
 import { and, asc, eq, gt, inArray } from "drizzle-orm"
 import { Effect } from "effect"
 import { chunksOf } from "effect/Array"
@@ -12,6 +12,7 @@ import { type MessageDecodeError, ReadUnsettledError } from "./error.js"
 import { SessionHistory } from "./history.js"
 import { SessionKept } from "./kept-history.js"
 import type { SessionMessage } from "./message.js"
+import { LiveText } from "./runner/live-text.js"
 import { LiveToolMetadata } from "./runner/live-tool-metadata.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionMessageTable } from "./sql.js"
@@ -88,7 +89,7 @@ const attempt = Effect.fnUntraced(function* <A, B, E, R>(
     pace()
     yield* giveWay
     for (const row of yield* SessionBlob.hydrate(db, whole)) {
-      const message = LiveToolMetadata.overlay(yield* SessionHistory.decodeMessageRow(row))
+      const message = LiveText.overlay(LiveToolMetadata.overlay(yield* SessionHistory.decodeMessageRow(row)))
       if (message.type === "shell") shells.set(message.shellID, row.id)
       const made = each(message)
       messages.set(row.id, made)

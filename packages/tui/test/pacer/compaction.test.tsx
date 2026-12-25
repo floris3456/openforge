@@ -216,7 +216,7 @@ const session = {
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   time: { created: 1, updated: 2 },
 }
-const child = { ...session, id: "ses_child", title: "Look around", parentID: session.id }
+const child = { ...session, id: "ses_child", title: "Look around", parentID: session.id, cost: 0.45 }
 const finished = {
   id: "msg_c1",
   type: "compaction",
@@ -282,6 +282,8 @@ async function chat(messages: readonly unknown[], width = 120, height = 40) {
       if (url.pathname === "/api/model") return json({ location: { directory }, data: [listed] })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
       if (url.pathname === `/api/session/${child.id}`) return json({ data: child })
+      if (url.pathname === "/api/session" && url.searchParams.get("parentID") === session.id)
+        return json({ data: [child], cursor: {} })
       if (url.pathname === `/api/session/${session.id}/message`)
         return json({ data: messages.toReversed(), cursor: {} })
       if (
@@ -410,7 +412,7 @@ describe("in the chat", () => {
       data: { sessionID: child.id, reason: "auto" },
     })
     expect(row(await setup.waitForFrame((frame) => row(frame)?.includes("compacting") === true))).toMatch(
-      /Explore Subagent — Look around.* compacting \d+\.\ds/,
+      /Explore Subagent — Look around · \$0\.45.* compacting \d+\.\ds/,
     )
     setup.events.emit({
       ...event,

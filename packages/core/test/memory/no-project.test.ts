@@ -2,11 +2,13 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 import { afterAll, describe, expect } from "bun:test"
-import { LanguageModel, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
+import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
+import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -19,6 +21,7 @@ import { InstructionBuiltIns } from "@opencode/core/instructions/builtins"
 import { Instructions } from "@opencode/core/instructions/index"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
+import { makeLocationServiceMap } from "../fixture/location-service-map"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
 import { McpInstructions } from "@opencode/core/mcp/instructions"
@@ -60,8 +63,8 @@ import { initRepo } from "../fixture/git"
 import { promptLocationNode } from "../fixture/prompt-location"
 import { it } from "../lib/effect"
 import { permissionLayer } from "../lib/permission"
-import { codeModeListings } from "../lib/tool"
 import { catalogOf, codeModeList, endpointAt, key, pacerToolsNode, poll, primeTools, startProxied } from "./fixture"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // The tools of a chat in no project (the workspace's spec `docs/specs/cpp-projects.md`, "What a project is": a chat
 // outside git "names none, makes none and gets no memory and no task tools"), through the real runner over the small
@@ -104,14 +107,18 @@ const client = Layer.fresh(MemoryClient.layer).pipe(
 )
 
 const requests: LLMRequest[] = []
-const testLLM = TestLLM.testLayer({
+const testLLM = TestLLM.layer({
   fallback: TestLLM.text("Done.", "done"),
   transformRequest: (request) => {
     requests.push(request)
     return request
   },
 })
-const model = LanguageModel.make({ id: "fake-model", provider: "fake", route: OpenAIChat.route })
+const model = languageModel({
+  id: "fake-model",
+  provider: "fake",
+  api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+})
 const models = Layer.mock(SessionRunnerModel.Service)({
   select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
   resolve: () =>
@@ -165,7 +172,7 @@ const projectLocations = makeGlobalNode({
       const bus = yield* Bus.Service
       const store = yield* SessionStore.Service
       const projects = yield* Project.Service
-      const map: Context.Service.Shape<typeof LocationServiceMap.Service> = yield* LocationServiceMap.make(
+      const map: Context.Service.Shape<typeof LocationServiceMap.Service> = yield* makeLocationServiceMap(
         (ref: Location.Ref) =>
           LayerNode.compile(
             LayerNode.group([PluginHooks.node, Image.node, Skill.node, Plugin.node, PacerProject.node]),
@@ -203,7 +210,7 @@ const layerAt = (
 ) => {
   const replacements: LayerNode.Replacements = [
     Snapshot.node.replace(Snapshot.noopLayer),
-    LayerNodePlatform.llmClient.replace(testLLM),
+    LayerNodePlatform.aiClient.replace(testLLM),
     SessionRunnerModel.node.replace(models),
     InstructionBuiltIns.node.replace(Layer.mock(InstructionBuiltIns.Service, none)),
     InstructionDiscovery.node.replace(
@@ -233,6 +240,8 @@ const layerAt = (
         isActive: coordinator.isActive,
         resume: coordinator.run,
         wake: coordinator.wake,
+        // The in-memory doorbell never hears the database ring, so a poke rings it.
+        poke: coordinator.wake,
         interrupt: (sessionID) => coordinator.interrupt(sessionID),
         awaitIdle: coordinator.awaitIdle,
       })
@@ -325,7 +334,7 @@ const firstRequest = (directory: string) =>
     return {
       git: location.vcs?.type === "git",
       request: requests[started],
-      task: catalog && codeModeListings(catalog).find((entry) => entry.path === "task")?.line,
+      catalog,
     }
   }).pipe(Effect.provide(layerAt(directory)), Effect.scoped)
 
@@ -419,13 +428,14 @@ const board = (project: string) =>
 const names = (request: LLMRequest | undefined) =>
   (request?.tools ?? []).map((tool) => tool.name).filter((name) => name !== "execute")
 const memoryNames = ["forget", "recall", "remember", "task"]
-/** The Code Mode catalog the request's system prompt holds, from its heading to its last line. */
-const catalogText = (request: LLMRequest | undefined) => {
-  const system = (request?.system ?? []).map((part) => part.text).join("\n\n")
-  return /# Code Mode\n[\s\S]*?## Code Mode tools \(call only inside `execute`\)\n\n(?:- [^\n]*(?:\n(?!\n)[^\n]*)*)/.exec(
-    system,
-  )?.[0]
-}
+const systemText = (request: LLMRequest | undefined) => (request?.system ?? []).map((part) => part.text).join("\n\n")
+// openforge: since v2.6.7 a group's line has no count, and a tool of its own stands among the listed ones: so whole
+// texts are compared.
+/** The catalog as the system prompt holds it, without the top-level tools named in `without`. */
+const catalogText = (catalog: CodeModeCatalog.Inventory | undefined, without: ReadonlyArray<string> = []) =>
+  CodeModeInstructions.render(
+    CodeModeCatalog.build({ tools: (catalog?.tools ?? []).filter((entry) => !without.includes(entry.name)) }),
+  )
 
 describe("a chat in no project", () => {
   it.live("gets no memory tools where they are direct; its other tools are a git chat's, byte for byte", () =>
@@ -439,7 +449,8 @@ describe("a chat in no project", () => {
       expect(names(inGit.request).toSorted()).toEqual(["echo", ...memoryNames])
       expect(names(outsideGit.request)).toEqual(["echo"])
       expect(outsideGit.request?.tools).toEqual(inGit.request?.tools.filter((tool) => !memoryNames.includes(tool.name)))
-      expect(catalogText(outsideGit.request)).toBe(catalogText(inGit.request))
+      expect(systemText(inGit.request)).toContain(catalogText(inGit.catalog))
+      expect(systemText(outsideGit.request)).toContain(catalogText(inGit.catalog))
     }),
   )
 
@@ -455,12 +466,13 @@ describe("a chat in no project", () => {
       expect(names(inGit.request).toSorted()).toEqual(["echo", "forget", "recall", "remember"])
       expect(names(outsideGit.request)).toEqual(["echo"])
       expect(outsideGit.request?.tools).toEqual(inGit.request?.tools.filter((tool) => !memoryNames.includes(tool.name)))
-      const listed = catalogText(inGit.request)
-      expect(inGit.task).toBeDefined()
-      expect(listed).toContain(`\n- task (1 tool)\n${inGit.task}`)
+      const listed = catalogText(inGit.catalog)
+      expect(listed).toContain("- tools.task(")
       expect(listed).toContain("weather")
+      expect(systemText(inGit.request)).toContain(listed)
       // Its catalog is the git chat's without `task`'s lines.
-      expect(catalogText(outsideGit.request)).toBe(listed?.replace(`\n- task (1 tool)\n${inGit.task}`, ""))
+      expect(systemText(outsideGit.request)).toContain(catalogText(inGit.catalog, ["task"]))
+      expect(systemText(outsideGit.request)).not.toContain("tools.task(")
     }),
   )
 })

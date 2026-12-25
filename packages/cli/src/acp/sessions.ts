@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from "node:util"
 import type { McpServer, SessionConfigOption } from "@agentclientprotocol/sdk"
 import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client/effect"
+import { Goal } from "@opencode/schema/goal"
 import { Mcp } from "@opencode/schema/mcp"
 import type { Model } from "@opencode/schema/model"
 import type { Session } from "@opencode/schema/session"
 import { FSUtil } from "@opencode/util/fs-util"
-import { Effect, Exit, Queue, Ref, Scope, Stream } from "effect"
+import { Cause, Effect, Exit, Queue, Ref, Scope, Stream } from "effect"
 import type { ACPCatalog, Catalog } from "./catalog"
 import { ACPClient } from "./client"
 import { availableCommands, configOptions, type Change, type Selection } from "./config-option"
@@ -54,6 +55,8 @@ type McpState = {
   readonly servers: Map<string, Mcp.ServerConfig>
   readonly registered: Map<string, Mcp.ServerConfig>
 }
+
+const GoalMeta = "opencode/goal"
 
 export const make = Effect.fnUntraced(function* (input: {
   readonly client: OpenCodeClient
@@ -117,6 +120,28 @@ export const make = Effect.fnUntraced(function* (input: {
       return Effect.forEach([...sessions.values()], reread, { concurrency: 8, discard: true })
     }),
   })
+
+  // ACP has no goal update, so each change to a session's goal is sent as `session_info_update` metadata, `null`
+  // once the goal is cleared.
+  yield* input.client
+    .rpc(Goal.Definition)
+    .events.subscribe("changed")
+    .pipe(
+      Stream.runForEach((event) => {
+        const entry = sessions.get(event.data.sessionID)
+        if (!entry) return Effect.void
+        return input.connection
+          .sessionUpdate({
+            sessionId: entry.attached.id,
+            update: { sessionUpdate: "session_info_update", _meta: { [GoalMeta]: event.data.goal } },
+          })
+          .pipe(Effect.ignore)
+      }),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning("ACP goal event stream failed", cause),
+      ),
+      Effect.forkScoped,
+    )
 
   // A Location shutdown drops the MCP servers added to it, so they are added again before the next prompt.
   const shutdown = (directory: string | undefined) => {

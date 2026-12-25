@@ -14,7 +14,7 @@ import { AppShellBridge } from "@/app-shell/shell"
 import en from "@/runtime/i18n/en"
 import zh from "@/runtime/i18n/zh"
 import { authFromToken } from "@/runtime/server/api"
-import { SessionTokenKeeper } from "@/servers/connect/session-token"
+import { PageSignInKeeper, signInPage, takePairingCode } from "@/servers/connect/page-sign-in"
 import pkg from "../package.json"
 import { ServerConnection } from "@/runtime/server/registry"
 
@@ -52,6 +52,8 @@ const clearAuthToken = () => {
   history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : "") + location.hash)
 }
 
+const pairingCode = takePairingCode()
+
 // package.json carries the last stable version on every channel, so the server's build passes its own release.
 const web = createWebPlatform(import.meta.env.VITE_OPENCODE_VERSION ?? pkg.version)
 
@@ -84,20 +86,24 @@ if (import.meta.env.VITE_SENTRY_DSN) {
 if (root instanceof HTMLElement && root.dataset.opencodeMounted === undefined) {
   // Lazy chunks can import the entry chunk back under a distinct URL, so claim the root before async startup.
   root.dataset.opencodeMounted = ""
-  void loadInitialLocale().then((locale) => {
-    const auth = authFromToken(new URLSearchParams(location.search).get("auth_token"))
+  const url = web.currentServerUrl
+  const signingIn = url ? signInPage(url, pairingCode) : undefined
+
+  void Promise.all([loadInitialLocale(), signingIn]).then(([locale, signIn]) => {
+    const given = authFromToken(new URLSearchParams(location.search).get("auth_token"))
+    const auth = given ?? (signIn?.type === "token" ? { password: signIn.token } : undefined)
     clearAuthToken()
     const standalone = isStandalone()
     root.dataset.standalone = String(standalone)
 
     if (standalone) restorePwaRoute()
 
-    const server: ServerConnection.Http | undefined = web.currentServerUrl
+    const server: ServerConnection.Http | undefined = url
       ? {
           type: "http",
           authToken: !!auth,
           http: {
-            url: web.currentServerUrl,
+            url,
             ...auth,
           },
         }
@@ -112,7 +118,7 @@ if (root instanceof HTMLElement && root.dataset.opencodeMounted === undefined) {
               servers={server ? [server] : []}
             >
               {inAppShell ? <AppShellBridge /> : <KeyboardInsets />}
-              <SessionTokenKeeper />
+              {url && signIn && !given && <PageSignInKeeper url={url} signIn={signIn} />}
               {standalone && <PwaRoutePersistence />}
             </AppInterface>
           </AppBaseProviders>

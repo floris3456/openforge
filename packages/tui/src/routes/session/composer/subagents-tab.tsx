@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show, createEffect, onMount, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
-import { CliRenderEvents, TextAttributes, ScrollBoxRenderable } from "@opentui/core"
+import { TextAttributes, ScrollBoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import type { SessionInfo } from "@opencode/client"
 import { useRoute, useRouteData, type SessionRoute } from "../../../context/route"
@@ -14,6 +14,7 @@ import { useComposerTab } from "./context"
 import { useDialog } from "../../../ui/dialog"
 import { openRowHelp } from "../../../ui/row-help"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
+import { afterLayout } from "../../../util/after-layout"
 import { useRetryWait } from "../../../util/retry-wait"
 import { useTitleColour } from "../../../pacer/title-colour"
 import { jobsBySession } from "../../../util/session"
@@ -26,6 +27,8 @@ interface SubagentEntry {
   // Running jobs in its tree. A subagent stays active while any of them runs.
   jobs: string[]
 }
+
+const subagentTabMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
 
 // The list's height in rows.
 const ROWS = 5
@@ -150,7 +153,7 @@ export function SubagentsTab(props: { sessionID: string }) {
   let moving: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => {
     latest = undefined
-    if (pending) renderer.off(CliRenderEvents.FRAME, pending)
+    pending?.()
     clearTimeout(moving)
   })
   /**
@@ -175,13 +178,11 @@ export function SubagentsTab(props: { sessionID: string }) {
         )
         setStore("selected", index)
         centre(index)
-        if (pending) renderer.off(CliRenderEvents.FRAME, pending)
-        pending = () => {
+        pending?.()
+        pending = afterLayout(renderer, () => {
           pending = undefined
           moving = setTimeout(() => navigate(next))
-        }
-        renderer.once(CliRenderEvents.FRAME, pending)
-        renderer.requestRender()
+        })
       })
   }
 
@@ -309,9 +310,12 @@ export function SubagentsTab(props: { sessionID: string }) {
               const active = createMemo(() => index() === store.selected)
               const wait = useRetryWait(() => data.session.retry(entry.sessionID))
               const status = createMemo(() => {
-                if (entry.status !== "running") return ""
+                const cost = data.session.cost(entry.sessionID)
+                const parts = cost > 0 ? [subagentTabMoney.format(cost)] : []
                 // A child waiting on a retry says so, so it does not look like one that never started.
-                return wait() ?? (data.session.compactingSince(entry.sessionID) ? "Compacting" : "Running")
+                if (entry.status === "running")
+                  parts.push(wait() ?? (data.session.compactingSince(entry.sessionID) ? "Compacting" : "Running"))
+                return parts.join(" · ")
               })
               const background = () =>
                 active() ? theme.background.action.primary.focused : theme.background.action.primary.base

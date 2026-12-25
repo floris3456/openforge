@@ -66,3 +66,31 @@ test("a store's writes in one process land in the order they were asked for, wit
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("an immediate store shows its changes before they are written, over whatever the file holds, and drops one that fails", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "storage-test-"))
+  const created = createStorage(dir, "next")
+  const other = createStorage(dir, "next")
+
+  try {
+    const options = { initial: { order: [] as string[] }, immediate: true }
+    const [store, update] = created.storage.store("kv", options)
+    const [, updateOther] = other.storage.store("kv", options)
+    await updateOther((draft) => void draft.order.push("other"))
+    const first = update((draft) => void draft.order.push("first"))
+    expect(store.order.at(-1)).toBe("first")
+    const failed = update((draft) => {
+      draft.order.push("fails")
+      if (draft.order.includes("other")) throw new Error("this one fails")
+    })
+    const last = update((draft) => void draft.order.push("last"))
+    expect(store.order.at(-1)).toBe("last")
+    await expect(failed).rejects.toThrow("this one fails")
+    await Promise.all([first, last])
+    expect(store.order).toEqual(["other", "first", "last"])
+  } finally {
+    created.close()
+    other.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

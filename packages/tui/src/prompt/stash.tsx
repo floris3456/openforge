@@ -1,13 +1,15 @@
 import path from "path"
 import { isDeepStrictEqual } from "node:util"
 import { Flock } from "@opencode/util/flock"
-import { createSignal, onCleanup, onMount } from "solid-js"
+import { createSignal, onCleanup, onMount, useContext } from "solid-js"
 import { unwrap } from "solid-js/store"
+import { ClientContext } from "../context/client"
 import { createSimpleContext } from "../context/helper"
 import { useTuiPaths } from "../context/runtime"
+import { OpenWrites } from "../util/open-writes"
 import { safeWatch } from "../util/watch"
 import { readText, writeText } from "../util/persistence"
-import { parsePromptInfo, type PromptInfo } from "./history"
+import { parsePromptInfo, persistablePrompt, promptServer, prunePromptMedia, type PromptInfo } from "./history"
 
 export type StashEntry = {
   prompt: PromptInfo
@@ -40,6 +42,7 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
   name: "PromptStash",
   init: () => {
     const paths = useTuiPaths()
+    const client = useContext(ClientContext)
     const stashPath = path.join(paths.state, "prompt-stash.jsonl")
     const [list, setList] = createSignal<StashEntry[]>([], { equals: isDeepStrictEqual })
     const locks = path.join(paths.state, "locks")
@@ -52,23 +55,26 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
       })
     }
 
-    // Never write a terminal's cached list back.
+    // Use the same file key and lock directory as the Rust TUI. Never write a terminal's cached list back.
     function update<T>(edit: (entries: StashEntry[]) => T) {
-      const result = pending.then(() =>
-        Flock.withLock(
-          stashPath,
-          async () => {
-            const text = await read()
-            const entries = parsePromptStash(text)
-            const value = edit(entries)
-            const kept = entries.slice(-MAX_STASH_ENTRIES)
-            const next = kept.map((line) => JSON.stringify(line) + "\n").join("")
-            if (next !== text) await writeText(stashPath, next)
-            // Compare selections with what JSONL retains, including omitted optional fields.
-            setList(parsePromptStash(next))
-            return value
-          },
-          { dir: locks },
+      // openforge: a closing window waits for the whole of it, or it would leave its lock to every other window.
+      const result = OpenWrites.track(
+        pending.then(() =>
+          Flock.withLock(
+            stashPath,
+            async () => {
+              const text = await read()
+              const entries = parsePromptStash(text)
+              const value = edit(entries)
+              const kept = entries.slice(-MAX_STASH_ENTRIES)
+              const next = kept.map((line) => JSON.stringify(line) + "\n").join("")
+              if (next !== text) await writeText(stashPath, next)
+              // Compare selections with what JSONL retains, including omitted optional fields.
+              setList(parsePromptStash(next))
+              return value
+            },
+            { dir: locks },
+          ),
         ),
       )
       pending = result.then(
@@ -78,7 +84,9 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
       return result
     }
 
-    const loaded = update(() => undefined).catch(console.error)
+    const loaded = update(() => undefined)
+      .then(() => prunePromptMedia(paths.state))
+      .catch(console.error)
     onMount(() => {
       const watcher = safeWatch(paths.state, (_, file) => {
         if (file && file !== path.basename(stashPath)) return
@@ -95,8 +103,12 @@ export const { use: usePromptStash, provider: PromptStashProvider } = createSimp
       loaded,
       list,
       async push(entry: Omit<StashEntry, "timestamp">) {
-        const stash = structuredClone(unwrap({ ...entry, timestamp: Date.now() }))
-        await update((entries) => entries.push(stash))
+        const stash = structuredClone({
+          prompt: persistablePrompt(unwrap(entry.prompt), paths.state, promptServer(client?.url)),
+          timestamp: Date.now(),
+        })
+        const trimmed = await update((entries) => entries.push(stash) > MAX_STASH_ENTRIES)
+        if (trimmed) await prunePromptMedia(paths.state)
       },
       pop() {
         return update((entries) => entries.pop())

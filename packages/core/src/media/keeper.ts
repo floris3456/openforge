@@ -9,7 +9,7 @@ import { Checkpoints } from "../database/checkpoints.js"
 import { Database } from "../database/database.js"
 import { KV } from "../kv.js"
 import { SessionKept } from "../session/kept-history.js"
-import { BlobTable } from "../session/sql.js"
+import { LegacyBlobTable } from "../session/sql.js"
 import { MediaExpiry } from "./expiry.js"
 import { MediaFiles } from "./files.js"
 import { MediaGate } from "./gate.js"
@@ -101,9 +101,9 @@ const layer = Layer.effect(
       for (const batch of DatabaseBatch.batches(files.hashes, 1)) {
         const named = new Set(
           (yield* db
-            .select({ hash: BlobTable.hash })
-            .from(BlobTable)
-            .where(inArray(BlobTable.hash, batch))
+            .select({ hash: LegacyBlobTable.hash })
+            .from(LegacyBlobTable)
+            .where(inArray(LegacyBlobTable.hash, batch))
             .all()
             .pipe(Effect.orDie)).map((row) => row.hash),
         )

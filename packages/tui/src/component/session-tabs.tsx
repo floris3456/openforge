@@ -1,6 +1,5 @@
 import {
   BoxRenderable,
-  CliRenderEvents,
   RGBA,
   ScrollBoxRenderable,
   TextAttributes,
@@ -20,7 +19,9 @@ import {
   onCleanup,
   untrack,
 } from "solid-js"
-import { onAnimationTick, Portal, useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { onAnimationTick, Portal, useRenderer } from "@opentui/solid"
+import { afterLayout } from "../util/after-layout"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { useConfig } from "../config"
 import { useSessionTabs } from "../context/session-tabs"
 import { useData } from "../context/data"
@@ -668,9 +669,7 @@ function VerticalSessionTabs(props: {
         scroll.scrollTo(top + height - scroll.viewport.height)
       }
     }
-    renderer.once(CliRenderEvents.FRAME, reveal)
-    renderer.requestRender()
-    onCleanup(() => renderer.off(CliRenderEvents.FRAME, reveal))
+    onCleanup(afterLayout(renderer, reveal))
   })
 
   const release = () => {

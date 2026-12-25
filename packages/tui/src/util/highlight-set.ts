@@ -9,7 +9,7 @@ import {
   type OptimizedBuffer,
   type Selection,
 } from "@opentui/core"
-import type { ClipboardService } from "../context/clipboard"
+import type { ClipboardSelections, ClipboardService } from "../context/clipboard"
 import { stringWidth } from "./string-width"
 
 /** A stretch of one text, in opentui's selection offsets: display columns, a line break counting one. */
@@ -68,6 +68,8 @@ export function createHighlightSet(input: {
   toast: Toast
   /** Copy on select is on and no dialog covers the chat. */
   enabled: () => boolean
+  /** Where a copy goes: the clipboard, and the primary selection where the setting names it. */
+  selections: () => ClipboardSelections
   /** The composer a click puts the highlights into; its `insert` says false when it takes no input. */
   composer: () => { insert(text: string): boolean } | undefined
 }) {
@@ -98,7 +100,7 @@ export function createHighlightSet(input: {
     /** The clipboard a plain selection's copy goes through: the copy starts a new set of highlights. */
     clipboard: {
       read: () => input.clipboard.read(),
-      write(text: string) {
+      write(text: string, selections?: ClipboardSelections) {
         const selection = renderer.getSelection()
         // Text being edited, and text in a dialog, stays outside the highlights.
         const editing = selection?.selectedRenderables.some((target) => target instanceof EditBufferRenderable)
@@ -113,7 +115,7 @@ export function createHighlightSet(input: {
         last = native && anchor ? { anchor, spans: ranges(native) } : undefined
         if (!native) {
           copied = undefined
-          return input.clipboard.write(text)
+          return input.clipboard.write(text, selections)
         }
         return write(text, before())
       },
@@ -371,7 +373,7 @@ export function createHighlightSet(input: {
   }
 
   function write(text: string, previous: Promise<string | undefined>) {
-    const written = previous.then(() => input.clipboard.write(text))
+    const written = previous.then(() => input.clipboard.write(text, input.selections()))
     copied = { text, previous, written }
     return written
   }

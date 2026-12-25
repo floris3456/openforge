@@ -5,7 +5,8 @@ import {
   type LLMRequest,
   type Media,
   type MediaPart,
-  Message,
+  type Message,
+  TextPart,
   ToolMessage,
   type ToolResultPart,
   UserMessage,
@@ -62,7 +63,7 @@ export const bound = (messages: LLMRequest["messages"], limits: Limits) => {
     return false
   }
   const media = (part: MediaPart) =>
-    !isImage(part.media.mediaType) || place(mediaBytes(part.media)) ? part : Message.text(NOT_SHOWN)
+    !isImage(part.media.mediaType) || place(mediaBytes(part.media)) ? part : TextPart.make(NOT_SHOWN)
   const toolResult = (part: ToolResultPart): ToolResultPart => {
     if (part.result.type !== "content") return part
     const result = part.result
@@ -113,7 +114,12 @@ export interface Ledger {
   readonly count: number
   readonly bytes: number
   /** The images that did not fit, from the first one on, as they are stored, each with the line before it. */
-  readonly held: ReadonlyArray<{ readonly line?: string; readonly data: string; readonly mime: string; readonly name?: string }>
+  readonly held: ReadonlyArray<{
+    readonly line?: string
+    readonly data: string
+    readonly mime: string
+    readonly name?: string
+  }>
   /** What fits leaves less room than one more full-size image. */
   readonly warn: boolean
 }
@@ -172,7 +178,9 @@ export const ledger = (messages: ReadonlyArray<SessionMessage.Info>, model: Imag
 }
 
 /** The lines a user message's images carry, by file index (`metadata.imageLines`, set on arrival). */
-export const userLines = (message: { readonly metadata?: Record<string, unknown> }): ReadonlyArray<string | undefined> => {
+export const userLines = (message: {
+  readonly metadata?: Record<string, unknown>
+}): ReadonlyArray<string | undefined> => {
   const lines = message.metadata?.imageLines
   if (!Array.isArray(lines)) return []
   return lines.map((value) => (typeof value === "string" ? value : undefined))

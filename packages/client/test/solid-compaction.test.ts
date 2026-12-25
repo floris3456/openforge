@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test"
 import { createRoot } from "solid-js"
+import { unwrap } from "solid-js/store"
 import { createData, type CreateDataInput } from "../src/solid"
 import { OpenCode, type OpenCodeEvent, type SessionInboxCompaction, type SessionInboxInfo } from "../src/promise"
+import { until } from "./fixture/turn"
 
 test("admits compaction before model setup and serializes the following prompt", async () => {
   using fixture = setup()
@@ -108,6 +110,7 @@ test.each(["started", "cancelled", "failed"])(
           sessionID,
           reason: "manual",
           model,
+          credentialID: "cred_demo",
           native,
           text: "Summary",
           cost: 0.01,
@@ -121,6 +124,7 @@ test.each(["started", "cancelled", "failed"])(
           status: "completed",
           summary: "Summary",
           model,
+          credentialID: "cred_demo",
           native,
           cost: 0.01,
           tokens,
@@ -130,6 +134,7 @@ test.each(["started", "cancelled", "failed"])(
   },
 )
 
+// openforge: upstream's test of a summary's end that comes twice has no case here: events are applied once, by number.
 // openforge (workspace task g68n6rva4atw): who writes the summary, on which model and after what, belongs to the running
 // message; each new try drops the text of the one before.
 test("a running compaction holds its writer, its model and its text, and a new try starts the text again", () => {
@@ -648,10 +653,4 @@ function setup(override?: (request: Request) => Promise<Response | undefined>) {
   }
 }
 
-async function wait(predicate: () => boolean) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (predicate()) return
-    await Bun.sleep(5)
-  }
-  throw new Error("Timed out waiting for request")
-}
+const wait = until

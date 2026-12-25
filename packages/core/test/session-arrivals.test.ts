@@ -3,10 +3,9 @@ import fs from "fs"
 import path from "path"
 import { Clock, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { LanguageModel, LLMEvent, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
-import { LLMClient } from "@opencode/ai/route"
-import { TestLLM } from "@opencode/ai/testing"
+import { AI, StreamEvent, type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
+import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { SessionArrival } from "@opencode/schema/session-arrival"
 import { makeGlobalNode, makeLocationNode, tags } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -52,6 +51,7 @@ import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { SubagentCompletion } from "@opencode/core/session/subagent-completion"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Tool } from "@opencode/core/tool"
@@ -66,6 +66,7 @@ import { advance, trackSleeps } from "./lib/clock"
 import { TestDatabase } from "./lib/database"
 import { testEffect } from "./lib/effect"
 import { noToolCalls, registerToolPlugin } from "./lib/tool"
+import { languageModel } from "../../ai/test/lib/model"
 
 // Messages reach busy agents (the workspace's spec docs/specs/messages-reach-busy-agents.md). The grace a call gets is
 // held on the test's clock, never waited for. A command's restart in between is in continuity-shell.test.ts, a chat on a
@@ -138,6 +139,7 @@ const plugins = makeLocationNode({
     Session.node,
     SessionArrivals.node,
     SessionContinuity.node,
+    RipgrepBinary.node,
     Shell.node,
     ShellSelect.node,
     SubagentCaps.node,
@@ -154,7 +156,11 @@ const fixedModel = SessionRunnerModel.node.replace(
     resolve: (_session, _available, request) =>
       Effect.succeed(
         SessionRunnerModel.resolved(
-          LanguageModel.make({ id: request.agent, provider: "test", route: OpenAIChat.route }),
+          languageModel({
+            id: request.agent,
+            provider: "test",
+            api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+          }),
           {
             capabilities: { tools: true, input: ["text"], output: ["text"] },
             cost: [],
@@ -214,7 +220,7 @@ const board = () => {
   }
 }
 
-const it = testEffect(Layer.mergeAll(TestLLM.testLayer(), tempGlobalLayer))
+const it = testEffect(Layer.mergeAll(TestLLM.layer(), tempGlobalLayer))
 
 /** The SQL each service in memory has sent. */
 const statements: string[] = []
@@ -233,7 +239,7 @@ const setup = (
     const context = yield* Layer.buildWithScope(
       AppNodeBuilder.build(nodes, [
         Global.node.replace(Layer.succeed(Global.Service, global)),
-        LayerNodePlatform.llmClient.replace(Layer.succeed(LLMClient.Service, llm)),
+        LayerNodePlatform.aiClient.replace(Layer.succeed(AI.Service, TestAI.make(llm))),
         PluginSupervisor.node.replace(plugins),
         SubagentProject.node.replace(Layer.succeed(SubagentProject.Service, SubagentProject.fixed(true))),
         offlineModels,
@@ -271,7 +277,7 @@ const setup = (
 
 type App = Effect.Success<ReturnType<typeof setup>>
 
-const isChild = (request: LLMRequest) => request.headers?.["x-opencode-parent-session-id"] !== undefined
+const isChild = (request: LLMRequest) => request.http?.headers?.["x-opencode-parent-session-id"] !== undefined
 const json = (value: unknown) => JSON.stringify(value)
 /** `text` as it reads inside a JSON string. */
 const quoted = (text: string) => JSON.stringify(text).slice(1, -1)
@@ -319,7 +325,7 @@ const gated = (directory: string, code = 3) => {
 }
 
 /** A reply that waits for `release` before all but its first event. */
-const later = (release: Deferred.Deferred<void>, events: ReadonlyArray<LLMEvent>) =>
+const later = (release: Deferred.Deferred<void>, events: ReadonlyArray<StreamEvent>) =>
   Stream.concat(
     Stream.fromIterable(events.slice(0, 1)),
     Stream.fromEffect(Deferred.await(release)).pipe(Stream.flatMap(() => Stream.fromIterable(events.slice(1)))),
@@ -693,6 +699,70 @@ describe("a call to a subagent", () => {
     }),
   )
 
+  // The workspace's task y5030vqqa60c.
+  it.effect("a quiet line moves nothing, and is in the step after the call", () =>
+    Effect.gen(function* () {
+      const its = board()
+      const app = yield* setup({ board: its })
+      const release = yield* Deferred.make<void>()
+      const seen = yield* team(app, {
+        build: [helperCall("call_sub")],
+        reviewer: [later(release, TestLLM.text("the plain answer", "c1"))],
+      })
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "delegate" })
+      yield* real(() => seen.count("reviewer") === 1)
+      its.items.push(news("news-1"))
+      yield* app.news.quiet(app.session.id)
+      yield* minute
+      expect(seen.count("build")).toBe(1)
+      expect(yield* moved(app)).toEqual([])
+      expect(its.claims).toEqual([])
+
+      yield* Deferred.succeed(release, undefined)
+      yield* real(() => seen.count("build") === 2)
+      expect(seen.text("build", 1)).toContain("the plain answer")
+      expect(seen.text("build", 1).split("Item 3 was denied")).toHaveLength(2)
+      yield* app.sessions.wait(app.session.id)
+      expect(its.claims).toEqual([{ working: true, news: true }])
+      expect(seen.count("build")).toBe(2)
+    }),
+  )
+
+  it.effect("a quiet line that comes during a compaction waits for the first step after it", () =>
+    Effect.gen(function* () {
+      const its = board()
+      const app = yield* setup({ board: its })
+      const summary = yield* Deferred.make<void>()
+      const seen = yield* team(app, {
+        build: [
+          TestLLM.text("ready", "p1"),
+          later(summary, TestLLM.text("## Objective\n- go on", "s1")),
+          TestLLM.text("went on", "p2"),
+        ],
+        reviewer: [],
+      })
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "begin" })
+      yield* app.sessions.wait(app.session.id)
+      yield* app.sessions.compact({ sessionID: app.session.id })
+      yield* real(() => seen.count("build") === 2)
+      its.items.push(news("news-1"))
+      yield* app.news.quiet(app.session.id)
+      yield* Deferred.succeed(summary, undefined)
+      yield* app.sessions.wait(app.session.id)
+      yield* minute
+      // The chat sleeps on, its line still with the board.
+      expect(its.claims).toEqual([])
+      expect(seen.count("build")).toBe(2)
+
+      yield* app.sessions.prompt({ sessionID: app.session.id, text: "go on" })
+      yield* real(() => seen.count("build") === 3)
+      yield* app.sessions.wait(app.session.id)
+      expect(its.told).toEqual(["news-1"])
+      expect(seen.text("build", 2).split("Item 3 was denied")).toHaveLength(2)
+      expect(seen.text("build", 2).indexOf("Item 3 was denied")).toBeGreaterThan(seen.text("build", 2).indexOf("go on"))
+    }),
+  )
+
   for (const [name, header] of [
     ["with a header", "[parent: done] "],
     ["without one", ""],
@@ -785,12 +855,16 @@ describe("a call to a subagent", () => {
     const seen = yield* team(app, {
       build: [
         TestLLM.toolCalls(
-          LLMEvent.toolCall({
+          StreamEvent.toolCall({
             id: "call_sub",
             name: "subagent",
             input: { agent: "reviewer", description: "review", prompt: "check it" },
           }),
-          LLMEvent.toolCall({ id: "call_shell", name: "shell", input: { command: command.command, timeout: LIMIT } }),
+          StreamEvent.toolCall({
+            id: "call_shell",
+            name: "shell",
+            input: { command: command.command, timeout: LIMIT },
+          }),
         ),
       ],
       reviewer: [TestLLM.hangAfter()],
@@ -1123,7 +1197,9 @@ describe("the grace a call gets", () => {
       expect(answer.content).toEqual([
         {
           type: "text",
-          text: `Script ${id} moved to the background. A message for you arrived while it ran; it follows. The script goes on: don't start it again. Its result will reach you as a message when it ends.`,
+          // openforge: since v2.5.1 a script's result comes as a <background-result>, like every other work in the
+          // background.
+          text: `Script ${id} moved to the background. A message for you arrived while it ran; it follows. The script goes on: don't start it again. Its result will arrive as a <background-result> message when it ends.`,
         },
       ])
       yield* Deferred.succeed(release, undefined)

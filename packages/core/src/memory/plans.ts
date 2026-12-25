@@ -10,7 +10,6 @@ import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerHeaders } from "../pacer/headers.js"
 import { PacerModels } from "../pacer/models.js"
 import { PacerProject } from "../pacer/project.js"
-import { Permission } from "../permission.js"
 import { SessionEvent } from "../session/event.js"
 import { PromptStartTable, PromptToolsTable } from "../session/prompt-start.sql.js"
 import type { SessionSchema } from "../session/schema.js"
@@ -77,7 +76,7 @@ const layer = Layer.effect(
     const allowed = Effect.fnUntraced(function* (session: SessionSchema.Info) {
       const agent = (yield* agents.select(session.agent)).info
       if (!agent) return false
-      const rule = Permission.merge(agent.permissions, session.permissions ?? []).findLast((rule) =>
+      const rule = [...agent.permissions, ...(session.permissions ?? [])].findLast((rule) =>
         Wildcard.match("task", rule.action),
       )
       return !(rule?.resource === "*" && rule.effect === "deny")

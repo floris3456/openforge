@@ -3,6 +3,7 @@ export * as MemoryClient from "./client.js"
 import { Context, Duration, Effect, Layer, Schema } from "effect"
 import { ConfigMemory } from "@opencode/schema/config/memory"
 import { ProjectID } from "@opencode/schema/project-id"
+import type { Question } from "@opencode/schema/question"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Config } from "../config.js"
 import { PacerHttp } from "../pacer/http.js"
@@ -156,6 +157,7 @@ export const TaskRead = Schema.Struct({
 })
 export interface TaskRead extends Schema.Schema.Type<typeof TaskRead> {}
 const OrdersAnswer = Schema.Struct({ text: maybe(Schema.String) })
+const QuestionsAnswer = Schema.Struct({ text: maybe(Schema.String), why: maybe(Schema.String) })
 const FilesAnswer = Schema.Struct({ notice: maybe(Schema.String) })
 const TextsAnswer = Schema.Struct({ unavailable: Schema.String, refused: Schema.String })
 /** memory's texts for when CPP cannot be reached or a rule of openforge's hooks says no. */
@@ -305,6 +307,15 @@ export interface Interface {
     order: { readonly text: string; readonly to: string; readonly task?: string },
     options?: { readonly timeout?: Duration.Input },
   ) => Effect.Effect<string | null, Error>
+  /**
+   * With the asking chat's headers, before its questions go out: `text` is what the chat reads instead of an answer,
+   * null when they may go out, and `why` then says for what reason.
+   */
+  readonly checkQuestions: (
+    project: string,
+    questions: ReadonlyArray<Question.Prompt>,
+    options?: { readonly timeout?: Duration.Input },
+  ) => Effect.Effect<{ readonly text: string | null; readonly why: string | null }, Error>
   /** Adds what followed to a search's row of the recall log; each part is kept once, the first that comes. */
   readonly after: (
     project: string,
@@ -416,6 +427,11 @@ export const layer = Layer.effect(
       orders: (project, order, options) =>
         http.post(`${base(project)}/orders`, order, OrdersAnswer, { ...options, headers }).pipe(
           Effect.map((answer) => answer.body.text ?? null),
+          Effect.mapError(failure()),
+        ),
+      checkQuestions: (project, questions, options) =>
+        http.post(`${base(project)}/questions/check`, { questions }, QuestionsAnswer, { ...options, headers }).pipe(
+          Effect.map((answer) => ({ text: answer.body.text ?? null, why: answer.body.why ?? null })),
           Effect.mapError(failure()),
         ),
       after: (project, id, input, options) =>

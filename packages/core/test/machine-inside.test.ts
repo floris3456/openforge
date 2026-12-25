@@ -3,8 +3,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
-import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
@@ -35,6 +34,7 @@ import * as TestMachine from "./fixture/test-machine"
 import { tmpdir } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
+import { languageModel } from "../../ai/test/lib/model"
 
 // Workspace spec `docs/specs/enter-remote-folder.md`, sections 3, 6 and 7, on a test machine reached by `docker exec`:
 // a chat at home enters a folder there, every tool works there with results marked [box], and it leaves for home; a
@@ -58,7 +58,7 @@ afterAll(async () => {
   await scratch?.[Symbol.asyncDispose]()
 })
 
-const llm = TestLLM.testLayer({ fallback: TestLLM.text("Done", "done") })
+const llm = TestLLM.layer({ fallback: TestLLM.text("Done", "done") })
 
 const services = () =>
   Layer.merge(
@@ -79,7 +79,7 @@ const services = () =>
         PersistentPty.node.replace(MachinePersistentPty.node),
         offlineModels,
         Watcher.node.replace(Watcher.configured({ enabled: true })),
-        LayerNodePlatform.llmClient.replace(llm),
+        LayerNodePlatform.aiClient.replace(llm),
         Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
         SessionRunnerModel.node.replace(
           Layer.succeed(SessionRunnerModel.Service, {
@@ -87,7 +87,11 @@ const services = () =>
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({ id: "box", provider: "test", route: OpenAIChat.route }),
+                  languageModel({
+                    id: "box",
+                    provider: "test",
+                    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+                  }),
                   {
                     capabilities: { tools: true, input: ["text"], output: ["text"] },
                     cost: [],
@@ -384,7 +388,7 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
         const terminal = yield* pty.create(session.id, { args: [], cwd: "box:/tmp/chat", title: "Terminal", env: {} })
         expect(terminal.id).toMatch(/^pty_persistent_box_\d+$/)
         expect(terminal.cwd).toBe("box:/tmp/chat")
-        yield* pty.write(terminal.id, "echo in-$(pwd)\n")
+        yield* pty.input(terminal.id, "test", 80, 24, Buffer.from("echo in-$(pwd)\n"))
         yield* eventually(
           pty.snapshot(terminal.id).pipe(Effect.map((snapshot) => snapshot.text.includes("in-/tmp/chat"))),
           "the terminal's output",

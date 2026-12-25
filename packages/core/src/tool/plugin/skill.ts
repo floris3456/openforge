@@ -5,6 +5,7 @@ import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Option, Schema } from "effect"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Skill } from "../../skill.js"
+import { SkillInstructions } from "../../skill/instructions.js"
 import { SkillParts } from "../../skill/parts.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
@@ -59,8 +60,7 @@ export const Plugin = {
                 sessions && (yield* sessions.place(context.sessionID).pipe(Effect.orElseSucceed(() => undefined)))
               const there = folder && inside ? yield* folder.skills(inside) : undefined
               const fromFolder =
-                there &&
-                (yield* SkillParts.find(there.skills, input.id).pipe(Effect.orElseSucceed(() => undefined)))
+                there && (yield* SkillParts.find(there.skills, input.id).pipe(Effect.orElseSucceed(() => undefined)))
               const skills = fromFolder && there ? there.skills : homeSkills
               const fs = (fromFolder && there?.fs) || homeFs
               // openforge: `<skill>/<part>` loads one part of a skill (SkillParts), under the skill's permission.
@@ -69,7 +69,25 @@ export const Plugin = {
                 (yield* SkillParts.find(skills, input.id).pipe(
                   Effect.mapError((error) => unableToLoad(input.id, error)),
                 ))
-              if (!target) return yield* unableToLoad(input.id)
+              if (!target) {
+                // openforge: a server's whole list, whose first lines alone stand in the chat (SkillInstructions).
+                const listed = yield* SkillInstructions.listedBy(homeSkills, input.id)
+                const allowed = yield* Effect.filter(listed, (skill) =>
+                  permission
+                    .assertNotDenied({ action: name, resources: [skill.id], ...Permission.invocation(context) })
+                    .pipe(
+                      Effect.as(true),
+                      Effect.orElseSucceed(() => false),
+                    ),
+                )
+                if (allowed.length === 0) return yield* unableToLoad(input.id)
+                const content = SkillInstructions.ofServer(input.id.slice(0, -1), allowed)
+                return {
+                  output: { directory: Skill.uri(input.id), content },
+                  content,
+                  metadata: { name: input.id, id: input.id, directory: Skill.uri(input.id) },
+                }
+              }
               const skill = target.skill
               const loaded = yield* Effect.gen(function* () {
                 yield* permission.assert({

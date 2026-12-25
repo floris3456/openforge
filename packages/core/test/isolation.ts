@@ -1,6 +1,7 @@
 export * as TestIsolation from "./isolation"
 
 import path from "path"
+import { leaksCredentials } from "./fixture/credentials"
 
 /**
  * openforge: Bun keeps what it made of each source file it loads in the home's cache. In a home of its own every run would
@@ -18,19 +19,7 @@ const transpilerCache = path.resolve(import.meta.dir, "../node_modules/.cache/bu
 export function environment(home: string, from: Record<string, string | undefined> = process.env) {
   const temporary = path.join(home, "tmp")
   return {
-    ...Object.fromEntries(
-      Object.entries(from).filter(([name]) => {
-        if (from.RECORD === "true" && name === "OPENAI_API_KEY") return true
-        if (
-          /^(?:AWS|AZURE|GOOGLE|GCP|GCLOUD|VERTEX|OPENAI|ANTHROPIC|GEMINI|XAI|CLOUDFLARE|CF_AIG|SNOWFLAKE|AICORE|GITLAB|NPM_CONFIG)_/i.test(
-            name,
-          )
-        ) {
-          return false
-        }
-        return !/(?:^|_)(?:API_KEY|AUTHORIZATION|TOKEN|SECRET|PASSWORD|CREDENTIALS?)$/i.test(name)
-      }),
-    ),
+    ...Object.fromEntries(Object.entries(from).filter(([name]) => !leaksCredentials(name))),
     HOME: home,
     OPENCODE_TEST_HOME: home,
     XDG_CONFIG_HOME: path.join(home, ".config"),

@@ -22,6 +22,7 @@ import { SessionEvent } from "./event.js"
 import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
+import { SessionModelTransport } from "./model-transport.js"
 import { SessionPlaceProject } from "./place-project.js"
 import { SessionProjector } from "./projector.js"
 import { SessionRunner } from "./runner/index.js"
@@ -71,6 +72,7 @@ const layer = Layer.effect(
     const execution = yield* SessionExecution.Service
     const instances = yield* Instance.Service
     const admission = yield* SessionInbox.Service
+    const modelTransport = yield* SessionModelTransport.Service
     const database = yield* Database.Service
     const bus = yield* Bus.Service
     const places = yield* MachinePlace.Service
@@ -104,10 +106,10 @@ const layer = Layer.effect(
         ? {
             machine: legacy.machine,
             folder: AbsolutePath.make(legacy.path),
-            ...yield* SessionPlaceProject.resolve(Environment.ID.make(legacy.machine), legacy.path).pipe(
+            ...(yield* SessionPlaceProject.resolve(Environment.ID.make(legacy.machine), legacy.path).pipe(
               Effect.provideService(MachinePlace.Service, places),
               Effect.map((project) => (project ? { project } : {})),
-            ),
+            )),
           }
         : undefined
       const destination: SessionInbox.MovePayload = {
@@ -151,6 +153,8 @@ const layer = Layer.effect(
         const destination = yield* resolveDestination(session, input)
         // Probe outside the inbox lock so cancellation remains available during initialization.
         const unavailable = yield* sourceUnavailable(session)
+        // An idle Session applies the move directly; only an active execution needs the inbox handoff.
+        const active = yield* execution.isActive(input.sessionID)
         const item = SessionInbox.Item.make({
           type: "move",
           payload: destination,
@@ -160,31 +164,39 @@ const layer = Layer.effect(
           input.sessionID,
           Effect.gen(function* () {
             const latest = yield* get(input.sessionID)
-            // Only recover the placement we probed; active runners retain their step-boundary handoff.
+            // Recover directly when the source cannot run or the Session is idle; active runners retain
+            // their step-boundary handoff. Recheck activity because one can start while the source is probed.
             if (
-              unavailable &&
+              (unavailable || !active) &&
               latest.location.directory === session.location.directory &&
               latest.location.workspaceID === session.location.workspaceID &&
               !(yield* execution.isActive(input.sessionID))
             ) {
+              // Close the warm connection so the first turn in the destination reconnects
+              // with its provider configuration.
+              yield* modelTransport.close(input.sessionID)
               const cancellations = (yield* SessionInbox.moves(database.db, input.sessionID)).map(
                 (item) => [SessionEvent.InboxCancelled, { sessionID: input.sessionID, inboxID: item.id }] as const,
               )
               const moved = [SessionEvent.Moved, { sessionID: input.sessionID, ...destination }] as const
               const first = cancellations[0]
-              if (!first) return yield* bus.publish(...moved).pipe(Effect.asVoid)
-              return yield* bus.publishAll([first, ...cancellations.slice(1), moved])
+              if (!first) yield* bus.publish(...moved).pipe(Effect.asVoid)
+              else yield* bus.publishAll([first, ...cancellations.slice(1), moved])
+              return
             }
             yield* admission
               .admit({
                 id: SessionMessage.ID.create(),
                 sessionID: input.sessionID,
                 item,
+                wake: true,
               })
               .pipe(Effect.orDie)
           }),
         )
-        yield* execution.wake(input.sessionID)
+        // An admitted move rang the doorbell; a direct move rings nothing, so the Session only drains
+        // work that already rang it (an idle move must not promote a parked notice into a new turn).
+        yield* execution.poke(input.sessionID)
         const children = yield* store.list({ directory: session.location.directory, parentID: session.id })
         yield* Effect.forEach(
           children.filter((child) => child.location.workspaceID === session.location.workspaceID),
@@ -221,6 +233,7 @@ export const node = makeGlobalNode({
     SessionExecution.node,
     Instance.node,
     SessionInbox.node,
+    SessionModelTransport.node,
     Database.node,
     Bus.node,
     SessionProjector.node,

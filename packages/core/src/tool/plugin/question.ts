@@ -3,8 +3,10 @@ export * as QuestionTool from "./question.js"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Schema } from "effect"
+import { CodeModeTool } from "../../codemode/tool.js"
 import { Config } from "../../config.js"
 import { Form } from "../../form.js"
+import { MemoryQuestionCheck } from "../../memory/question-check.js"
 import { PacerModels } from "../../pacer/models.js"
 import { Permission } from "../../permission.js"
 import { SessionOpenQuestions } from "../../session/open-questions.js"
@@ -58,6 +60,7 @@ export const Plugin = {
     const config = yield* Config.Service
     const open = yield* SessionOpenQuestions.Service
     const catalogs = yield* PacerModels.Service
+    const checks = yield* MemoryQuestionCheck.Service
 
     // openforge: with `question.wait: background` (the default), the question stops holding the chat when one of its
     // subagents or background commands ends; it stays open, and its answer reaches the chat as a message. A new
@@ -66,6 +69,7 @@ export const Plugin = {
     // stays beside a new one: the person finds every question a chat asked while they were away.
     const ask = (
       context: Tool.Context,
+      parent: string | undefined,
       fields: Form.Fields,
     ): Effect.Effect<
       Form.TerminalState | Form.Open<ReadonlyArray<string>>,
@@ -75,7 +79,7 @@ export const Plugin = {
         const request: Form.CreateInput = {
           sessionID: context.sessionID,
           title: "Questions",
-          metadata: { kind: "question", tool: { messageID: context.messageID, id: context.id } },
+          metadata: { kind: "question", tool: { messageID: context.messageID, id: parent ?? context.id } },
           fields,
         }
         // The document that sets it last wins, as for the other settings.
@@ -106,13 +110,28 @@ export const Plugin = {
               })
               .pipe(
                 Effect.mapError((error) => new ToolFailure({ message: "Permission denied: question", error })),
-                Effect.andThen(
-                  ask(context, [
-                    toField(input.questions[0], 0),
-                    ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
-                  ]).pipe(Effect.orDie),
+                Effect.andThen(CodeModeTool.Parent),
+                Effect.andThen((parent) =>
+                  Effect.gen(function* () {
+                    // openforge: before `ask`, which withdraws the chat's open question: that one stays when this one
+                    // is given back.
+                    const text = yield* checks.check(context.sessionID, input.questions)
+                    // A script reads only a call's output, so there it comes as the call's error.
+                    if (text !== undefined && parent !== undefined) return yield* new ToolFailure({ message: text })
+                    if (text !== undefined) return { status: "returned" as const, text }
+                    return yield* ask(context, parent, [
+                      toField(input.questions[0], 0),
+                      ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
+                    ]).pipe(Effect.orDie)
+                  }),
                 ),
                 Effect.flatMap((state): Effect.Effect<Tool.Result<typeof Output>, ToolFailure> => {
+                  if (state.status === "returned")
+                    return Effect.succeed({
+                      output: { answers: [] },
+                      content: state.text,
+                      metadata: { returned: true },
+                    })
                   if (state.status === "open")
                     return Effect.succeed({
                       output: { answers: [] },

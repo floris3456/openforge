@@ -1,0 +1,46 @@
+{
+  "model": "gpt-6.3-astra",
+  "input": [
+    {
+      "type": "message",
+      "role": "developer",
+      "content": "You are a test."
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Kept by the provider."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "An answer in the window."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "After the window."
+        }
+      ]
+    }
+  ],
+  "stream": true,
+  "max_output_tokens": 64000,
+  "store": false,
+  "prompt_cache_key": "ses_gpt_window",
+  "include": ["reasoning.encrypted_content"]
+}

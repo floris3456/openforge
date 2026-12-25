@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { ai, LanguageModel, type LLMRequest } from "@opencode/ai/effect"
-import { AnthropicMessages, BedrockConverse, OpenAIChat } from "@opencode/ai/protocols"
-import type { AnyRoute } from "@opencode/ai/route"
+import { ai, type LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions, Converse, Messages } from "@opencode/ai/apis"
 import { compileRequest } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Model } from "@opencode/core/model"
@@ -11,24 +10,27 @@ import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { SessionThinkingBudget } from "@opencode/core/session/thinking-budget"
 import { DateTime, Effect, Schema } from "effect"
 import { it } from "./lib/effect"
+import { languageModel } from "../../ai/test/lib/model"
 
 type Limit = SessionThinkingBudget.Chat["limit"]
 const limit = { context: 200_000, output: 32_000 }
 // Where a chat on a 200k window compacts with 15% of it kept free.
 const threshold = 170_000
-const claude = (thinking: unknown, route: AnyRoute = AnthropicMessages.route) =>
-  LanguageModel.make({
+const messages = Messages.with({ baseURL: "https://api.anthropic.com/v1", metadataKey: "anthropic" })
+const converse = Converse.with({ baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com", metadataKey: "bedrock" })
+const claude = (thinking: unknown, api: typeof messages | typeof converse = messages) =>
+  languageModel({
     id: "claude-sonnet-4-5",
     provider: "anthropic",
-    route,
-    options: { providerOptions: { thinking } },
+    api,
+    options: { native: { thinking } },
   })
 const manual = claude({ type: "enabled", budgetTokens: 16_000 })
 /** A step whose own new messages are put at `estimated` after the chat's latest measured size `measured`. */
 const step = (
   model: LanguageModel,
   measured: number,
-  options: { estimated?: number; window?: Limit; providerOptions?: LLMRequest["providerOptions"] } = {},
+  options: { estimated?: number; window?: Limit; native?: LLMRequest["native"] } = {},
 ) =>
   ai.request({
     model,
@@ -38,7 +40,7 @@ const step = (
       { measured, estimated: options.estimated ?? 500 },
       SessionModelRequest.WINDOW_HEADROOM,
     ),
-    providerOptions: options.providerOptions,
+    native: options.native,
   })
 const chat = (peak: number | undefined, compacts?: number, window: Limit = limit) => ({
   limit: window,
@@ -68,11 +70,11 @@ describe("SessionThinkingBudget.keep", () => {
       claude({ type: "adaptive", display: "summarized" }),
       claude({ type: "disabled" }),
       claude(undefined),
-      LanguageModel.make({
+      languageModel({
         id: "gpt-5",
         provider: "openai",
-        route: OpenAIChat.route,
-        options: { providerOptions: { thinking: { type: "enabled", budgetTokens: 16_000 } } },
+        api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+        options: { native: { thinking: { type: "enabled", budgetTokens: 16_000 } } },
       }),
     ]) {
       const request = step(model, 168_000)
@@ -153,7 +155,7 @@ describe("SessionThinkingBudget.keep", () => {
   it.effect("keeps the request's own thinking options beside the budget it sets", () =>
     Effect.gen(function* () {
       const request = step(manual, 168_000, {
-        providerOptions: { thinking: { type: "enabled", budgetTokens: 16_000, display: "omitted" } },
+        native: { thinking: { type: "enabled", budgetTokens: 16_000, display: "omitted" } },
       })
       expect(yield* sent(SessionThinkingBudget.keep(request, chat(168_000, threshold)))).toEqual({
         type: "enabled",
@@ -164,8 +166,8 @@ describe("SessionThinkingBudget.keep", () => {
   )
 
   test("keeps Bedrock's Claude budget the same way", () => {
-    const model = claude({ type: "enabled", budgetTokens: 16_000 }, BedrockConverse.route)
-    expect(SessionThinkingBudget.keep(step(model, 168_000), chat(168_000, threshold)).providerOptions).toEqual({
+    const model = claude({ type: "enabled", budgetTokens: 16_000 }, converse)
+    expect(SessionThinkingBudget.keep(step(model, 168_000), chat(168_000, threshold)).native).toEqual({
       thinking: { budgetTokens: 11_952 },
     })
   })

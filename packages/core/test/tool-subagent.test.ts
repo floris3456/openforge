@@ -3,8 +3,8 @@ import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } 
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
-import { AIError, InvalidRequestError, LanguageModel, LLMEvent } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
+import { AIError, StreamEvent } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import path from "path"
 import { Money } from "@opencode/schema/money"
@@ -17,6 +17,7 @@ import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node
 import { Database } from "@opencode/core/database/database"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
+import { Flag } from "@opencode/core/flag"
 import { Config } from "@opencode/core/config"
 import { Location } from "@opencode/core/location"
 import { Model } from "@opencode/core/model"
@@ -64,6 +65,7 @@ import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import { testEffect } from "./lib/effect"
 import { executeTool, registerToolPlugin, toolIdentity } from "./lib/tool"
+import { languageModel } from "../../ai/test/lib/model"
 
 const childText = "child final response"
 const completedOutput = (sessionID: Session.ID) =>
@@ -135,6 +137,8 @@ const executionNode = makeGlobalNode({
         isActive: () => Effect.succeed(false),
         resume: complete,
         wake: (sessionID) => Effect.sync(() => void woken.push(sessionID)),
+        // openforge: since v2.6.7 a stored notice pokes its chat, where it woke it: both start the chat's run.
+        poke: (sessionID) => Effect.sync(() => void woken.push(sessionID)),
         interrupt: () => Effect.succeed(false),
         awaitIdle: (sessionID) => complete(sessionID).pipe(Effect.exit, Effect.asVoid),
       })
@@ -154,6 +158,7 @@ const subagentPluginSupervisor = makeLocationNode({
   deps: [
     Agent.node,
     Config.node,
+    Flag.node,
     Model.node,
     Permission.node,
     Session.node,
@@ -212,14 +217,18 @@ const insideIt = testEffect(
   ]),
 )
 const childRunnerModel = SessionRunnerModel.resolved(
-  LanguageModel.make({ id: "child", provider: "test", route: OpenAIChat.route }),
+  languageModel({
+    id: "child",
+    provider: "test",
+    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+  }),
   {
     capabilities: { tools: true, input: ["text"], output: ["text"] },
     cost: [],
     limit: { context: 200_000, output: 32_000 },
   },
 )
-const completionLLM = TestLLM.testLayer({ fallback: TestLLM.text(`[parent: done] ${childText}`, "completion") })
+const completionLLM = TestLLM.layer({ fallback: TestLLM.text(`[parent: done] ${childText}`, "completion") })
 const completionIt = testEffect(
   Layer.merge(
     completionLLM,
@@ -227,7 +236,7 @@ const completionIt = testEffect(
       Global.node.replace(tempGlobalLayer),
       offlineModels,
       PluginSupervisor.node.replace(subagentPluginSupervisor),
-      LayerNodePlatform.llmClient.replace(completionLLM),
+      LayerNodePlatform.aiClient.replace(completionLLM),
       SessionRunnerModel.node.replace(
         Layer.succeed(SessionRunnerModel.Service, {
           select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
@@ -279,7 +288,7 @@ const tasksReportIt = testEffect(
       Global.node.replace(tempGlobalLayer),
       offlineModels,
       PluginSupervisor.node.replace(subagentPluginSupervisor),
-      LayerNodePlatform.llmClient.replace(completionLLM),
+      LayerNodePlatform.aiClient.replace(completionLLM),
       SessionRunnerModel.node.replace(
         Layer.succeed(SessionRunnerModel.Service, {
           select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
@@ -585,6 +594,45 @@ describe("SubagentTool", () => {
     ),
   )
 
+  it.live("refuses subagents beyond the configured depth", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(path.join(dir.path, "opencode.json"), JSON.stringify({ experimental: { subagent_depth: 1 } })),
+          )
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const root = yield* sessions.create({ location })
+          const parent = yield* sessions.create({ parentID: root.id, title: "parent" })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+
+          expect(
+            yield* executeTool(registry, {
+              sessionID: parent.id,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: "call-nested-subagent",
+                name: SubagentTool.name,
+                input: { agent: "reviewer", description: "nested", prompt: "should fail" },
+              },
+            }),
+          ).toEqual({
+            status: "error",
+            error: {
+              type: "tool.execution",
+              message: expect.stringContaining("Subagent depth limit reached (1)"),
+            },
+          })
+          expect((yield* sessions.list({ parentID: parent.id })).data).toHaveLength(0)
+        }),
+      ),
+    ),
+  )
+
   it.live("allows nested subagents up to the configured depth", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((dir) =>
@@ -622,6 +670,27 @@ describe("SubagentTool", () => {
             status: "running",
           })
           expect((yield* sessions.get(outputSessionID(settled.metadata))).parentID).toBe(parent.id)
+
+          const deepest = yield* sessions.create({ parentID: parent.id, title: "deepest", model: parentModel })
+          expect(
+            yield* executeTool(registry, {
+              sessionID: deepest.id,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: "call-deepest-subagent",
+                name: SubagentTool.name,
+                input: { agent: "reviewer", description: "nested", prompt: "nested review" },
+              },
+            }),
+          ).toEqual({
+            status: "error",
+            error: {
+              type: "tool.execution",
+              message: expect.stringContaining("Subagent depth limit reached (2)"),
+            },
+          })
+          expect((yield* sessions.list({ parentID: deepest.id })).data).toHaveLength(0)
         }),
       ),
     ),
@@ -2767,8 +2836,8 @@ describe("SubagentTool reporting", () => {
       const llm = yield* TestLLM.Test
       yield* llm.push(
         TestLLM.failAfter(
-          new AIError({ reason: new InvalidRequestError({ message: "provider exploded" }) }),
-          LLMEvent.textStart({ id: "failed" }),
+          new AIError({ reason: new AIError.InvalidRequest({ message: "provider exploded" }) }),
+          StreamEvent.textStart({ id: "failed" }),
         ),
       )
 
@@ -2816,6 +2885,7 @@ describe("SubagentJob cancellation", () => {
             Effect.onInterrupt(() => Effect.sync(() => interrupted.add(sessionID))),
           ),
         wake: () => Effect.void,
+        poke: () => Effect.void,
         interrupt: (sessionID) =>
           Effect.sync(() => {
             interrupts.push(sessionID)
@@ -2856,5 +2926,80 @@ describe("SubagentJob cancellation", () => {
       expect(interrupts).toEqual([cancelChild])
       expect(claimed.has(shutdownChild)).toBe(true)
     }),
+  )
+
+  completionIt.live(
+    "strips the inherited persistent variant for OpenAI subagents while preserving ordinary variants",
+    () =>
+      tmpdirScoped().pipe(
+        Effect.flatMap((dir) =>
+          Effect.gen(function* () {
+            const sessions = yield* Session.Service
+            const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+            const persistentParent = yield* sessions.create({
+              location,
+              model: Model.Ref.make({
+                providerID: Provider.ID.openai,
+                id: Model.ID.make("gpt-6.3-astra"),
+                variant: Model.VariantID.make("persistent"),
+              }),
+              title: "Persistent parent",
+            })
+            const highParent = yield* sessions.create({
+              location,
+              model: Model.Ref.make({
+                providerID: Provider.ID.openai,
+                id: Model.ID.make("gpt-6.3-astra"),
+                variant: Model.VariantID.make("high"),
+              }),
+              title: "High parent",
+            })
+            yield* withSubagent(location)
+            const locations = yield* LocationServiceMap.Service
+            const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(location)))
+            const snapshot = yield* registry.snapshot()
+
+            const fromPersistent = yield* snapshot.execute({
+              sessionID: persistentParent.id,
+              agent: Agent.defaultID,
+              messageID: SessionMessage.ID.create(),
+              call: {
+                type: "tool-call",
+                id: "call-sub-persistent",
+                name: SubagentTool.name,
+                input: { agent: "fallback", description: "sub from persistent", prompt: "review" },
+              },
+            })
+            const persistentChild = yield* sessions.get(outputSessionID(fromPersistent.metadata))
+            expect(persistentChild.model).toEqual(
+              Model.Ref.make({
+                providerID: Provider.ID.openai,
+                id: Model.ID.make("gpt-6.3-astra"),
+                variant: Model.VariantID.make("default"),
+              }),
+            )
+
+            const fromHigh = yield* snapshot.execute({
+              sessionID: highParent.id,
+              agent: Agent.defaultID,
+              messageID: SessionMessage.ID.create(),
+              call: {
+                type: "tool-call",
+                id: "call-sub-high",
+                name: SubagentTool.name,
+                input: { agent: "fallback", description: "sub from high", prompt: "review" },
+              },
+            })
+            const highChild = yield* sessions.get(outputSessionID(fromHigh.metadata))
+            expect(highChild.model).toEqual(
+              Model.Ref.make({
+                providerID: Provider.ID.openai,
+                id: Model.ID.make("gpt-6.3-astra"),
+                variant: Model.VariantID.make("high"),
+              }),
+            )
+          }),
+        ),
+      ),
   )
 })

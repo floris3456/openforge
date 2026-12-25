@@ -1,6 +1,6 @@
 export * as SessionRunnerRetry from "./retry.js"
 
-import { AIError, isRetryable } from "@opencode/ai/effect"
+import { AIError } from "@opencode/ai/effect"
 import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
 import { SessionError } from "@opencode/schema/session-error"
@@ -16,8 +16,6 @@ import type { PluginHooks } from "../../plugin/hooks.js"
 import { SessionEvent } from "../event.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
-
-export { isRetryable }
 
 interface Input {
   readonly cause: AIError
@@ -69,7 +67,8 @@ const NO_LOGIN_FOR = 15 * 60_000
 /** The address of CPP's the failed request went to; undefined when its failure doesn't say, or says another. */
 const sentTo = (cause: AIError, endpoints: PacerEndpoint.Interface) =>
   Effect.gen(function* () {
-    const url = cause.reason.http?.url ?? (cause.reason._tag === "Transport" ? cause.reason.url : undefined)
+    const reason = cause.reason
+    const url = reason.http?.url ?? (reason._tag === "Network" || reason._tag === "Timeout" ? reason.url : undefined)
     if (url === undefined || !endpoints.addresses) return undefined
     // A WebSocket's URL is its address's with the scheme changed.
     return PacerRoute.rootOf(yield* endpoints.addresses(), url.replace(/^ws(s?):/, "http$1:"))?.root

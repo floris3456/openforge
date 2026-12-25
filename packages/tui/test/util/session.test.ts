@@ -1,6 +1,14 @@
 import type { JobInfo, ModelInfo, SessionMessageInfo } from "@opencode/client"
 import { describe, expect, test } from "bun:test"
-import { contextUsage, formatContextUsage, jobsBySession, scriptLabel } from "../../src/util/session"
+import {
+  contextUsage,
+  formatContextUsage,
+  jobLabel,
+  jobProgress,
+  jobsBySession,
+  listedJobs,
+  scriptLabel,
+} from "../../src/util/session"
 
 describe("util.session", () => {
   // Spec compaction-threshold-per-client, section 3: a chat at the point shows 100%.
@@ -29,18 +37,45 @@ describe("util.session", () => {
     })
     const pointed = [model({ context: 1_000_000, output: 64_000, compact: 500_000 })]
     const at = contextUsage([step(500_000)], pointed)
-    expect(at).toEqual({ tokens: 500_000, percent: 100 })
+    // Since 2.6.7 the usage also says what came from the cache, which isn't this test's subject.
+    expect(at).toMatchObject({ tokens: 500_000, percent: 100 })
     expect(formatContextUsage(500_000, at?.percent)).toBe("500.0K (100%)")
-    expect(contextUsage([step(250_000)], pointed)).toEqual({ tokens: 250_000, percent: 50 })
+    expect(contextUsage([step(250_000)], pointed)).toMatchObject({ tokens: 250_000, percent: 50 })
     // Without a point, as before: the model's context window.
-    expect(contextUsage([step(500_000)], [model({ context: 1_000_000, output: 64_000 })])).toEqual({
+    expect(contextUsage([step(500_000)], [model({ context: 1_000_000, output: 64_000 })])).toMatchObject({
       tokens: 500_000,
       percent: 50,
     })
-    expect(contextUsage([step(500_000)], [model({ context: 0, output: 0 })])).toEqual({
+    expect(contextUsage([step(500_000)], [model({ context: 0, output: 0 })])).toMatchObject({
       tokens: 500_000,
       percent: undefined,
     })
+  })
+})
+
+test("contextUsage says what share of the prompt came from the cache, and that a first one had none", () => {
+  const step = (cache: { read: number; write: number }): SessionMessageInfo => ({
+    id: "msg_step",
+    type: "assistant",
+    agent: "build",
+    model: { id: "claude-test", providerID: "cliproxypacer" },
+    content: [],
+    tokens: { input: 100, output: 50, reasoning: 0, cache },
+    time: { created: 0 },
+  })
+  expect(contextUsage([step({ read: 900, write: 0 })], [])).toEqual({
+    tokens: 1050,
+    percent: undefined,
+    promptTokens: 1000,
+    cacheRead: 900,
+    cacheHitPercent: 90,
+    coldStart: false,
+  })
+  expect(contextUsage([step({ read: 0, write: 900 })], [])).toMatchObject({ cacheHitPercent: 0, coldStart: true })
+  // A model without a cache has no share to show.
+  expect(contextUsage([step({ read: 0, write: 0 })], [])).toMatchObject({
+    cacheHitPercent: undefined,
+    coldStart: false,
   })
 })
 
@@ -113,4 +148,61 @@ test("scriptLabel names a script by its first line of code, then its title", () 
   expect(scriptLabel(messages, job)).toBe("// Build both")
   expect(scriptLabel([], { ...job, title: "Build" })).toBe("Build")
   expect(scriptLabel([], job)).toBe("Script")
+})
+
+test("listedJobs keeps the session's own scripts, images and videos", () => {
+  const jobs: JobInfo[] = [
+    { kind: "codemode", id: "cm_own", sessionID: "session", status: "running", time: { started: 1 } },
+    { kind: "codemode", id: "cm_child", sessionID: "child", status: "running", time: { started: 1 } },
+    {
+      kind: "image",
+      id: "image_own",
+      sessionID: "session",
+      status: "running",
+      time: { started: 2 },
+      path: "/work/hero",
+      model: "opencode/painter",
+    },
+    { kind: "video", id: "video_own", sessionID: "session", status: "running", time: { started: 3 }, path: "clip.mp4" },
+    { kind: "video", id: "video_child", sessionID: "child", status: "running", time: { started: 3 }, path: "b.mp4" },
+    {
+      kind: "shell",
+      id: "sh_own",
+      sessionID: "session",
+      status: "running",
+      time: { started: 4 },
+      shellID: "sh",
+      command: "bun dev",
+    },
+  ]
+  expect(listedJobs(jobs, "session").map((job) => job.id)).toEqual(["cm_own", "image_own", "video_own"])
+})
+
+test("jobLabel names a job's kind, its output file and the model it has", () => {
+  const base = { sessionID: "session", status: "running", time: { started: 1 } } as const
+  expect(
+    jobLabel([], { ...base, kind: "image", id: "image_1", path: "/work/out/hero", model: "opencode/painter" }),
+  ).toEqual({
+    kind: "Image",
+    title: "hero",
+    detail: "opencode/painter",
+  })
+  expect(jobLabel([], { ...base, kind: "video", id: "video_1", path: "C:\\work\\out\\clip.mp4" })).toEqual({
+    kind: "Video",
+    title: "clip.mp4",
+  })
+  expect(jobLabel([], { ...base, kind: "codemode", id: "cm_1", title: "Build" })).toEqual({
+    kind: "Script",
+    title: "Build",
+  })
+})
+
+test("jobProgress shows the share done, else the step the job names", () => {
+  expect(jobProgress(undefined)).toBeUndefined()
+  expect(jobProgress({})).toBeUndefined()
+  expect(jobProgress({ progress: 0.42, message: "Rendering" })).toBe("42%")
+  expect(jobProgress({ progress: 3, total: 12 })).toBe("25%")
+  expect(jobProgress({ progress: 7, total: 5 })).toBe("100%")
+  expect(jobProgress({ message: "Rendering", phase: "render" })).toBe("Rendering")
+  expect(jobProgress({ phase: "finalizing" })).toBe("finalizing")
 })

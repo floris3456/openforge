@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { AIError, HttpContext, ProviderInternalError, RateLimitError, TransportError } from "@opencode/ai/effect"
+import { AIError, HttpContext } from "@opencode/ai/effect"
 import { ModelRetry } from "@opencode/core/model-retry"
 import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
@@ -20,11 +20,11 @@ import { TestClock } from "effect/testing"
 import { it, testEffect } from "./lib/effect"
 
 const timeout = new AIError({
-  reason: new TransportError({ message: "Timed out", transport: "http", operation: "request", code: "Timeout" }),
+  reason: new AIError.Timeout({ message: "Timed out", operation: "request" }),
 })
-const internal = new AIError({ reason: new ProviderInternalError({ message: "internal" }) })
+const internal = new AIError({ reason: new AIError.Provider({ problem: "internal", message: "internal" }) })
 const dnsFailure = new AIError({
-  reason: new TransportError({
+  reason: new AIError.Network({
     message: "getaddrinfo ENOTFOUND opencode.ai",
     transport: "http",
     operation: "request",
@@ -33,11 +33,19 @@ const dnsFailure = new AIError({
   }),
 })
 const refused = new AIError({
-  reason: new TransportError({
+  reason: new AIError.Network({
     message: "Unable to connect",
     transport: "http",
     operation: "request",
     code: "ECONNREFUSED",
+  }),
+})
+const certificate = new AIError({
+  reason: new AIError.Network({
+    message: "DEPTH_ZERO_SELF_SIGNED_CERT: self signed certificate",
+    transport: "http",
+    operation: "request",
+    code: "DEPTH_ZERO_SELF_SIGNED_CERT",
   }),
 })
 
@@ -45,7 +53,7 @@ const opus = Model.Ref.make({ id: Model.ID.make("claude-opus-5-5"), providerID: 
 
 // CPP's answer of 2026-11-14 when every Claude login rested: 503 auth_unavailable with Retry-After 699 s.
 const noLogin = new AIError({
-  reason: new RateLimitError({
+  reason: new AIError.RateLimit({
     message:
       "auth_unavailable: no auth available (providers=claude, model=claude-opus-5-5; last upstream error: rate_limit_error: This request would exceed your account's rate limit. Please try again later.)",
     body: JSON.stringify({
@@ -69,7 +77,7 @@ const input = (
   agent: Agent.ID.make("build"),
   model,
   hook: () => Effect.void,
-  retry: SessionRunnerRetry.isRetryable(cause),
+  retry: cause.isRetryable,
 })
 
 // Decisions for `count` consecutive failures of the same cause within one step.
@@ -160,6 +168,14 @@ describe("SessionRunnerRetry.policy", () => {
     }),
   )
 
+  it.effect("doesn't retry a certificate failure even when the transport marks it retryable", () =>
+    Effect.gen(function* () {
+      expect(certificate.isRetryable).toBe(true)
+      const policy = yield* SessionRunnerRetry.policy(SessionSchema.ID.make("ses_retry"))
+      expect((yield* policy({ ...input(certificate), retry: true })).retry).toBe(false)
+    }),
+  )
+
   it.effect("doesn't spend the general allowance on an unreachable host", () =>
     Effect.gen(function* () {
       const policy = yield* SessionRunnerRetry.policy(SessionSchema.ID.make("ses_retry"))
@@ -245,7 +261,7 @@ describe("ModelRetry.retryOneShot", () => {
     Effect.gen(function* () {
       let calls = 0
       const cutOff = new AIError({
-        reason: new TransportError({
+        reason: new AIError.Network({
           message: "Network is down",
           transport: "http",
           operation: "read",
@@ -261,7 +277,7 @@ describe("ModelRetry.retryOneShot", () => {
     Effect.gen(function* () {
       let calls = 0
       const cutOff = new AIError({
-        reason: new TransportError({
+        reason: new AIError.Network({
           message: "Connection lost while reading the response: ECONNRESET",
           transport: "http",
           operation: "read",
@@ -282,5 +298,10 @@ describe("toSessionError", () => {
       message: "Can't reach opencode.ai. Check the network connection. (getaddrinfo ENOTFOUND opencode.ai)",
     })
     expect(toSessionError(refused)).toEqual({ type: "provider.transport", message: "Unable to connect" })
+  })
+
+  test("explains the stale trust store on a certificate failure", () => {
+    // openforge: the message names our command; `opencode` would restart another program.
+    expect(toSessionError(certificate).message).toContain("openforge service restart")
   })
 })

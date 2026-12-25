@@ -4,13 +4,15 @@ import { MouseButton, type KeyEvent } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
 import { onCleanup } from "solid-js"
 import { createHighlightSet } from "../src/util/highlight-set"
-import { copyOnSelectRelease } from "../src/util/selection"
+import { copyOnSelectRelease, selectionsOf } from "../src/util/selection"
 
 const BACKGROUND = [16, 32, 48, 255]
 const TEXT = [224, 224, 224, 255]
 
 /** Two lines of text under a root that wires the highlights as the app does; `desktop` is the clipboard's earlier text. */
-async function view(options: { desktop?: string; texts?: string[]; height?: number } = {}) {
+async function view(
+  options: { desktop?: string; texts?: string[]; height?: number; mode?: "select" | "primary" | "both" } = {},
+) {
   const texts = options.texts ?? ["alpha beta gamma delta", "one two three four"]
   const clipboard: string[] = []
   const inserted: string[] = []
@@ -28,11 +30,15 @@ async function view(options: { desktop?: string; texts?: string[]; height?: numb
       toast,
       clipboard: {
         read: async () => undefined,
-        write: async (text) => void clipboard.push(`write ${text}`),
+        write: async (text, selections = ["clipboard"]) =>
+          void clipboard.push(
+            `write ${text}${selections.includes("primary") ? ` to ${selections.join(" and ")}` : ""}`,
+          ),
         clear: async () => void clipboard.push("clear"),
         text: async () => options.desktop,
       },
-      enabled: () => true,
+      enabled: () => options.mode !== "primary",
+      selections: () => selectionsOf(options.mode ?? "select"),
       composer: () => ({ insert: (text) => inserted.push(text) > 0 }),
     })
     const key = (event: KeyEvent) => highlights.key(event)
@@ -49,7 +55,7 @@ async function view(options: { desktop?: string; texts?: string[]; height?: numb
         onMouseDrag={(event) => highlights.drag(event)}
         onMouseUp={(event) => {
           if (highlights.up(event)) return
-          copyOnSelectRelease(event, renderer, toast, highlights.clipboard)
+          copyOnSelectRelease(event, renderer, toast, highlights.clipboard, options.mode)
         }}
       >
         {texts.map((text) => (
@@ -220,6 +226,21 @@ test("a click on any highlight puts them all into the composer and gives the cli
   expect(screen.highlighted()).toEqual(["", ""])
   expect(screen.clipboard.at(-1)).toBe("write from the desktop")
   expect(screen.notices.at(-1)).toBe("Clipboard restored")
+})
+
+test("a copy goes where the setting says: the middle click's selection as well, or that alone", async () => {
+  using both = await view({ desktop: "from the desktop", mode: "both" })
+  await both.drag(0, 0, 4, 0)
+  await both.ctrlClick(12, 0)
+  expect(both.clipboard).toHaveLength(2)
+  for (const write of both.clipboard) expect(write).toEndWith(" to clipboard and primary")
+  await both.click(13, 0)
+  expect(both.clipboard.at(-1)).toBe("write from the desktop")
+
+  using primary = await view({ mode: "primary" })
+  await primary.drag(0, 0, 4, 0)
+  expect(primary.clipboard).toHaveLength(1)
+  expect(primary.clipboard[0]).toEndWith(" to primary")
 })
 
 test("removing the last highlight gives the clipboard back; Esc clears them", async () => {

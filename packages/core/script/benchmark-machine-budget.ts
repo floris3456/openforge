@@ -75,7 +75,10 @@ const layer = AppNodeBuilder.build(LayerNode.group([Machines.node, MachineComman
         ...(ripgrep
           ? [
               RipgrepBinary.node.replace(
-                Layer.succeed(RipgrepBinary.Service, RipgrepBinary.Service.of({ filepath: Effect.succeed(ripgrep) })),
+                Layer.succeed(
+                  RipgrepBinary.Service,
+                  RipgrepBinary.Service.of({ filepath: Effect.succeed(ripgrep), installed: Effect.succeed(ripgrep) }),
+                ),
               ),
             ]
           : []),

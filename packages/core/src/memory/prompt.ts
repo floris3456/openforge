@@ -13,12 +13,13 @@ import { SessionEvent } from "../session/event.js"
 import type { SessionMessage } from "../session/message.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SessionMessageTable } from "../session/sql.js"
+import { SessionTaskInput } from "../session/task-input.js"
 import { MemoryClient } from "./client.js"
 import { MemoryOffer } from "./offer.js"
 import { MemoryPromptTable } from "./prompt.sql.js"
 import { MemoryWait } from "./wait.js"
 
-// Every prompt (the workspace's spec `docs/specs/memory.md`, section 3, "Every prompt"): when a person's prompt reaches
+// Every prompt (the workspace's spec `docs/specs/memory.md`, section 3, "Every prompt"): when a prompt reaches
 // a chat that has memory, CPP is asked once for the entries that match it closely, and its message of them goes in
 // stored right after it, before the step that answers it. The board's news for the chat comes with the answer and
 // follows as a notice of its own, "Board news" (the workspace's task a42h1j187wqc). Nothing earlier in the chat
@@ -135,7 +136,7 @@ const layer = Layer.effect(
     })
 
     /**
-     * The person's prompts after the chat's last step (and its latest compaction) that memory was not asked for: one
+     * The person's and automations' prompts after the chat's last step (and its latest compaction) that memory was not asked for: one
      * lookup when there are none, as at every step that answers no new prompt.
      */
     const unasked = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
@@ -149,7 +150,7 @@ const layer = Layer.effect(
         .where(
           and(
             eq(SessionMessageTable.session_id, sessionID),
-            eq(SessionMessageTable.type, "user"),
+            SessionTaskInput.row,
             sql`${SessionMessageTable.seq} > coalesce((select max(${sql.raw("before.seq")}) from ${SessionMessageTable} as before
               where ${sql.raw("before.session_id")} = ${sessionID} and (${sql.raw("before.type")} = 'assistant'
                 or (${sql.raw("before.type")} = 'compaction' and json_extract(${sql.raw("before.data")}, '$.status') = 'completed'))), -1)`,

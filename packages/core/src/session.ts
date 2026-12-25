@@ -1,8 +1,8 @@
 export * as Session from "./session.js"
 export * from "./session/schema.js"
 
+import { AI } from "@opencode/ai/effect"
 import { DateTime, Effect, Layer, Context, Option, Stream } from "effect"
-import { LLMClient } from "@opencode/ai/effect"
 import { ListAnchor, ListCursor, ListFilter } from "@opencode/schema/session"
 import { and, desc, eq } from "drizzle-orm"
 import { Project } from "./project.js"
@@ -30,7 +30,9 @@ import { SessionExecution } from "./session/execution.js"
 import {
   AttachmentError,
   BusyError,
+  ClosedError,
   CompactionConflictError,
+  FolderNotFoundError,
   ForkEmptyError,
   InboxConflictError,
   InvalidListCursorError,
@@ -48,6 +50,7 @@ import {
 } from "./session/error.js"
 import { Node } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { CodeModeRepl } from "./codemode/repl.js"
 import { SessionEvent } from "./session/event.js"
 import { SessionInbox } from "./session/inbox.js"
 import { InstructionState } from "./session/instruction-state.js"
@@ -60,7 +63,7 @@ import {
   DestinationUnavailableError,
 } from "./session/move.js"
 import { SessionModelTransport } from "./session/model-transport.js"
-import { llmClient } from "./effect/app-node-platform.js"
+import { aiClient } from "./effect/app-node-platform.js"
 import { Snapshot } from "./snapshot.js"
 import { Session } from "./session/session.js"
 import { SessionDiff, TurnRangeError } from "./session/diff.js"
@@ -78,6 +81,8 @@ import { Job } from "./job.js"
 import type { Command } from "./command.js"
 import type { SessionPlace } from "./session/place.js"
 import { SessionPlaceStore } from "./session/place-store.js"
+import { Environment } from "./environment/index.js"
+import { Environments } from "./environments.js"
 import { SessionEnvironment } from "./session/environment.js"
 import { InstructionEntry } from "./session/instruction-entry.js"
 import { ContinuityCommand } from "./continuity/command.js"
@@ -122,7 +127,9 @@ type ForkInput = {
 export {
   AttachmentError,
   BusyError,
+  ClosedError,
   CompactionConflictError,
+  FolderNotFoundError,
   ForkEmptyError,
   InboxConflictError,
   InvalidListCursorError,
@@ -159,7 +166,10 @@ export interface Interface {
   >
   readonly create: (
     input: CreateInput,
-  ) => Effect.Effect<SessionSchema.Info, NotFoundError | HomeRequiredError | MachineFolderUnavailableError>
+  ) => Effect.Effect<
+    SessionSchema.Info,
+    NotFoundError | FolderNotFoundError | HomeRequiredError | MachineFolderUnavailableError
+  >
   readonly fork: (
     input: ForkInput,
   ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
@@ -303,18 +313,22 @@ export interface Interface {
   readonly shell: (
     input: Parameters<Session.Handle["shell"]>[0] & { sessionID: SessionSchema.ID },
   ) => ReturnType<Session.Handle["shell"]>
-  /** Reports the `!` commands an earlier service started and could not report, each once it ends. */
-  readonly recoverShells: () => Effect.Effect<void>
+  /** The `!` commands an earlier service started and could not report; `recover` reports one once it ends. */
+  readonly recoverShells: () => Effect.Effect<
+    ReadonlyArray<{ readonly sessionID: SessionSchema.ID; readonly recover: Effect.Effect<void> }>
+  >
   readonly skill: (
     input: Parameters<Session.Handle["skill"]>[0] & { sessionID: SessionSchema.ID },
   ) => ReturnType<Session.Handle["skill"]>
   readonly compact: (
     input: CompactInput,
-  ) => Effect.Effect<SessionInbox.Compaction, NotFoundError | CompactionConflictError>
+  ) => Effect.Effect<SessionInbox.Compaction, NotFoundError | ClosedError | CompactionConflictError>
   readonly wait: (id: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   readonly background: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
-  readonly resume: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | SessionRunner.RunError>
+  readonly resume: (
+    sessionID: SessionSchema.ID,
+  ) => Effect.Effect<void, NotFoundError | ClosedError | SessionRunner.RunError>
   readonly interrupt: (
     sessionID: SessionSchema.ID,
     options?: { readonly resume?: boolean; readonly parent?: boolean },
@@ -353,23 +367,36 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const app = yield* App.Service
     const database = yield* Database.Service
+    const fs = yield* FSUtil.Service
     const db = database.db
     const bus = yield* Bus.Service
     const projects = yield* Project.Service
     const execution = yield* SessionExecution.Service
-    const llm = yield* LLMClient.Service
+    const llm = yield* AI.Service
     const transport = yield* SessionModelTransport.Service
     const store = yield* SessionStore.Service
     const instances = yield* Instance.Service
     const moves = yield* SessionMove.Service
     const jobs = yield* Job.Service
+    const repl = yield* CodeModeRepl.Service
     const environments = yield* SessionEnvironment.Service
     const locations = yield* LocationServiceMap.Service
     const places = yield* MachinePlace.Service
     const machines = yield* Machines.Service
     const commands = yield* MachineCommand.Service
     const kv = yield* KV.Service
+    const environmentLookup = yield* Environments.Service
     const sessions = yield* Session.make()
+    // An unreachable environment, such as an offline machine or a cold sandbox, doesn't count as missing.
+    const folderMissing = (location: Location.Ref) =>
+      Effect.gen(function* () {
+        // openforge: a chat an earlier release placed on a machine has a path only that machine's own services read.
+        if (MachinePlacePath.isMachinePath(location.directory)) return false
+        const id = Environment.ID.make(location.workspaceID ?? Environment.localID)
+        if ((yield* environmentLookup.availability(id))._tag !== "Ready") return false
+        const environment = yield* environmentLookup.get(id)
+        return !(yield* Environment.exists(environment.files, location.directory))
+      }).pipe(Effect.orElseSucceed(() => false))
     const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
       Object.hasOwn(SessionEvent.Durable.cases, item.type)
 
@@ -380,6 +407,8 @@ const layer = Layer.effect(
         if (recorded) return recorded
         const parent = input.parentID ? yield* store.get(input.parentID) : undefined
         if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
+        if (parent && (yield* folderMissing(parent.location)))
+          return yield* new FolderNotFoundError({ directory: parent.location.directory })
         const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
@@ -460,9 +489,8 @@ const layer = Layer.effect(
             }),
           )
           .pipe(Effect.orDie)
-        // The fork adopts the parent's newest instruction values rather than the
-        // values in effect at the boundary; copied history may contain frozen
-        // instruction-update text the initial baseline already reflects.
+        // The projector seeds the fork from the parent's instruction state at the boundary when it can; these newest
+        // values are its fallback.
         yield* bus.publish(SessionEvent.Forked, {
           sessionID,
           parentID: parent.id,
@@ -480,13 +508,13 @@ const layer = Layer.effect(
         )
         return forked
       }),
-      get: (sessionID) => sessions.forSession(sessionID).get(),
+      get: sessions.operations.get,
       environment: Effect.fn("Session.environment")(function* (input) {
         yield* result.get(input.sessionID)
         if (input.variables !== undefined) yield* environments.set(input.sessionID, input.variables)
         return yield* environments.get(input.sessionID)
       }),
-      view: (input) => sessions.forSession(input.sessionID).view(input),
+      view: (input) => sessions.operations.view(input.sessionID, input),
       remove: Effect.fn("Session.remove")(function* (sessionID) {
         yield* result.get(sessionID)
         yield* execution.interrupt(sessionID)
@@ -532,7 +560,7 @@ const layer = Layer.effect(
         yield* result.get(input.sessionID)
         return yield* store.messages(input)
       }),
-      message: (input) => sessions.forSession(input.sessionID).message(input.messageID),
+      message: (input) => sessions.operations.message(input.sessionID, input.messageID),
       // An event and what it changes are committed together, so the same number before and after says nothing came between.
       asOf: Effect.fnUntraced(function* (sessionID, read) {
         const attempt = Effect.gen(function* () {
@@ -568,14 +596,14 @@ const layer = Layer.effect(
           context: input.context,
         })
       }),
-      inbox: (sessionID) => sessions.forSession(sessionID).inbox(),
+      inbox: sessions.operations.inbox,
       inboxWithRefs: Effect.fn("Session.inboxWithRefs")(function* (sessionID) {
         yield* result.get(sessionID)
         return yield* SessionInbox.listWithRefs(db, sessionID)
       }),
-      cancelInbox: (input) => sessions.forSession(input.sessionID).cancelInbox(input.inboxID),
-      steerInbox: (input) => sessions.forSession(input.sessionID).steerInbox(input.inboxID),
-      queueInbox: (input) => sessions.forSession(input.sessionID).queueInbox(input.inboxID),
+      cancelInbox: (input) => sessions.operations.cancelInbox(input.sessionID, input.inboxID),
+      steerInbox: (input) => sessions.operations.steerInbox(input.sessionID, input.inboxID),
+      queueInbox: (input) => sessions.operations.queueInbox(input.sessionID, input.inboxID),
       log: (input) =>
         Stream.unwrap(
           result
@@ -587,14 +615,15 @@ const layer = Layer.effect(
               Bus.isSynced(item) || isDurableSessionEvent(item),
           ),
         ),
-      prompt: (input, onAccepted) => sessions.forSession(input.sessionID).prompt(input, onAccepted),
+      prompt: (input, onAccepted) => sessions.operations.prompt(input.sessionID, input, onAccepted),
       generate: Effect.fn("Session.generate")(function* (input) {
         const session = yield* result.get(input.sessionID)
         const { sessionID: _, ...rest } = input
         return yield* SessionGenerate.generate({ ...rest, session }).pipe(
+          Effect.provideService(FSUtil.Service, fs),
           Effect.provideService(Instance.Service, instances),
           Effect.provideService(Database.Service, database),
-          Effect.provideService(LLMClient.Service, llm),
+          Effect.provideService(AI.Service, llm),
           Effect.provideService(Bus.Service, bus),
         )
       }),
@@ -606,17 +635,17 @@ const layer = Layer.effect(
           ContinuityCommand.once(kv, input.id),
         )
       }),
-      shell: (input) => sessions.forSession(input.sessionID).shell(input),
+      shell: (input) => sessions.operations.shell(input.sessionID, input),
       recoverShells: sessions.recoverShells,
-      skill: (input) => sessions.forSession(input.sessionID).skill(input),
-      switchAgent: (input) => sessions.forSession(input.sessionID).switchAgent(input),
-      switchModel: (input) => sessions.forSession(input.sessionID).switchModel(input),
-      rename: (input) => sessions.forSession(input.sessionID).rename(input),
-      archive: (sessionID) => sessions.forSession(sessionID).archive(),
-      unarchive: (sessionID) => sessions.forSession(sessionID).unarchive(),
-      setMetadata: (input) => sessions.forSession(input.sessionID).setMetadata(input),
-      snooze: (input) => sessions.forSession(input.sessionID).snooze(input),
-      setPermissions: (input) => sessions.forSession(input.sessionID).setPermissions(input),
+      skill: (input) => sessions.operations.skill(input.sessionID, input),
+      switchAgent: (input) => sessions.operations.switchAgent(input.sessionID, input),
+      switchModel: (input) => sessions.operations.switchModel(input.sessionID, input),
+      rename: (input) => sessions.operations.rename(input.sessionID, input),
+      archive: sessions.operations.archive,
+      unarchive: sessions.operations.unarchive,
+      setMetadata: (input) => sessions.operations.setMetadata(input.sessionID, input),
+      snooze: (input) => sessions.operations.snooze(input.sessionID, input),
+      setPermissions: (input) => sessions.operations.setPermissions(input.sessionID, input),
       place: Effect.fn("Session.place")(function* (sessionID) {
         return (yield* result.get(sessionID)).inside
       }),
@@ -663,13 +692,17 @@ const layer = Layer.effect(
         yield* bus.publish(SessionEvent.PlaceUpdated, { sessionID: input.sessionID, inside: input.inside })
       }),
       move: moves.move,
-      compact: (input) => sessions.forSession(input.sessionID).compact(input),
-      wait: (sessionID) => sessions.forSession(sessionID).wait(),
+      compact: (input) => sessions.operations.compact(input.sessionID, input),
+      wait: sessions.operations.wait,
       active: execution.active,
       background: Effect.fn("Session.background")(function* (sessionID) {
         yield* result.get(sessionID)
         const backgrounded = yield* jobs.backgroundAll({ sessionID })
         if (backgrounded.length === 0) return
+        const active = new Set(repl.activeRuns(sessionID))
+        for (const job of backgrounded) {
+          if (job.type === "codemode" && active.has(job.id)) repl.markBackground(sessionID, job.id)
+        }
         yield* result
           .synthetic({
             sessionID,
@@ -684,13 +717,30 @@ const layer = Layer.effect(
           })
           .pipe(Effect.catchTag("Session.SyntheticConflictError", Effect.die))
       }),
-      resume: (sessionID) => sessions.forSession(sessionID).resume(),
-      synthetic: (input) => sessions.forSession(input.sessionID).synthetic(input),
-      interrupt: (sessionID, options) => sessions.forSession(sessionID).interrupt(options),
+      resume: sessions.operations.resume,
+      synthetic: (input) => sessions.operations.synthetic(input.sessionID, input),
+      interrupt: sessions.operations.interrupt,
       revert: {
-        stage: (input) => sessions.forSession(input.sessionID).revert.stage(input),
-        clear: (sessionID) => sessions.forSession(sessionID).revert.clear(),
-        commit: (sessionID) => sessions.forSession(sessionID).revert.commit(),
+        stage: (input) =>
+          sessions.operations.revert.stage(input.sessionID, {
+            messageID: input.messageID,
+            files: input.files,
+            beforeRestore: Effect.gen(function* () {
+              const active = new Set(repl.activeRuns(input.sessionID))
+              const ids = new Set(repl.backgroundRuns(input.sessionID))
+              for (const recovery of yield* jobs.runningBackground) {
+                if (
+                  recovery.kind === "codemode" &&
+                  recovery.sessionID === input.sessionID &&
+                  active.has(recovery.jobID)
+                )
+                  ids.add(recovery.jobID)
+              }
+              yield* Effect.forEach(ids, (runID) => jobs.cancel(runID), { discard: true })
+            }),
+          }),
+        clear: sessions.operations.revert.clear,
+        commit: sessions.operations.revert.commit,
       },
     })
 
@@ -702,6 +752,7 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
   service: Service,
   layer,
   deps: [
+    CodeModeRepl.node,
     Job.node,
     SessionEnvironment.node,
     Database.node,
@@ -710,7 +761,7 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     Project.node,
     SessionExecution.node,
     SessionModelTransport.node,
-    llmClient,
+    aiClient,
     SessionStore.node,
     Instance.node,
     SessionInbox.node,
@@ -720,6 +771,7 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     MachinePlace.node,
     Machines.node,
     MachineCommand.node,
+    Environments.node,
     FSUtil.node,
     App.node,
   ],

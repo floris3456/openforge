@@ -1,5 +1,10 @@
+import { Agent } from "@opencode/schema/agent"
 import { VideoID } from "@opencode/schema/generate"
+import { ShellPersistent } from "@opencode/schema/shell-persistent"
+import { Tool } from "@opencode/schema/tool"
 import { Schema } from "effect"
+import { Environment } from "../environment/index.js"
+import { SessionMessage } from "../session/message.js"
 import { SessionSchema } from "../session/schema.js"
 import { SubagentReply } from "../session/execution/subagent-reply.js"
 
@@ -10,6 +15,7 @@ const Shell = Schema.Struct({
   command: Schema.String,
   /** openforge: its time limit moved it to the background, on this computer (`ShellRunaway`). */
   overran: Schema.optionalKey(Schema.Literal(true)),
+  ...ShellPersistent.fields,
 })
 const Image = Schema.Struct({
   kind: Schema.Literal("image"),
@@ -43,7 +49,20 @@ export const RecoverySchema = Schema.Union([
   CodeMode,
   Shell,
   Image,
-  Schema.Struct({ ...Video.fields, videoID: VideoID }),
+  Schema.Struct({
+    ...Video.fields,
+    videoID: VideoID,
+    target: Schema.optionalKey(
+      Schema.Struct({
+        base: Environment.Place,
+        cwd: Schema.optionalKey(Environment.Place),
+        agent: Schema.optionalKey(Agent.ID),
+        messageID: SessionMessage.ID,
+        callID: Tool.CallID,
+        authorizedExternal: Schema.Array(Schema.String),
+      }),
+    ),
+  }),
   Schema.Struct({
     ...subagent,
     parentSessionID: SessionSchema.ID,
@@ -52,8 +71,12 @@ export const RecoverySchema = Schema.Union([
     reply: Schema.optionalKey(Schema.Literals(SubagentReply.KINDS)),
     /** openforge: the reply had none and the subagent was idle: its parent gets a silent note, not woken. */
     silent: Schema.optionalKey(Schema.Literal(true)),
+    /** openforge: its parent still waited for word of it, which a crash before the silent note must not lose. */
+    owed: Schema.optionalKey(Schema.Literal(true)),
     /** openforge: its parent waited for the answer until a message moved the wait: it gets it whatever its header. */
     awaited: Schema.optionalKey(Schema.Literal(true)),
+    /** Report cursor: only turns after this sequence belong to a held subagent's next report. */
+    afterSeq: Schema.optionalKey(Schema.Number),
   }),
 ])
 

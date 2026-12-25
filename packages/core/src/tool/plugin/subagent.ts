@@ -367,7 +367,12 @@ export const Plugin = {
                 }
               }
 
-              const model = override ?? agent.model ?? parent.model
+              // A subagent is an independent conversation; don't implicitly inherit persistent reasoning.
+              const inherited =
+                parent.model?.variant === "persistent"
+                  ? Model.Ref.make({ id: parent.model.id, providerID: parent.model.providerID })
+                  : parent.model
+              const model = override ?? agent.model ?? inherited
               // A child started or continued on a task moves into the task as a new one does, and its maker gets the
               // task's state in its reports once the task is no longer active.
               const taskID = input.taskID
@@ -387,7 +392,8 @@ export const Plugin = {
                       (error) =>
                         new ToolFailure({
                           message:
-                            error._tag === "Session.MachineFolderUnavailableError"
+                            error._tag === "Session.MachineFolderUnavailableError" ||
+                            error._tag === "Session.FolderNotFoundError"
                               ? error.message
                               : `Parent session not found: ${context.sessionID}`,
                           error,
@@ -644,30 +650,7 @@ export const resolveModelRef = Effect.fn("SubagentTool.resolveModel")(function* 
   models: Model.Interface,
   input: string,
 ) {
-  const ref = yield* Effect.try({
-    try: () => Model.Ref.parse(input),
-    catch: () =>
-      new ToolFailure({
-        message: `Invalid model "${input}". Use "providerID/modelID" or "providerID/modelID#variant".`,
-      }),
-  })
-  const model = (yield* models.available()).find((model) => model.providerID === ref.providerID && model.id === ref.id)
-  if (model === undefined) {
-    const other = (yield* models.available(["image", "video", "decision"])).find(
-      (model) => model.providerID === ref.providerID && model.id === ref.id,
-    )
-    return yield* new ToolFailure({
-      message: other
-        ? `Model "${ref.providerID}/${ref.id}" is ${other.type === "image" ? "an image" : other.type === "video" ? "a video" : "a decision"} model; subagents need a chat model. Use the models tool to find one.`
-        : `Model "${ref.providerID}/${ref.id}" is not available. Use the models tool to see what is available.`,
-    })
-  }
-  if (ref.variant !== undefined && !model.variants.some((variant) => variant.id === ref.variant))
-    return yield* new ToolFailure({
-      message:
-        model.variants.length === 0
-          ? `Model "${ref.providerID}/${ref.id}" has no variants. Omit the variant.`
-          : `Variant "${ref.variant}" is not available for "${ref.providerID}/${ref.id}". Available: ${model.variants.map((variant) => variant.id).join(", ")}.`,
-    })
-  return ref
+  return yield* Model.resolveRef(models, input).pipe(
+    Effect.mapError((error) => new ToolFailure({ message: error.reason })),
+  )
 })

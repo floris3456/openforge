@@ -727,9 +727,9 @@ export const dict = {
   "server.connect.failed":
     "Δεν ήταν δυνατή η σύνδεση. Ελέγξτε τη διεύθυνση του διακομιστή και τον κωδικό πρόσβασης και, στη συνέχεια, δοκιμάστε ξανά.",
   "server.connect.scan": "Σάρωση κωδικού QR",
-  "server.connect.scan.description": "Στρέψτε την κάμερά σας στον κωδικό QR που εμφανίζεται από το opencode pair.",
+  "server.connect.scan.description": "Στρέψτε την κάμερά σας στον κωδικό QR που εμφανίζεται από το openforge pair.",
   "server.connect.scan.invalid":
-    "Αυτός δεν είναι κωδικός σύζευξης OpenCode. Σαρώστε τον κωδικό που εμφανίζεται από το opencode pair.",
+    "Αυτός δεν είναι κωδικός σύζευξης OpenCode. Σαρώστε τον κωδικό που εμφανίζεται από το openforge pair.",
   "server.connect.camera": "Κάμερα ζευγοποίησης",
   "server.connect.camera.starting": "Άνοιγμα κάμερας…",
   "server.connect.mixedContent":
@@ -839,7 +839,7 @@ export const dict = {
   "toast.migration.progress.working.current": "Μεταφορά δεδομένων {{current}}",
   "toast.migration.progress.working.progress": "Μεταφορά δεδομένων {{current}}/{{total}}",
   "command.session.location.cycle": "Εναλλαγή τοποθεσίας συνεδρίας",
-  "dialog.provider.anthropic.note": "Άμεση πρόσβαση στα μοντέλα Claude μέσω κλειδιού API",
+  "dialog.provider.anthropic.note": "Άμεση πρόσβαση στα μοντέλα Claude",
   "prompt.toast.uploading.percent": "{{percent}}%",
   "prompt.toast.uploading.cancelFile": "Ακύρωση μεταφόρτωσης του {{filename}}",
   "prompt.toast.uploadFailed.title": "Η μεταφόρτωση απέτυχε",
@@ -919,7 +919,6 @@ export const dict = {
   "dialog.provider.connected": "Συνδεδεμένο",
   "dialog.provider.connections.count.one": "{{count}} σύνδεση",
   "dialog.provider.connections.count.other": "{{count}} συνδέσεις",
-  "dialog.provider.claudeAgent.note": "Χρησιμοποιήστε το πρόγραμμα Claude σας ή άλλη σύνδεση Claude Code",
   "dialog.model.unavailable": "{{model}} (μη διαθέσιμο)",
   "dialog.model.chatgptPlan": "Χρήση προγράμματος ChatGPT",
   "dialog.model.chatgptManageUsage": "Διαχείριση χρήσης",
@@ -982,7 +981,6 @@ export const dict = {
   "provider.connect.console.connected": "Το OpenCode συνδέθηκε",
   "provider.connect.console.noModels":
     "Ο λογαριασμός σας συνδέθηκε, αλλά αυτός ο χώρος εργασίας του Console δεν έχει διαθέσιμα μοντέλα. Ελέγξτε τη ρύθμισή του στο Console και ανανεώστε.",
-  "provider.connect.console.modelsLoading": "Τα μοντέλα σας φορτώνονται ακόμα. Ανανεώστε για να ελέγξετε ξανά.",
   "provider.connect.console.refresh": "Ανανέωση μοντέλων",
   "provider.connect.console.openingBrowser": "Άνοιγμα προγράμματος περιήγησης",
   "provider.connect.remote.label": "στο {{server}}",
@@ -1087,11 +1085,11 @@ export const dict = {
   "server.connect.link": "Σύνδεσμος ζευγοποίησης",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Επικολλήστε ολόκληρο τον σύνδεσμο ζευγοποίησης από το opencode pair ή από Ρυθμίσεις → Ζευγοποίηση στον υπολογιστή του διακομιστή.",
+    "Επικολλήστε ολόκληρο τον σύνδεσμο ζευγοποίησης από το openforge pair ή από Ρυθμίσεις → Ζευγοποίηση στον υπολογιστή του διακομιστή.",
   "server.connect.password.prompt": "Δεν έχετε σύνδεσμο ζευγοποίησης;",
   "server.connect.password.use": "Χρήση κωδικού πρόσβασης",
   "server.connect.password.hint":
-    "Για να τον δείτε, εκτελέστε opencode service get password στον υπολογιστή του διακομιστή.",
+    "Για να τον δείτε, εκτελέστε openforge service get password στον υπολογιστή του διακομιστή.",
   "server.connect.link.prompt": "Έχετε σύνδεσμο ζευγοποίησης;",
   "server.connect.link.use": "Χρήση συνδέσμου ζευγοποίησης",
   "server.connect.pair.link":
@@ -1099,11 +1097,11 @@ export const dict = {
   "server.connect.scan.failed":
     "Αυτό το πρόγραμμα περιήγησης δεν μπόρεσε να διαβάσει τον κωδικό QR. Εισαγάγετε τα στοιχεία σύνδεσης χειροκίνητα.",
   "server.connect.link.expired":
-    "Αυτός ο σύνδεσμος ζευγοποίησης έληξε ή έχει ήδη χρησιμοποιηθεί. Εκτελέστε opencode pair για να λάβετε νέο.",
+    "Αυτός ο σύνδεσμος ζευγοποίησης έληξε ή έχει ήδη χρησιμοποιηθεί. Εκτελέστε openforge pair για να λάβετε νέο.",
   "server.connect.link.unreachable":
     "Δεν ήταν δυνατή η πρόσβαση στο {{url}}. Βεβαιωθείτε ότι αυτή η συσκευή μπορεί να φτάσει στον διακομιστή και δοκιμάστε ξανά.",
   "server.connect.link.legacy":
-    "Αυτός ο κωδικός ζευγοποίησης είναι από παλαιότερη έκδοση του OpenCode. Ενημερώστε το OpenCode στον διακομιστή και εκτελέστε ξανά opencode pair.",
+    "Αυτός ο κωδικός ζευγοποίησης είναι από παλαιότερη έκδοση του OpenCode. Ενημερώστε το OpenCode στον διακομιστή και εκτελέστε ξανά openforge pair.",
   "server.connect.camera.native":
     "Αυτή η σελίδα δεν μπορεί να χρησιμοποιήσει την κάμερα μέσω HTTP. Επικολλήστε τον σύνδεσμο ζευγοποίησης παραπάνω.",
   "dialog.server.signedOut":
@@ -1158,6 +1156,30 @@ export const dict = {
   "session.goLimit.reset": "Επαναφέρεται στις {{time}}.",
   "session.goLimit.extraUsage": "Ενεργοποίηση επιπλέον χρήσης",
   "session.goLimit.switchFree": "Αλλαγή σε δωρεάν μοντέλο",
+  "session.goLimit.titleWindow": "Συμπληρώθηκε το όριο χρήσης {{product}} {{name}}.",
+  "session.goLimit.window.fiveHour": "5 ωρών",
+  "session.goLimit.window.weekly": "εβδομαδιαίο",
+  "session.goLimit.window.monthly": "μηνιαίο",
+  "session.goLimit.ownerOrAdmin": "Ένας κάτοχος ή διαχειριστής μπορεί να ενεργοποιήσει το Use balance.",
+  "session.goAccess.ended": "Το {{product}} έληξε.",
+  "session.goAccess.unchanged": "Οι συνεδρίες και οι ρυθμίσεις σας παραμένουν αμετάβλητες.",
+  "session.goAccess.lapsed": "Το {{product}} αναμένει ανανέωση.",
+  "session.goAccess.lapsedPay": "Επανέρχεται μόλις πληρωθεί ο επόμενος μήνας.",
+  "session.goAccess.lapsedUpdatePayment": "Επανέρχεται μόλις ενημερωθεί ο τρόπος πληρωμής.",
+  "session.goAccess.paused": "Το {{product}} είναι σε παύση έως τις {{date}}.",
+  "session.goAccess.pausedUndated": "Το {{product}} είναι σε παύση.",
+  "session.goAccess.pausedBody": "Θα συνεχιστεί αυτόματα τότε.",
+  "session.goAction.renew": "Ανανέωση {{product}}",
+  "session.goAction.pay": "Πληρωμή επόμενου μήνα",
+  "session.goAction.updatePayment": "Ενημέρωση τρόπου πληρωμής",
+  "session.goAction.resume": "Συνέχιση {{product}}",
+  "session.goAction.extraUsage": "Ενεργοποίηση Use balance",
+  "session.goAction.upgrade": "Αναβάθμιση σε Go Plus",
+  "session.goAction.addBalance": "Προσθήκη υπολοίπου",
+  "session.goBalance.goTitle": "Το όριο OpenCode Go εξαντλήθηκε.",
+  "session.goBalance.title": "Το υπόλοιπό σας είναι κενό.",
+  "session.goBalance.empty": "Το υπόλοιπό σας εξαντλήθηκε.",
+  "session.goBalance.ownerOrAdmin": "Ένας κάτοχος ή διαχειριστής μπορεί να προσθέσει υπόλοιπο.",
   "session.queue.first": "Στην αρχή της ουράς",
   "session.queue.undo": "Αναίρεση",
   "session.queue.undoShell": "Βγείτε από τη λειτουργία κελύφους πριν αναιρέσετε μια προτροπή στην ουρά",
@@ -1407,8 +1429,6 @@ export const dict = {
   "settings.providers.account.switched.description": "Χρησιμοποιείται πλέον το {{account}}.",
   "settings.providers.account.removed.title": "Το {{account}} αφαιρέθηκε",
   "settings.providers.account.removed.description": "Το {{provider}} δεν θα χρησιμοποιεί πλέον αυτόν τον λογαριασμό.",
-  "settings.providers.console.available.one": "{{count}} διαθέσιμος πάροχος",
-  "settings.providers.console.available.other": "{{count}} διαθέσιμοι πάροχοι",
   "settings.providers.tag.account": "Λογαριασμός",
   "settings.models.enableAll": "Ενεργοποίηση όλων των μοντέλων",
   "settings.models.disableAll": "Απενεργοποίηση όλων των μοντέλων",

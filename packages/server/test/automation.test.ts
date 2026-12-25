@@ -89,6 +89,25 @@ it.live(
           _tag: "InvalidRequestError",
         })
         expect(await api.experimental.automation.get({ automationID: created.id })).toMatchObject({ id: created.id })
+        const updated = await api.experimental.automation.update({
+          automationID: created.id,
+          trigger: { type: "every", every: "2 hours" },
+          state: { seen: 1 },
+        })
+        expect(updated).toMatchObject({
+          id: created.id,
+          name: "build",
+          trigger: { type: "every", every: "2 hours" },
+          runCount: 0,
+          state: { seen: 1 },
+        })
+        expect(updated.expires).toEqual(created.expires)
+        expect(
+          (await api.experimental.automation.update({ automationID: created.id, expires: false })).expires,
+        ).toBeUndefined()
+        await expect(
+          api.experimental.automation.update({ automationID: created.id, trigger: { type: "every", every: "soon" } }),
+        ).rejects.toMatchObject({ _tag: "InvalidRequestError" })
         expect(await api.experimental.automation.pause({ automationID: created.id })).toMatchObject({
           status: "paused",
         })
@@ -219,7 +238,7 @@ it.live("runs due automations in standalone ServerProcess.start without lifecycl
       const created = await api.experimental.automation.create({
         sessionID: session.id,
         name: "models",
-        trigger: { type: "at", at: "in 150 millis" },
+        trigger: { type: "at", at: "in 30 millis" },
         action: {
           type: "code",
           code: 'const models = await tools.openforge.models({}); console.log("models=" + models.total); return { state: { total: models.total } }',

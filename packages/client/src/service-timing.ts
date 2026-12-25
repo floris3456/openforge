@@ -19,6 +19,7 @@ export type EnsureTiming = {
 }
 
 const timings = new WeakMap<object, EnsureTiming>()
+const stopPollInterval = 50
 
 // A freshly spawned service registers in ~250 ms, so the poll cadence is a large share of the
 // time a client waits for it. Probes are sequential, so the wait between them only matters while
@@ -44,7 +45,7 @@ export const defaultEnsureTiming: EnsureTiming = {
   spawnDelay: 5_000,
   maxSpawnDelay: 30_000,
   promiseTimeout: 120_000,
-  stopPollInterval: 50,
+  stopPollInterval,
   stopTimeout: 12_000,
   killTimeout: 5_000,
   startingLimit: 90_000,

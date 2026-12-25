@@ -7,8 +7,9 @@ import { Effect, Schema } from "effect"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Flag } from "../../flag.js"
 import { FileAccess } from "../../file-access.js"
+import { InstructionDiscovery } from "../../instruction-discovery.js"
 import { Permission } from "../../permission.js"
-import { NearbyInstructions } from "../../session/nearby-instructions.js"
+import { SessionInstructions } from "../../session/instructions.js"
 import { AbsolutePath } from "../../schema.js"
 import { Skill } from "../../skill.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
@@ -47,9 +48,10 @@ export const Plugin = {
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
     const skills = yield* Skill.Service
-    const nearby = yield* NearbyInstructions.loader
+    const sessionInstructions = yield* SessionInstructions.Service
     const environment = yield* Environment.Service
     const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
+    const discovery = yield* InstructionDiscovery.Service
     const flags = yield* Flag.Service
 
     yield* ctx.tool
@@ -57,13 +59,14 @@ export const Plugin = {
         editor.add({
           name,
           options: flags.current().full_codemode.enabled
-            ? { codemode: { pinned: true, description: description(true) } }
+            ? { codemode: { pinned: true, description: description(true), idempotent: true } }
             : { codemode: false },
           description: description(false),
           input: Input,
           output: ReadToolFileSystem.Output,
           execute: (input, context) => {
             return Effect.gen(function* () {
+              const workingDirectory = yield* currentWorkingDirectory
               if (input.limit === 0) return yield* new ToolFailure({ message: "Limit must be a positive integer" })
               if (Skill.isUri(input.path)) {
                 const parsed = Skill.parseAddress(input.path)
@@ -153,12 +156,21 @@ export const Plugin = {
                     }),
                 ),
               )
-              // openforge: the AGENTS.md files above it, as an edit there brings them (`EditInstructionsPlugin`).
-              yield* nearby(
-                context.sessionID,
-                result.target,
-                result.content.type === "directory" ? "directory" : "file",
-              )
+              // After a successful read, discover nearby AGENTS.md (or CLAUDE.md) walking up the
+              // target environment's ancestors and inject them as durable synthetic instructions.
+              // Discovery failures never fail the read.
+              yield* sessionInstructions
+                .discover({
+                  sessionID: context.sessionID,
+                  target: result.target,
+                  workingDirectory,
+                  isDirectory: result.content.type === "directory",
+                  names: InstructionDiscovery.filenames(discovery),
+                })
+                .pipe(
+                  Effect.catch(() => Effect.void),
+                  Effect.catchDefect(() => Effect.void),
+                )
               return { output: result.content, path: result.path }
             }).pipe(
               Effect.flatMap((result) => {
@@ -344,8 +356,12 @@ const toOutput = (
 ): ReadToolFileSystem.Output => {
   if (output.type === "media") return { type: output.type, uri: output.uri, mime: output.mime, name: output.name }
   if (output.type === "directory") return output
-  const { lineCount: _, oversized: __, ...text } = output
-  return text
+  return {
+    type: output.type,
+    offset: output.offset,
+    content: output.content,
+    ...(output.next === undefined ? {} : { next: output.next }),
+  }
 }
 
 const excerptChars = ReadToolFileSystem.EXCERPT_CHARS.toLocaleString("en-US")
@@ -357,6 +373,13 @@ const tooLarge = (line: ReadToolFileSystem.OversizedLine, next: number | undefin
   `Line ${line.line} is ${size(line.bytes)}, more than the ${size(ReadToolFileSystem.MAX_READ_BYTES)} one read returns, so it isn't shown.` +
   (next === undefined ? "" : ` Continue reading with offset: ${next}.`)
 
+const mediaKind = (mime: string) => {
+  if (mime === "application/pdf") return "PDF"
+  if (mime.startsWith("audio/")) return "Audio"
+  if (mime.startsWith("video/")) return "Video"
+  return "Image"
+}
+
 export const toModelContent = (
   path: string,
   offset: number | undefined,
@@ -364,7 +387,7 @@ export const toModelContent = (
 ) => {
   if (output.type === "media")
     return [
-      { type: "text", text: output.mime === "application/pdf" ? "PDF read successfully" : "Image read successfully" },
+      { type: "text", text: `${mediaKind(output.mime)} read successfully: ${path} [${output.mime}]` },
       {
         type: "file",
         uri: `data:${output.mime};base64,${Buffer.from(output.bytes).toString("base64")}`,
@@ -389,12 +412,14 @@ export const toModelContent = (
   // A page that starts before the requested offset is the file's tail, returned for an offset past the end.
   const pastEnd = offset !== undefined && start < offset
   if (output.oversized) {
-    const { line, bytes, excerpt } = output.oversized
+    const oversized = output.oversized
     const content = [
-      `Read file ${path}, line ${line}` +
-        (pastEnd ? ` (offset ${offset} is past the end; the file has ${line} ${line === 1 ? "line" : "lines"})` : ""),
-      `${line}: [line ${line} is ${size(bytes)}; only its first ${excerptChars} characters are shown below]`,
-      excerpt,
+      `Read file ${path}, line ${oversized.line}` +
+        (pastEnd
+          ? ` (offset ${offset} is past the end; the file has ${oversized.line} ${oversized.line === 1 ? "line" : "lines"})`
+          : ""),
+      `${oversized.line}: [line ${oversized.line} is ${size(oversized.bytes)}; only its first ${excerptChars} characters are shown below]`,
+      oversized.excerpt,
     ]
     if (output.next !== undefined) content.push(`[Output truncated. Continue reading with offset: ${output.next}]`)
     return content.join("\n")

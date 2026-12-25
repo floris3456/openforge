@@ -1,5 +1,5 @@
 import type { SessionInboxEnqueued, SessionMessageAssistant, SessionMessageInfo } from "@opencode/client"
-import { createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
+import { batch, createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
 import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import { useConfig } from "../../config"
 import { useData } from "../../context/data"
@@ -49,6 +49,7 @@ export function createSessionRows(
   sessionID: Accessor<string>,
   onSynced?: (sessionID: string) => void,
   beforePublish?: () => void,
+  onRebuilt?: (delta: number) => void,
 ) {
   const data = useData()
   const client = useClient()
@@ -76,8 +77,16 @@ export function createSessionRows(
     )
     const visible = queued.size === 0 ? messages : messages.filter((message) => !queued.has(message.id))
     const boundary = revertBoundary()
+    // IDs don't follow the transcript: a queued or steered prompt keeps the ID it was admitted with and moves to the end
+    // on delivery, so hide from the boundary's place. Only a boundary that isn't loaded falls back to IDs.
+    const cut = boundary ? visible.findIndex((message) => message.id === boundary) : -1
+    const shown = !boundary
+      ? visible
+      : cut === -1
+        ? visible.filter((message) => message.id < boundary)
+        : visible.slice(0, cut)
     const live = thinkingStep(data.session.thinking(sessionID()))
-    const kept = visible.filter((message) => message.id !== live?.id && !(boundary && message.id >= boundary))
+    const kept = shown.filter((message) => message.id !== live?.id)
     const rows = reduceSessionRows(live ? [...kept, live] : kept, inputs, turnTokens(), verbosity(), goes)
     partitionPending(rows, pendingPermissions())
     const position = rows.findIndex((row) => row.type === "message" && inputs.has(row.messageID))
@@ -95,19 +104,23 @@ export function createSessionRows(
   // row into another store object whenever older history is prepended, remounting the whole transcript.
   // Rows inserted live carry no key, so key the current rows too before matching.
   function rebuild() {
-    setRows(
-      produce((draft) => {
-        draft.forEach((row) => {
-          row.key = rowKey(row)
-        })
-      }),
-    )
-    setRows(
-      reconcile(
-        reduce().map((row) => ({ ...row, key: rowKey(row) })),
-        { key: "key" },
-      ),
-    )
+    const before = rows.length
+    batch(() => {
+      setRows(
+        produce((draft) => {
+          draft.forEach((row) => {
+            row.key = rowKey(row)
+          })
+        }),
+      )
+      setRows(
+        reconcile(
+          reduce().map((row) => ({ ...row, key: rowKey(row) })),
+          { key: "key" },
+        ),
+      )
+      onRebuilt?.(rows.length - before)
+    })
     shown.clear()
     unwrap(rows).forEach((row) => {
       if (row.type === "part") shown.add(partKey(row.ref))

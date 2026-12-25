@@ -165,6 +165,8 @@ type PromptFooterInput = {
   readonly sessionID?: string
   readonly mode: "normal" | "shell"
   readonly showDetails: boolean
+  /** The columns of the row under the prompt, once it is laid out: beside a sidebar fewer than the window's. */
+  readonly width?: number
 }
 
 export type PanelPresentation = "panel" | "fullscreen"
@@ -556,6 +558,9 @@ export interface UI {
   readonly slot: (claim: SlotClaim) => () => void
 }
 
+/** Inline math's TeX, without delimiters, as one row of text; undefined shows the TeX as typed. */
+export type InlineMathRenderer = (tex: string) => string | undefined
+
 export interface Context {
   readonly options: Readonly<Record<string, any>>
   readonly location: LocationRef | undefined
@@ -568,6 +573,11 @@ export interface Context {
   readonly themeMode: "dark" | "light"
   readonly markdown: {
     registerCodeBlockRenderer(language: string, render: MarkdownCodeBlockRenderer): () => void
+    /**
+     * Draws inline math, `$…$` and `\(…\)`, in rendered Markdown; `$$…$$` and `\[…\]` reach the `math`
+     * code-block renderer. The last plugin to register wins. The returned function unregisters it.
+     */
+    registerInlineMathRenderer(render: InlineMathRenderer): () => void
   }
   readonly keymap: Keymap
   readonly storage: Storage

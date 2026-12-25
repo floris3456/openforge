@@ -18,6 +18,7 @@ export type Hook<E = never> = (seq?: number) => Effect.Effect<void, E>
 type Body = (db: Database.Interface["db"], ...args: ReadonlyArray<never>) => Effect.Effect<void>
 
 const key = Symbol.for("@openforge/StoredCommit")
+const atSending = Symbol.for("@openforge/StoredCommit/sending")
 const bodies = new Map<string, Body>()
 
 /** A store-only commit step under its name; its module must be loaded wherever an event may run, the thread too. */
@@ -33,19 +34,31 @@ export const define = <A extends ReadonlyArray<unknown>>(
  * A hook that runs `local` here, and `steps` on the store's thread. A step that fails there rolls the event back, and
  * the event runs here, so `local` gives the caller its error.
  */
-export const make = <E = never>(steps: ReadonlyArray<Step>, local: Hook<E>): Hook<E> =>
-  Object.assign(local, { [key]: steps })
+export const make = <E = never>(
+  steps: ReadonlyArray<Step>,
+  local: Hook<E>,
+  /**
+   * Asked in the moment the event goes to the thread, while no transaction of this process is open and before any later
+   * statement of it: false runs the event here instead.
+   */
+  sending?: () => boolean,
+): Hook<E> => Object.assign(local, { [key]: steps }, sending ? { [atSending]: sending } : {})
 
 /** The steps of a hook made by `make`; undefined for any other hook. */
 export const stepsOf = (hook: (seq: number) => Effect.Effect<void, unknown>): ReadonlyArray<Step> | undefined =>
   (hook as { [key]?: ReadonlyArray<Step> })[key]
+
+/** What a hook made by `make` is asked as its event goes to the thread. */
+export const sendingOf = (hook: (seq: number) => Effect.Effect<void, unknown>): (() => boolean) | undefined =>
+  (hook as { [atSending]?: () => boolean })[atSending]
 
 /** Two hooks one after the other: with steps when both have them. */
 export const then = (first: Hook, second: Hook): Hook => {
   const both: Hook = (seq) => first(seq).pipe(Effect.andThen(second(seq)))
   const a = stepsOf(first)
   const b = stepsOf(second)
-  return a && b ? make([...a, ...b], both) : both
+  const asked = [sendingOf(first), sendingOf(second)].filter((ask) => ask !== undefined)
+  return a && b ? make([...a, ...b], both, asked.length > 0 ? () => asked.every((ask) => ask()) : undefined) : both
 }
 
 /** Runs steps on `db`, as the store's thread does. */

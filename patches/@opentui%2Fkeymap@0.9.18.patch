@@ -1,0 +1,71 @@
+diff --git a/src/index.js b/src/index.js
+index 70cbe36..a849980 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -3828,17 +3828,36 @@ function createLayerService(state, notify, conditions, activation, options) {
+         refreshLayer(kept, moves);
+         return kept;
+       }
+-      if (slot.layer)
+-        unregisterLayer(slot.layer);
++      const previous = slot.layer;
++      if (previous)
++        unregisterLayer(previous, next !== undefined);
+       slot.layer = next;
+       if (!next)
+         return;
+       if (plain)
+         plainLayers.add(next);
++      movePendingCaptures(previous, next);
+       addLayer(next);
++      activation.revalidatePendingSequenceIfNeeded();
+       return next;
+     });
+   };
++  // openforge: a key sequence that has begun goes on in the layer that takes the place of its own. Whatever has no
++  // counterpart there keeps the layer that left, and the check after the replacement drops it.
++  const movePendingCaptures = (previous, next) => {
++    if (!previous || !state.pending?.captures.some((capture) => capture.layer === previous))
++      return;
++    const alike = (left, right) => left.event === right.event && left.sequence.length === right.sequence.length && left.sequence.every((part, index) => part.match === right.sequence[index]?.match);
++    state.pending = {
++      captures: state.pending.captures.map((capture) => {
++        if (capture.layer !== previous)
++          return capture;
++        const place = previous.bindings.filter((binding2) => alike(binding2, capture.binding)).indexOf(capture.binding);
++        const binding = next.bindings.filter((candidate) => alike(candidate, capture.binding))[place];
++        return binding ? { ...capture, layer: next, binding } : capture;
++      })
++    };
++  };
+   const keptMoves = (kept, next, external) => {
+     if (!plainLayers.has(kept) || kept.target !== next.target)
+       return;
+@@ -4121,7 +4140,7 @@ function createLayerService(state, notify, conditions, activation, options) {
+     }
+     return state.pending?.captures.some((capture) => capture.layer === layer) ?? false;
+   };
+-  const unregisterLayer = (layer) => {
++  const unregisterLayer = (layer, replaced = false) => {
+     notify.runWithStateChangeBatch(() => {
+       if (!state.layers.delete(layer)) {
+         return;
+@@ -4137,10 +4156,14 @@ function createLayerService(state, notify, conditions, activation, options) {
+       }
+       layer.offTargetDestroy?.();
+       layer.offTargetDestroy = undefined;
+-      if (state.pending?.captures.some((capture) => capture.layer === layer)) {
+-        activation.setPendingSequence(null);
+-      } else if (layer.commands.length > 0 && !options.host.isDestroyed) {
+-        activation.ensureValidPendingSequence();
++      if (!replaced) {
++        // openforge: only its own part of a key sequence leaves with it; the other layers' goes on.
++        const captures = state.pending?.captures.filter((capture) => capture.layer !== layer) ?? [];
++        if (state.pending && captures.length < state.pending.captures.length) {
++          activation.setPendingSequence(captures.length > 0 ? { captures } : null);
++        } else if (layer.commands.length > 0 && !options.host.isDestroyed) {
++          activation.ensureValidPendingSequence();
++        }
+       }
+       notify.queueStateChange();
+     });

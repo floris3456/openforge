@@ -1,9 +1,8 @@
 import { describe, expect } from "bun:test"
 import { Context, Effect, Exit, Fiber, Layer, Scope, SubscriptionRef } from "effect"
-import { AIError, InvalidRequestError, LanguageModel, LLMEvent } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
-import { LLMClient } from "@opencode/ai/route"
-import { TestLLM } from "@opencode/ai/testing"
+import { AI, AIError, StreamEvent } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
+import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
@@ -36,13 +35,14 @@ import { record } from "../fixture/continuity"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { catalogOf, endpointAt, key } from "../memory/fixture"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // openforge's idle notice (workspace reference `docs/reference/goals-board-api.md`, "openforge's idle notice") through
 // the real session service, execution and runner: a fake CPP records each `POST /pacer/v1/chats/idle`, and can hold its
 // answer forever to show the chat never waits on it. CPP ends a chat's stretch itself at an answer that ends the turn,
 // so a notice goes only where it may still count the chat as working.
 
-const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer(), tempGlobalLayer))
+const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer(), tempGlobalLayer))
 
 interface Notice {
   readonly session: string | null
@@ -106,7 +106,7 @@ const nodes = LayerNode.group([
   SessionExecution.node,
   SessionContinuity.node,
   LocationServiceMap.node,
-  LayerNodePlatform.llmClient,
+  LayerNodePlatform.aiClient,
   PacerIdle.node,
 ])
 
@@ -130,7 +130,7 @@ const start = (input: {
       AppNodeBuilder.build(nodes, [
         Database.node.replace(Layer.succeed(Database.Service, database)),
         Global.node.replace(Layer.succeed(Global.Service, global)),
-        LayerNodePlatform.llmClient.replace(ServiceClient.llm(Layer.succeed(LLMClient.Service, llm))),
+        LayerNodePlatform.aiClient.replace(ServiceClient.llm(Layer.succeed(AI.Service, TestAI.make(llm)))),
         PluginSupervisor.node.replace(input.oneStep ? oneStep : agents),
         offlineModels,
         SessionRunnerModel.node.replace(
@@ -139,7 +139,11 @@ const start = (input: {
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({ id: "model", provider: input.provider, route: OpenAIChat.route }),
+                  languageModel({
+                    id: "model",
+                    provider: input.provider,
+                    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+                  }),
                   {
                     capabilities: { tools: true, input: ["text"], output: ["text"] },
                     cost: [],
@@ -200,9 +204,9 @@ const arrived = (notices: ReadonlyArray<Notice>, count: number) =>
 const settle = Effect.promise(() => Bun.sleep(300))
 
 /** The start of an answer: a text part that has begun. */
-const begun = (id: string) => [LLMEvent.textStart({ id }), LLMEvent.textDelta({ id, text: "Working" })]
+const begun = (id: string) => [StreamEvent.textStart({ id }), StreamEvent.textDelta({ id, text: "Working" })]
 
-const invalid = () => new AIError({ reason: new InvalidRequestError({ message: "Invalid request" }) })
+const invalid = () => new AIError({ reason: new AIError.InvalidRequest({ message: "Invalid request" }) })
 
 /**
  * A turn whose last answer ends in a tool call: the agent's last allowed step asks for no tool, and the model calls one

@@ -116,7 +116,9 @@ export const confine = (info: Info, into: Skipped, here = false): Info => {
     typeof entry === "string" ? !/^[./~]/.test(entry) : "repository" in entry
   into.references.push(...references.flatMap(([name, entry]) => (git(entry) ? [name] : [])))
   if (info.worktree) into.settings.push("worktree")
-  const local = here ? (["shell", "formatter", "lsp", "command_path"] as const).filter((key) => info[key] !== undefined) : []
+  const local = here
+    ? (["shell", "formatter", "lsp", "command_path"] as const).filter((key) => info[key] !== undefined)
+    : []
   into.settings.push(...local)
   return new Info({
     ...info,
@@ -128,9 +130,7 @@ export const confine = (info: Info, into: Skipped, here = false): Info => {
     mcp: info.mcp
       ? new ConfigMCP.Info({
           ...info.mcp,
-          ...(info.mcp.servers
-            ? { servers: Object.fromEntries(servers.filter(([, server]) => kept(server))) }
-            : {}),
+          ...(info.mcp.servers ? { servers: Object.fromEntries(servers.filter(([, server]) => kept(server))) } : {}),
         })
       : undefined,
   })

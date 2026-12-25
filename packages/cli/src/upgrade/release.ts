@@ -3,13 +3,13 @@
 // (`archive`) holding just the `openforge` binary, and `SHA256SUMS`.
 
 import { Product } from "@opencode/schema/product"
-import { Duration, Effect, Option, Schema } from "effect"
+import { Duration, Effect, Option, Schema, Stream } from "effect"
 import { errorMessage } from "../util/error"
 import { ReleaseVersion } from "./version"
 
 const defaultBase = `https://github.com/${Product.repository}/releases`
-// Generous for a ~40 MB archive on a slow line, but a stalled download still ends.
-const downloadTimeout = Duration.minutes(15)
+/** A download ends when nothing comes for this long, however long the whole takes on a slow line; install.sh's too. */
+export const silence = Duration.seconds(30)
 const fetchTimeout = Duration.seconds(30)
 
 export const platforms = ["linux-x64", "darwin-arm64"] as const
@@ -119,23 +119,33 @@ export const asset = Effect.fn("upgrade.release.asset")(function* (
 
 /** Streams `source` into `file` and returns its SHA-256. */
 export const download = Effect.fn("upgrade.release.download")(function* (source: string, file: string) {
-  return yield* Effect.tryPromise({
+  const failed = (cause: unknown) => refused(`could not download ${source}`, cause)
+  const stalled = {
+    duration: silence,
+    orElse: () => Effect.fail(failed(new Error(`nothing came for ${Duration.toSeconds(silence)} seconds`))),
+  }
+  const body = yield* Effect.tryPromise({
     try: async (signal) => {
-      const response = await fetch(source, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(Duration.toMillis(downloadTimeout))]),
-      })
+      const response = await fetch(source, { signal })
       if (!response.ok || !response.body) throw new HttpError(response.status)
-      const hasher = new Bun.CryptoHasher("sha256")
-      const writer = Bun.file(file).writer()
-      for await (const chunk of response.body) {
+      return response.body
+    },
+    catch: failed,
+  }).pipe(Effect.timeoutOrElse(stalled))
+  const hasher = new Bun.CryptoHasher("sha256")
+  const writer = Bun.file(file).writer()
+  yield* Stream.fromReadableStream({ evaluate: () => body, onError: failed }).pipe(
+    Stream.timeoutOrElse({ duration: stalled.duration, orElse: () => Stream.fromEffect(stalled.orElse()) }),
+    Stream.runForEach((chunk) =>
+      Effect.sync(() => {
         hasher.update(chunk)
         writer.write(chunk)
-      }
-      await writer.end()
-      return hasher.digest("hex")
-    },
-    catch: (cause) => refused(`could not download ${source}`, cause),
-  })
+      }),
+    ),
+    Effect.onError(() => Effect.promise(async () => writer.end()).pipe(Effect.ignoreCause)),
+  )
+  yield* Effect.tryPromise({ try: async () => writer.end(), catch: failed })
+  return hasher.digest("hex")
 })
 
 function fetchText(source: string, what: string) {

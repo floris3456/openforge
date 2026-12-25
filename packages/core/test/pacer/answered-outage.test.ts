@@ -2,14 +2,14 @@ import fs from "fs"
 import os from "os"
 import path from "path"
 import { afterAll, afterEach, describe, expect } from "bun:test"
-import { AIError, ai, LLMClient, TransportError } from "@opencode/ai/effect"
-import { OpenAICompatibleResponses } from "@opencode/ai/providers"
+import { AIError, ai, AI } from "@opencode/ai/effect"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
@@ -164,12 +164,12 @@ const it = testEffect(
       SessionModelRequest.node,
       PluginHooks.node,
       PacerEndpoint.node,
-      llmClient,
+      aiClient,
     ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
       // The model client as the service runs it, every CPP request sent to the endpoint's address now.
-      llmClient.replace(ServiceClient.llm()),
+      aiClient.replace(ServiceClient.llm()),
       // The real endpoint, over config read from `root`.
       PacerEndpoint.node.replace(PacerEndpoint.configured({ system: false })),
       Global.node.replace(Global.layerWith({ config: path.join(root, "config"), home: path.join(root, "home") })),
@@ -234,7 +234,9 @@ const at = (endpoints: PacerEndpoint.Interface) => endpoints.get().pipe(Effect.m
 /** A model of CPP's, as the provider builds it at `a`'s address. */
 const resolved = (id: string) =>
   SessionRunnerModel.resolved(
-    OpenAICompatibleResponses.configure({ apiKey: key, baseURL: `${a.root}/v1`, provider: "cliproxypacer" }).model(id),
+    openaiCompatible({ apiKey: key, baseURL: `${a.root}/v1`, provider: "cliproxypacer" }).model(id, {
+      api: "responses",
+    }),
     {
       capabilities: { tools: true, input: ["text"], output: ["text"] },
       cost: [],
@@ -249,7 +251,7 @@ const picks = [first, second]
 
 /** One step's request through the service's model client; its failure. */
 const step = Effect.gen(function* () {
-  const llm = yield* LLMClient.Service
+  const llm = yield* AI.Service
   const failure = yield* llm
     .stream(ai.request({ model: model.model, prompt: "Hello" }))
     .pipe(Stream.runDrain, Effect.flip, Effect.option, Effect.map(Option.getOrUndefined))
@@ -263,7 +265,7 @@ const input = (failure: AIError) => ({
   agent: Agent.defaultID,
   model: model.ref,
   hook: () => Effect.void,
-  retry: SessionRunnerRetry.isRetryable(failure),
+  retry: failure.isRetryable,
 })
 
 describe("an answered 503 of CPP's pair", () => {
@@ -366,7 +368,7 @@ describe("a step whose side of the pair stops as it begins", () => {
       Effect.gen(function* () {
         const pair = yield* paired
         const failure = new AIError({
-          reason: new TransportError({
+          reason: new AIError.Network({
             message: "Unable to connect",
             transport,
             operation: "request",

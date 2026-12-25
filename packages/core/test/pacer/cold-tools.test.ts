@@ -1,6 +1,6 @@
 import { afterAll, describe, expect } from "bun:test"
-import { LanguageModel, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
+import { type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -50,6 +50,7 @@ import { Context, Effect, Layer, Schema, SubscriptionRef } from "effect"
 import { testEffect } from "../lib/effect"
 import { promptLocationNode } from "../fixture/prompt-location"
 import { permissionLayer } from "../lib/permission"
+import { languageModel } from "../../../ai/test/lib/model"
 
 // A chat's tool list follows its cold points: where its start is recorded anew (`SessionPromptStart.cold`), as after a
 // compaction, its step reads the list again, so the start holds what CPP offers now; a warm step reads nothing and
@@ -127,7 +128,7 @@ class LLMRequests extends Context.Service<LLMRequests, LLMRequest[]>()("test/Col
 const testLLM = Layer.unwrap(
   Effect.sync(() => {
     const requests: LLMRequest[] = []
-    return TestLLM.testLayer({
+    return TestLLM.layer({
       fallback: [],
       transformRequest: (request) => {
         requests.push(request)
@@ -141,10 +142,10 @@ const models = Layer.mock(SessionRunnerModel.Service)({
   resolve: (session) =>
     Effect.succeed(
       SessionRunnerModel.resolved(
-        LanguageModel.make({
+        languageModel({
           id: session.model?.id ?? "fake-model",
           provider: session.model?.providerID ?? "fake",
-          route: OpenAIChat.route,
+          api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
         }),
         {
           capabilities: { tools: true, input: ["text"], output: ["text"] },
@@ -180,7 +181,7 @@ const configs = Effect.runSync(Layer.build(Config.testLayer()).pipe(Effect.scope
 const replacements: LayerNode.Replacements = [
   Database.node.replace(Database.layer().pipe(Layer.provide(Global.layerWith({})))),
   Snapshot.node.replace(Snapshot.noopLayer),
-  LayerNodePlatform.llmClient.replace(testLLM),
+  LayerNodePlatform.aiClient.replace(testLLM),
   SessionRunnerModel.node.replace(models),
   InstructionBuiltIns.node.replace(Layer.mock(InstructionBuiltIns.Service, none)),
   InstructionDiscovery.node.replace(
@@ -234,6 +235,8 @@ const harness = (extra: LayerNode.Replacements) => {
         isActive: coordinator.isActive,
         resume: coordinator.run,
         wake: coordinator.wake,
+        // The in-memory doorbell never hears the database ring, so a poke rings it.
+        poke: coordinator.wake,
         interrupt: (sessionID) => coordinator.interrupt(sessionID),
         awaitIdle: coordinator.awaitIdle,
       })

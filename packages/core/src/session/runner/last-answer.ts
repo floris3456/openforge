@@ -1,6 +1,7 @@
 export * as LastAnswer from "./last-answer.js"
 
 import { Effect } from "effect"
+import type { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
 import type { SessionStore } from "../store.js"
 import { toLLMMessages } from "./to-llm-message.js"
@@ -9,10 +10,14 @@ import { toLLMMessages } from "./to-llm-message.js"
 // the chat's last answer and before the turn's end, while a hook or CLIProxyPacer was still asked. A step then sent a
 // request that ends in the chat's own answer, which Claude refuses, and an answer that a nudge was to follow lost it.
 
+/** Whether an answer shows the person anything; one of thinking alone doesn't. */
+export const visible = (message: SessionMessage.Assistant) =>
+  message.content.some((part) => part.type === "tool" || (part.type === "text" && part.text.trim() !== ""))
+
 /**
  * What the stored history leaves the model to do: `next` a step, as after a prompt, a call's result or a cut answer;
- * `length` a step after the nudge such an answer gets; `nothing` when its last answer ended the turn, or the turn had
- * delivered nothing yet.
+ * `length` or `empty` a step after the nudge such an answer gets; `nothing` when its last answer ended the turn, or the
+ * turn had delivered nothing yet.
  */
 export const read = Effect.fn("LastAnswer.read")(function* (
   store: SessionStore.Interface,
@@ -33,5 +38,6 @@ export const read = Effect.fn("LastAnswer.read")(function* (
   if (after.some((message) => message.type === "idle")) return "nothing" as const
   if (last.error !== undefined || last.finish === undefined) return "next" as const
   if (last.content.some((part) => part.type === "tool" && part.executed !== true)) return "next" as const
-  return last.finish === "length" ? ("length" as const) : ("nothing" as const)
+  if (last.finish === "length") return "length" as const
+  return last.finish === "stop" && !visible(last) ? ("empty" as const) : ("nothing" as const)
 })

@@ -1,17 +1,12 @@
 import { describe, expect } from "bun:test"
-import {
-  AIError,
-  HttpContext,
-  LanguageModel,
-  LLMEvent,
-  type LLMRequest,
-  Media,
-  Message,
-  SystemPart,
-} from "@opencode/ai/effect"
-import { classifyProviderFailure } from "@opencode/ai/route"
-import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
-import { AnthropicCompatible, OpenAICompatibleResponses } from "@opencode/ai/providers"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { AIError, HttpContext, StreamEvent, type LLMRequest, Media, Message, SystemPart } from "@opencode/ai/effect"
+import { classifyProviderFailure } from "@opencode/ai/openforge"
+import { ChatCompletions } from "@opencode/ai/apis"
+import { anthropicCompatible } from "@opencode/ai/providers/anthropic-compatible"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { compileRequest, TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -25,7 +20,7 @@ import { Instructions } from "@opencode/core/instructions/index"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
-import { McpInstructions } from "@opencode/core/mcp/instructions"
+import { Mcp } from "@opencode/core/mcp/index"
 import { MemoryClient } from "@opencode/core/memory/client"
 import { Model } from "@opencode/core/model"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
@@ -35,6 +30,7 @@ import { PacerWarmth } from "@opencode/core/pacer/warmth"
 import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { McpSkillPlugin } from "@opencode/core/plugin/mcp-skill"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { IdentityPlugin } from "@opencode/core/plugin/identity"
 import PROMPT_ANTHROPIC from "../src/plugin/system-prompt/anthropic.txt"
@@ -54,7 +50,7 @@ import { SessionRunnerLLM } from "@opencode/core/session/runner/llm"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
-import { SkillInstructions } from "@opencode/core/skill/instructions"
+import { Skill } from "@opencode/core/skill"
 import { Snapshot } from "@opencode/core/snapshot"
 import { Tool } from "@opencode/core/tool"
 import { Document, Info } from "@opencode/schema/config"
@@ -68,7 +64,11 @@ import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { testEffect } from "./lib/effect"
 import { promptLocationNode } from "./fixture/prompt-location"
+import { serve } from "./mcp/fixture/http"
+import { remote, until as eventually } from "./mcp/harness"
+import { host } from "./plugin/host"
 import { permissionLayer } from "./lib/permission"
+import { languageModel } from "../../ai/test/lib/model"
 
 // A warm chat's prompt never changes (the workspace's spec `docs/specs/frozen-prefix.md`): what each model request
 // starts with, through the real runner, as things change between its steps.
@@ -89,7 +89,7 @@ class LLMRequests extends Context.Service<LLMRequests, LLMRequest[]>()("test/Pro
 const testLLM = Layer.unwrap(
   Effect.sync(() => {
     const requests: LLMRequest[] = []
-    return TestLLM.testLayer({
+    return TestLLM.layer({
       fallback: [],
       transformRequest: (request) => {
         requests.push(request)
@@ -104,9 +104,13 @@ const point: { compact?: number } = {}
 /** The route a model's chats take: Claude's and the Responses one CLIProxyPacer serves GPT and Gemini on. */
 const modelOf = (id: string, provider: string) => {
   const config = { baseURL: "https://test.invalid/v1", apiKey: "test", provider }
-  if (/^claude-\w+-\d/.test(id)) return AnthropicCompatible.configure(config).model(id)
-  if (/^(gpt|gemini)-/.test(id)) return OpenAICompatibleResponses.configure(config).model(id)
-  return LanguageModel.make({ id, provider, route: OpenAIChat.route })
+  if (/^claude-\w+-\d/.test(id)) return anthropicCompatible(config).model(id)
+  if (/^(gpt|gemini)-/.test(id)) return openaiCompatible(config).model(id, { api: "responses" })
+  return languageModel({
+    id,
+    provider,
+    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+  })
 }
 // The chat's own model, as `switchModel` sets it.
 const models = Layer.mock(SessionRunnerModel.Service)({
@@ -160,7 +164,7 @@ const echoNode = makeLocationNode({
 const replacements: LayerNode.Replacements = [
   Database.node.replace(Database.layer().pipe(Layer.provide(Global.layerWith({})))),
   Snapshot.node.replace(Snapshot.noopLayer),
-  LayerNodePlatform.llmClient.replace(testLLM),
+  LayerNodePlatform.aiClient.replace(testLLM),
   SessionRunnerModel.node.replace(models),
   InstructionBuiltIns.node.replace(
     Layer.mock(InstructionBuiltIns.Service, { load: () => Effect.sync(() => sources.builtins) }),
@@ -173,9 +177,7 @@ const replacements: LayerNode.Replacements = [
       load: () => Effect.sync(() => sources.discovery),
     }),
   ),
-  SkillInstructions.node.replace(Layer.mock(SkillInstructions.Service, none)),
   ReferenceInstructions.node.replace(Layer.mock(ReferenceInstructions.Service, none)),
-  McpInstructions.node.replace(Layer.mock(McpInstructions.Service, none)),
   Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
   Config.node.replace(Layer.succeedContext(configs)),
   Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
@@ -198,6 +200,8 @@ const execution = Layer.effect(
       isActive: coordinator.isActive,
       resume: coordinator.run,
       wake: coordinator.wake,
+      // The in-memory doorbell never hears the database ring, so a poke rings it.
+      poke: coordinator.wake,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
     })
@@ -213,6 +217,8 @@ const layer = AppNodeBuilder.build(
     Agent.node,
     Model.node,
     PluginHooks.node,
+    Mcp.node,
+    Skill.node,
     Tool.node,
     echoNode,
     Config.node,
@@ -1499,6 +1505,69 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       ),
     )
 
+  // The owner's rule: a chat's start changes only when it is compacted. A server connects, drops out and changes its
+  // skills whenever it likes, so each running chat would lose its cache at every reconnect.
+  for (const model of [opus, sol])
+    it.live(
+      `${model.id}: an MCP server that connects late, drops out and returns with other skills changes no start`,
+      () =>
+        Effect.gen(function* () {
+          const mcp = yield* Mcp.Service
+          const skills = yield* Skill.Service
+          const server = yield* serve({ era: "legacy", skills: true })
+          const down = { value: true }
+          // Down, it knows no session and opens none.
+          server.intercept((request) =>
+            down.value && request.headers.get("mcp-session-id") === null
+              ? new Response(null, { status: 501 })
+              : undefined,
+          )
+          const status = mcp
+            .servers()
+            .pipe(Effect.map((servers) => servers.find((item) => item.name === "team")?.status.status))
+          const listed = skills.list().pipe(Effect.map((list) => list.map((skill) => String(skill.id))))
+          yield* McpSkillPlugin.Plugin.effect(host())
+          yield* mcp.transform((editor) => editor.set("team", remote(server.url)))
+          yield* eventually("the server to fail", status, (value) => value === "failed")
+
+          const h = yield* setup({ model })
+          yield* ask(h, "one")
+          down.value = false
+          yield* mcp.connect("team")
+          yield* eventually("its skills", listed, (ids) => ids.includes("team:deploy"))
+          yield* ask(h, "two")
+          yield* ask(h, "three")
+          down.value = true
+          yield* server.restart()
+          yield* mcp.callTool({ server: "team", name: "echo" }).pipe(Effect.flip)
+          yield* eventually("the server to drop out", status, (value) => value === "failed")
+          yield* ask(h, "four")
+          down.value = false
+          server.state.skills = [{ path: "release" }]
+          yield* mcp.connect("team")
+          yield* eventually("its other skills", listed, (ids) => ids.includes("team:release") && ids.length === 1)
+          yield* ask(h, "five")
+
+          const requests = yield* all(h)
+          expect(requests).toHaveLength(5)
+          appendOnly(requests)
+          const told = requests.map((request) => JSON.stringify(request.sent))
+          expect(requests[0]!.start).not.toContain("team")
+          expect(told[0]).not.toContain("team")
+          expect(told[1]).toContain("- team:deploy: ")
+          // Said once: nothing more while it stays connected, and its skills stay listed while it is down.
+          for (const text of told.slice(1)) expect(text.split("- team:deploy: ").length - 1).toBe(1)
+          expect(told[3]).not.toContain("no longer available and must not be used")
+          expect(told[4]).toContain("- team:release: release")
+          expect(told[4]).toContain("no longer available and must not be used")
+
+          // A chat that starts now has them in its start.
+          const fresh = yield* setup({ model })
+          yield* ask(fresh, "one")
+          expect(startOf(fresh.requests()[0])).toContain("- team:release: release")
+        }),
+    )
+
   it.effect("runs a tool added mid-chat at that very step", () =>
     Effect.gen(function* () {
       const h = yield* setup({ model: opus })
@@ -1813,7 +1882,7 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       yield* ask(h, "two")
       expect(placed((yield* all(h))[1]!)).toEqual([])
       expect((yield* h.reminders())[0]).toStartWith(header)
-      expect(h.requests()[1]?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
+      expect(h.requests()[1]?.http?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
       // The server is upgraded: the tool it was only told of comes at the end.
       yield* SubscriptionRef.set(catalogRef, catalogOf(true, ["auto", "cold", "before-cold", "start"]))
       yield* cools
@@ -1823,7 +1892,7 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       const requests = yield* all(h)
       appendOnly(requests)
       expect(placed(requests[3]!)).toEqual(["+extra: An extra tool"])
-      expect(h.requests()[3]?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold, start")
+      expect(h.requests()[3]?.http?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold, start")
       // openforge was started again and goes on before CLIProxyPacer's first answer.
       yield* SubscriptionRef.set(catalogRef, undefined)
       yield* cools
@@ -1836,7 +1905,7 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       const last = (yield* all(h)).at(-1)!
       expect(last.tools).toEqual(["echo", "extra", "execute"])
       expect(placed(last)).toEqual([])
-      expect(h.requests().at(-1)?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
+      expect(h.requests().at(-1)?.http?.headers?.["X-Pacer-Compact"]).toBe("auto, cold, before-cold")
       // Once: the steps after it go on from that start, also with a tool changed since.
       yield* h.tools((editor) => editor.add(extra("An extra tool, reworded")))
       yield* ask(h, "six")
@@ -1855,18 +1924,18 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       const marked = yield* setup({ model })
       const plain = yield* setup({ model })
       yield* SubscriptionRef.set(catalogRef, catalogOf(true, ["auto", "cold", "before-cold", "start"]))
-      const key = modelOf("claude-opus-5-6", "cliproxypacer").route.providerMetadataKey ?? "anthropic"
+      const key = modelOf("claude-opus-5-6", "cliproxypacer").api.metadataKey ?? "anthropic"
       const turn = (text: string, sender?: "person" | "script" | "agent") =>
         Effect.forEach([marked, plain], (h) =>
           h.llm
             .push(
               TestLLM.stop(
-                LLMEvent.reasoningStart({ id: "r" }),
-                LLMEvent.reasoningDelta({ id: "r", text: "Hm." }),
-                LLMEvent.reasoningEnd({ id: "r", providerMetadata: { [key]: { signature: `proof ${text}` } } }),
-                LLMEvent.textStart({ id: "t" }),
-                LLMEvent.textDelta({ id: "t", text: "Yes." }),
-                LLMEvent.textEnd({ id: "t" }),
+                StreamEvent.reasoningStart({ id: "r" }),
+                StreamEvent.reasoningDelta({ id: "r", text: "Hm." }),
+                StreamEvent.reasoningEnd({ id: "r", native: { [key]: { signature: `proof ${text}` } } }),
+                StreamEvent.textStart({ id: "t" }),
+                StreamEvent.textDelta({ id: "t", text: "Yes." }),
+                StreamEvent.textEnd({ id: "t" }),
               ),
             )
             .pipe(
@@ -1890,9 +1959,9 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       yield* turn("five")
       yield* turn("six", "person")
       const of = (h: Harness) =>
-        marked.requests().filter((request) => request.headers?.["x-opencode-session-id"] === h.sessionID)
+        marked.requests().filter((request) => request.http?.headers?.["x-opencode-session-id"] === h.sessionID)
       const sent = yield* Effect.forEach(of(marked), wire)
-      expect(of(marked).map((request) => request.headers?.["X-Pacer-Sender"])).toEqual([
+      expect(of(marked).map((request) => request.http?.headers?.["X-Pacer-Sender"])).toEqual([
         undefined,
         "person",
         "script",
@@ -1902,7 +1971,7 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       ])
       // Nor does who sent each text (`X-Pacer-Senders`), which each step lists anew.
       const listed = (h: Harness) =>
-        of(h).map((request) => request.headers?.["X-Pacer-Senders"]?.replaceAll(/:[0-9a-f]{16}/g, ""))
+        of(h).map((request) => request.http?.headers?.["X-Pacer-Senders"]?.replaceAll(/:[0-9a-f]{16}/g, ""))
       expect(listed(marked)[3]).toBe("v1, unknown, person, script, agent, agent")
       expect(listed(plain)[3]).toBe("v1, unknown, unknown, unknown, agent, unknown")
       appendOnly(sent)
@@ -1916,15 +1985,15 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
     Effect.gen(function* () {
       const h = yield* setup({ model: ref("claude-opus-5-6", "cliproxypacer") })
       yield* SubscriptionRef.set(catalogRef, catalogOf(true))
-      const key = modelOf("claude-opus-5-6", "cliproxypacer").route.providerMetadataKey ?? "anthropic"
+      const key = modelOf("claude-opus-5-6", "cliproxypacer").api.metadataKey ?? "anthropic"
       yield* h.llm.push(
         TestLLM.stop(
-          LLMEvent.reasoningStart({ id: "r" }),
-          LLMEvent.reasoningDelta({ id: "r", text: "Hm." }),
-          LLMEvent.reasoningEnd({ id: "r", providerMetadata: { [key]: { signature: "proof" } } }),
-          LLMEvent.textStart({ id: "t" }),
-          LLMEvent.textDelta({ id: "t", text: "Yes." }),
-          LLMEvent.textEnd({ id: "t" }),
+          StreamEvent.reasoningStart({ id: "r" }),
+          StreamEvent.reasoningDelta({ id: "r", text: "Hm." }),
+          StreamEvent.reasoningEnd({ id: "r", native: { [key]: { signature: "proof" } } }),
+          StreamEvent.textStart({ id: "t" }),
+          StreamEvent.textDelta({ id: "t", text: "Yes." }),
+          StreamEvent.textEnd({ id: "t" }),
         ),
       )
       yield* h.prompt("one")
@@ -2035,4 +2104,125 @@ describe("SessionPromptStart: a chat on a tied model keeps its start until it is
       expect(shown(h.requests().at(-1))).toBe(1)
     }),
   )
+
+  // A chat that ran on the release before goes on with this one: its next request begins with the bytes of its last. The
+  // store is one 0.0.166 wrote (`fixtures/running-chats/`), its migrations run here as at an update.
+  // RUNNING_CHATS_WRITE=1 on a release's source writes the store and the requests its chats sent last.
+  describe("a chat that ran on 0.0.166 goes on", () => {
+    const folder = path.join(import.meta.dir, "fixtures/running-chats")
+    const running = [
+      { name: "claude", model: ref("claude-opus-5-6", "cliproxypacer") },
+      { name: "gpt", model: ref("gpt-6.3-astra", "cliproxypacer") },
+      { name: "gemini", model: ref("gemini-4-neon", "cliproxypacer") },
+      { name: "claude-summary", model: ref("claude-opus-5-6", "cliproxypacer") },
+    ]
+    const dot =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    /** What changed while the chats ran, which the release that goes on with them has too. */
+    const changes = (h: Harness) =>
+      h
+        .prompted(BASE.replace("Work carefully.", "Work very carefully."))
+        .pipe(Effect.andThen(h.tools((editor) => editor.add(extra()))))
+    const last = (h: Harness, sessionID: Session.ID) =>
+      wire(h.requests().findLast((request) => request.http?.headers?.["x-opencode-session-id"] === sessionID))
+
+    if (process.env.RUNNING_CHATS_WRITE === "1")
+      it.live("writes the store", () =>
+        Effect.gen(function* () {
+          yield* SubscriptionRef.set(catalogRef, catalogOf(true))
+          const chats = yield* Effect.forEach(running, (chat) =>
+            Effect.map(setup({ model: chat.model }), (h) => ({ ...chat, h })),
+          )
+          yield* SubscriptionRef.set(catalogRef, catalogOf(true))
+          for (const { h, model } of chats) {
+            yield* h.llm.push(TestLLM.toolCall("call-1", "echo", { text: "hi" }), TestLLM.text("Echoed.", "echoed"))
+            yield* h.prompt("one")
+            const key = modelOf(model.id, model.providerID).api.metadataKey ?? "anthropic"
+            const left = model.id.startsWith("claude")
+              ? { signature: "proof" }
+              : { itemId: "rs_1", reasoningEncryptedContent: "sealed" }
+            yield* h.llm.push(
+              TestLLM.stop(
+                StreamEvent.reasoningStart({ id: "r" }),
+                StreamEvent.reasoningDelta({ id: "r", text: "Hm." }),
+                StreamEvent.reasoningEnd({ id: "r", native: { [key]: left } }),
+                StreamEvent.textStart({ id: "t" }),
+                StreamEvent.textDelta({ id: "t", text: "Yes." }),
+                StreamEvent.textEnd({ id: "t" }),
+              ),
+            )
+            yield* h.prompt("two")
+          }
+          yield* changes(chats[0]!.h)
+          for (const { h, name } of chats) {
+            yield* h.llm.push(TestLLM.toolCall("call-2", "extra", { value: 1 }), TestLLM.text("It failed.", "failed"))
+            yield* h.session.prompt({
+              sessionID: h.sessionID,
+              text: "three [Image 1]",
+              files: [{ uri: dot, name: "dot.png" }],
+              resume: false,
+            })
+            yield* h.session.resume(h.sessionID)
+            if (name === "claude-summary") yield* h.compact
+            yield* ask(h, "four")
+          }
+          const sent = yield* Effect.forEach(chats, ({ h, name }) =>
+            Effect.map(last(h, h.sessionID), (request) => ({ name, sessionID: h.sessionID, ...request })),
+          )
+          yield* Effect.promise(() => mkdir(folder, { recursive: true }))
+          const store = path.join(folder, "store.sqlite")
+          yield* (yield* Database.Service).db.run(sql.raw(`VACUUM INTO '${store}'`))
+          yield* Effect.promise(async () => {
+            await Bun.write(`${store}.gz`, Bun.gzipSync(await Bun.file(store).bytes(), { level: 9 }))
+            await rm(store)
+            await Bun.write(path.join(folder, "sent.json"), `${JSON.stringify(sent, null, 2)}\n`)
+          })
+        }),
+      )
+
+    it.live("with the bytes it had sent", () =>
+      Effect.gen(function* () {
+        const temporary = yield* Effect.acquireRelease(
+          Effect.promise(() => mkdtemp(path.join(tmpdir(), "running-chats-"))),
+          (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
+        )
+        const store = path.join(temporary, "store.sqlite")
+        const before: ReadonlyArray<Wire & { readonly name: string; readonly sessionID: string }> =
+          yield* Effect.promise(async () => {
+            await Bun.write(store, Bun.gunzipSync(await Bun.file(path.join(folder, "store.sqlite.gz")).bytes()))
+            return Bun.file(path.join(folder, "sent.json")).json()
+          })
+        yield* Layer.build(Database.layer({ path: store }).pipe(Layer.provide(Global.layerWith({})))).pipe(
+          Effect.scoped,
+        )
+        const { db } = yield* Database.Service
+        yield* db.run(sql.raw("PRAGMA foreign_keys = OFF"))
+        yield* db.run(sql.raw(`ATTACH '${store}' AS ran`))
+        const tables = yield* db.all<{ name: string }>(
+          sql.raw("SELECT name FROM ran.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"),
+        )
+        for (const { name } of tables) {
+          const columns = yield* db.all<{ name: string }>(sql.raw(`SELECT name FROM pragma_table_info('${name}')`))
+          const list = columns.map((column) => `"${column.name}"`).join(", ")
+          yield* db.run(sql.raw(`INSERT OR REPLACE INTO main."${name}" (${list}) SELECT ${list} FROM ran."${name}"`))
+        }
+        yield* db.run(sql.raw("DETACH ran"))
+        yield* db.run(sql.raw("PRAGMA foreign_keys = ON"))
+
+        const h = yield* setup()
+        yield* SubscriptionRef.set(catalogRef, catalogOf(true))
+        yield* changes(h)
+        expect(before.map((chat) => chat.name)).toEqual(running.map((chat) => chat.name))
+        for (const chat of before) {
+          const sessionID = Session.ID.make(chat.sessionID)
+          yield* h.llm.push(TestLLM.text("Went on.", "went-on"))
+          yield* h.session.prompt({ sessionID, text: "go on", resume: false })
+          yield* h.session.resume(sessionID)
+          const next = yield* last(h, sessionID)
+          expect(next.sent.length).toBeGreaterThan(chat.sent.length)
+          appendOnly([chat, next])
+        }
+      }),
+    )
+  })
 })

@@ -19,6 +19,7 @@ import { PersistentPty } from "@opencode/core/persistent-pty"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionArrivals } from "@opencode/core/session/arrivals"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
 import { ShellRunaway } from "@opencode/core/shell/runaway"
 import { ShellSelect } from "@opencode/core/shell/select"
@@ -50,6 +51,7 @@ const shellToolNode = makeLocationNode({
     SessionArrivals.node,
     Location.node,
     Shell.node,
+    RipgrepBinary.node,
     ShellSelect.node,
     SessionContinuity.node,
     Bus.node,
@@ -80,31 +82,44 @@ const run = (id: Environment.ID, workspaceID?: Workspace.ID, overrun = false) =>
       // elsewhere gets none of this machine's variables, which a real shell on Windows may not start without.
       const output = Stream.succeed(Buffer.from("elsewhere"))
       const host = Context.get(yield* Layer.build(hostEnvironmentLayer), Environment.Service)
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          targetSpawns.push(command)
+          return makeHandle({
+            pid: ProcessId(1),
+            exitCode: (overrun ? Deferred.await(ended) : Effect.void).pipe(Effect.as(ExitCode(0))),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            stdin: Sink.drain,
+            stdout: output,
+            stderr: Stream.empty,
+            all: output,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+            unref: Effect.succeed(Effect.void),
+          })
+        }),
+      )
+      // A remote target writes its own output file, so record the spawn and put the command's output there.
+      const spawnToFile: NonNullable<Environment.Driver["spawnToFile"]> = (input) =>
+        Effect.gen(function* () {
+          targetSpawns.push(ChildProcess.make(input.command, [...input.args], { cwd: input.cwd, env: input.env }))
+          yield* Environment.localFiles.write(input.outputFile, Buffer.from("elsewhere")).pipe(Effect.orDie)
+          return {
+            pid: 1,
+            exit: (overrun ? Deferred.await(ended) : Effect.void).pipe(Effect.as({ code: 0 })),
+            kill: () => Effect.void,
+          }
+        })
       const other = elsewhere(tmp.path, {
+        ...host,
+        home: Effect.succeed(tmp.path),
         // With the session's id this is the host, which hosts the server only outside a workspace. With any other
         // id it is a machine.
-        ...(id === Environment.localID
-          ? { ...host, local: workspaceID === undefined }
-          : { files: host.files, ...machineOptions }),
+        ...(id === Environment.localID ? { local: workspaceID === undefined } : machineOptions),
         id,
-        spawner: ChildProcessSpawner.make((command) =>
-          Effect.sync(() => {
-            targetSpawns.push(command)
-            return makeHandle({
-              pid: ProcessId(1),
-              exitCode: (overrun ? Deferred.await(ended) : Effect.void).pipe(Effect.as(ExitCode(0))),
-              isRunning: Effect.succeed(false),
-              kill: () => Effect.void,
-              stdin: Sink.drain,
-              stdout: output,
-              stderr: Stream.empty,
-              all: output,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.empty,
-              unref: Effect.succeed(Effect.void),
-            })
-          }),
-        ),
+        spawner,
+        spawnToFile,
       })
       return yield* Effect.gen(function* () {
         const registry = yield* Tool.Service

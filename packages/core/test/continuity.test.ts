@@ -4,10 +4,9 @@ import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
-import { ai, AIError, LanguageModel, LLMEvent, ToolFailure, TransportError, type LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
-import { LLMClient } from "@opencode/ai/route"
-import { TestLLM } from "@opencode/ai/testing"
+import { AI, ai, AIError, StreamEvent, ToolFailure, type LLMRequest } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
+import { TestAI, TestLLM } from "@opencode/ai/testing"
 import { Continuity } from "@opencode/schema/continuity"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -42,6 +41,7 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { MemoryHeld } from "@opencode/core/memory/held"
 import { MemoryOrders } from "@opencode/core/memory/orders"
+import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { MemoryTask } from "@opencode/core/memory/task"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { Snapshot } from "@opencode/core/snapshot"
@@ -57,6 +57,7 @@ import { record, succeeded, transcript } from "./fixture/continuity"
 import { testEffect } from "./lib/effect"
 import { waitUntil } from "./lib/eventually"
 import { registerToolPlugin } from "./lib/tool"
+import { languageModel } from "../../ai/test/lib/model"
 
 // One process generation after another over the same database, with one fake model that counts every request.
 // Stopping a generation closes its scope, which is what a SIGTERM does to the service.
@@ -218,6 +219,7 @@ const plugins = makeLocationNode({
     PluginHooks.node,
     SessionContinuity.node,
     SessionOpenQuestions.node,
+    MemoryQuestionCheck.node,
   ],
 })
 
@@ -228,11 +230,18 @@ const fixedModel = (provider = "test") =>
       select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
       resolve: () =>
         Effect.succeed(
-          SessionRunnerModel.resolved(LanguageModel.make({ id: "model", provider, route: OpenAIChat.route }), {
-            capabilities: { tools: true, input: ["text"], output: ["text"] },
-            cost: [],
-            limit: { context: 200_000, output: 32_000 },
-          }),
+          SessionRunnerModel.resolved(
+            languageModel({
+              id: "model",
+              provider,
+              api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+            }),
+            {
+              capabilities: { tools: true, input: ["text"], output: ["text"] },
+              cost: [],
+              limit: { context: 200_000, output: 32_000 },
+            },
+          ),
         ),
     }),
   )
@@ -247,10 +256,10 @@ const nodes = LayerNode.group([
   SessionRestart.node,
   SessionContinuity.node,
   LocationServiceMap.node,
-  LayerNodePlatform.llmClient,
+  LayerNodePlatform.aiClient,
 ])
 
-const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer(), tempGlobalLayer))
+const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.layer(), tempGlobalLayer))
 
 /** A step takes one snapshot as it starts and one between its calls' results and its end: that one waits. */
 const heldAtStepEnd = (held: Held) =>
@@ -300,7 +309,7 @@ const start = (
       AppNodeBuilder.build(nodes, [
         Database.node.replace(Layer.succeed(Database.Service, database)),
         Global.node.replace(Layer.succeed(Global.Service, global)),
-        LayerNodePlatform.llmClient.replace(ServiceClient.llm(Layer.succeed(LLMClient.Service, llm))),
+        LayerNodePlatform.aiClient.replace(ServiceClient.llm(Layer.succeed(AI.Service, TestAI.make(llm)))),
         SessionContinuity.node.replace(
           wrap
             ? continuityNode.mapLayer((layer) =>
@@ -352,13 +361,13 @@ const createSession = (generation: Generation) =>
   })
 
 /** A reply that streams its first events, then waits for `release` before the rest. */
-const held = (release: Deferred.Deferred<void>, events: ReadonlyArray<LLMEvent>) =>
+const held = (release: Deferred.Deferred<void>, events: ReadonlyArray<StreamEvent>) =>
   Stream.concat(
     Stream.fromIterable(events.slice(0, 1)),
     Stream.fromEffect(Deferred.await(release)).pipe(Stream.flatMap(() => Stream.fromIterable(events.slice(1)))),
   )
 
-const isChild = (request: LLMRequest) => request.headers?.["x-opencode-parent-session-id"] !== undefined
+const isChild = (request: LLMRequest) => request.http?.headers?.["x-opencode-parent-session-id"] !== undefined
 
 /** Answers the parent Session's requests and its subagent's from separate scripts; gives when each came, in clock time. */
 const script = (llm: TestLLM.TestInterface, parent: TestLLM.Response[], child: TestLLM.Response[] = []) =>
@@ -387,7 +396,7 @@ const asked = (generation: Generation, sessionID: Session.ID) =>
 
 const transportError = () =>
   new AIError({
-    reason: new TransportError({ message: "Provider unavailable", transport: "http", operation: "request" }),
+    reason: new AIError.Network({ message: "Provider unavailable", transport: "http", operation: "request" }),
   })
 
 const pausedAndStopped = (generation: Generation) =>
@@ -514,6 +523,59 @@ describe("SessionContinuity", () => {
       expect(text).toContain("all done")
     }),
   )
+
+  for (const moment of ["rested", "settleRested"] as const)
+    it.effect(
+      `two stops in quick succession cut nothing off: the second pause ends while the sweep is at ${moment}`,
+      () =>
+        Effect.gen(function* () {
+          reset()
+          const llm = yield* TestLLM.Test
+          yield* script(llm, [TestLLM.toolCall("call_deploy", "deploy", {}), TestLLM.text("deployed", "t1")])
+
+          const first = yield* start()
+          const session = yield* createSession(first)
+          yield* first.sessions.prompt({ sessionID: session.id, text: "deploy" })
+          const before = yield* asked(first, session.id)
+          yield* pausedAndStopped(first)
+
+          const reached = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<void>()
+          const settled = yield* Deferred.make<void>()
+          const hold = Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)))
+          const second = yield* start({
+            paused: true,
+            wrap: (continuity) => ({
+              ...continuity,
+              rested: moment === "rested" ? Effect.andThen(hold, continuity.rested) : continuity.rested,
+              settleRested: (moment === "settleRested" ? hold : Effect.void).pipe(
+                Effect.andThen(continuity.settleRested),
+                Effect.ensuring(Deferred.succeed(settled, undefined)),
+              ),
+            }),
+          })
+          yield* second.continuity.resume
+          yield* Deferred.await(reached)
+          expect((yield* second.continuity.pause()).paused).toBe(true)
+          yield* Deferred.succeed(release, undefined)
+          yield* Deferred.await(settled)
+          yield* second.stop
+
+          const third = yield* start({ paused: true })
+          yield* third.continuity.resume
+          const again = yield* asked(third, session.id)
+          expect(again.data.id).toBe(before.data.id)
+          const permission = yield* third.permission(session.location)
+          yield* permission.reply({ requestID: before.data.id, reply: "once" })
+          yield* succeeded(third.events, session.id)
+          expect(world.deploys).toBe(1)
+          expect(yield* transcript(third.sessions, session.id)).not.toContain(RESTART_NOTICE)
+
+          // A stop without a pause after it is told: the mark of the pauses before is gone.
+          yield* swept(third)
+          expect(yield* third.continuity.rested).toBe(false)
+        }),
+    )
 
   it.effect("a retry wait keeps its remaining time and attempt count across a stop", () =>
     Effect.gen(function* () {
@@ -1296,12 +1358,16 @@ describe("SessionContinuity", () => {
       const release = yield* Deferred.make<void>()
       yield* script(llm, [held(release, TestLLM.text("first", "t1")), TestLLM.text("second", "t2")])
       const request = ai.request({
-        model: LanguageModel.make({ id: "model", provider: "test", route: OpenAIChat.route }),
+        model: languageModel({
+          id: "model",
+          provider: "test",
+          api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+        }),
         prompt: "name this chat",
       })
 
       const first = yield* start()
-      const client = Context.get(first.context, LLMClient.Service)
+      const client = Context.get(first.context, AI.Service)
       const running = yield* client.generate(request).pipe(Effect.forkChild({ startImmediately: true }))
       yield* llm.wait(1)
       const pause = yield* first.continuity.pause().pipe(Effect.forkChild({ startImmediately: true }))
@@ -1350,7 +1416,7 @@ describe("SessionContinuity", () => {
         yield* script(llm, [
           TestLLM.toolCalls(
             ...Array.from({ length: calls }, (_, index) =>
-              LLMEvent.toolCall({ id: `call_echo_${index}`, name: "echo", input: {} }),
+              StreamEvent.toolCall({ id: `call_echo_${index}`, name: "echo", input: {} }),
             ),
           ),
           TestLLM.text("read", "t1"),
@@ -1490,6 +1556,8 @@ describe("SessionContinuity", () => {
 
         const second = yield* start()
         yield* succeeded(second.events, session.id)
+        // The event comes just before the turn is over.
+        yield* second.sessions.wait(session.id)
         yield* swept(second)
         expect(yield* second.sessions.active).toEqual(new Set())
         expect(yield* counts(llm)).toEqual({ parent: 1, child: 0 })
@@ -1618,32 +1686,40 @@ describe("SessionContinuity", () => {
 
       const second = yield* start({ paused: true })
       yield* second.continuity.resume
-      // The report's turn: the parent itself had nothing left to do.
-      yield* second.events.waitFor(SessionEvent.Execution.Started, (event) => event.data.sessionID === parent.id)
+      yield* second.events.waitFor(SessionEvent.Execution.Succeeded, (event) => event.data.sessionID !== parent.id)
+      yield* swept(second)
       yield* second.sessions.wait(parent.id)
       expect(yield* transcript(second.sessions, parent.id)).toContain("child done")
       expect(yield* counts(llm)).toEqual({ parent: 3, child: 1 })
     }),
   )
 
-  it.effect("an answer stopped at the length limit goes on after a restart as it would have without one", () =>
-    Effect.gen(function* () {
-      reset()
-      const llm = yield* TestLLM.Test
-      yield* script(llm, [TestLLM.text("all done", "t1")])
-      const first = yield* start()
-      const session = yield* createSession(first)
-      yield* first.stop
-      yield* leaveInTurn(session.id, [asks("work"), answer("length", said("Half of it"))])
+  for (const [name, last, nudge] of [
+    ["stopped at the length limit", answer("length", said("Half of it")), "hit the output token limit"],
+    [
+      "that is thinking alone",
+      answer("stop", SessionMessage.AssistantReasoning.make({ type: "reasoning", text: "The log comes first." })),
+      "had no visible output",
+    ],
+  ] as const)
+    it.effect(`an answer ${name} goes on after a restart as it would have without one`, () =>
+      Effect.gen(function* () {
+        reset()
+        const llm = yield* TestLLM.Test
+        yield* script(llm, [TestLLM.text("all done", "t1")])
+        const first = yield* start()
+        const session = yield* createSession(first)
+        yield* first.stop
+        yield* leaveInTurn(session.id, [asks("work"), last])
 
-      const second = yield* start()
-      yield* succeeded(second.events, session.id)
-      const [request, ...more] = yield* llm.requests()
-      expect(more).toEqual([])
-      expect(request?.messages.at(-1)).toMatchObject({ role: "user" })
-      expect(JSON.stringify(request?.messages.at(-1))).toContain("hit the output token limit")
-    }),
-  )
+        const second = yield* start()
+        yield* succeeded(second.events, session.id)
+        const [request, ...more] = yield* llm.requests()
+        expect(more).toEqual([])
+        expect(request?.messages.at(-1)).toMatchObject({ role: "user" })
+        expect(JSON.stringify(request?.messages.at(-1))).toContain(nudge)
+      }),
+    )
 
   it.effect("the third answer in a row at the length limit fails its turn after a restart too", () =>
     Effect.gen(function* () {

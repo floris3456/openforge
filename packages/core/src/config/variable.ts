@@ -20,7 +20,7 @@ type ParseSource =
 
 type SubstituteInput = ParseSource & {
   text: string
-  env?: Record<string, string>
+  env?: Record<string, string | undefined>
   /** Collects the resolved path of every {file:path} the text reads. */
   references?: Set<string>
   /**
@@ -31,19 +31,35 @@ type SubstituteInput = ParseSource & {
   closed?: { readonly home: string; readonly roots: ReadonlyArray<string> }
 }
 
+/** The variables an {env:VAR} reads; `closed` reads none. */
+type Env = Record<string, string | undefined> | "closed" | undefined
+
+const replaceEnv = (text: string, env: Env, escape: boolean) =>
+  text.replace(/\{env:([^}]+)\}/g, (_, name: string) => {
+    const value = env === "closed" ? "" : (env?.[name] ?? process.env[name]) || ""
+    return escape ? JSON.stringify(value).slice(1, -1) : value
+  })
+
+/** Apply {env:VAR} substitutions to JSON/JSONC config text, escaping only when raw values break JSON. */
+export function substituteEnv(text: string, env?: Env): string {
+  if (!text.includes("{env:")) return text
+  const raw = replaceEnv(text, env, false)
+  const errors: ParseError[] = []
+  parse(raw, errors, { allowTrailingComma: true })
+  if (!errors.length) return raw
+  return replaceEnv(text, env, true)
+}
+
 /** Apply {env:VAR} and {file:path} substitutions to config text. */
 export const substitute = Effect.fn("ConfigVariable.substitute")(function* (input: SubstituteInput) {
-  const env = (escape: boolean) =>
-    input.text.replace(/\{env:([^}]+)\}/g, (_, name: string) => {
-      const value = input.closed ? "" : (input.env?.[name] ?? process.env[name]) || ""
-      return escape ? JSON.stringify(value).slice(1, -1) : value
-    })
+  const env = input.closed ? "closed" : input.env
+  if (!input.text.includes("{file:")) return substituteEnv(input.text, env)
   // Escape only when raw values break the JSON (e.g. Windows paths), so configs that parse today keep their meaning.
-  const raw = yield* substituteFiles(input, env(false))
+  const raw = yield* substituteFiles(input, replaceEnv(input.text, env, false))
   const errors: ParseError[] = []
   if (input.text.includes("{env:")) parse(raw, errors, { allowTrailingComma: true })
   if (!errors.length) return raw
-  return yield* substituteFiles(input, env(true))
+  return yield* substituteFiles(input, replaceEnv(input.text, env, true))
 })
 
 const substituteFiles = Effect.fnUntraced(function* (input: SubstituteInput, text: string) {

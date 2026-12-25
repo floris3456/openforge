@@ -745,8 +745,8 @@ export const dict = {
   "server.connect.failed":
     "ގުޅެވޭ ގޮތެއް ނުވިއެވެ. ސަރވަރ އެޑްރެހާއި ޕާސްވޯޑް ޗެކްކޮށްލުމަށްފަހު އަލުން މަސައްކަތް ކުރާށެވެ.",
   "server.connect.scan": "QR ކޯޑް ސްކޭން ކުރާށެވެ",
-  "server.connect.scan.description": "އޮޕަންކޯޑް ޖޯޑުން ދައްކާ QR ކޯޑަށް ކެމެރާ އިޝާރާތް ކުރާށެވެ.",
-  "server.connect.scan.invalid": "މިއީ OpenCode ޖޯޑު ކޯޑެއް ނޫނެވެ. އޮޕަންކޯޑް ޕެއާ އިން ދައްކާ ކޯޑް ސްކޭން ކުރާށެވެ.",
+  "server.connect.scan.description": "openforge pair އިން ދައްކާ QR ކޯޑަށް ކެމެރާ އިޝާރާތް ކުރާށެވެ.",
+  "server.connect.scan.invalid": "މިއީ OpenCode ޖޯޑު ކޯޑެއް ނޫނެވެ. openforge pair އިން ދައްކާ ކޯޑް ސްކޭން ކުރާށެވެ.",
   "server.connect.camera": "ޕެއަރިންގ ކެމެރާ",
   "server.connect.camera.starting": "ކެމެރާ ހުޅުވަނީ...",
   "server.connect.mixedContent":
@@ -847,7 +847,7 @@ export const dict = {
   "workspace.delete.location": "ސަރަހައްދު",
 
   "command.session.location.cycle": "ސެޝަން ލޮކޭޝަން މަތިން ބަދަލު ކުރަން",
-  "dialog.provider.anthropic.note": "API ކީއަކުން Claude މޮޑެލްތަކަށް ސީދާ އެކްސެސް",
+  "dialog.provider.anthropic.note": "Claude މޮޑެލްތަކަށް ސީދާ އެކްސެސް",
   "prompt.toast.uploading.percent": "\u2068{{percent}}\u2069%",
   "prompt.toast.uploading.cancelFile": "\u2068{{filename}}\u2069 ގެ އަޕްލޯޑް ކެންސަލް ކުރަން",
   "prompt.toast.uploadFailed.title": "އަޕްލޯޑް ފޭލްވެއްޖެ",
@@ -928,7 +928,6 @@ export const dict = {
   "dialog.provider.connected": "ގުޅިފައި",
   "dialog.provider.connections.count.one": "⁨{{count}}⁩ ކަނެކްޝަން",
   "dialog.provider.connections.count.other": "⁨{{count}}⁩ ކަނެކްޝަންތައް",
-  "dialog.provider.claudeAgent.note": "ތިބާގެ Claude ޕްލޭން ނުވަތަ އެހެން Claude Code ލޮގިނެއް ބޭނުންކުރާ",
   "dialog.model.unavailable": "⁨{{model}}⁩ (ނުލިބޭ)",
   "dialog.model.chatgptPlan": "ChatGPT ޕްލޭން ބޭނުންކުރަމުން",
   "dialog.model.chatgptManageUsage": "ބޭނުންކުރުން މެނޭޖްކުރާ",
@@ -991,8 +990,6 @@ export const dict = {
   "provider.connect.console.connected": "OpenCode ގުޅިއްޖެ",
   "provider.connect.console.noModels":
     "ތިބާގެ އެކައުންޓް ގުޅިއްޖެ، ނަމަވެސް މި Console ވޯކްސްޕޭސްގައި ލިބެންހުރި މޮޑެލެއް ނެތެވެ. Console ގައި އޭގެ ސެޓަޕް ޗެކްކޮށް، ދެން ރިފްރެޝް ކުރާށެވެ.",
-  "provider.connect.console.modelsLoading":
-    "ތިބާގެ މޮޑެލްތައް އަދިވެސް ލޯޑްވަމުންދަނީއެވެ. އަލުން ޗެކްކުރުމަށް ރިފްރެޝް ކުރާށެވެ.",
   "provider.connect.console.refresh": "މޮޑެލްތައް ރިފްރެޝް ކުރާ",
   "provider.connect.console.openingBrowser": "ބްރައުޒަރ ހުޅުވަމުން",
   "provider.connect.remote.label": "⁨{{server}}⁩ ގައި",
@@ -1097,10 +1094,10 @@ export const dict = {
   "server.connect.link": "ޕެއަރިންގ ލިންކް",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "opencode pair އިން، ނުވަތަ ސަރވަރގެ ކޮމްޕިއުޓަރުގައި ސެޓިންގްސް ← Pairing އިން ލިބޭ މުޅި ޕެއަރިންގ ލިންކް ޕޭސްޓް ކުރާށެވެ.",
+    "openforge pair އިން، ނުވަތަ ސަރވަރގެ ކޮމްޕިއުޓަރުގައި ސެޓިންގްސް ← Pairing އިން ލިބޭ މުޅި ޕެއަރިންގ ލިންކް ޕޭސްޓް ކުރާށެވެ.",
   "server.connect.password.prompt": "ޕެއަރިންގ ލިންކެއް ނެތްތަ؟",
   "server.connect.password.use": "ޕާސްވޯޑް ބޭނުންކުރާ",
-  "server.connect.password.hint": "އެ ފެނުމަށް، ސަރވަރގެ ކޮމްޕިއުޓަރުގައި opencode service get password ހިންގާށެވެ.",
+  "server.connect.password.hint": "އެ ފެނުމަށް، ސަރވަރގެ ކޮމްޕިއުޓަރުގައި openforge service get password ހިންގާށެވެ.",
   "server.connect.link.prompt": "ޕެއަރިންގ ލިންކެއް އެބަ އޮތްތަ؟",
   "server.connect.link.use": "ޕެއަރިންގ ލިންކް ބޭނުންކުރާ",
   "server.connect.pair.link":
@@ -1108,11 +1105,11 @@ export const dict = {
   "server.connect.scan.failed":
     "މި ބްރައުޒަރަށް QR ކޯޑް ކިޔޭ ގޮތެއް ނުވިއެވެ. ކަނެކްޝަންގެ ތަފްޞީލު އަމިއްލައަށް ލިޔެލާށެވެ.",
   "server.connect.link.expired":
-    "މި ޕެއަރިންގ ލިންކްގެ މުއްދަތު ހަމަވެއްޖެ ނުވަތަ މިހާރުވެސް ބޭނުންކޮށްފައިވެއެވެ. އާ ލިންކެއް ހޯދުމަށް opencode pair ހިންގާށެވެ.",
+    "މި ޕެއަރިންގ ލިންކްގެ މުއްދަތު ހަމަވެއްޖެ ނުވަތަ މިހާރުވެސް ބޭނުންކޮށްފައިވެއެވެ. އާ ލިންކެއް ހޯދުމަށް openforge pair ހިންގާށެވެ.",
   "server.connect.link.unreachable":
     "⁨{{url}}⁩ އާ ނުގުޅުނެވެ. މި ޑިވައިސްއަށް ސަރވަރާ ގުޅޭކަން ޗެކްކޮށް، އަލުން ޖައްސަވާ.",
   "server.connect.link.legacy":
-    "މި ޕެއަރިންގ ކޯޑަކީ OpenCode ގެ ކުރީގެ ވަރޝަނެއްގެ ކޯޑެކެވެ. ސަރވަރގައި OpenCode އަޕްޑޭޓްކޮށް، ދެން opencode pair އަލުން ހިންގާށެވެ.",
+    "މި ޕެއަރިންގ ކޯޑަކީ OpenCode ގެ ކުރީގެ ވަރޝަނެއްގެ ކޯޑެކެވެ. ސަރވަރގައި OpenCode އަޕްޑޭޓްކޮށް، ދެން openforge pair އަލުން ހިންގާށެވެ.",
   "server.connect.camera.native":
     "މި ޕޭޖަށް HTTP މެދުވެރިކޮށް ކެމެރާ ބޭނުން ނުކުރެވޭނެއެވެ. މަތީގައި ޕެއަރިންގ ލިންކް ޕޭސްޓް ކުރާށެވެ.",
   "dialog.server.signedOut":
@@ -1168,6 +1165,30 @@ export const dict = {
   "session.goLimit.reset": "އެ ރީސެޓްވާނީ ⁨{{time}}⁩ ގައެވެ.",
   "session.goLimit.extraUsage": "Extra Usage އޮން ކުރާ",
   "session.goLimit.switchFree": "ހިލޭ މޮޑެލަކަށް ބަދަލުވާ",
+  "session.goLimit.titleWindow": "{{product}} ⁨{{name}}⁩ ބޭނުންކުރުމުގެ ލިމިޓަށް އާދެވިއްޖެ.",
+  "session.goLimit.window.fiveHour": "5 ގަޑިއިރު",
+  "session.goLimit.window.weekly": "ހަފްތާއަކު",
+  "session.goLimit.window.monthly": "މަހަކު",
+  "session.goLimit.ownerOrAdmin": "ވެރިއެއް ނުވަތަ އެޑްމިނެއް Use balance އޮން ކުރެވިދާނެއެވެ.",
+  "session.goAccess.ended": "{{product}} ނިމިއްޖެ.",
+  "session.goAccess.unchanged": "ތިބާގެ ސެޝަންތަކާއި ސެޓިންގްތައް ބަދަލެއް ނުވެއެވެ.",
+  "session.goAccess.lapsed": "{{product}} އައުކުރުން އިންތިޒާރު ކުރަނީއެވެ.",
+  "session.goAccess.lapsedPay": "ދެން އޮތް މަސް ދެއްކުމުން އެއްކަލަ އަނބުރާ ލިބޭނެއެވެ.",
+  "session.goAccess.lapsedUpdatePayment": "ފައިސާ ދެއްކުމުގެ ގޮތް އައުކުރުމުން އަނބުރާ ލިބޭނެއެވެ.",
+  "session.goAccess.paused": "{{product}} {{date}} އަށް މަޑުކުރުވިފައެވެ.",
+  "session.goAccess.pausedUndated": "{{product}} މަޑުކުރުވިފައެވެ.",
+  "session.goAccess.pausedBody": "އޭރު އެއްޗެއް ނުކޮށް އަނބުރާ ފަށާނެއެވެ.",
+  "session.goAction.renew": "{{product}} އައުކުރޭ",
+  "session.goAction.pay": "ދެން އޮތް މަހަށް ދައްކާ",
+  "session.goAction.updatePayment": "ފައިސާ ދެއްކުމުގެ ގޮތް އައުކުރޭ",
+  "session.goAction.resume": "{{product}} އަނބުރާ ފަށާ",
+  "session.goAction.extraUsage": "Use balance އޮން ކުރޭ",
+  "session.goAction.upgrade": "Go Plus އަށް އަޕްގްރޭޑް ކުރޭ",
+  "session.goAction.addBalance": "ބެލެންސް އިތުރުކުރޭ",
+  "session.goBalance.goTitle": "OpenCode Go ލިމިޓް ހަމަވެއްޖެ.",
+  "session.goBalance.title": "ތިބާގެ ބެލެންސް ހުސްވެއްޖެ.",
+  "session.goBalance.empty": "ތިބާގެ ބެލެންސް ނިމިއްޖެ.",
+  "session.goBalance.ownerOrAdmin": "ވެރިއަކަށް ނުވަތަ އެޑްމިނަކަށް ބެލެންސް އިތުރުކުރެވޭނެ.",
   "session.queue.first": "ފުރަތަމައަށް ކިއޫ ކުރާ",
   "session.queue.undo": "އަންޑޯ",
   "session.queue.undoShell": "ކިއޫ ކުރެވިފައިވާ ޕްރޮމްޕްޓެއް އަންޑޯ ކުރުމުގެ ކުރިން ޝެލް މޯޑުން ނުކުމެލާށެވެ",
@@ -1416,8 +1437,6 @@ export const dict = {
   "settings.providers.account.switched.description": "މިހާރު ⁨{{account}}⁩ ބޭނުންކުރަނީ.",
   "settings.providers.account.removed.title": "⁨{{account}}⁩ ނައްތާލެވިއްޖެ",
   "settings.providers.account.removed.description": "⁨{{provider}}⁩ އިން މި އެކައުންޓް އިތުރަށް ބޭނުން ނުކުރާނެއެވެ.",
-  "settings.providers.console.available.one": "⁨{{count}}⁩ ޕްރޮވައިޑަރ ލިބެން އެބަހުއްޓެވެ",
-  "settings.providers.console.available.other": "⁨{{count}}⁩ ޕްރޮވައިޑަރުން ލިބެން އެބަހުއްޓެވެ",
   "settings.providers.tag.account": "އެކައުންޓް",
   "settings.models.enableAll": "ހުރިހާ މޮޑެލްތައް އެނޭބަލް ކުރާ",
   "settings.models.disableAll": "ހުރިހާ މޮޑެލްތައް ޑިސޭބަލް ކުރާ",

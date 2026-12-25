@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import { ai } from "@opencode/ai/effect"
-import { OpenAICompatibleResponses } from "@opencode/ai/providers"
+import { baseURLOf } from "@opencode/ai/openforge"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerRoute } from "@opencode/core/pacer/route"
 import { Effect, Stream } from "effect"
@@ -23,7 +24,7 @@ const endpoints = (addresses: ReadonlyArray<PacerEndpoint.Address>, now: PacerEn
 
 const request = (baseURL: string, provider = "cliproxypacer") =>
   ai.request({
-    model: OpenAICompatibleResponses.configure({ apiKey: key, baseURL, provider }).model("gpt-route-1"),
+    model: openaiCompatible({ apiKey: key, baseURL, provider }).model("gpt-route-1", { api: "responses" }),
     prompt: "Hello",
   })
 
@@ -31,10 +32,10 @@ describe("PacerRoute.current", () => {
   it.effect("moves a request on one of CPP's addresses to the current one, keeping the path below its root", () =>
     Effect.gen(function* () {
       const moved = yield* PacerRoute.current(endpoints([first, second], second), request(first.baseURL))
-      expect(moved.model.route.endpoint.baseURL).toBe(`${second.root}/v1`)
+      expect(baseURLOf(moved.model)).toBe(`${second.root}/v1`)
       expect(String(moved.model.id)).toBe("gpt-route-1")
       const back = yield* PacerRoute.current(endpoints([first, second], first), request(second.baseURL))
-      expect(back.model.route.endpoint.baseURL).toBe(`${first.root}/v1`)
+      expect(baseURLOf(back.model)).toBe(`${first.root}/v1`)
     }),
   )
 

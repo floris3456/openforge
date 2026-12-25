@@ -306,7 +306,7 @@ interface Up {
   readonly hello: Machine.Hello
   readonly send: (message: MachineExtension.ToWorkerAny) => void
   readonly lost: Deferred.Deferred<void>
-  readonly rg?: string
+  readonly rg: Effect.Effect<string, Error>
   readonly locate: (process: Machine.ProcessID) => Effect.Effect<Listed | undefined>
 }
 
@@ -513,14 +513,16 @@ const layer = (options: Options) =>
             const linked = yield* Effect.scope
             const argv = current.argv
             const version = options.worker?.version ?? "local"
-            const facts = parseFacts(
-              yield* shell(argv, probe(version)).pipe(
-                Effect.timeoutOrElse({
-                  duration: PROBE_DEADLINE,
-                  orElse: () => Effect.fail(new Attempt({ reason: "the machine did not answer within 60 seconds" })),
-                }),
-              ),
+            const answer = yield* shell(argv, probe(version)).pipe(
+              Effect.timeoutOrElse({
+                duration: PROBE_DEADLINE,
+                orElse: () => Effect.fail(new Attempt({ reason: "the machine did not answer within 60 seconds" })),
+              }),
             )
+            const facts = parseFacts(answer)
+            // The command ended well, but no shell of the machine's answered: that says nothing of its system.
+            if (!facts.os)
+              return yield* new Attempt({ reason: MachineReason.said(answer) ?? MachineReason.silent(argv, 0) })
             const worker = posix.join(MachinePlacePath.workerData(facts.home), version, "openforge")
             if (!facts.worker) {
               if (!options.worker)
@@ -529,7 +531,19 @@ const layer = (options: Options) =>
                 })
               yield* bring(argv, yield* build(facts, options.worker.file), worker)
             }
-            const rg = facts.rg || (yield* bringRipgrep(argv, facts, posix.join(posix.dirname(worker), "rg")))
+            // Found once per link, by its first search: the machine's own, or the one its worker carries.
+            const rg = yield* Effect.cached(
+              facts.rg
+                ? Effect.succeed(facts.rg)
+                : call(id, { call: "rg" }).pipe(
+                    Effect.map(String),
+                    Effect.flatMap((carried) =>
+                      carried
+                        ? Effect.succeed(carried)
+                        : bringRipgrep(id, argv, facts, posix.join(posix.dirname(worker), "rg")),
+                    ),
+                  ),
+            )
 
             const input = yield* Queue.unbounded<Uint8Array, Cause.Done>()
             // openforge: the machine's name, which the worker gives every process it starts (OPENFORGE_MACHINE).
@@ -631,7 +645,7 @@ const layer = (options: Options) =>
                 if (!adopted.has(process) && !asked.has(process) && process.startsWith(LASTING)) yield* adopt([process])
                 return adopted.get(process)
               })
-            const up: Up = { hello, send, lost: yield* Deferred.make<void>(), rg: rg || undefined, locate }
+            const up: Up = { hello, send, lost: yield* Deferred.make<void>(), rg, locate }
             const core = yield* Queue.unbounded<Exclude<Machine.FromWorker, Machine.Hello>, Cause.Done>()
             let heard = yield* Clock.currentTimeMillis
             // Readers that have to look again, with the watches they look for.
@@ -833,20 +847,13 @@ const layer = (options: Options) =>
           ),
         )
 
-      const bringRipgrep = (argv: ReadonlyArray<string>, facts: Facts, target: string) =>
+      // A worker run from source carries no search program: one of this system gets this computer's.
+      const bringRipgrep = (id: Environment.ID, argv: ReadonlyArray<string>, facts: Facts, target: string) =>
         Effect.gen(function* () {
-          const local = sameSystem(facts)
-            ? yield* (ripgrep.pinned ?? ripgrep.filepath).pipe(
-                Effect.catch(() => ripgrep.filepath),
-                Effect.orElseSucceed(() => ""),
-              )
-            : ripgrep.build
-              ? yield* ripgrep.build(systemOf(facts))
-              : ""
-          if (!local) return ""
-          yield* bring(argv, local, target)
+          if (!sameSystem(facts)) return yield* Effect.fail(new Error(`${id} has no ripgrep`))
+          yield* bring(argv, yield* ripgrep.filepath, target)
           return target
-        }).pipe(Effect.orElseSucceed(() => ""))
+        })
 
       // Keeps the machine's link up for the life of the service once something has used it.
       const supervise = (id: Environment.ID, current: Entry) =>
@@ -1030,11 +1037,7 @@ const layer = (options: Options) =>
             options: {
               home: ready(id).pipe(Effect.map((up) => up.hello.home)),
               shell: ready(id).pipe(Effect.map((up) => Machine.rules(up.hello).shell)),
-              rg: ready(id).pipe(
-                Effect.flatMap((up) =>
-                  up.rg ? Effect.succeed(up.rg) : Effect.fail(new Error(`${id} has no ripgrep`)),
-                ),
-              ),
+              rg: ready(id).pipe(Effect.flatMap((up) => up.rg)),
             },
           })
           const wrapped: Environment.Interface = {

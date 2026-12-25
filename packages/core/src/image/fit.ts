@@ -1,6 +1,6 @@
 export * as ImageFit from "./fit.js"
 
-import { claudeVersion } from "@opencode/ai/protocols/claude-model"
+import { claudeVersion, protocolOf } from "@opencode/ai/openforge"
 import type { SessionRunnerModel } from "../session/runner/model.js"
 import { ImageRuler } from "./ruler.js"
 
@@ -115,14 +115,14 @@ export const MODELS: Readonly<Record<string, Model>> = {
 }
 
 /**
- * The entry of a chat's model, when its route speaks the entry's protocol: by its ID, or the ID's last segment, so a
+ * The entry of a chat's model, when its API speaks the entry's protocol: by its ID, or the ID's last segment, so a
  * provider's prefix (`deepseek/deepseek-v4.1-flash` on CLIProxyPacer) names the same model; else its family's newest
  * entry for `newer` versions that is not above its own, so a version not known yet keeps its images.
  */
 export const forModel = (model: Pick<SessionRunnerModel.Resolved, "model">) => {
   const id = model.model.id.split("/").at(-1) ?? model.model.id
   const entry = MODELS[id] ?? newest(id)
-  return entry?.protocol === model.model.route.protocol ? entry : undefined
+  return entry?.protocol === protocolOf(model.model) ? entry : undefined
 }
 
 const newest = (id: string) => {
@@ -298,7 +298,13 @@ export const zoom = async (source: Uint8Array, region: Region, model: Model, set
   const size = { width: original.width * factor, height: original.height * factor }
   const opened = await open(source, placed.format)
   const photon = opened.photon
-  const cut = photon.crop(opened.image, original.left, original.top, original.left + original.width, original.top + original.height)
+  const cut = photon.crop(
+    opened.image,
+    original.left,
+    original.top,
+    original.left + original.width,
+    original.top + original.height,
+  )
   const scaled = factor === 1 ? cut : photon.resize(cut, size.width, size.height, photon.SamplingFilter.Lanczos3)
   const ruled = ruler ? ImageRuler.draw(photon, scaled, original, margin, model.grid.cell) : undefined
   const bytes = (ruled?.image ?? scaled).get_bytes()

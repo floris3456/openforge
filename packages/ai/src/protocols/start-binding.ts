@@ -17,17 +17,17 @@ export interface Binding {
 }
 
 /** The maker a model's reasoning is tied to the start for, by its ID; undefined for a model without such a tie. */
-export const maker = (id: string, compatibility?: LanguageModel["compatibility"]): Maker | undefined => {
+export const maker = (id: string, capabilities?: LanguageModel["capabilities"]): Maker | undefined => {
   // An effort in brackets may follow the ID, as CLIProxyPacer takes it: `claude-opus-5-6(high)`.
   const name = id.replace(/\([^()]*\)$/, "")
-  if (supportsThinkingBlockBinding({ id: name, compatibility })) return "anthropic"
+  if (supportsThinkingBlockBinding({ id: name, capabilities })) return "anthropic"
   const gpt = /(?:^|\/)gpt-(\d+)(?:\.(\d+))?(?=$|[-:@])/i.exec(name)
   if (gpt && (Number(gpt[1]) > 6 || (Number(gpt[1]) === 6 && Number(gpt[2] ?? 0) >= 2))) return "openai"
   return /(?:^|\/)gemini-/i.test(name) ? "google" : undefined
 }
 
 export const of = (model: LanguageModel): Binding | undefined => {
-  const found = maker(model.id, model.compatibility)
+  const found = maker(model.id, model.capabilities)
   return found && { maker: found, tools: toolUpdateKinds({ model }).includes("add") }
 }
 

@@ -496,7 +496,7 @@ describe("machine command", () => {
 
   // Workspace task 3qzcrk2j99w5: a machine had to run the service's own system.
   it.live(
-    "brings a machine of another system the worker and the search program built for it",
+    "brings a machine of another system the worker built for it, and searches with the program that one carries",
     () =>
       Effect.gen(function* () {
         const asked: string[] = []
@@ -508,25 +508,24 @@ describe("machine command", () => {
                   asked.push(`worker ${system.os} ${system.arch}`)
                   const file = path.join(tmp, "for-the-mac")
                   await fs.copyFile(path.join(tmp, "openforge-worker"), file)
-                  await fs.appendFile(file, "# for the mac\n")
+                  // As a published program: it carries the search program of its system.
+                  const rg = path.join(tmp, "rg-of-the-mac")
+                  await fs.writeFile(rg, "#!/bin/sh\necho found it\n", { mode: 0o755 })
+                  await fs.writeFile(
+                    file,
+                    (await fs.readFile(file, "utf8")).replace(
+                      "exec ",
+                      `# for the mac\nexport OPENCODE_RIPGREP_PATH=${rg}\nexec `,
+                    ),
+                  )
                   return file
                 }),
             }),
           ),
           RipgrepBinary.node.replace(
-            Layer.succeed(
-              RipgrepBinary.Service,
-              RipgrepBinary.Service.of({
-                filepath: Effect.die("this system's own search program isn't the machine's"),
-                build: (system) =>
-                  Effect.promise(async () => {
-                    asked.push(`rg ${system.os} ${system.arch}`)
-                    const file = path.join(tmp, "rg-for-the-mac")
-                    await fs.writeFile(file, "#!/bin/sh\necho found it\n")
-                    return file
-                  }),
-              }),
-            ),
+            Layer.mock(RipgrepBinary.Service, {
+              filepath: Effect.die("this system's own search program isn't the machine's"),
+            }),
           ),
         ])
         yield* machine.command.set(machine.id, yield* Effect.promise(() => foreign(machine.root, "Darwin", "arm64")))
@@ -536,9 +535,9 @@ describe("machine command", () => {
           environment.spawner.string(ChildProcess.make(command, args, { cwd: machine.home }))
         expect(yield* run("sh", ["-c", "printf ran"])).toBe("ran")
         expect(yield* run(yield* environment.rg!, [])).toBe("found it\n")
-        expect(asked).toEqual(["worker darwin arm64", "rg darwin arm64"])
+        expect(asked).toEqual(["worker darwin arm64"])
         const brought = path.join(machine.home, ".local", "share", "openforge-worker", "test-1", "openforge")
-        expect(yield* Effect.promise(() => fs.readFile(brought, "utf8"))).toEndWith("# for the mac\n")
+        expect(yield* Effect.promise(() => fs.readFile(brought, "utf8"))).toContain("# for the mac\n")
         expect(machine.command.answered(machine.id)).toBe(true)
       }),
     60_000,
@@ -573,6 +572,28 @@ describe("machine command", () => {
         failure = { reason: "the build could not be fetched: HTTP 500", never: false }
         expect(yield* reason()).toEndWith("HTTP 500; not tried again before openforge starts anew")
         expect(machine.command.answered(machine.id)).toBe(false)
+      }),
+    60_000,
+  )
+
+  it.live(
+    "a link that ends well without a word, or with another's, is told as that, not as a system without a build",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* setup({}, () => [
+          MachineBuilds.node.replace(
+            MachineBuilds.configured({ get: () => Effect.die("its system isn't known, so no build is asked for") }),
+          ),
+        ])
+        const reason = () =>
+          machine.command.ready(machine.id).pipe(
+            Effect.flip,
+            Effect.map((error) => error.reason),
+          )
+        yield* machine.command.set(machine.id, ["sh", "-c", "exit 0"])
+        expect(yield* reason()).toBe("`sh -c exit 0` ended with code 0 and said nothing")
+        yield* machine.command.set(machine.id, ["sh", "-c", "echo This account is not available."])
+        expect(yield* reason()).toBe("This account is not available.")
       }),
     60_000,
   )

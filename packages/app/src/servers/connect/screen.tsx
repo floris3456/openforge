@@ -5,6 +5,7 @@ import { Wordmark } from "@opencode/ui/wordmark"
 import { useLanguage } from "@/runtime/i18n/language"
 import { createServerConnectController } from "./controller"
 import { ConnectMethodSwitch } from "./method"
+import { pageLinkError, setPageLinkError } from "./page-sign-in"
 import "./screen.css"
 
 const PairingScanner = lazy(() => import("./scanner").then((module) => ({ default: module.PairingScanner })))
@@ -25,6 +26,8 @@ export function ConnectServerForm(props: {
   const form = props.form
 
   const view = form.view
+
+  const error = () => view().error ?? pageLinkError()
 
   return (
     <main data-component="connect-server" aria-labelledby="server-connect-title">
@@ -55,6 +58,7 @@ export function ConnectServerForm(props: {
           <form
             onSubmit={(event) => {
               event.preventDefault()
+              setPageLinkError(undefined)
               form.dispatch({ type: "submitted" })
             }}
           >
@@ -76,7 +80,7 @@ export function ConnectServerForm(props: {
                     placeholder={language.t("server.connect.link.placeholder")}
                     value={view().draft.link}
                     disabled={view().disabled}
-                    aria-describedby={view().error ? "server-connect-error" : undefined}
+                    aria-describedby={error() ? "server-connect-error" : undefined}
                     onInput={(event) =>
                       form.dispatch({ type: "field.changed", field: "link", value: event.currentTarget.value })
                     }
@@ -100,7 +104,7 @@ export function ConnectServerForm(props: {
                   placeholder={language.t("dialog.server.add.placeholder")}
                   value={view().draft.url}
                   disabled={view().disabled}
-                  aria-describedby={view().error ? "server-connect-error" : undefined}
+                  aria-describedby={error() ? "server-connect-error" : undefined}
                   onInput={(event) =>
                     form.dispatch({ type: "field.changed", field: "url", value: event.currentTarget.value })
                   }
@@ -126,9 +130,9 @@ export function ConnectServerForm(props: {
                 </p>
               </div>
             </Show>
-            <Show when={view().error}>
+            <Show when={error()}>
               <p id="server-connect-error" class="server-connect-error" role="alert">
-                {view().error}
+                {error()}
               </p>
             </Show>
             <Button type="submit" variant="contrast" size="large" disabled={!view().canSubmit}>
@@ -154,7 +158,7 @@ export function ConnectServerForm(props: {
           <Show when={view().draft.method === "link"}>
             <footer>
               <p>{language.t("server.connect.pair.link")}</p>
-              <code dir="ltr">opencode pair</code>
+              <code dir="ltr">openforge pair</code>
             </footer>
           </Show>
         </Show>

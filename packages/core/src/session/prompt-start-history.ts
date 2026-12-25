@@ -1,6 +1,6 @@
 export * as PromptStartHistory from "./prompt-start-history.js"
 
-import { StartBinding } from "@opencode/ai/protocols"
+import { StartBinding } from "@opencode/ai/openforge"
 import { and, desc, eq, gte, sql } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import type { Database } from "../database/database.js"

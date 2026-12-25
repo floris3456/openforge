@@ -1,6 +1,7 @@
 import { existsSync } from "fs"
 import path from "path"
-import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { render, useRenderer } from "@opentui/solid"
+import { useTerminalDimensions } from "./util/terminal-dimensions"
 import "./component/spinner-renderable"
 import { Effect, Latch } from "effect"
 import { Service, type Endpoint } from "@opencode/client/effect/service"
@@ -37,6 +38,7 @@ import {
   onCleanup,
   batch,
   Show,
+  on,
 } from "solid-js"
 import {
   TuiLifecycleProvider,
@@ -67,7 +69,7 @@ import { SessionTabsProvider, useSessionTabs } from "./context/session-tabs"
 import { LocationProvider, useLocation } from "./context/location"
 import { LocalProvider, useLocal } from "./context/local"
 import { PermissionProvider } from "./context/permission"
-import { DialogModel } from "./component/dialog-model"
+import { DialogModel, openAfterSignIn } from "./component/dialog-model"
 import { useConnected } from "./component/use-connected"
 import { DialogMcp } from "./component/dialog-mcp"
 import { DialogUsage } from "./component/usage"
@@ -112,7 +114,6 @@ import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
 
 import { DialogVariant } from "./component/dialog-variant"
-import { DialogSpeed } from "./component/dialog-speed"
 import { OpenWrites } from "./util/open-writes"
 import { destroyRenderer, resumeRenderer, setTerminalTitle, suspendRenderer } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
@@ -129,11 +130,13 @@ import { PanelProvider, usePanel } from "./context/panel"
 import { PacerProvider } from "./context/pacer"
 import { PacerNotices } from "./pacer/notices"
 import { ReviewKeys } from "./review/sidebar"
+import { MediaHost, MediaProvider, useMedia } from "./context/media"
 import { SessionFrame } from "./component/session-frame"
 import { ClipboardHelperOffer, ElsewhereClipboardProvider } from "./clipboard-elsewhere"
 import { createTuiClipboard, type OwnedClipboardService } from "./clipboard"
 
-const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
+// Stopped while the media viewer is open: it shows one session's media, over that session.
+const appGlobalBindingCommands = ["session.list", "session.new", "open.menu"] as const
 // Longer than a release switch takes, a rollback included: a switch whose service stays away this long gets the
 // full-screen reconnect overlay back.
 const SWITCH_OVERDUE = 60_000
@@ -183,8 +186,6 @@ const appBindingCommands = [
   "agent.cycle.reverse",
   "variant.cycle",
   "variant.list",
-  "speed.cycle",
-  "speed.list",
   "provider.connect",
   "opencode.settings",
   "opencode.status",
@@ -212,6 +213,7 @@ export type TuiInput = {
   app: TuiApp
   server: {
     endpoint: Endpoint
+    storageKey?: string
     local?: boolean
     service?: {
       reconnect: (signal: AbortSignal) => Promise<Endpoint>
@@ -231,6 +233,7 @@ export type TuiInput = {
       }
     | undefined
   >
+  reconnectDelay?: number
   log?: LogSink
   /** Milliseconds a write is resent while openforge switches before it is reported; 2 minutes unless a test shortens it. */
   resendLimit?: number
@@ -268,6 +271,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   )
   const directory = location.directory
   const pluginDirectories = yield* Effect.promise(() => localPluginDirectories(process.cwd(), global.config))
+  const mediaDirectory = path.join(global.cache, "media")
   const handoff = input.terminalHandoff ? yield* Effect.promise(input.terminalHandoff) : undefined
   const managed = input.server.service
   const service = managed
@@ -300,6 +304,8 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
         autoFocus: false,
         openConsoleOnError: false,
         useMouse: config.mouse,
+        // Kitty frames pass through files in TMPDIR, which on a disk costs writes; the runtime directory is in memory.
+        environment: process.env.XDG_RUNTIME_DIR ? { TMPDIR: process.env.XDG_RUNTIME_DIR } : undefined,
         consoleOptions: {
           keyBindings: [{ name: "y", ctrl: true, action: "copy-selection" }],
         },
@@ -425,7 +431,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                           worktree: global.data + "/worktree",
                         }}
                       >
-                        <StorageProvider>
+                        <StorageProvider serverKey={input.server.storageKey}>
                           <TuiLifecycleProvider
                             value={{
                               add(finalizer) {
@@ -471,22 +477,14 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                         <Keymap.Provider>
                                           <ToastProvider>
                                             <ConfigProblemToast />
-                                            <RouteProvider
-                                              initialRoute={
-                                                input.args.continue
-                                                  ? {
-                                                      type: "session",
-                                                      sessionID: "dummy",
-                                                    }
-                                                  : undefined
-                                              }
-                                            >
+                                            <RouteProvider>
                                               <ClientProvider
                                                 api={api}
                                                 url={input.server.endpoint.url}
                                                 headers={headers}
                                                 service={service}
                                                 resender={resender}
+                                                reconnectDelay={input.reconnectDelay}
                                               >
                                                 <ElsewhereClipboardProvider>
                                                   <PermissionProvider>
@@ -516,16 +514,20 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                                                   updater={input.updater}
                                                                                 >
                                                                                   <PanelProvider>
-                                                                                    <PluginProvider
-                                                                                      packages={input.packages}
-                                                                                      directories={pluginDirectories}
+                                                                                    <MediaProvider
+                                                                                      directory={mediaDirectory}
                                                                                     >
-                                                                                      <App
-                                                                                        onPointerMove={() =>
-                                                                                          shift?.move()
-                                                                                        }
-                                                                                      />
-                                                                                    </PluginProvider>
+                                                                                      <PluginProvider
+                                                                                        packages={input.packages}
+                                                                                        directories={pluginDirectories}
+                                                                                      >
+                                                                                        <App
+                                                                                          onPointerMove={() =>
+                                                                                            shift?.move()
+                                                                                          }
+                                                                                        />
+                                                                                      </PluginProvider>
+                                                                                    </MediaProvider>
                                                                                   </PanelProvider>
                                                                                 </UpdateNotificationProvider>
                                                                               </EditorContextProvider>
@@ -605,6 +607,7 @@ function App(props: { onPointerMove?: () => void }) {
   const dialog = useDialog()
   const local = useLocal()
   const sessionTabs = useSessionTabs()
+  const media = useMedia()
   const panels = usePanel()
   const keymap = Keymap.use()
   const event = useEvent()
@@ -704,8 +707,7 @@ function App(props: { onPointerMove?: () => void }) {
     }
   })
 
-  const copyOnSelectEnabled = () =>
-    (config.data.terminal?.copy ?? (process.platform === "win32" ? "manual" : "select")) === "select"
+  const copyOnSelectEnabled = () => ["select", "both"].includes(Config.copyMode(config.data))
 
   // openforge: several highlights at once, and a click on one puts them into the composer.
   const highlights = createHighlightSet({
@@ -713,6 +715,7 @@ function App(props: { onPointerMove?: () => void }) {
     clipboard,
     toast,
     enabled: () => copyOnSelectEnabled() && dialog.stack.length === 0,
+    selections: () => Selection.selectionsOf(Config.copyMode(config.data)),
     composer: () => (dialog.stack.length === 0 ? promptRef.current : undefined),
   })
 
@@ -741,11 +744,36 @@ function App(props: { onPointerMove?: () => void }) {
 
     renderer.clearSelection()
   }
+  const args = useArgs()
+  // Explicit --session (existing or new) takes precedence over --continue.
+  const shouldContinue = Boolean(args.continue && !args.sessionID && !args.newSessionID)
+  const startupText = args.sessionID || shouldContinue ? args.takePrompt() : undefined
+  const startupPrompt = startupText ? { text: startupText, files: [], agents: [], pasted: [] } : undefined
+  // Only --fork with --session, or --continue without an explicit --session, waits on the server before mounting.
+  const [resolving, setResolving] = createSignal(Boolean(args.sessionID ? args.fork : shouldContinue))
+  const finishStartup = (sessionID?: string) => {
+    batch(() => {
+      route.navigate(
+        sessionID
+          ? { type: "session", sessionID, prompt: startupPrompt }
+          : startupPrompt
+            ? { type: "home", prompt: startupPrompt }
+            : { type: "home" },
+      )
+      setResolving(false)
+    })
+  }
+  const failStartup = (error: unknown) => {
+    if (disposed) return
+    toast.error(error)
+    finishStartup()
+  }
   const terminalTitleEnabled = () => config.data.terminal?.title ?? true
   const pasteSummaryEnabled = () => config.data.prompt?.paste !== "full"
   const tabsVertical = () =>
     config.data.tabs.layout === "vertical" && sessionTabsFitVertically(dimensions().width, tabsResize.size())
-  const tabsAvailable = () => sessionTabs.enabled() && sessionTabs.tabs().length > 0 && route.data.type !== "plugin"
+  const tabsAvailable = () =>
+    !resolving() && sessionTabs.enabled() && sessionTabs.tabs().length > 0 && route.data.type !== "plugin"
   const fullscreenPanel = () =>
     route.data.type === "session" &&
     panels.current()?.sessionID === route.data.sessionID &&
@@ -793,21 +821,19 @@ function App(props: { onPointerMove?: () => void }) {
     }
   })
 
-  const args = useArgs()
-  const startupText = args.sessionID || args.continue ? args.takePrompt() : undefined
-  const startupPrompt = startupText ? { text: startupText, files: [], agents: [], pasted: [] } : undefined
   onMount(() => {
     batch(() => {
       if (args.agent) local.agent.set(args.agent)
       if (args.model) {
         const { providerID, modelID } = Model.parse(args.model)
-        if (!providerID || !modelID)
-          return toast.show({
+        if (!providerID || !modelID) {
+          toast.show({
             variant: "warning",
             message: `Invalid model format: ${args.model}`,
             duration: 3000,
           })
-        local.model.set({ providerID, modelID }, { recent: true })
+        }
+        if (providerID && modelID) local.model.set({ providerID, modelID }, { recent: true })
       }
       if (args.sessionID && !args.fork) {
         route.navigate({
@@ -821,7 +847,7 @@ function App(props: { onPointerMove?: () => void }) {
 
   let continued = false
   createEffect(() => {
-    if (continued || !args.continue) return
+    if (continued || !shouldContinue) return
     continued = true
     const location = data.location.default()
     void client.api.session
@@ -833,18 +859,25 @@ function App(props: { onPointerMove?: () => void }) {
         directory: location.directory,
       })
       .then((response) => {
+        if (disposed) return
         const match = response.data[0]?.id
-        if (!match) return
+        if (!match) {
+          finishStartup()
+          return
+        }
         if (!args.fork) {
-          route.navigate({ type: "session", sessionID: match, prompt: startupPrompt })
+          finishStartup(match)
           return
         }
         void client.api.session
           .fork({ sessionID: match })
-          .then((result) => route.navigate({ type: "session", sessionID: result.id, prompt: startupPrompt }))
-          .catch(toast.error)
+          .then((result) => {
+            if (disposed) return
+            finishStartup(result.id)
+          })
+          .catch(failStartup)
       })
-      .catch(toast.error)
+      .catch(failStartup)
   })
 
   // Handle --session with --fork once.
@@ -854,8 +887,11 @@ function App(props: { onPointerMove?: () => void }) {
     forked = true
     void client.api.session
       .fork({ sessionID: args.sessionID })
-      .then((result) => route.navigate({ type: "session", sessionID: result.id, prompt: startupPrompt }))
-      .catch(toast.error)
+      .then((result) => {
+        if (disposed) return
+        finishStartup(result.id)
+      })
+      .catch(failStartup)
   })
 
   // Opens the release highlights once after an update, but only into an idle home screen during startup.
@@ -1140,28 +1176,6 @@ function App(props: { onPointerMove?: () => void }) {
           dialog.replace(() => <DialogVariant />)
         },
       },
-      // Only for a model that has other speeds, so nothing about speeds shows for the rest.
-      ...(local.model.speed.list().length > 0
-        ? [
-            {
-              name: "speed.cycle",
-              title: "Speed cycle",
-              category: "Agent",
-              run: () => {
-                local.model.speed.cycle()
-              },
-            },
-            {
-              name: "speed.list",
-              title: "Switch model speed",
-              category: "Agent",
-              slash: { name: "speed", aliases: ["fast"] },
-              run: () => {
-                dialog.replace(() => <DialogSpeed />)
-              },
-            },
-          ]
-        : []),
       {
         name: "agent.cycle.reverse",
         title: "Agent cycle reverse",
@@ -1178,9 +1192,7 @@ function App(props: { onPointerMove?: () => void }) {
         slash: { name: "connect", aliases: ["login", "auth"] },
         run: () => {
           dialog.replace(() => (
-            <DialogIntegration
-              onConnected={(integrationID) => dialog.replace(() => <DialogModel integrationID={integrationID} />)}
-            />
+            <DialogIntegration onConnected={(integrationID) => openAfterSignIn(local, dialog, integrationID)} />
           ))
         },
         category: "Integration",
@@ -1475,20 +1487,35 @@ function App(props: { onPointerMove?: () => void }) {
 
   Keymap.createLayer(() => ({
     mode: "global",
+    bindings: ["terminal.suspend"],
+  }))
+
+  Keymap.createLayer(() => ({
+    mode: "global",
+    enabled: () => !media.viewer(),
     bindings: appGlobalBindingCommands,
   }))
 
   Keymap.createLayer(() => ({
     mode: "global",
-    enabled: sessionTabs.enabled,
+    enabled: () => sessionTabs.enabled() && !media.viewer(),
     bindings: sessionTabBindingCommands,
   }))
 
   Keymap.createLayer(() => ({
     mode: "global",
-    enabled: () => !sessionTabs.enabled(),
+    enabled: () => !sessionTabs.enabled() && !media.viewer(),
     bindings: pinnedSessionBindingCommands,
   }))
+
+  // A route change, however it comes, closes the viewer over the session it left.
+  createEffect(
+    on(
+      () => (route.data.type === "session" ? route.data.sessionID : route.data.type),
+      () => media.closeViewer(),
+      { defer: true },
+    ),
+  )
 
   Keymap.createLayer(() => ({
     enabled: () => {
@@ -1613,7 +1640,7 @@ function App(props: { onPointerMove?: () => void }) {
         if (highlights.up(event)) return
         const url = clickedLink(renderer, event)
         if (url) return void openUrl(url).catch(toast.error)
-        if (copyOnSelectEnabled()) Selection.copyOnSelectRelease(event, renderer, toast, highlights.clipboard)
+        Selection.copyOnSelectRelease(event, renderer, toast, highlights.clipboard, Config.copyMode(config.data))
       }}
     >
       <box
@@ -1629,7 +1656,7 @@ function App(props: { onPointerMove?: () => void }) {
           <SessionTabs orientation="vertical" width={tabsResize.size()} />
         </Show>
         <box flexGrow={1} minWidth={0} flexDirection="column">
-          <Show when={plugins.ready()}>
+          <Show when={plugins.ready() && !resolving()}>
             <box flexGrow={1} minHeight={0} flexDirection="column">
               <Show when={tabsVisible() && !tabsVertical()}>
                 <SessionTabs />
@@ -1676,11 +1703,15 @@ function App(props: { onPointerMove?: () => void }) {
         <DevToolsBar />
       </Show>
       <Show when={!startup.skipInitialLoading}>
-        <StartupLoading ready={plugins.ready} />
+        <StartupLoading
+          ready={() => plugins.ready() && !resolving()}
+          label={() => (plugins.ready() ? "Loading session…" : "Loading plugins…")}
+        />
       </Show>
       <Show when={showReconnecting() && (!inSwitch() || switchOverdue())}>
         <Reconnecting managed={client.restart !== undefined} failure={client.connection.failure()} />
       </Show>
+      <MediaHost />
       <MigrationOverlay />
     </box>
   )

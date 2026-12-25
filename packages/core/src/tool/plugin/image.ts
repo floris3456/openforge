@@ -56,7 +56,9 @@ export const ZOOM = fitted(
 export const zoomFor = (model: ImageFit.Model) => {
   const zoom = model.zoom
   if (!zoom) return fitted(limitsOf(model))
-  const box = zoom.box ? `${zoom.box.long}×${zoom.box.short}` : `a long edge of ${model.edge.toLocaleString("en-US")} px`
+  const box = zoom.box
+    ? `${zoom.box.long}×${zoom.box.short}`
+    : `a long edge of ${model.edge.toLocaleString("en-US")} px`
   return `The region to show, in pixels of the image as shown. It is enlarged by the largest whole factor, up to ${zoom.enlarge}×, that keeps it within ${box} and ${model.tokens.toLocaleString("en-US")} visual tokens, and never shrunk: a region too large to show at its own resolution is refused, and the refusal gives the largest region of its shape that fits. Choose the region loosely, with room around what you want to see so that it is surely all in frame; it need not be tight.${zoom.ruler ? " It comes with rulers in a margin along its top and left, labelled in the original's pixels." : ""}`
 }
 
@@ -174,7 +176,8 @@ export const Plugin = {
       sessionID: SessionSchema.ID,
       input: { readonly task: string; readonly item?: number; readonly compare?: boolean },
     ) {
-      if (input.item === undefined) return yield* failure("A review item needs its place too: image.show({ task, item }).")
+      if (input.item === undefined)
+        return yield* failure("A review item needs its place too: image.show({ task, item }).")
       const calls = review.calls
       const session = review.sessions
         ? yield* review.sessions.get(sessionID).pipe(Effect.orElseSucceed(() => undefined))
@@ -206,7 +209,8 @@ export const Plugin = {
         return yield* failure(
           `${named}: its comparison is a text of ${file.lines ?? 0} lines; mark it by its lines, with compare: true.`,
         )
-      if (file.mime === "image/svg+xml") return yield* failure(`${named} is an SVG drawing, which image.show cannot show.`)
+      if (file.mime === "image/svg+xml")
+        return yield* failure(`${named} is an SVG drawing, which image.show cannot show.`)
       const held = yield* SessionBlob.read(chat.db, file.sha256)
       const bytes = held
         ? { bytes: held.data, mime: held.mime }
@@ -312,9 +316,7 @@ export const Plugin = {
                   return yield* failure(
                     `Image ${input.id} is a zoom and is not zoomed again; zoom into image ${before[1]} instead.`,
                   )
-                const cut = yield* Effect.promise(() =>
-                  ImageFit.zoom(found.original.data, zoom, chat.model, settings),
-                )
+                const cut = yield* Effect.promise(() => ImageFit.zoom(found.original.data, zoom, chat.model, settings))
                 if (typeof cut === "string") return yield* failure(cut)
                 const o = cut.original
                 const x = `${o.left}–${o.left + o.width - 1}`

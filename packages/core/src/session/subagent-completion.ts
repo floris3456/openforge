@@ -34,11 +34,21 @@ export function text(message: SessionMessage.Info | undefined) {
 /** The reply as the subagent wrote it, its header included. */
 export function raw(message: SessionMessage.Info | undefined) {
   if (message?.type !== "assistant") return NO_TEXT
+  return texts([message])
+}
+
+/** Joins the text of one or more assistant messages in order with a blank line, or NO_TEXT when none has text. */
+export function texts(messages: ReadonlyArray<SessionMessage.Info>) {
   return (
-    message.content
-      .filter((part) => part.type === "text")
-      .map((part) => part.text)
-      .filter((text) => text.length > 0)
+    messages
+      .flatMap((message) =>
+        message.type === "assistant"
+          ? message.content
+              .filter((part) => part.type === "text")
+              .map((part) => part.text)
+              .filter((text) => text.length > 0)
+          : [],
+      )
       .join("\n\n") || NO_TEXT
   )
 }
@@ -85,6 +95,7 @@ export const deliver = Effect.fnUntraced(function* <E>(
     /** openforge: the parent has the `recall` tool, by which a silent note names the reply (`SubagentReply.idle`). */
     recalls?: boolean
   },
+  options?: { readonly join?: boolean },
 ) {
   if (input.status === "running") return
   const recovery = input.recovery
@@ -133,9 +144,11 @@ export const deliver = Effect.fnUntraced(function* <E>(
         ? (input.error ?? "Subagent failed")
         : (input.output ?? input.error ?? "Subagent cancelled")
   const body = recovery.reply === "decision" ? SubagentReply.suggested(reported) : reported
+  // Under subagent_join reports list nothing, ever: no still-running list and no state="running".
+  const outstanding = options?.join ? [] : recovery.outstanding
   // Older rows lack the snapshot. Replay their recorded job status and preserve the full report body.
-  const state = input.status === "completed" && recovery.outstanding?.length ? "running" : input.status
-  const formatted = formatBody(body, recovery.childSessionID, recovery.outstanding)
+  const state = input.status === "completed" && outstanding?.length ? "running" : input.status
+  const formatted = formatBody(body, recovery.childSessionID, outstanding)
   yield* sessions.synthetic({
     ...(input.notificationID ? { id: input.notificationID } : {}),
     sessionID: recovery.parentSessionID,

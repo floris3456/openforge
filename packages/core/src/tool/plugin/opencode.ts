@@ -8,8 +8,10 @@ import { Session } from "@opencode/schema/session"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Effect, Schema } from "effect"
 import { toolFailure } from "../runtime.js"
+import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { Git } from "../../git.js"
+import { Location } from "../../location.js"
 import { PacerHttp } from "../../pacer/http.js"
 import { PacerUsage } from "../../pacer/usage.js"
 import { Permission } from "../../permission.js"
@@ -54,12 +56,13 @@ export const ModelsInput = Schema.Struct({
   provider: Schema.optionalKey(Schema.String).annotate({
     description: "Provider ID or name to filter by. Try your own provider first.",
   }),
-  type: Schema.optionalKey(Schema.Literals(["chat", "image", "video"])).annotate({
+  type: Schema.optionalKey(Schema.Literals(["chat", "image", "video", "decision"])).annotate({
     description: [
       'Which kind of model to list. Defaults to "chat".',
       '"chat": a language model (LLM). Powers sessions, agents and subagents, and can call tools.',
       '"image": generates or edits images from a prompt. It can\'t chat or call tools.',
       '"video": generates videos from a prompt. It can\'t chat or call tools.',
+      '"decision": a classifier that answers questions with probabilities, for the classify tool. It can\'t chat or call tools.',
     ].join("\n"),
   }),
   all: Schema.optionalKey(Schema.Boolean).annotate({
@@ -106,6 +109,8 @@ export const Plugin = {
   effect: Effect.fn("OpenCodeTools.Plugin")(function* (ctx: Context) {
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
+    const environment = yield* Environment.Service
+    const location = yield* Location.Service
     const http = yield* PacerHttp.Service
     yield* ctx.tool
       .transform((draft) => {
@@ -134,113 +139,123 @@ export const Plugin = {
             )
           },
         })
-        draft.add({
-          name: "move",
-          description:
-            "Move a session to another directory, or omit sessionID to move the current session. The current session moves at the next safe boundary; do not run destination-dependent tools in the same execute call.",
-          input: MoveInput,
-          output: MoveOutput,
-          options: { namespace: "openforge.session", codemode: true },
-          execute: (input, context) =>
-            Effect.gen(function* () {
-              const sessionID = input.sessionID ?? context.sessionID
-              const session = yield* ctx.session.get({ sessionID })
-              const requested = input.directory.trim()
-              // openforge: a chat moves only to a home on this computer. One an earlier release placed on a machine names
-              // it as `local:`, and this computer's access rules for that chat (`FileAccess`) decide whether it may go.
-              const here = /^local:(?=[/~])/.test(requested)
-              const directory = AbsolutePath.make(
-                here ? requested : FileAccess.resolvePath(session.location.directory, requested),
-              )
-              // The destination becomes the session's internal directory, so leaving the project
-              // needs the same approval as reaching outside it. The project's own worktrees don't.
-              const target = yield* access.resolve({ path: directory, kind: "directory" })
-              const worktrees = target.externalDirectory
-                ? yield* ctx.worktree.list({ projectID: ctx.location.project.id })
-                : []
-              if (
-                !worktrees.some((worktree) => FSUtil.contains(worktree.directory, here ? target.absolute : directory))
-              )
-                yield* access.authorizeExternal([target], context)
-              const moved = here ? target.absolute : directory
-              yield* ctx.session.move({
-                sessionID,
-                directory: moved,
-                delivery: "steer",
-              })
-              return {
-                output: { sessionID, directory: moved },
-                content: `Moved session ${sessionID} to ${moved}.`,
-              }
-            }).pipe(
-              Effect.mapError(
-                (error) => new ToolFailure({ message: `Unable to move session to ${input.directory}`, error }),
-              ),
-            ),
-        })
-        draft.add({
-          name: "worktree_create",
-          description: "Create a named worktree. Returns its directory.",
-          input: WorktreeCreateInput,
-          output: Worktree.Info,
-          options: { namespace: "openforge", codemode: true },
-          execute: (input) =>
-            ctx.worktree.create({ projectID: ctx.location.project.id, name: input.name }).pipe(
-              Effect.map((output) => ({ output, content: `Created worktree in ${output.directory}.` })),
-              Effect.mapError(
-                (error) => new ToolFailure({ message: `Unable to create worktree ${input.name}`, error }),
-              ),
-            ),
-        })
-        draft.add({
-          name: "worktree_list",
-          description: "List a repository's worktrees.",
-          input: Schema.Struct({}),
-          output: Schema.Struct({ worktrees: Worktree.List }),
-          options: { namespace: "openforge", codemode: true },
-          execute: () =>
-            ctx.worktree.list({ projectID: ctx.location.project.id }).pipe(
-              Effect.map((worktrees) => ({ output: { worktrees } })),
-              Effect.mapError((error) => new ToolFailure({ message: "Unable to list worktrees", error })),
-            ),
-        })
-        draft.add({
-          name: "worktree_remove",
-          description:
-            "Remove a worktree. The repository location selects configuration; directory identifies the worktree to remove.",
-          input: WorktreeRemoveInput,
-          output: WorktreeRemoveOutput,
-          options: { namespace: "openforge", codemode: true, permission: "edit" },
-          execute: (input, context) =>
-            Effect.gen(function* () {
-              // Removing a worktree deletes files, so it requires the same approval as editing them.
-              const target = yield* access.resolve({ path: input.directory, kind: "directory" })
-              yield* permission.assert({
-                action: "edit",
-                resources: [target.resource],
-                save: [FileAccess.always(target)],
-                ...Permission.invocation(context),
-              })
-              yield* ctx.worktree
-                .remove({
-                  projectID: ctx.location.project.id,
-                  directory: target.absolute,
-                  force: input.force ?? false,
+        // Worktrees and directory-based session moves require the server's local host filesystem, so non-local
+        // environments (workspace sandboxes and bare runtimes) never register them. openforge: a chat on a machine does,
+        // since `move` brings one an earlier release put there home.
+        if (environment.local || location.machine !== undefined) {
+          draft.add({
+            name: "move",
+            description:
+              "Move a session to another directory, or omit sessionID to move the current session. The current session moves at the next safe boundary; do not run destination-dependent tools in the same execute call.",
+            input: MoveInput,
+            output: MoveOutput,
+            options: { namespace: "openforge.session", codemode: true },
+            execute: (input, context) =>
+              Effect.gen(function* () {
+                const sessionID = input.sessionID ?? context.sessionID
+                const session = yield* ctx.session.get({ sessionID })
+                // A workspace session's `workspaceID` is what confines its paths. Moving it would quietly
+                // strip that and leave it resolving against this server's filesystem.
+                if (session.location.workspaceID !== undefined)
+                  return yield* new ToolFailure({
+                    message: `Unable to move session ${sessionID}: a session in a workspace environment cannot change directories.`,
+                  })
+                const requested = input.directory.trim()
+                // openforge: a chat moves only to a home on this computer. One an earlier release placed on a machine names
+                // it as `local:`, and this computer's access rules for that chat (`FileAccess`) decide whether it may go.
+                const here = /^local:(?=[/~])/.test(requested)
+                const directory = AbsolutePath.make(
+                  here ? requested : FileAccess.resolvePath(session.location.directory, requested),
+                )
+                // The destination becomes the session's internal directory, so leaving the project
+                // needs the same approval as reaching outside it. The project's own worktrees don't.
+                const target = yield* access.resolve({ path: directory, kind: "directory" })
+                const worktrees = target.externalDirectory
+                  ? yield* ctx.worktree.list({ projectID: ctx.location.project.id })
+                  : []
+                if (
+                  !worktrees.some((worktree) => FSUtil.contains(worktree.directory, here ? target.absolute : directory))
+                )
+                  yield* access.authorizeExternal([target], context)
+                const moved = here ? target.absolute : directory
+                yield* ctx.session.move({
+                  sessionID,
+                  directory: moved,
+                  delivery: "steer",
                 })
-                .pipe(Effect.mapError((error) => new ToolFailure({ message: removeFailure(target.absolute, error) })))
-              return {
-                output: { directory: target.absolute, removed: true },
-                content: `Removed worktree ${target.absolute}.`,
-              }
-            }).pipe(Effect.mapError(toolFailure(`Unable to remove worktree ${input.directory}`))),
-        })
+                return {
+                  output: { sessionID, directory: moved },
+                  content: `Moved session ${sessionID} to ${moved}.`,
+                }
+              }).pipe(Effect.mapError(toolFailure(`Unable to move session to ${input.directory}`))),
+          })
+          draft.add({
+            name: "worktree_create",
+            description: "Create a named worktree. Returns its directory.",
+            input: WorktreeCreateInput,
+            output: Worktree.Info,
+            options: { namespace: "openforge", codemode: true },
+            execute: (input) =>
+              ctx.worktree.create({ projectID: ctx.location.project.id, name: input.name }).pipe(
+                Effect.map((output) => ({ output, content: `Created worktree in ${output.directory}.` })),
+                Effect.mapError(
+                  (error) => new ToolFailure({ message: `Unable to create worktree ${input.name}`, error }),
+                ),
+              ),
+          })
+          draft.add({
+            name: "worktree_list",
+            description: "List a repository's worktrees.",
+            input: Schema.Struct({}),
+            output: Schema.Struct({ worktrees: Worktree.List }),
+            options: { namespace: "openforge", codemode: { idempotent: true } },
+            execute: () => {
+              const projectID = ctx.location.project.id
+              return ctx.worktree.refresh({ projectID }).pipe(
+                Effect.flatMap(() => ctx.worktree.list({ projectID })),
+                Effect.map((worktrees) => ({ output: { worktrees } })),
+                Effect.mapError((error) => new ToolFailure({ message: "Unable to list worktrees", error })),
+              )
+            },
+          })
+          draft.add({
+            name: "worktree_remove",
+            description:
+              "Remove a worktree. The repository location selects configuration; directory identifies the worktree to remove.",
+            input: WorktreeRemoveInput,
+            output: WorktreeRemoveOutput,
+            options: { namespace: "openforge", codemode: true, permission: "edit" },
+            execute: (input, context) =>
+              Effect.gen(function* () {
+                // Removing a worktree deletes files, so it requires the same approval as editing them.
+                const target = yield* access.resolve({ path: input.directory, kind: "directory" })
+                yield* permission.assert({
+                  action: "edit",
+                  resources: [target.resource],
+                  save: [FileAccess.always(target)],
+                  ...Permission.invocation(context),
+                })
+                yield* ctx.worktree
+                  .remove({
+                    projectID: ctx.location.project.id,
+                    directory: target.absolute,
+                    force: input.force ?? false,
+                  })
+                  .pipe(Effect.mapError((error) => new ToolFailure({ message: removeFailure(target.absolute, error) })))
+                return {
+                  output: { directory: target.absolute, removed: true },
+                  content: `Removed worktree ${target.absolute}.`,
+                }
+              }).pipe(Effect.mapError(toolFailure(`Unable to remove worktree ${input.directory}`))),
+          })
+        }
         draft.add({
           name: "models",
           description:
             "Search the models available to use. Use this to turn a model name the user mentions into an exact reference for a tool that takes a model. Check your own provider first. Prefer the standard offering unless the user explicitly requests another tier. Use the listed pricing to compare costs when available; missing pricing does not mean free. `out` on a model means its requests are refused until that time: take another model or wait for it.",
           input: ModelsInput,
           output: ModelsOutput,
-          options: { namespace: "openforge", codemode: true },
+          options: { namespace: "openforge", codemode: { idempotent: true } },
           execute: (input, context) =>
             Effect.gen(function* () {
               const offset = input.offset ?? 0

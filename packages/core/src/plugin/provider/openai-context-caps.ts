@@ -1,7 +1,10 @@
 import { define } from "@opencode/plugin/effect/plugin"
 import { Effect } from "effect"
 import { Integration } from "../../integration.js"
+import type { Model } from "../../model.js"
+import { PacerEndpoint } from "../../pacer/endpoint.js"
 import { Provider } from "../../provider.js"
+import { SessionCompaction } from "../../session/compaction.js"
 import type { PluginInternal } from "../internal.js"
 import { storedCredential } from "./credential-settings.js"
 import { ProviderRefresh } from "./refresh.js"
@@ -29,18 +32,59 @@ export const OpenAIContextCapsPlugin = define({
 
     yield* load()
     yield* ctx.model.transform((models) => {
-      if (!signedIn) return
-      for (const model of models.list(Provider.ID.openai)) {
-        models.update(model.providerID, model.id, (draft) => {
-          const input = cap(draft.modelID ?? draft.id)
-          if ((draft.limit.input || draft.limit.context) <= input) return
-          draft.limit = { ...draft.limit, input, context: input + draft.limit.output }
-        })
+      for (const item of models.provider.list()) {
+        // openforge: a CLIProxyPacer chat's threshold is set per model and client.
+        if (String(item.provider.id) === PacerEndpoint.id) continue
+        const openai = item.provider.id === Provider.ID.openai
+        for (const model of item.models.values()) {
+          const id = model.modelID ?? model.id
+          // Codex also recommends 500k for newer Sol/Terra on direct API keys, past the 272k price increase.
+          const codex = openai && (signedIn || /^gpt-\d+(?:\.\d+)?-(sol|terra)\b/.test(id))
+          const input = codex ? cap(id) : standardInput(model)
+          if (!input || SessionCompaction.inputWindow(model.limit) <= input) continue
+          // Mutate via get() instead of list() or update() so untouched models across active providers stay uncloned
+          // and models removed by earlier transforms are not recreated as default stubs.
+          const draft = models.get(item.provider.id, model.id)
+          if (!draft) continue
+          const context = Math.min(draft.limit.context || Infinity, input + draft.limit.output)
+          draft.limit = { ...draft.limit, input, context }
+        }
       }
     })
     yield* ProviderRefresh.onSwitch(integrationID, ProviderRefresh.reloadIfChanged(load(), ctx.provider.reload()))
   }),
 } satisfies PluginInternal.InternalPlugin)
+
+// Metered GPT models can be sold through any provider. Use that listing's first price increase.
+const gpt = /(^|[/.])gpt-/
+// openforge: every Location goes through all of the catalog's models. It shares them frozen, so each is read once.
+const inputs = new WeakMap<Model.Info, { readonly input: number | undefined }>()
+function standardInput(model: Model.Info) {
+  const known = inputs.get(model)
+  if (known) return known.input
+  const input = firstIncrease(model)
+  if (Object.isFrozen(model)) inputs.set(model, { input })
+  return input
+}
+
+function firstIncrease(model: Model.Info) {
+  if (!/^gpt(?:-|$)/.test(model.family ?? "") && !gpt.test(model.id) && !gpt.test(model.modelID ?? "")) return
+  const base = model.cost.find((cost) => !cost.tier)
+  if (!base) return
+  let input = Infinity
+  for (const cost of model.cost) {
+    if (!cost.tier || cost.tier.size <= 0) continue
+    if (
+      cost.input <= base.input &&
+      cost.output <= base.output &&
+      cost.cache.read <= base.cache.read &&
+      cost.cache.write <= base.cache.write
+    )
+      continue
+    input = Math.min(input, cost.tier.size)
+  }
+  return input === Infinity ? undefined : input
+}
 
 function cap(apiID: string) {
   const match = apiID.match(/^gpt-(\d+)(?:\.(\d+))?/)

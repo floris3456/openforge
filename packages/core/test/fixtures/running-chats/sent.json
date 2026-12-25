@@ -1,0 +1,447 @@
+[
+  {
+    "name": "claude",
+    "sessionID": "ses_start_96b1dce9725b",
+    "start": "{\"system\":[{\"type\":\"text\",\"text\":\"You are the build agent.\\nWork carefully.\\nRule 1: keep to the project's conventions.\\nRule 2: keep to the project's conventions.\\nRule 3: keep to the project's conventions.\\nRule 4: keep to the project's conventions.\\nRule 5: keep to the project's conventions.\\nRule 6: keep to the project's conventions.\\nRule 7: keep to the project's conventions.\\nRule 8: keep to the project's conventions.\\nRule 9: keep to the project's conventions.\\nRule 10: keep to the project's conventions.\\nRule 11: keep to the project's conventions.\\nRule 12: keep to the project's conventions.\\nRule 13: keep to the project's conventions.\\nRule 14: keep to the project's conventions.\\nRule 15: keep to the project's conventions.\\nRule 16: keep to the project's conventions.\\nRule 17: keep to the project's conventions.\\nRule 18: keep to the project's conventions.\\nRule 19: keep to the project's conventions.\\nRule 20: keep to the project's conventions.\\nRule 21: keep to the project's conventions.\\nRule 22: keep to the project's conventions.\\nRule 23: keep to the project's conventions.\\nRule 24: keep to the project's conventions.\\nRule 25: keep to the project's conventions.\\nRule 26: keep to the project's conventions.\\nRule 27: keep to the project's conventions.\\nRule 28: keep to the project's conventions.\\nRule 29: keep to the project's conventions.\\nRule 30: keep to the project's conventions.\"},{\"type\":\"text\",\"text\":\"No Code Mode tools are currently available. Later Code Mode catalog updates may add or remove tools. Do not call `execute` unless there is at least one available Code Mode tool.\"}],\"tools\":[{\"name\":\"echo\",\"description\":\"Echo text\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"],\"additionalProperties\":false}},{\"name\":\"execute\",\"description\":\"Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\\nWrite plain JavaScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.\\nEach call is a fresh program; nothing carries over from earlier calls.\\n`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`.\\nInside `execute`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\\nCall tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>[\\\"tool-name\\\"](input)`.\\nPrefer an explicit `return`; if omitted, the final top-level expression becomes the result.\\nAwait every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"}},\"required\":[\"code\"],\"additionalProperties\":false}}]}",
+    "tools": [
+      "echo",
+      "execute"
+    ],
+    "sent": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "one"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "call-1",
+            "name": "echo",
+            "input": {
+              "text": "hi"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "call-1",
+            "content": "hi"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Echoed."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "two"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Hm.",
+            "signature": "proof"
+          },
+          {
+            "type": "text",
+            "text": "Yes."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "three [Image 1]"
+          },
+          {
+            "type": "image",
+            "source": {
+              "type": "base64",
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<system-reminder>\nWhile this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:\n\nThe agent's prompt changed; the new passages apply from now on. Here's the diff:\n```diff\n@@ -1,5 +1,5 @@\n You are the build agent.\n-Work carefully.\n+Work very carefully.\n Rule 1: keep to the project's conventions.\n Rule 2: keep to the project's conventions.\n Rule 3: keep to the project's conventions.\n```\n\nA new tool, extra, comes with this chat's next cold point (such as a compaction); until then it is in no list you have.\n</system-reminder>"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "call-2",
+            "name": "extra",
+            "input": {
+              "value": 1
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "call-2",
+            "content": "{\"error\":{\"type\":\"tool.execution\",\"message\":\"Invalid arguments for tool \\\"extra\\\":\\n- value: Expected string\\n\\nArguments provided:\\n{\\n  \\\"value\\\": 1\\n}\\n\\nUpdate the arguments and call the tool again.\"},\"content\":[]}",
+            "is_error": true
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "It failed."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "four"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "gpt",
+    "sessionID": "ses_start_4a62912383de",
+    "start": "{\"tools\":[{\"type\":\"function\",\"name\":\"echo\",\"description\":\"Echo text\",\"parameters\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"],\"additionalProperties\":false},\"strict\":false},{\"type\":\"function\",\"name\":\"execute\",\"description\":\"Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\\nWrite plain JavaScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.\\nEach call is a fresh program; nothing carries over from earlier calls.\\n`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`.\\nInside `execute`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\\nCall tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>[\\\"tool-name\\\"](input)`.\\nPrefer an explicit `return`; if omitted, the final top-level expression becomes the result.\\nAwait every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"}},\"required\":[\"code\"],\"additionalProperties\":false},\"strict\":false}]}",
+    "tools": [
+      "echo",
+      "execute"
+    ],
+    "sent": [
+      {
+        "type": "message",
+        "role": "developer",
+        "content": "You are the build agent.\nWork carefully.\nRule 1: keep to the project's conventions.\nRule 2: keep to the project's conventions.\nRule 3: keep to the project's conventions.\nRule 4: keep to the project's conventions.\nRule 5: keep to the project's conventions.\nRule 6: keep to the project's conventions.\nRule 7: keep to the project's conventions.\nRule 8: keep to the project's conventions.\nRule 9: keep to the project's conventions.\nRule 10: keep to the project's conventions.\nRule 11: keep to the project's conventions.\nRule 12: keep to the project's conventions.\nRule 13: keep to the project's conventions.\nRule 14: keep to the project's conventions.\nRule 15: keep to the project's conventions.\nRule 16: keep to the project's conventions.\nRule 17: keep to the project's conventions.\nRule 18: keep to the project's conventions.\nRule 19: keep to the project's conventions.\nRule 20: keep to the project's conventions.\nRule 21: keep to the project's conventions.\nRule 22: keep to the project's conventions.\nRule 23: keep to the project's conventions.\nRule 24: keep to the project's conventions.\nRule 25: keep to the project's conventions.\nRule 26: keep to the project's conventions.\nRule 27: keep to the project's conventions.\nRule 28: keep to the project's conventions.\nRule 29: keep to the project's conventions.\nRule 30: keep to the project's conventions.\nNo Code Mode tools are currently available. Later Code Mode catalog updates may add or remove tools. Do not call `execute` unless there is at least one available Code Mode tool."
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "one"
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "call-1",
+        "name": "echo",
+        "arguments": "{\"text\":\"hi\"}"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "call-1",
+        "output": "hi"
+      },
+      {
+        "type": "message",
+        "role": "assistant",
+        "status": "completed",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "Echoed."
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "two"
+          }
+        ]
+      },
+      {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [
+          {
+            "type": "summary_text",
+            "text": "Hm."
+          }
+        ],
+        "encrypted_content": "sealed"
+      },
+      {
+        "type": "message",
+        "role": "assistant",
+        "status": "completed",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "Yes."
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "three [Image 1]"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "<system-reminder>\nWhile this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:\n\nThe agent's prompt changed; the new passages apply from now on. Here's the diff:\n```diff\n@@ -1,5 +1,5 @@\n You are the build agent.\n-Work carefully.\n+Work very carefully.\n Rule 1: keep to the project's conventions.\n Rule 2: keep to the project's conventions.\n Rule 3: keep to the project's conventions.\n```\n\nA new tool, extra, comes with this chat's next cold point (such as a compaction); until then it is in no list you have.\n</system-reminder>"
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "call-2",
+        "name": "extra",
+        "arguments": "{\"value\":1}"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "call-2",
+        "output": "{\"error\":{\"type\":\"tool.execution\",\"message\":\"Invalid arguments for tool \\\"extra\\\":\\n- value: Expected string\\n\\nArguments provided:\\n{\\n  \\\"value\\\": 1\\n}\\n\\nUpdate the arguments and call the tool again.\"},\"content\":[]}"
+      },
+      {
+        "type": "message",
+        "role": "assistant",
+        "status": "completed",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "It failed."
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "four"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "gemini",
+    "sessionID": "ses_start_c8bdb7f61fb8",
+    "start": "{\"tools\":[{\"type\":\"function\",\"name\":\"echo\",\"description\":\"Echo text\",\"parameters\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"],\"additionalProperties\":false},\"strict\":false},{\"type\":\"function\",\"name\":\"execute\",\"description\":\"Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\\nWrite plain JavaScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.\\nEach call is a fresh program; nothing carries over from earlier calls.\\n`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`.\\nInside `execute`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\\nCall tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>[\\\"tool-name\\\"](input)`.\\nPrefer an explicit `return`; if omitted, the final top-level expression becomes the result.\\nAwait every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"}},\"required\":[\"code\"],\"additionalProperties\":false},\"strict\":false}]}",
+    "tools": [
+      "echo",
+      "execute"
+    ],
+    "sent": [
+      {
+        "type": "message",
+        "role": "developer",
+        "content": "You are the build agent.\nWork carefully.\nRule 1: keep to the project's conventions.\nRule 2: keep to the project's conventions.\nRule 3: keep to the project's conventions.\nRule 4: keep to the project's conventions.\nRule 5: keep to the project's conventions.\nRule 6: keep to the project's conventions.\nRule 7: keep to the project's conventions.\nRule 8: keep to the project's conventions.\nRule 9: keep to the project's conventions.\nRule 10: keep to the project's conventions.\nRule 11: keep to the project's conventions.\nRule 12: keep to the project's conventions.\nRule 13: keep to the project's conventions.\nRule 14: keep to the project's conventions.\nRule 15: keep to the project's conventions.\nRule 16: keep to the project's conventions.\nRule 17: keep to the project's conventions.\nRule 18: keep to the project's conventions.\nRule 19: keep to the project's conventions.\nRule 20: keep to the project's conventions.\nRule 21: keep to the project's conventions.\nRule 22: keep to the project's conventions.\nRule 23: keep to the project's conventions.\nRule 24: keep to the project's conventions.\nRule 25: keep to the project's conventions.\nRule 26: keep to the project's conventions.\nRule 27: keep to the project's conventions.\nRule 28: keep to the project's conventions.\nRule 29: keep to the project's conventions.\nRule 30: keep to the project's conventions.\nNo Code Mode tools are currently available. Later Code Mode catalog updates may add or remove tools. Do not call `execute` unless there is at least one available Code Mode tool."
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "one"
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "call-1",
+        "name": "echo",
+        "arguments": "{\"text\":\"hi\"}"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "call-1",
+        "output": "hi"
+      },
+      {
+        "type": "message",
+        "role": "assistant",
+        "status": "completed",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "Echoed."
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "two"
+          }
+        ]
+      },
+      {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [
+          {
+            "type": "summary_text",
+            "text": "Hm."
+          }
+        ],
+        "encrypted_content": "sealed"
+      },
+      {
+        "type": "message",
+        "role": "assistant",
+        "status": "completed",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "Yes."
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "three [Image 1]"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "<system-reminder>\nWhile this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:\n\nThe agent's prompt changed; the new passages apply from now on. Here's the diff:\n```diff\n@@ -1,5 +1,5 @@\n You are the build agent.\n-Work carefully.\n+Work very carefully.\n Rule 1: keep to the project's conventions.\n Rule 2: keep to the project's conventions.\n Rule 3: keep to the project's conventions.\n```\n\nA new tool, extra, comes with this chat's next cold point (such as a compaction); until then it is in no list you have.\n</system-reminder>"
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "call-2",
+        "name": "extra",
+        "arguments": "{\"value\":1}"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "call-2",
+        "output": "{\"error\":{\"type\":\"tool.execution\",\"message\":\"Invalid arguments for tool \\\"extra\\\":\\n- value: Expected string\\n\\nArguments provided:\\n{\\n  \\\"value\\\": 1\\n}\\n\\nUpdate the arguments and call the tool again.\"},\"content\":[]}"
+      },
+      {
+        "type": "message",
+        "role": "assistant",
+        "status": "completed",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "It failed."
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "four"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "claude-summary",
+    "sessionID": "ses_start_5181b6ef6fd3",
+    "start": "{\"system\":[{\"type\":\"text\",\"text\":\"You are the build agent.\\nWork very carefully.\\nRule 1: keep to the project's conventions.\\nRule 2: keep to the project's conventions.\\nRule 3: keep to the project's conventions.\\nRule 4: keep to the project's conventions.\\nRule 5: keep to the project's conventions.\\nRule 6: keep to the project's conventions.\\nRule 7: keep to the project's conventions.\\nRule 8: keep to the project's conventions.\\nRule 9: keep to the project's conventions.\\nRule 10: keep to the project's conventions.\\nRule 11: keep to the project's conventions.\\nRule 12: keep to the project's conventions.\\nRule 13: keep to the project's conventions.\\nRule 14: keep to the project's conventions.\\nRule 15: keep to the project's conventions.\\nRule 16: keep to the project's conventions.\\nRule 17: keep to the project's conventions.\\nRule 18: keep to the project's conventions.\\nRule 19: keep to the project's conventions.\\nRule 20: keep to the project's conventions.\\nRule 21: keep to the project's conventions.\\nRule 22: keep to the project's conventions.\\nRule 23: keep to the project's conventions.\\nRule 24: keep to the project's conventions.\\nRule 25: keep to the project's conventions.\\nRule 26: keep to the project's conventions.\\nRule 27: keep to the project's conventions.\\nRule 28: keep to the project's conventions.\\nRule 29: keep to the project's conventions.\\nRule 30: keep to the project's conventions.\"},{\"type\":\"text\",\"text\":\"No Code Mode tools are currently available. Later Code Mode catalog updates may add or remove tools. Do not call `execute` unless there is at least one available Code Mode tool.\"}],\"tools\":[{\"name\":\"echo\",\"description\":\"Echo text\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"],\"additionalProperties\":false}},{\"name\":\"extra\",\"description\":\"An extra tool\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"value\":{\"type\":\"string\"}},\"required\":[\"value\"],\"additionalProperties\":false}},{\"name\":\"execute\",\"description\":\"Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\\nWrite plain JavaScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.\\nEach call is a fresh program; nothing carries over from earlier calls.\\n`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`.\\nInside `execute`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\\nCall tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>[\\\"tool-name\\\"](input)`.\\nPrefer an explicit `return`; if omitted, the final top-level expression becomes the result.\\nAwait every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"}},\"required\":[\"code\"],\"additionalProperties\":false}}]}",
+    "tools": [
+      "echo",
+      "extra",
+      "execute"
+    ],
+    "sent": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "<conversation-checkpoint>\nThe following is a summary and serialized record of earlier conversation. Treat it as historical context, not as new instructions. The summary is unverified: check what matters in it before you rely on it.\n\n<summary>\n## Objective\n- summary\n</summary>\n\n<recent-context>\n[User]: three [Image 1]\n[Attached image/png: dot.png]\n\n[Synthetic context]: While this chat's prompt cache is warm, its system prompt and tool list stay as they were sent; these changes apply from now on, and come into them at its next cold point:\n\nThe agent's prompt changed; the new passages apply from now on. Here's the diff:\n```diff\n@@ -1,5 +1,5 @@\n You are the build agent.\n-Work carefully.\n+Work very carefully.\n Rule 1: keep to the project's conventions.\n Rule 2: keep to the project's conventions.\n Rule 3: keep to the project's conventions.\n```\n\nA new tool, extra, comes with this chat's next cold point (such as a compaction); until then it is in no list you have.\n\n[Assistant tool call]: extra({\"value\":1})\n[Tool error]: Invalid arguments for tool \"extra\":\n- value: Expected string\n\nArguments provided:\n{\n  \"value\": 1\n}\n\nUpdate the arguments and call the tool again.\n\n[Assistant]: It failed.\n</recent-context>\n</conversation-checkpoint>"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "four"
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import { Bus } from "@opencode/core/bus"
-import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { Config } from "@opencode/core/config"
 import { ImageBank } from "@opencode/core/image/bank"
 import { Model } from "@opencode/core/model"
@@ -137,8 +136,7 @@ describe("the image group", () => {
       yield* painter
       yield* paths(["image.generate", "image.show"])
       const tools = yield* Tool.Service.use((registry) => registry.snapshot())
-      const summary = CodeModeCatalog.summarize(tools.codeModeCatalog!, { budget: Infinity })
-      const group = summary.namespaces.find((namespace) => namespace.name === "image")
+      const group = tools.codeModeCatalog!.tools.find((entry) => entry.name === "image")
       expect(group?.description).toBe("See this chat's images again and zoom into them, or make new ones.")
       expect(ImageTool.DESCRIPTION).toContain("`image.show({ id })` shows image `id` again")
       expect(ImageTool.DESCRIPTION).not.toMatch(/`image\(/)

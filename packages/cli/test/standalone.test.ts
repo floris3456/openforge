@@ -55,8 +55,11 @@ async function readLine(stream: ReadableStream<Uint8Array>, prefix: string) {
   return (chunks.join("") + decoder.decode()).split("\n").find((line) => line.startsWith(prefix))
 }
 
+// The server is the owner's child, not this process's, so there is no exit event to await: check again after each
+// event-loop turn. A server that never exits hangs until the test timeout.
 async function waitForExit(pid: number) {
-  while (running(pid)) await Bun.sleep(50)
+  while (running(pid)) await new Promise((resolve) => setImmediate(resolve))
+  return true
 }
 
 function running(pid: number) {

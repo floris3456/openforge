@@ -408,11 +408,10 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
       )
     })
 
-  const attempt = Effect.fn("PersistentPty.daemon.request-attempt")((value: object, shouldStart: boolean) =>
-    withRegistration(shouldStart, (current) => oneShot(current, value)),
-  )
+  const attempt = (value: object, shouldStart: boolean) =>
+    withRegistration(shouldStart, (current) => oneShot(current, value))
 
-  const request = Effect.fn("PersistentPty.daemon.request")(function* (value: object, shouldStart = false) {
+  const request = Effect.fnUntraced(function* (value: object, shouldStart = false) {
     return yield* attempt(value, shouldStart).pipe(
       Effect.catch((error) => {
         if (error.kind === "registration") return attempt(value, shouldStart)
@@ -563,7 +562,7 @@ async function openOwner(registration: Registration, ticket: string | undefined,
   }
 }
 
-export const oneShot = Effect.fn("PersistentPty.daemon.oneShot")(function* (
+export const oneShot = Effect.fnUntraced(function* (
   registration: Registration,
   request: object,
   connect: Connect = direct,

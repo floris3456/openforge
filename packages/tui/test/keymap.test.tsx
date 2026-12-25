@@ -5,9 +5,65 @@ import { useKeymap } from "@opentui/keymap/solid"
 import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { createMemo, createSignal, onCleanup, Show } from "solid-js"
-import { ConfigProvider } from "../src/config"
+import { ConfigProvider, useConfig, type Info, type Interface } from "../src/config"
 import { Keymap } from "../src/context/keymap"
 import { createTuiResolvedConfig } from "./fixture/tui-runtime"
+
+test("applies input binding edits to the focused textarea", async () => {
+  const info: Info = {}
+  const service: Interface = {
+    get: async () => info,
+    update: async (update) => {
+      update(info)
+      return info
+    },
+  }
+  let config: ReturnType<typeof useConfig> | undefined
+  function Prompt() {
+    config = useConfig()
+    return <textarea focused initialValue={"aaa\nbbbccc"} />
+  }
+
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig()} service={service}>
+        <Keymap.Provider>
+          <Prompt />
+        </Keymap.Provider>
+      </ConfigProvider>
+    ),
+    { width: 80, height: 24, kittyKeyboard: true },
+  )
+  try {
+    const editor = app.renderer.currentFocusedEditor
+    if (!editor || !config) throw new Error("Expected a focused editor and config")
+    editor.cursorOffset = 7
+    app.mockInput.pressKey("HOME")
+    expect(editor.cursorOffset).toBe(0)
+
+    await config.update((draft) => {
+      draft.keybinds = {
+        "input.line.home": "home",
+        "input.buffer.end": "ctrl+end",
+      }
+    })
+    editor.cursorOffset = 7
+    app.mockInput.pressKey("HOME")
+    expect(editor.cursorOffset).toBe(4)
+    app.mockInput.pressKey("END", { ctrl: true })
+    expect(editor.cursorOffset).toBe(10)
+
+    await config.update((draft) => {
+      delete draft.keybinds
+    })
+    app.mockInput.pressKey("HOME")
+    expect(editor.cursorOffset).toBe(0)
+    expect(app.renderer.currentFocusedEditor).toBe(editor)
+    expect(editor.plainText).toBe("aaa\nbbbccc")
+  } finally {
+    app.renderer.destroy()
+  }
+})
 
 test("legacy page key aliases compile as page keys", async () => {
   let read = () => ({ up: "", down: "" })
@@ -327,6 +383,82 @@ test("unmatched leader sequences do not type into the focused input", async () =
     app.mockInput.typeText("z")
     expect(input.plainText).toBe("probe-z")
     expect(calls).toEqual(["leader"])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+// openforge: the program's commands change by themselves, with a title or with one command more, also while a person is
+// between the two keys of a chord.
+test.each([
+  ["the layer of its command changes", { command: true, sibling: false, leaves: false }],
+  ["another layer with keys after the leader changes", { command: false, sibling: true, leaves: false }],
+  ["another layer with keys after the leader leaves", { command: false, sibling: false, leaves: true }],
+])("a chord runs its command though %s between its keys", async (_, changing) => {
+  const calls: string[] = []
+  const [title, setTitle] = createSignal("before")
+  let input!: TextareaRenderable
+
+  function Harness() {
+    Keymap.createLayer(() => ({
+      mode: "global",
+      commands: [
+        {
+          id: "session.tab.close",
+          title: changing.command ? title() : "Close",
+          bind: false,
+          // As the program's own has: with a condition to ask, the keymap looks its commands up anew each time.
+          enabled: () => true,
+          run: () => void calls.push("close"),
+        },
+      ],
+    }))
+    Keymap.createLayer(() => ({ mode: "global", bindings: ["session.tab.close"] }))
+    Keymap.createLayer(() => ({
+      commands: [
+        {
+          id: "other.command",
+          title: changing.sibling ? title() : "Other",
+          bind: "<leader>a",
+          run: () => void calls.push("other"),
+        },
+      ],
+    }))
+    return (
+      <>
+        <textarea ref={(value: TextareaRenderable) => (input = value)} focused />
+        <Show when={!changing.leaves || title() === "before"}>
+          <Part />
+        </Show>
+      </>
+    )
+  }
+
+  // A part of the screen with a key of its own, such as a panel.
+  function Part() {
+    Keymap.createLayer(() => ({ commands: [{ id: "part.command", bind: "<leader>v", run() {} }] }))
+    return <box />
+  }
+
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig()}>
+        <Keymap.Provider>
+          <Harness />
+        </Keymap.Provider>
+      </ConfigProvider>
+    ),
+    { width: 40, height: 5, kittyKeyboard: true },
+  )
+  try {
+    app.mockInput.pressKey("x", { ctrl: true })
+    setTitle("after")
+    app.mockInput.pressKey("w")
+    app.mockInput.pressKey("x", { ctrl: true })
+    setTitle("later")
+    app.mockInput.pressKey("a")
+    expect(calls).toEqual(["close", "other"])
+    expect(input.plainText).toBe("")
   } finally {
     app.renderer.destroy()
   }

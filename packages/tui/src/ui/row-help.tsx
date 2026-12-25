@@ -1,5 +1,6 @@
 import { BoxRenderable, MouseButton, RGBA } from "@opentui/core"
-import { Portal, useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { Portal, useRenderer } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { createSignal, Show } from "solid-js"
 import { useConfig } from "../config"
 import { useClipboard } from "../context/clipboard"

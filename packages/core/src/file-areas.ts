@@ -10,6 +10,8 @@ import type { FileAccess } from "./file-access.js"
 // its owner changes in `.opencode/areas.json` at its root, each with its paths (gitignore-style globs from the root),
 // its reason and the ruling behind it. The edit, write and patch tools refuse a file in one, a rename into one
 // included, naming the reason and the ruling, and any change of the file itself. Reading stays allowed.
+// What its `open` part names in an area is left open to others (the workspace's task ehj6r8w0103p). An entry may leave open only
+// parts of a file (`only`): what else changes there, one edit doesn't tell, so that is the repository's own to judge when it lands.
 
 /** Where a repository names its areas, from its root. */
 export const FILE = ".opencode/areas.json"
@@ -18,6 +20,7 @@ const Areas = Schema.Struct({
   areas: Schema.Array(
     Schema.Struct({ paths: Schema.Array(Schema.String), reason: Schema.String, ruling: Schema.String }),
   ),
+  open: Schema.optional(Schema.Array(Schema.Struct({ paths: Schema.Array(Schema.String) }))),
 })
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Areas))
 
@@ -73,6 +76,7 @@ export const assertWritable = Effect.fn("FileAreas.assertWritable")(function* (t
     })
   const area = areas.value.areas.find((area) => area.paths.some((pattern) => matches(pattern, file)))
   if (!area) return
+  if (areas.value.open?.some((open) => open.paths.some((pattern) => matches(pattern, file)))) return
   return yield* new ToolFailure({
     message: `${target.resource} is in an area of this repository (${FILE}) that only the owner changes: ${area.reason} (ruling ${area.ruling})`,
   })

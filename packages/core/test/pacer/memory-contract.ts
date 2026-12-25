@@ -588,7 +588,9 @@ export function memoryContract(target: Target) {
     test.if(target.open !== undefined)(
       "a project never turned on answers project_memory_off on its first call",
       async () => {
-        const memory = project("never", target.url, true)
+        const fresh = project("never", target.url, true)
+        // as a chat in a git repository names it: any other folder is in no project (since 2026-11-24)
+        const memory = fresh.as({ "x-pacer-project": fresh.id, "x-pacer-project-vcs": "git" })
         const answer = await memory.search({ query: "anything", scopes: "all" })
         expect([answer.status, answer.body.error.type]).toEqual([404, "project_memory_off"])
         expect(answer.body.error.message).toContain("Projects page")

@@ -28009,6 +28009,18 @@
             },
             "additionalProperties": false
           },
+          "push": {
+            "type": "object",
+            "properties": {
+              "relays": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
           "compaction": {
             "type": "object",
             "properties": {

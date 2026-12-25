@@ -3348,6 +3348,7 @@ export type ConfigEntry =
           }
         }
         memory?: { project?: string }
+        push?: { relays?: Array<string> }
         compaction?: {
           auto?: boolean
           background?: boolean

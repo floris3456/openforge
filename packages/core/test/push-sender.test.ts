@@ -5,6 +5,7 @@ import { KV } from "@opencode/core/kv"
 import { Bus } from "@opencode/core/bus"
 import { PushCrypto } from "@opencode/core/push/crypto"
 import { PushList } from "@opencode/core/push/list"
+import { PushRelays } from "@opencode/core/push/relays"
 import { PushSender } from "@opencode/core/push/sender"
 import { Push } from "@opencode/schema/push"
 import { Session } from "@opencode/schema/session"
@@ -38,7 +39,10 @@ const relay = async (input: Request | string | URL, init?: RequestInit) => {
 
 const it = testEffect(
   LayerNode.compile(LayerNode.group([PushSender.node, PushList.node, KV.node, Bus.node]), {
-    replacements: [LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay))],
+    replacements: [
+      LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay)),
+      PushRelays.node.replace(PushRelays.fixed(PushRelays.defaults)),
+    ],
   }),
 )
 
@@ -73,7 +77,7 @@ const phone = Effect.fn(function* (id: string, path: string, settings?: Push.Dev
   const keys = createECDH("prime256v1")
   keys.generateKeys()
   const registered = yield* list.register(Push.DeviceID.make(id), {
-    callbackURL: `${PushList.relays[0]}/v2/notify/${path}`,
+    callbackURL: `${PushRelays.defaults[0]}/v2/notify/${path}`,
     expiresAt: Date.now() + 86_400_000,
     publicKey: keys.getPublicKey("base64"),
     platform: "android",

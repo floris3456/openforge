@@ -12,6 +12,7 @@ import { Project } from "@opencode/core/project"
 import { Provider } from "@opencode/core/provider"
 import { PushCrypto } from "@opencode/core/push/crypto"
 import { PushList } from "@opencode/core/push/list"
+import { PushRelays } from "@opencode/core/push/relays"
 import { PushSender } from "@opencode/core/push/sender"
 import { PushWatcher } from "@opencode/core/push/watcher"
 import { Session } from "@opencode/core/session"
@@ -67,6 +68,7 @@ const it = testEffect(
   LayerNode.compile(LayerNode.group([PushWatcher.node, PushSender.node, PushList.node, KV.node, Bus.node]), {
     replacements: [
       LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay)),
+      PushRelays.node.replace(PushRelays.fixed(PushRelays.defaults)),
       Session.node.replace(
         Layer.mock(Session.Service, {
           get: (id) => Effect.succeed(sessions.get(id)!),
@@ -109,7 +111,7 @@ const phone = Effect.fn(function* () {
   const keys = createECDH("prime256v1")
   keys.generateKeys()
   const registered = yield* list.register(Push.DeviceID.make(id), {
-    callbackURL: `${PushList.relays[0]}/v2/notify/ok`,
+    callbackURL: `${PushRelays.defaults[0]}/v2/notify/ok`,
     expiresAt: Date.now() + 86_400_000,
     publicKey: keys.getPublicKey("base64"),
     platform: "android",

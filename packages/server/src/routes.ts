@@ -67,6 +67,7 @@ import { PluginUpdate } from "@opencode/core/plugin/update"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { WellKnown } from "@opencode/core/wellknown"
 import { PushList } from "@opencode/core/push/list"
+import { PushRelays } from "@opencode/core/push/relays"
 import { PushSender } from "@opencode/core/push/sender"
 import { PushWatcher } from "@opencode/core/push/watcher"
 import { Workspace } from "@opencode/core/workspace"
@@ -164,6 +165,7 @@ const applicationServiceNodes = [
   ServiceEnvironment.node,
   // openforge: its work on the media files runs in the server process (spec pictures-files).
   MediaKeeper.node,
+  PushRelays.node,
   PushList.node,
   PushSender.node,
   PushWatcher.node,
@@ -252,6 +254,9 @@ function makeRoutes(
     ),
     PacerEndpoint.node.replace(
       PacerEndpoint.configured({ file: options.config?.file, content: options.config?.content }),
+    ),
+    PushRelays.node.replace(
+      PushRelays.configured({ file: options.config?.file, content: options.config?.content }),
     ),
     // openforge: a chat's commands reach the service at its first address, the loopback one when it listens on all.
     PacerInspect.node.replace(PacerInspect.configured({ url: () => serviceURLs()[0] })),

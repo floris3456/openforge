@@ -311,19 +311,40 @@ closedIt.effect("leaves out the models closed to agents, and names one a search 
         },
       }).pipe(
         Effect.map((result) => JSON.parse(result.content?.[0]?.type === "text" ? result.content[0].text : "")),
-        Effect.map((answer: { providers: { models: { id: string }[] }[]; total: number; closed?: string[] }) => ({
-          ids: answer.providers.flatMap((provider) => provider.models.map((model) => model.id)),
-          total: answer.total,
-          closed: answer.closed,
-        })),
+        Effect.map(
+          (answer: { providers: { models: { id: string }[] }[]; total: number; next: number | null; closed?: string[] }) => ({
+            ids: answer.providers.flatMap((provider) => provider.models.map((model) => model.id)),
+            total: answer.total,
+            next: answer.next,
+            closed: answer.closed,
+          }),
+        ),
       )
 
     expect(yield* run(top.id, {})).toEqual({
       ids: ["cliproxypacer/open-1", "other/shut-1"],
       total: 2,
+      next: null,
       closed: undefined,
     })
-    expect(yield* run(top.id, { query: "shut" })).toEqual({ ids: ["other/shut-1"], total: 1, closed: ["Shut 1"] })
+    expect(yield* run(top.id, { limit: 1 })).toEqual({
+      ids: ["cliproxypacer/open-1"],
+      total: 2,
+      next: 1,
+      closed: undefined,
+    })
+    expect(yield* run(top.id, { limit: 1, offset: 1 })).toEqual({
+      ids: ["other/shut-1"],
+      total: 2,
+      next: null,
+      closed: undefined,
+    })
+    expect(yield* run(top.id, { query: "shut" })).toEqual({
+      ids: ["other/shut-1"],
+      total: 1,
+      next: null,
+      closed: ["Shut 1"],
+    })
 
     // An image model is for the chat itself: a person's may use a closed one, a subagent may not.
     yield* catalog.transform((editor) =>

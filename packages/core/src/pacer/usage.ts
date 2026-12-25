@@ -1,0 +1,96 @@
+export * as PacerUsage from "./usage.js"
+
+import { Clock, Effect, Schema } from "effect"
+import type { PacerHttp } from "./http.js"
+
+// What is left of each model on CLIProxyPacer (`GET /pacer/v1/models/usage`), as the models tool shows it to an agent:
+// the server works out every number, this writes them as short lines in this computer's time zone.
+
+/** The list waits this long for the server at most; without its answer it comes without usage. */
+const TIMEOUT = "2 seconds"
+const DAY = 86_400
+const HOUR = 3_600
+
+const Time = Schema.NullOr(Schema.Finite)
+
+/** One window that counts for a model; the times are Unix milliseconds. */
+export const Window = Schema.Struct({
+  seconds: Schema.Finite,
+  /** Only where the length alone doesn't tell the window apart. */
+  label: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Percent of the total over all accounts that serve the model. */
+  left: Schema.Finite,
+  /** Percent of that total used per hour now, by everything on the server. */
+  pace: Schema.Finite,
+  reset: Time,
+  out_until: Time,
+  /** When nothing is left at exactly this pace; null when nothing is used or it is out already. */
+  runs_out: Time,
+})
+export type Window = typeof Window.Type
+
+export const Usage = Schema.Struct({
+  /** When a request is taken again: null while one is now, 0 when nobody knows. */
+  out_until: Time,
+  windows: Schema.Array(Window),
+})
+export type Usage = typeof Usage.Type
+
+const Answer = Schema.Struct({ models: Schema.Record(Schema.String, Usage) })
+
+export interface Texts {
+  readonly out?: string
+  readonly usage?: ReadonlyArray<string>
+}
+
+/** Each model's texts by its id; none from a server without the route, or one that fails or doesn't answer in time. */
+export const read = Effect.fn("PacerUsage.read")(function* (http: PacerHttp.Interface) {
+  const answer = yield* http.get("/pacer/v1/models/usage", Answer, { timeout: TIMEOUT }).pipe(
+    Effect.map((answer) => answer.body.models),
+    Effect.catch((error) =>
+      Effect.logDebug("could not read the models' usage", { reason: error.message }).pipe(Effect.as({})),
+    ),
+  )
+  const now = yield* Clock.currentTimeMillis
+  return new Map(Object.entries<Usage>(answer).map(([id, usage]) => [id, texts(usage, now)]))
+})
+
+export function texts(usage: Usage, now: number): Texts {
+  return {
+    ...(usage.out_until === null
+      ? {}
+      : { out: usage.out_until === 0 ? "OUT" : `OUT until ${time(usage.out_until, now)}` }),
+    ...(usage.windows.length === 0 ? {} : { usage: usage.windows.map((window) => line(window, now)) }),
+  }
+}
+
+function line(window: Window, now: number) {
+  const name = `${length(window.seconds)}${window.label ? ` ${window.label}` : ""}: ${percent(window.left)} left`
+  if (window.runs_out === null) return window.reset === null ? name : `${name}, resets ${time(window.reset, now)}`
+  const out = `${name}, ${pace(window.pace)} now, at this pace out ${time(window.runs_out, now)}`
+  if (window.reset === null) return out
+  return `${out}, ${window.runs_out < window.reset ? "before" : "after"} the next reset at ${time(window.reset, now)}`
+}
+
+function length(seconds: number) {
+  if (seconds % DAY === 0) return `${seconds / DAY}d`
+  if (seconds % HOUR === 0) return `${seconds / HOUR}h`
+  return `${Math.round(seconds / 60)}m`
+}
+
+function percent(left: number) {
+  return left > 0 && left < 1 ? "<1%" : `${Math.floor(left)}%`
+}
+
+function pace(perHour: number) {
+  return perHour > 0 && perHour < 0.1 ? "<0.1%/h" : `${Number(perHour.toFixed(1))}%/h`
+}
+
+const month = new Intl.DateTimeFormat("en-US", { month: "short" })
+
+/** The time on this computer's clock, with the date when that isn't today's. */
+function time(at: number, now: number) {
+  const date = new Date(at)
+  const clock = [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":")
+  return date.toDateString() === new Date(now).toDateString() ? clock : `${date.getDate()} ${month.format(date)} ${clock}`
+}

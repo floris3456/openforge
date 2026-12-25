@@ -75,6 +75,7 @@ import { SubagentEnded } from "../session/subagent-ended.js"
 import { SubagentCaps } from "../session/subagent-caps.js"
 import { Npm } from "@opencode/util/npm"
 import { PacerEndpoint } from "../pacer/endpoint.js"
+import { PacerHttp } from "../pacer/http.js"
 import { PacerInspect } from "../pacer/inspect.js"
 import { PacerModels } from "../pacer/models.js"
 import { PacerProject } from "../pacer/project.js"
@@ -214,6 +215,7 @@ const nodes = [
   MemoryTask.node,
   Npm.node,
   PacerEndpoint.node,
+  PacerHttp.node,
   PacerInspect.node,
   PacerModels.node,
   PacerProject.node,

@@ -327,6 +327,22 @@ export const Plugin = {
                 }
               }
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
+              // openforge: a model the owner keeps from agents is refused here, before a chat is made or written to
+              // for nothing (the workspace's task 9fycf86rnkvv).
+              const shut = yield* PacerModels.closedToAgents(
+                catalogs,
+                override ??
+                  (existing === undefined
+                    ? (agent.model ?? parent.model)
+                    : existing.agent === agent.id
+                      ? existing.model
+                      : (agent.model ?? existing.model)),
+              )
+              if (shut !== undefined)
+                return yield* new ToolFailure({
+                  message: `${existing === undefined ? "Not started" : "Not sent"}: ${closedText(shut, override !== undefined)}`,
+                  metadata: ToolRefusal.metadata("closed model"),
+                })
               // openforge: a lead's message to a helper whose handed-in round it has not answered is held, a newer one
               // in place of the one held, until its marks answer it; then it comes back unsent (`MemoryHeld`, the
               // workspace's tasks khtzd8a7qje3 and 2ykxbrh7syva).
@@ -638,6 +654,10 @@ export const refused = (error: Permission.BlockedError, instead: string) =>
     resources: error.resources,
     reason: error.reason === undefined ? PermissionRefusal.message(error, instead) : `${error.reason}. ${instead}`,
   })
+
+/** openforge: why a model closed to agents was refused, and what to send instead; `named`: the caller named it itself. */
+export const closedText = (model: PacerModels.Model, named: boolean) =>
+  `${model.name ?? model.id} is closed to agents: only a chat the person starts can use it. ${named ? "Leave out model, or name one the models tool lists." : "Name another model, one the models tool lists, or do this work yourself."}`
 
 /** A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model. */
 export const resolveModelRef = Effect.fn("SubagentTool.resolveModel")(function* (

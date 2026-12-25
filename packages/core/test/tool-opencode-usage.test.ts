@@ -1,5 +1,6 @@
 import { expect } from "bun:test"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
+import { PacerModels } from "@opencode/core/pacer/models"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Provider } from "@opencode/core/provider"
@@ -11,6 +12,7 @@ import { Model } from "@opencode/schema/model"
 import { Effect, Layer, Stream } from "effect"
 import { testEffect } from "./lib/effect"
 import { executeTool, toolIdentity } from "./lib/tool"
+import { closedCatalog } from "./memory/fixture"
 import { makePluginTestLayer } from "./plugin/fixture"
 
 const ROUTE = "/pacer/v1/models/usage"
@@ -141,5 +143,37 @@ it.live("a server without the route, one that fails, answers something else or n
         expect(model).not.toHaveProperty("usage")
       }
     }
+  }),
+)
+
+const closedUsageIt = testEffect(
+  makePluginTestLayer(undefined, undefined, [
+    PacerEndpoint.node.replace(
+      Layer.succeed(
+        PacerEndpoint.Service,
+        PacerEndpoint.Service.of({ get: () => Effect.succeed(endpoint), changes: () => Stream.make(endpoint) }),
+      ),
+    ),
+    PacerModels.node.replace(closedCatalog("empty").layer),
+  ]),
+)
+
+closedUsageIt.live("offered models still carry usage while closed ones are omitted and named on search", () =>
+  Effect.gen(function* () {
+    const models = yield* setup
+    fixture.asked = 0
+    fixture.answer = () =>
+      Response.json({
+        at: Date.now(),
+        models: { used: { out_until: null, windows: [window] }, empty: { out_until: 0, windows: [] } },
+      })
+    const list = yield* models()
+    expect([...list.keys()].toSorted()).toEqual(["cliproxypacer/used", "other/used"])
+    expect(list.get("cliproxypacer/used")).toMatchObject({ usage: ["5h: 37% left"] })
+    expect(list.get("cliproxypacer/empty")).toBeUndefined()
+    // Searching for the closed model alone leaves no CLIProxyPacer model on the page, so usage is not asked.
+    const found = yield* models({ query: "empty" })
+    expect([...found.keys()]).toEqual([])
+    expect(fixture.asked).toBe(1)
   }),
 )

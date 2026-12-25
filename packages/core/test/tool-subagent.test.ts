@@ -50,12 +50,13 @@ import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerNews } from "@opencode/core/pacer/news"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { SessionTable } from "@opencode/core/session/sql"
-import { catalogOf, endpointAt, poll, startProxied } from "./memory/fixture"
+import { catalogOf, closedCatalog, endpointAt, poll, startProxied } from "./memory/fixture"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Permission } from "@opencode/core/permission"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
+import { toSessionError } from "@opencode/core/session/to-session-error"
 import { ToolRefusal } from "@opencode/core/tool/refusal"
 import { Tool } from "@opencode/core/tool"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
@@ -2272,6 +2273,120 @@ describe("SubagentTool refusals", () => {
           message: "Agent primary is a primary agent and cannot run as a subagent. You may start: reviewer.",
         },
       })
+    }),
+  )
+})
+
+// The owner, 24 Dec 2026: "build a switch for models and providers that will deny it being started by another agent" (the
+// workspace's task 9fycf86rnkvv). CLIProxyPacer refuses the request; the tool says so before it makes a chat.
+describe("SubagentTool with a model closed to agents", () => {
+  const catalog = closedCatalog("shut-1")
+  const closedIt = testEffect(
+    AppNodeBuilder.build(nodes, [
+      ...replacements,
+      PluginSupervisor.node.replace(subagentPluginSupervisor),
+      PacerModels.node.replace(catalog.layer),
+    ]),
+  )
+  const pacer = (id: string) =>
+    Model.Ref.make({ id: Model.ID.make(id), providerID: Provider.ID.make("cliproxypacer") })
+  const refusal = (message: string) => ({
+    status: "error",
+    error: { type: "tool.execution", message },
+    metadata: ToolRefusal.metadata("closed model"),
+  })
+  const why = "Shut 1 is closed to agents: only a chat the person starts can use it."
+  const setup = Effect.gen(function* () {
+    catalog.state.opened = false
+    catalog.state.closed = true
+    catalog.state.reads = 0
+    const dir = yield* tmpdirScoped()
+    const sessions = yield* Session.Service
+    // The person's own chat may run on it; what it starts may not.
+    const parent = yield* sessions.create({
+      location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+      model: pacer("shut-1"),
+    })
+    yield* withSubagent(parent.location)
+    const locations = yield* LocationServiceMap.Service
+    const place = locations.get(parent.location)
+    yield* Provider.Service.use((providers) =>
+      providers.transform((editor) => {
+        for (const id of ["shut-1", "open-1"]) editor.models.update(pacer(id).providerID, pacer(id).id, () => {})
+      }),
+    ).pipe(Effect.provide(place))
+    const registry = yield* Tool.Service.pipe(Effect.provide(place))
+    // `executeTool` leaves out a failure's metadata, which holds the refusal's mark.
+    const call = (id: string, input: Record<string, unknown>) =>
+      registry.snapshot(undefined).pipe(
+        Effect.flatMap((tools) =>
+          tools.execute({
+            sessionID: parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id,
+              name: SubagentTool.name,
+              input: { background: true, agent: "reviewer", description: "review", prompt: "review this", ...input },
+            },
+          }),
+        ),
+        Effect.map((result) => ({ status: "completed" as const, ...result })),
+        Effect.catchTag("Tool.Error", (failure) =>
+          Effect.succeed({ status: "error" as const, error: toSessionError(failure), metadata: failure.metadata }),
+        ),
+      )
+    const children = sessions.list({ parentID: parent.id }).pipe(Effect.map((page) => page.data))
+    return { sessions, call, children }
+  })
+
+  closedIt.live("starts no chat on it, whether the caller names it or the chat would inherit it", () =>
+    Effect.gen(function* () {
+      const { call, children } = yield* setup
+      expect(yield* call("call-named", { model: "cliproxypacer/shut-1" })).toMatchObject(
+        refusal(`Not started: ${why} Leave out model, or name one the models tool lists.`),
+      )
+      // `fallback` has no model of its own, so it would run on its parent's.
+      expect(yield* call("call-inherited", { agent: "fallback" })).toMatchObject(
+        refusal(`Not started: ${why} Name another model, one the models tool lists, or do this work yourself.`),
+      )
+      expect(yield* children).toEqual([])
+      // Any other model starts as ever, and costs no read of the list.
+      catalog.state.reads = 0
+      expect(yield* call("call-open", { agent: "fallback", model: "cliproxypacer/open-1" })).toMatchObject({
+        status: "completed",
+      })
+      expect(yield* call("call-own", {})).toMatchObject({ status: "completed" })
+      expect(catalog.state.reads).toBe(0)
+    }),
+  )
+
+  closedIt.live("sends nothing to a chat that runs on it, nor switches one to it", () =>
+    Effect.gen(function* () {
+      const { sessions, call, children } = yield* setup
+      yield* call("call-start", {})
+      const child = (yield* children)[0]!
+      expect(yield* call("call-switch", { sessionID: child.id, model: "cliproxypacer/shut-1" })).toMatchObject(
+        refusal(`Not sent: ${why} Leave out model, or name one the models tool lists.`),
+      )
+      expect(child.model).toMatchObject(childModel)
+      expect((yield* sessions.get(child.id)).model).toEqual(child.model)
+      yield* sessions.switchModel({ sessionID: child.id, model: pacer("shut-1") })
+      expect(yield* call("call-follow-up", { sessionID: child.id })).toMatchObject(
+        refusal(`Not sent: ${why} Name another model, one the models tool lists, or do this work yourself.`),
+      )
+      expect(yield* call("call-moved", { sessionID: child.id, model: "cliproxypacer/open-1" })).toMatchObject({
+        status: "completed",
+      })
+    }),
+  )
+
+  closedIt.live("starts one once the person has opened it, though the list read last says closed", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup
+      catalog.state.opened = true
+      expect(yield* call("call-opened", { model: "cliproxypacer/shut-1" })).toMatchObject({ status: "completed" })
+      expect(catalog.state.reads).toBe(1)
     }),
   )
 })

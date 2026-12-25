@@ -1196,6 +1196,12 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           ),
           Flag.withDefault(false),
         ),
+        clipboard: Flag.Boolean("clipboard").pipe(
+          Flag.withDescription(
+            "With --install: also enable experimental.clipboard-elsewhere in this computer's cli.json so the helper reads its clipboard for pastes",
+          ),
+          Flag.withDefault(false),
+        ),
         noClipboard: Flag.Boolean("no-clipboard").pipe(
           Flag.withDescription(
             "Never read this computer's clipboard; without it, --desktop also lets a paste in openforge there read it, right after a key pressed in a terminal here",

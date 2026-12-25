@@ -114,7 +114,7 @@ export async function outside(): Promise<Attention.ClipboardAsk | undefined> {
 export function setupCommand(version: string, place: string) {
   if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[\w.-]+:[\w./-]+$/.test(place)) return undefined
   const installer = `https://github.com/${Product.repository}/releases/latest/download/install.sh`
-  return `curl -fsSL ${installer} | sh -s -- ${version} && ~/.local/bin/${Product.binary} notify --install --desktop --find ${place}`
+  return `curl -fsSL ${installer} | sh -s -- ${version} && ~/.local/bin/${Product.binary} notify --install --desktop --clipboard --find ${place}`
 }
 
 /** Set by the component below that has the dialogs, which come after the clipboard in the tree. */

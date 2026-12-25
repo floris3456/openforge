@@ -34,6 +34,10 @@ export default Runtime.handler(
       return yield* Effect.fail(new Error("Give an ssh target or --via, not both"))
     if (input.relay && (target !== undefined || via !== undefined))
       return yield* Effect.fail(new Error("--relay follows this machine's service; it takes no ssh target or --via"))
+    if (input.clipboard && !input.install)
+      return yield* Effect.fail(new Error("--clipboard goes with --install"))
+    if (input.clipboard && input.noClipboard)
+      return yield* Effect.fail(new Error("Give --clipboard or --no-clipboard, not both"))
     if (Option.isSome(input.find)) {
       if (!input.install || target !== undefined || via !== undefined)
         return yield* Effect.fail(new Error("--find goes with --install, in place of an ssh target or --via"))
@@ -371,6 +375,12 @@ const service = Effect.fnUntraced(function* (input: Input, target: string | unde
 
   const refused = yield* Effect.promise(() => Install.notInstalled(machine))
   if (refused !== undefined) return yield* Effect.fail(new Error(refused))
+  if (input.clipboard) {
+    const config = yield* Config.Service
+    yield* config.update((draft) => {
+      draft.experimental = { ...draft.experimental, "clipboard-elsewhere": true }
+    })
+  }
   const kind = machine.platform === "darwin" ? "LaunchAgent" : "systemd user unit"
   const result = yield* Effect.tryPromise({
     try: () =>

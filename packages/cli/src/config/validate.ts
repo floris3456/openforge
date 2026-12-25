@@ -189,7 +189,7 @@ function findObjectBranch(ast: SchemaAST.AST): SchemaAST.Objects | undefined {
 function decodeAst(ast: SchemaAST.AST, value: unknown): Option.Option<unknown> {
   let decode = decoders.get(ast)
   if (!decode) {
-    decode = Schema.decodeUnknownOption(Schema.make<Schema.Schema<unknown>>(ast))
+    decode = Schema.decodeUnknownOption(Schema.make<Schema.Codec<unknown>>(ast))
     decoders.set(ast, decode)
   }
   return decode(value)

@@ -1715,6 +1715,7 @@ export function DialogReview(props: {
             opened={wordsOpened}
             clear={clear()}
             editing={editing()}
+            hovered={hovered()}
             menu={menu()?.pane === paneProps.side ? menu() : undefined}
             onTextarea={(value) => (textarea = value)}
             onMouse={(kind, at, view) => onPicture(paneProps.side, kind, at, view)}

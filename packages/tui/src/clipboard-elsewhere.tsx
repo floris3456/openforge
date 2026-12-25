@@ -158,7 +158,7 @@ export function ClipboardHelperOffer() {
   return null
 }
 
-/** Below it, `useClipboard().read` reads the person's clipboard wherever openforge runs; unless its experiment is off. */
+/** Below it, `useClipboard().read` reads the person's clipboard wherever openforge runs; off unless its experiment is on. */
 export function ElsewhereClipboardProvider(props: { children: JSX.Element }) {
   const own = useClipboard()
   const client = useClient()

@@ -5,6 +5,7 @@ import { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
 import { Effect, FileSystem, Option, Schema } from "effect"
 import { Commands } from "../commands"
+import { Config } from "../../config"
 import { Runtime } from "../../framework/runtime"
 import { ReleaseLayout } from "../../upgrade/layout"
 import { Updater } from "../../upgrade/updater"
@@ -98,9 +99,6 @@ export default Runtime.handler(
 
     const { Handover } = yield* Effect.promise(() => import("../../notify/handover"))
     const { Desktop } = yield* Effect.promise(() => import("../../notify/desktop"))
-    const { PlayerClipboard } = yield* Effect.promise(() => import("../../notify/clipboard"))
-    const { Keys } = yield* Effect.promise(() => import("../../notify/keys"))
-    const { DesktopSession } = yield* Effect.promise(() => import("../../notify/session"))
     const { Player } = yield* Effect.promise(() => import("../../notify/player"))
     const { Speaker } = yield* Effect.promise(() => import("../../notify/speaker"))
     // The TUI's own built-in sounds, from this install.
@@ -151,8 +149,22 @@ export default Runtime.handler(
     })
     // The one that shows notifications here is at the person's desktop. A stand-in reads it as well: a paste may
     // come while the player restarts.
-    const pastes = input.desktop && !input.noClipboard
-    const keys = pastes ? yield* Effect.promise(() => Keys.watch()) : undefined
+    const config = yield* Config.Service
+    const { pastesFromElsewhere } = yield* Effect.promise(() => import("@opencode/tui/config"))
+    const pastes = input.desktop && !input.noClipboard && pastesFromElsewhere(yield* config.get())
+    const clipboard = pastes
+      ? yield* Effect.gen(function* () {
+          const { PlayerClipboard } = yield* Effect.promise(() => import("../../notify/clipboard"))
+          const { Keys } = yield* Effect.promise(() => import("../../notify/keys"))
+          const { DesktopSession } = yield* Effect.promise(() => import("../../notify/session"))
+          const keys = yield* Effect.promise(() => Keys.watch())
+          return PlayerClipboard.create({
+            route,
+            keys,
+            desktop: () => DesktopSession.refresh(input.installed || input.standIn),
+          })
+        })
+      : undefined
     const events = {
       say,
       debug,
@@ -165,15 +177,7 @@ export default Runtime.handler(
         )
       },
       occurrence: (occurrence: Attention.Occurrence, isTest: boolean) => player.receive(occurrence, isTest),
-      ...(pastes
-        ? {
-            clipboard: PlayerClipboard.create({
-              route,
-              keys,
-              desktop: () => DesktopSession.refresh(input.installed || input.standIn),
-            }),
-          }
-        : {}),
+      ...(clipboard === undefined ? {} : { clipboard }),
     }
     if (route !== undefined) say(`Connecting to ${label}...`)
     const updater = yield* Updater.Service

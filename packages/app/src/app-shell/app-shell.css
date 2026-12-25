@@ -2,7 +2,7 @@
    the bridge sets, so a browser's page never sees them. */
 html[data-app-shell] {
   /* The colours of the app's own pages (the dashboard's app.css): one ground, its panels for what lies on it, one white
-     for text. */
+     for every text: none is grey, weight tells them apart (below). */
   --v2-grey-1200: #0c0e12;
   --v2-grey-1100: #0c0e12;
   --v2-grey-1000: #14171d;
@@ -11,6 +11,11 @@ html[data-app-shell] {
   --v2-grey-700: #3b4350;
   --v2-text-text-base: #f4f6fa;
   --v2-text-text-muted: #f4f6fa;
+  --v2-text-text-faint: #f4f6fa;
+  --text-strong: #f4f6fa;
+  --text-base: #f4f6fa;
+  --text-weak: #f4f6fa;
+  --text-weaker: #f4f6fa;
   --v2-text-text-accent: #9dcdf7;
   background-color: #0c0e12 !important;
 
@@ -55,6 +60,57 @@ html[data-app-shell] {
     gap: 8px;
   }
 
+  /* What a name, a choice or a command is, stands out from what is said beside it. */
+  [data-slot="composer-suggestion-label"],
+  [data-slot="composer-model-name"],
+  [data-slot="option-label"],
+  [data-component="question-answers"] [data-slot="answer-text"],
+  [data-slot="permission-action"],
+  [data-slot="permission-patterns"] code,
+  [data-slot="permission-input"] code,
+  [data-slot="app-chat-names"] h1 {
+    font-weight: 600;
+  }
+
+  [data-slot="composer-suggestion-note"],
+  [data-slot="composer-model-provider"],
+  [data-slot="option-description"],
+  [data-slot="text-part-meta"],
+  [data-slot="session-timeline-notice-label"],
+  [data-component="session-background-hint-row"] [data-component="button-v2"],
+  [data-component="question-answers"] [data-slot="question-text"],
+  [data-slot="permission-hint"],
+  [data-slot="app-chat-names"] :is(p, button) {
+    font-weight: 300;
+  }
+
+  /* A permission's command box sits in a darker well so commands stand apart from the hint above them. */
+  [data-slot="permission-patterns"],
+  [data-slot="permission-input"] {
+    padding: 8px 10px;
+    border: 1px solid #2a303b;
+    border-radius: 8px;
+    background: #0c0e12;
+  }
+
+  [data-slot="app-chat-menu"] [data-slot="menu-v2-group-label"] {
+    font-size: 12px;
+    font-weight: 300;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  /* A field's hint is never taken for what he wrote. */
+  [data-slot="composer-hint"],
+  ::placeholder {
+    font-style: italic;
+    font-weight: 300;
+  }
+
+  [data-slot="composer-touch-bar"] [data-component="icon-button-v2"][data-variant="ghost-muted"] {
+    color: var(--v2-text-text-base);
+  }
+
   [data-slot="session-jump-to-latest"] {
     width: 44px;
     height: 44px;
@@ -77,6 +133,7 @@ html[data-app-shell] {
   }
 
   /* Hints for keys that a phone doesn't have. */
+  [data-slot="composer-suggestion-keys"],
   [data-component="keybind-v2"] {
     display: none;
   }

@@ -1542,26 +1542,35 @@ describe("the room of a round of pictures", () => {
     expect(frame).not.toMatch(/more (lines?|text)|whole text| Space /)
   })
 
-  test("two pictures side by side start on one row under the longer words", async () => {
-    const made = await screen()
-    await using _ = made.setup
-    const first = review().rounds[0]!
-    const wide = first.items[0]!
-    const items = [
-      { ...wide, comment: "The counter sits top right, white on the card's blue, and reads from a metre away." },
-    ]
-    made.fake.review.reviews[TASK] = review({ rounds: [{ ...first, items, notes: [] }] })
-    openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
-    await made.setup.frame((frame) => frame.includes("reads from a metre") && frame.includes("Compared with"))
-    // Two lines of words on the left, one on the right.
-    const large = () => transmitted(made.images!.sent).filter((one) => one.keys.s === "610")
-    await until(() => large().length >= 2, 5_000)
-    for (const one of large()) {
-      const shown = (y: number) => Array.from({ length: 610 }, (_, x) => one.rgba[(y * 610 + x) * 4 + 3]!).some(Boolean)
-      expect(shown(3 * 21 - 1)).toBe(false)
-      expect(shown(3 * 21)).toBe(true)
-    }
-  })
+  for (const [height, top] of [
+    [800, 196],
+    [1600, 3 * 21],
+  ] as const)
+    test(`two pictures of 1200 × ${height} side by side stand level, in the middle or under the longer words`, async () => {
+      const made = await screen()
+      await using _ = made.setup
+      const first = review().rounds[0]!
+      const wide = first.items[0]!
+      const items = [
+        {
+          ...wide,
+          comment: "The counter sits top right, white on the card's blue, and reads from a metre away.",
+          file: { ...wide.file!, height },
+          compare: { ...wide.compare!, height },
+        },
+      ]
+      made.fake.review.reviews[TASK] = review({ rounds: [{ ...first, items, notes: [] }] })
+      openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
+      await made.setup.frame((frame) => frame.includes("reads from a metre") && frame.includes("Compared with"))
+      // Two lines of words on the left, one on the right.
+      const large = () => transmitted(made.images!.sent).filter((one) => one.keys.s === "610")
+      await until(() => large().length >= 2, 5_000)
+      for (const one of large()) {
+        const shown = (y: number) => Array.from({ length: 610 }, (_, x) => one.rgba[(y * 610 + x) * 4 + 3]!).some(Boolean)
+        expect(shown(top - 1)).toBe(false)
+        expect(shown(top)).toBe(true)
+      }
+    })
 
   test("F, a zoom and words being typed move nothing, and the words stay", async () => {
     const { setup, frame } = await pictures(3, {}, (at) => (at === 1 ? { compare: undefined } : {}))
@@ -1642,7 +1651,7 @@ describe("notes on a picture", () => {
       pane: "result",
       text: "",
       x: 718,
-      y: 145,
+      y: 173,
       w: 275,
       h: 330,
       points: [

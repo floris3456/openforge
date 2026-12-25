@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { InputRenderable, ScrollBoxRenderable, type Renderable, type RGBA } from "@opentui/core"
+import { CliRenderEvents, InputRenderable, ScrollBoxRenderable, type Renderable, type RGBA } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { mkdir } from "node:fs/promises"
@@ -736,5 +736,222 @@ test("keeps the first row selected when current is only a marker", async () => {
     expect(select.selected).toEqual(["recent"])
   } finally {
     select.app.renderer.destroy()
+  }
+})
+
+async function createDialogHost(root: string, height = 24) {
+  const state = path.join(root, "state")
+  await mkdir(state, { recursive: true })
+  const config = createTuiResolvedConfig()
+  const [
+    { ConfigProvider },
+    { ThemeProvider },
+    { Keymap },
+    { DialogProvider, useDialog },
+    { DialogSelect },
+    { ToastProvider },
+  ] = await Promise.all([
+    import("../../../src/config"),
+    import("../../../src/context/theme"),
+    import("../../../src/context/keymap"),
+    import("../../../src/ui/dialog"),
+    import("../../../src/ui/dialog-select"),
+    import("../../../src/ui/toast"),
+  ])
+
+  let dialog!: ReturnType<typeof useDialog>
+  function Probe() {
+    dialog = useDialog()
+    return null
+  }
+
+  const app = await testRender(
+    () => (
+      <TestTuiContexts directory={root} paths={{ home: root, state, worktree: root }}>
+        <ConfigProvider config={config}>
+          <Keymap.Provider>
+            <ThemeProvider mode="dark" source={emptyThemeSource}>
+              <ToastProvider>
+                <DialogProvider>
+                  <Probe />
+                </DialogProvider>
+              </ToastProvider>
+            </ThemeProvider>
+          </Keymap.Provider>
+        </ConfigProvider>
+      </TestTuiContexts>
+    ),
+    { width: 80, height, kittyKeyboard: true },
+  )
+  await app.renderOnce()
+  return { app, dialog, DialogSelect }
+}
+
+function findScrollBox(node: Renderable): ScrollBoxRenderable | undefined {
+  return node instanceof ScrollBoxRenderable ? node : node.getChildren().map(findScrollBox).find(Boolean)
+}
+
+test("scrolls to the selected row even when a frame finishes before the list is laid out", async () => {
+  await using tmp = await tmpdir()
+  const { app, dialog, DialogSelect } = await createDialogHost(tmp.path)
+  const options = Array.from({ length: 40 }, (_, index) => ({ title: `Item ${index}`, value: `item-${index}` }))
+
+  try {
+    // Open the dialog after native layout/paint of the in-flight frame and right before its FRAME event.
+    const openDuringFrame = () => {
+      app.renderer.removePostProcessFn(openDuringFrame)
+      dialog.replace(() => <DialogSelect title="Long list" options={options} current="item-30" />)
+    }
+    app.renderer.addPostProcessFn(openDuringFrame)
+    await app.renderOnce()
+    await app.renderOnce()
+    await app.renderOnce()
+
+    const scroll = findScrollBox(app.renderer.root)
+    expect(scroll).toBeDefined()
+    expect(scroll!.scrollTop).toBeGreaterThan(0)
+    expect(app.captureCharFrame()).toContain("Item 30")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("does not scroll back to the initial row after the user moves before layout", async () => {
+  await using tmp = await tmpdir()
+  const { app, dialog, DialogSelect } = await createDialogHost(tmp.path)
+  const options = Array.from({ length: 40 }, (_, index) => ({ title: `Item ${index}`, value: `item-${index}` }))
+  const selected: string[] = []
+
+  try {
+    const openDuringFrame = () => {
+      app.renderer.removePostProcessFn(openDuringFrame)
+      dialog.replace(() => (
+        <DialogSelect
+          title="Long list"
+          options={options}
+          current="item-30"
+          onSelect={(option) => selected.push(option.value)}
+        />
+      ))
+    }
+    app.renderer.addPostProcessFn(openDuringFrame)
+    await app.renderOnce()
+
+    app.mockInput.pressKey("HOME")
+    await app.renderOnce()
+    await app.renderOnce()
+
+    const scroll = findScrollBox(app.renderer.root)
+    expect(scroll?.scrollTop).toBe(0)
+    expect(app.captureCharFrame()).toContain("Item 0")
+    expect(app.captureCharFrame()).not.toContain("Item 30")
+    app.mockInput.pressEnter()
+    expect(selected).toEqual(["item-0"])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("does not scroll back to the initial row after the user filters before layout", async () => {
+  await using tmp = await tmpdir()
+  const { app, dialog, DialogSelect } = await createDialogHost(tmp.path)
+  const options = [
+    { title: "Alpha first", value: "alpha-first" },
+    ...Array.from({ length: 39 }, (_, index) => ({ title: `Item ${index + 1}`, value: `item-${index + 1}` })),
+  ]
+  const selected: string[] = []
+  let selectRef: { setFilter(value: string): void } | undefined
+
+  try {
+    const openDuringFrame = () => {
+      app.renderer.removePostProcessFn(openDuringFrame)
+      dialog.replace(() => (
+        <DialogSelect
+          title="Long list"
+          options={options}
+          current="item-30"
+          ref={(ref) => (selectRef = ref)}
+          onSelect={(option) => selected.push(option.value)}
+        />
+      ))
+    }
+    app.renderer.addPostProcessFn(openDuringFrame)
+    await app.renderOnce()
+
+    selectRef!.setFilter("Alpha")
+    await app.renderOnce()
+    await app.renderOnce()
+
+    const scroll = findScrollBox(app.renderer.root)
+    expect(scroll?.scrollTop).toBe(0)
+    expect(app.captureCharFrame()).toContain("Alpha first")
+    expect(app.captureCharFrame()).not.toContain("Item 30")
+    app.mockInput.pressEnter()
+    expect(selected).toEqual(["alpha-first"])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("does not scroll by itself after the user scrolls with the wheel while a layout scroll is pending", async () => {
+  await using tmp = await tmpdir()
+  const { app, dialog, DialogSelect } = await createDialogHost(tmp.path)
+  const initial = Array.from({ length: 40 }, (_, index) => ({ title: `Item ${index}`, value: `item-${index}` }))
+  const [options, setOptions] = createSignal(initial)
+
+  try {
+    dialog.replace(() => <DialogSelect title="Long list" options={options()} current="item-30" />)
+    await app.renderOnce()
+    await app.renderOnce()
+
+    const scroll = findScrollBox(app.renderer.root)!
+    expect(scroll.scrollTop).toBeGreaterThan(10)
+    const before = scroll.scrollTop
+
+    // Prepending rows schedules a post-layout scroll to keep item-30 in view; a wheel scroll before that frame cancels it.
+    setOptions([
+      ...Array.from({ length: 10 }, (_, index) => ({ title: `Prepended ${index}`, value: `pre-${index}` })),
+      ...initial,
+    ])
+    for (let tick = 0; tick < 5; tick++) await app.mockMouse.scroll(scroll.x + 1, scroll.y + 1, "up")
+    const afterWheel = scroll.scrollTop
+    expect(afterWheel).toBeLessThan(before)
+
+    await app.renderOnce()
+    await app.renderOnce()
+
+    expect(scroll.scrollTop).toBe(afterWheel)
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("closing the dialog while a layout scroll is pending leaves nothing waiting", async () => {
+  await using tmp = await tmpdir()
+  const { app, dialog, DialogSelect } = await createDialogHost(tmp.path)
+  const options = Array.from({ length: 40 }, (_, index) => ({ title: `Item ${index}`, value: `item-${index}` }))
+  const frameListenersBefore = (app.renderer as unknown as { listenerCount(event: string): number }).listenerCount(
+    CliRenderEvents.FRAME,
+  )
+
+  try {
+    const openDuringFrame = () => {
+      app.renderer.removePostProcessFn(openDuringFrame)
+      dialog.replace(() => <DialogSelect title="Long list" options={options} current="item-30" />)
+    }
+    app.renderer.addPostProcessFn(openDuringFrame)
+    await app.renderOnce()
+
+    dialog.clear()
+    await app.renderOnce()
+    await app.renderOnce()
+
+    expect(app.captureCharFrame()).not.toContain("Long list")
+    expect(findScrollBox(app.renderer.root)).toBeUndefined()
+    expect(
+      (app.renderer as unknown as { listenerCount(event: string): number }).listenerCount(CliRenderEvents.FRAME),
+    ).toBe(frameListenersBefore)
+  } finally {
+    app.renderer.destroy()
   }
 })

@@ -225,7 +225,8 @@ const connectOpenAI = (handler: Handler) =>
     }).pipe(
       Effect.filterOrFail((ready) => ready),
       Effect.retry(Schedule.spaced("10 millis")),
-      Effect.timeout("2 seconds"),
+      // openforge: 2 s was too short on a busy machine, where the plugins took up to 8.5 s.
+      Effect.timeout("20 seconds"),
     )
     return yield* Effect.promise(() =>
       handler(
@@ -475,30 +476,40 @@ it.live("returns 404 when a previously readable file is deleted", () =>
   ).pipe(Effect.scoped),
 )
 
-it.live("cancels a stale OpenAI OAuth callback server before falling back", () =>
-  Effect.gen(function* () {
-    const requests = yield* occupy(port, true)
-    const handler = yield* isolated
-    const response = yield* connectOpenAI(handler)
+it.live(
+  "cancels a stale OpenAI OAuth callback server before falling back",
+  () =>
+    Effect.gen(function* () {
+      const requests = yield* occupy(port, true)
+      const handler = yield* isolated
+      const response = yield* connectOpenAI(handler)
 
-    expect(response.status).toBe(200)
-    expect(requests).toContain("/cancel")
-    const body = (yield* Effect.promise(() => response.json())) as { data: { url: string } }
-    expect(new URL(body.data.url).searchParams.get("redirect_uri")).toBe(`http://localhost:${port}/auth/callback`)
-  }),
+      expect(response.status).toBe(200)
+      expect(requests).toContain("/cancel")
+      const body = (yield* Effect.promise(() => response.json())) as { data: { url: string } }
+      expect(new URL(body.data.url).searchParams.get("redirect_uri")).toBe(`http://localhost:${port}/auth/callback`)
+    }),
+  // connectOpenAI waits up to 20 s for plugins on a busy machine; Bun's 5 s default would cut it off first.
+  { timeout: 30_000 },
 )
 
-it.live("falls back to port 1457 when OpenAI OAuth port 1455 remains busy", () =>
-  Effect.gen(function* () {
-    const requests = yield* occupy(port)
-    const handler = yield* isolated
-    const response = yield* connectOpenAI(handler)
+it.live(
+  "falls back to port 1457 when OpenAI OAuth port 1455 remains busy",
+  () =>
+    Effect.gen(function* () {
+      const requests = yield* occupy(port)
+      const handler = yield* isolated
+      const response = yield* connectOpenAI(handler)
 
-    expect(response.status).toBe(200)
-    expect(requests).toContain("/cancel")
-    const body = (yield* Effect.promise(() => response.json())) as { data: { url: string } }
-    expect(new URL(body.data.url).searchParams.get("redirect_uri")).toBe(`http://localhost:${fallback}/auth/callback`)
-  }),
+      expect(response.status).toBe(200)
+      expect(requests).toContain("/cancel")
+      const body = (yield* Effect.promise(() => response.json())) as { data: { url: string } }
+      expect(new URL(body.data.url).searchParams.get("redirect_uri")).toBe(
+        `http://localhost:${fallback}/auth/callback`,
+      )
+    }),
+  // connectOpenAI waits up to 20 s for plugins on a busy machine; Bun's 5 s default would cut it off first.
+  { timeout: 30_000 },
 )
 
 it.live(
@@ -518,7 +529,7 @@ it.live(
       })
     }),
   // Real retries wait 18 * 200 ms; startup and scoped cleanup also count toward the deadline.
-  { timeout: 10_000 },
+  { timeout: 30_000 },
 )
 
 it.live("serves the session view operation and missing-session error", () =>
@@ -681,7 +692,8 @@ it.live("routes pending requests through the Session's instance", () =>
     }).pipe(
       Effect.filterOrFail((ready) => ready),
       Effect.retry(Schedule.spaced("10 millis")),
-      Effect.timeout("2 seconds"),
+      // openforge: 2 s was too short on a busy machine, where the plugins took up to 8.5 s.
+      Effect.timeout("20 seconds"),
     )
     const createdPermission = yield* Effect.promise(() =>
       handler(
@@ -706,6 +718,8 @@ it.live("routes pending requests through the Session's instance", () =>
     })
     expect(yield* loaded()).toHaveLength(1)
   }),
+  // Waiting for agent permissions from plugin activation can take up to 20 s on a busy machine.
+  { timeout: 30_000 },
 )
 
 // Pins the eager-boot guarantee: the application layer is built before the handler returns, so

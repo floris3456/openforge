@@ -30,7 +30,6 @@ import { SwitchLock } from "./upgrade/switch-lock"
 import { AutoUpdateDriver } from "./upgrade/auto-update"
 import { Updater } from "./upgrade/updater"
 import { selfCommand } from "./util/process"
-import { CommandsProgram } from "@opencode/util/commands-program"
 
 export type Mode = "default" | "service" | "stdio"
 
@@ -120,7 +119,6 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             })
           : undefined
       const worker = selfCommand().length === 1 ? { file: selfCommand()[0], version: OPENCODE_VERSION } : undefined
-      const own = worker ? CommandsProgram.make(worker.file) : undefined
       const machines = worker
         ? yield* Effect.gen(function* () {
             const { MachineBuilds } = yield* Effect.promise(() => import("@opencode/server/machine-builds"))
@@ -200,8 +198,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                 : !truthy(process.env.OPENCODE_DISABLE_FFF),
           },
           runner: { command: [...selfCommand(), "runner"] },
-          sandbox: { command: own ? [own] : selfCommand() },
-          ...(own && worker ? { commands: { file: own, program: worker.file } } : {}),
+          sandbox: { command: selfCommand() },
           // A release binary is what a machine's worker runs; from source there is none to bring.
           ...(worker ? { machines: { worker } } : {}),
         },

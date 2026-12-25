@@ -1,9 +1,9 @@
 import { NodeHttpServerRequest } from "@effect/platform-node"
 import { type WebSocket, WebSocketServer } from "@effect/platform-node-shared/NodeWS"
+import { App } from "@opencode/core/app"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { Environment } from "@opencode/core/environment/index"
 import { Flag } from "@opencode/core/flag"
-import { Location } from "@opencode/core/location"
-import { LocationServiceMap } from "@opencode/core/location-services"
 import { Frames } from "@opencode/core/machine/frames"
 import { Identity } from "@opencode/core/machine/identity"
 import { Iroh } from "@opencode/core/machine/iroh"
@@ -11,7 +11,6 @@ import { Join } from "@opencode/core/machine/join"
 import { Link } from "@opencode/core/machine/link"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
-import { AbsolutePath } from "@opencode/core/schema"
 import {
   ConflictError,
   ForbiddenError,
@@ -21,7 +20,6 @@ import {
 } from "@opencode/protocol/errors"
 import { isWebSocketUpgrade } from "@opencode/protocol/groups/machine"
 import type { Machine } from "@opencode/schema/machine"
-import { Global } from "@opencode/util/global"
 import { Context, Effect, Latch, Option, Scope, Semaphore } from "effect"
 import { HttpMiddleware, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiSchema } from "effect/http-api"
@@ -61,13 +59,14 @@ export const Watch = Context.Reference<(sockets: WebSocketServer) => void>("@ope
   defaultValue: () => () => {},
 })
 
-/** Whether the `machines` flag is on in the server's base configuration, where the video routes read theirs. */
+/** Whether the `machines` flag is on in the server's base configuration, without booting a Location at `global.config`. */
 export const machinesEnabled = Effect.gen(function* () {
-  const global = yield* Global.Service
-  const locations = yield* LocationServiceMap.Service
-  return Flag.enabled("machines").pipe(
-    Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))),
-    Effect.orElseSucceed(() => false),
+  const app = yield* App.Service
+  const globalConfig = yield* ConfigGlobal.Service
+  const overrides = yield* Flag.Overrides
+  return Effect.map(
+    globalConfig.entries(),
+    (entries) => Flag.resolve({ entries, channel: app.channel, overrides }).machines.enabled,
   )
 })
 

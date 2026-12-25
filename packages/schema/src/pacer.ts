@@ -1025,6 +1025,8 @@ const RequestsUpdated = ephemeral({
 export interface AttentionRaised extends Schema.Schema.Type<typeof AttentionRaised> {}
 export const AttentionRaised = Schema.Struct({
   batch: Schema.String,
+  /** Cross-server deterministic key (`pacer/<hash>` from the new items and their `since` timestamps). */
+  key: Schema.String.pipe(optional),
   title: Schema.String,
   message: Schema.String,
   link: Schema.String,

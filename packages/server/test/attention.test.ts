@@ -214,7 +214,6 @@ it.live("a claim of a batch the service didn't tell is refused", () =>
   }),
 )
 
-<<<<<<< HEAD
 // A paste reads the clipboard of the computer the person sits at: every player that can read one is asked whether the
 // key was pressed there, and only the one computer that says so for what it holds.
 it.live("a paste asks one computer for its clipboard, and none when it isn't sure which", () =>

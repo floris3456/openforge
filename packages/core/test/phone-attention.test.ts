@@ -14,6 +14,8 @@ import { Location } from "@opencode/core/location"
 import { Model } from "@opencode/core/model"
 import { Project } from "@opencode/core/project"
 import { Provider } from "@opencode/core/provider"
+import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
+import { PacerReviews } from "@opencode/core/pacer/reviews"
 import { PushList } from "@opencode/core/push/list"
 import { PushRelays } from "@opencode/core/push/relays"
 import { Session } from "@opencode/core/session"
@@ -78,7 +80,7 @@ const baseReplacements = () => [
 ]
 
 const it = testEffect(
-  LayerNode.compile(LayerNode.group([PhoneAttention.node, PushList.node, KV.node, Bus.node]), {
+  LayerNode.compile(LayerNode.group([PhoneAttention.node, PacerReviews.node, PushList.node, KV.node, Bus.node]), {
     replacements: baseReplacements(),
   }),
 )
@@ -227,11 +229,13 @@ describe("PhoneAttention", () => {
       expect(got.at(-1)).toMatchObject({ kind: "error", sessionID: parentID, message: "too fast" })
       expect(got).toHaveLength(6)
 
-      // 7. CLIProxyPacer attention keeps page and params even when no chat is watched.
+      // 7. CLIProxyPacer attention keeps page, params and cross-server key even when no chat is watched.
       yield* phone.unwatchStream("s1")
       yield* phone.unwatchStream("s2")
+      const pacerKey = `pacer/${"0".repeat(16)}`
       yield* bus.publish(Pacer.Event.AttentionRaised, {
         batch: "b1",
+        key: pacerKey,
         title: "CLIProxyPacer",
         message: "Claude: no account ready",
         link: "https://cpp.example/management.html#/providers?f=provider%3Aclaude",
@@ -242,23 +246,45 @@ describe("PhoneAttention", () => {
       yield* flush
       expect(got.at(-1)).toMatchObject({
         kind: "pacer",
-        key: "pacer/b1",
+        key: pacerKey,
         page: "providers",
         params: { f: "provider:claude" },
+      })
+
+      // 8. Waiting review round notifies once with its cross-server key and ref.
+      const reviews = yield* PacerReviews.Service
+      const endpoint = PacerEndpoint.resolve({ baseURL: "https://cpp.example/v1", apiKey: "key-one" }, undefined)!
+      yield* reviews.read(endpoint, [])
+      yield* reviews.read(endpoint, [
+        {
+          project: { id: "proj_1", name: "QuettaForge" },
+          task: { id: "revtask12345", title: "Review test" },
+          round: 1,
+          items: 2,
+          waiting: 2,
+          first_item: 2,
+          since: 1_798_200_000_000,
+        },
+      ])
+      yield* flush
+      expect(got.at(-1)).toMatchObject({
+        kind: "review",
+        key: "review/revtask12345/round-1",
+        ref: "review:QuettaForge/revtask12345/round-1/item-2",
       })
 
       // Unwatched after both streams closed: no longer notifies.
       yield* step(bus, parentID)
       yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID })
       yield* flush
-      expect(got).toHaveLength(7)
+      expect(got).toHaveLength(8)
     }),
   )
 
   it.effect("a client watch replaces that client's whole list and persists across restarts", () =>
     Effect.gen(function* () {
       const base = yield* Layer.build(
-        AppNodeBuilder.build(LayerNode.group([Database.node, KV.node, Bus.node, PushList.node]), baseReplacements()),
+        AppNodeBuilder.build(LayerNode.group([Database.node, KV.node, Bus.node, PacerReviews.node, PushList.node]), baseReplacements()),
       )
       const bus = Context.get(base, Bus.Service)
       const list = Context.get(base, PushList.Service)
@@ -271,6 +297,7 @@ describe("PhoneAttention", () => {
             Database.node.replace(Layer.succeed(Database.Service, Context.get(base, Database.Service))),
             KV.node.replace(Layer.succeed(KV.Service, Context.get(base, KV.Service))),
             Bus.node.replace(Layer.succeed(Bus.Service, bus)),
+            PacerReviews.node.replace(Layer.succeed(PacerReviews.Service, Context.get(base, PacerReviews.Service))),
             PushList.node.replace(Layer.succeed(PushList.Service, list)),
           ]),
         ).pipe(Effect.map((ctx) => Context.get(ctx, PhoneAttention.Service)))

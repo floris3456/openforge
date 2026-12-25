@@ -165,13 +165,43 @@ const layer = Layer.effectDiscard(
           })
           return
         }
+        case "review": {
+          const waiting = detail.waiting
+          yield* sender.send({
+            id: waiting.key,
+            type: "review",
+            sessionID: "",
+            directory: "",
+            time: notice.time,
+            kind: notice.kind,
+            key: waiting.key,
+            title: notice.title,
+            body: notice.message,
+            data: {
+              ref: waiting.ref,
+              task: waiting.task,
+              ...(waiting.round !== undefined && { round: waiting.round }),
+              ...(waiting.item !== undefined && { item: waiting.item }),
+            },
+            attention: true,
+          })
+          return
+        }
       }
     })
 
     const unsubscribe = yield* phone.onNotice((notice) =>
       deliver(notice).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to notify phones" })),
     )
-    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
+    const unsubscribeClear = yield* phone.onClear((ids, time) =>
+      sender.clear(ids, time).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to clear phone reviews" })),
+    )
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        unsubscribe()
+        unsubscribeClear()
+      }),
+    )
 
     // Clears stale phone notifications when answered, cancelled, prompted, viewed, archived or deleted.
     yield* bus

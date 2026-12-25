@@ -63,14 +63,22 @@ export interface Data {
   readonly page?: string
   /** Query parameters for `page`. */
   readonly params?: Readonly<Record<string, string>>
+  /** Review reference for a `review` notification (`review:<project>/<task>/round-<n>/item-<n>`). */
+  readonly ref?: string
+  /** Task ID for a `review` notification. */
+  readonly task?: string
+  /** Round number for a `review` notification. */
+  readonly round?: number
+  /** First waiting item number for a `review` notification. */
+  readonly item?: number
   /** Something in `data` was cut or left out; the full version can be read by id. */
   readonly truncated?: true
 }
 
 export interface Notification {
-  /** What a later `clear` names: the permission request, the form, the session for a finished turn, or a pacer batch. */
+  /** What a later `clear` names: the permission request, the form, the session for a finished turn, a pacer key, or a review key. */
   readonly id: string
-  readonly type: "turn" | "form" | "permission" | "pacer"
+  readonly type: "turn" | "form" | "permission" | "pacer" | "review"
   /** The top-level session, and the folder it works in (empty for `pacer`). */
   readonly sessionID: string
   readonly directory: string
@@ -221,6 +229,10 @@ export const message = (notification: Notification) => {
     background: data.background,
     page: data.page,
     params: data.params,
+    ref: data.ref,
+    task: data.task,
+    round: data.round,
+    item: data.item,
     truncated: true,
   })
 }
@@ -296,7 +308,7 @@ const layer = Layer.effect(
         return true
       })
       if (devices.length === 0) return
-      if (notification.sessionID) {
+      if (notification.sessionID || notification.type === "review") {
         const previous = yield* getSent(notification.id)
         own.add(notification.id)
         // Recorded before pushing, so a clear that comes while the pushes are in flight still reaches these phones.
@@ -352,9 +364,11 @@ const layer = Layer.effect(
       clear: (ids, time) => inTurn(clear(ids, time)),
       clearSession: (sessionID, time) =>
         inTurn(sentIDs((_, sent) => sent === sessionID).pipe(Effect.flatMap((ids) => clear(ids, time)))),
-      // A finished turn's id is its session's. The time is from before anything this service asks again.
+      // A finished turn's id is its session's; a review has no sessionID and must stay across restarts.
       clearLeft: inTurn(
-        sentIDs((id, sessionID) => id !== sessionID && !own.has(id)).pipe(Effect.flatMap((ids) => clear(ids, started))),
+        sentIDs((id, sessionID) => sessionID !== "" && id !== sessionID && !own.has(id)).pipe(
+          Effect.flatMap((ids) => clear(ids, started)),
+        ),
       ),
     })
   }),

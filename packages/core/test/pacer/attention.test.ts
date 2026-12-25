@@ -79,6 +79,13 @@ describe("PacerAttention", () => {
         page: "providers",
         params: { f: "provider:b" },
       })
+      // Cross-server key: identical across servers with different local batch IDs, changes when `since` changes.
+      const k1 = PacerAttention.raise("server-1-batch", [item("b", { since: 1000 })], BASE).key
+      const k2 = PacerAttention.raise("server-2-batch", [item("b", { since: 1000 })], BASE).key
+      const k3 = PacerAttention.raise("server-1-batch", [item("b", { since: 2000 })], BASE).key
+      expect(k1).toMatch(/^pacer\/[0-9a-f]{16}$/)
+      expect(k1).toBe(k2)
+      expect(k1).not.toBe(k3)
     }),
   )
 

@@ -13,6 +13,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
 import { Job } from "../job.js"
 import { KV } from "../kv.js"
+import { PacerReviews } from "../pacer/reviews.js"
 import { PushList } from "../push/list.js"
 import { Session } from "../session.js"
 import { SessionBackground } from "../session/background.js"
@@ -35,7 +36,7 @@ const WATCH_PREFIX = "attention:watch:"
 const StoredSessions = Schema.Array(Session.ID)
 const decodeStoredSessions = Schema.decodeUnknownOption(StoredSessions)
 
-export type Kind = "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "pacer"
+export type Kind = "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "pacer" | "review"
 
 export type NoticeDetail =
   | {
@@ -62,6 +63,10 @@ export type NoticeDetail =
       readonly type: "pacer"
       readonly raised: Pacer.AttentionRaised
     }
+  | {
+      readonly type: "review"
+      readonly waiting: PacerReviews.WaitingRound
+    }
 
 export interface Notice {
   readonly kind: Kind
@@ -74,11 +79,13 @@ export interface Notice {
   readonly permissionID?: string
   readonly page?: string
   readonly params?: Readonly<Record<string, string>>
+  readonly ref?: string
   readonly time: number
   readonly detail: NoticeDetail
 }
 
 export type NoticeListener = (notice: Notice) => Effect.Effect<void>
+export type ClearListener = (ids: ReadonlyArray<string>, time: number) => Effect.Effect<void>
 
 export interface Interface {
   /** Sets the watched chats for a TUI `stream` (ephemeral) or a phone `client` (replaces its list, persisted). */
@@ -87,6 +94,8 @@ export interface Interface {
   readonly unwatchStream: (stream: string) => Effect.Effect<void>
   /** Subscribes a push consumer (`PushWatcher`) to the evaluated notices. */
   readonly onNotice: (listener: NoticeListener) => Effect.Effect<() => void>
+  /** Subscribes a push consumer (`PushWatcher`) to cross-server clear notices (such as settled reviews). */
+  readonly onClear: (listener: ClearListener) => Effect.Effect<() => void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PhoneAttention") {}
@@ -99,11 +108,13 @@ const layer = Layer.effect(
     const jobs = yield* Job.Service
     const kv = yield* KV.Service
     const pushList = yield* PushList.Service
+    const pacerReviews = yield* PacerReviews.Service
     const scope = yield* Scope.Scope
 
     const streams = new Map<string, ReadonlySet<Session.ID>>()
     const clients = new Map<string, ReadonlySet<Session.ID>>()
     const listeners = new Set<NoticeListener>()
+    const clearListeners = new Set<ClearListener>()
 
     const first = createFirsts()
     const stepped = new Set<Session.ID>()
@@ -380,7 +391,7 @@ const layer = Layer.effect(
       if (!message) return
       yield* emit({
         kind: "pacer",
-        key: `pacer/${raised.batch}`,
+        key: raised.key ?? `pacer/${raised.batch}`,
         title: normalizeText(raised.title, Product.name, TITLE_LIMIT),
         message,
         page: raised.page,
@@ -389,6 +400,35 @@ const layer = Layer.effect(
         detail: { type: "pacer", raised },
       })
     })
+
+    const unsubWaiting = yield* pacerReviews.onWaiting((waiting) =>
+      Effect.gen(function* () {
+        if (!(yield* hasReceivers())) return
+        yield* emit({
+          kind: "review",
+          key: waiting.key,
+          title: normalizeText(waiting.title, Product.name, TITLE_LIMIT),
+          message: normalizeText(waiting.body, "Review waiting", MESSAGE_LIMIT),
+          ref: waiting.ref,
+          time: waiting.time,
+          detail: { type: "review", waiting },
+        })
+      }),
+    )
+    const unsubSettled = yield* pacerReviews.onSettled((keys, time) =>
+      Effect.gen(function* () {
+        if (clearListeners.size === 0 || !(yield* pushList.hasDevices())) return
+        for (const listener of clearListeners) {
+          yield* listener(keys, time).pipe(Effect.ignoreCause({ log: "Warn", message: "PhoneAttention clear listener failed" }))
+        }
+      }),
+    )
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        unsubWaiting()
+        unsubSettled()
+      }),
+    )
 
     yield* bus
       .subscribe([
@@ -466,10 +506,17 @@ const layer = Layer.effect(
         return () => void listeners.delete(listener)
       })
 
+    const onClear = (listener: ClearListener) =>
+      Effect.sync(() => {
+        clearListeners.add(listener)
+        return () => void clearListeners.delete(listener)
+      })
+
     return Service.of({
       watch,
       unwatchStream,
       onNotice,
+      onClear,
     })
   }),
 )
@@ -498,5 +545,5 @@ function createFirsts() {
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [Bus.node, Job.node, KV.node, PushList.node, Session.node],
+  deps: [Bus.node, Job.node, KV.node, PacerReviews.node, PushList.node, Session.node],
 })

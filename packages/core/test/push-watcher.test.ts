@@ -11,6 +11,8 @@ import { Location } from "@opencode/core/location"
 import { Model } from "@opencode/core/model"
 import { Project } from "@opencode/core/project"
 import { Provider } from "@opencode/core/provider"
+import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
+import { PacerReviews } from "@opencode/core/pacer/reviews"
 import { PushCrypto } from "@opencode/core/push/crypto"
 import { PushList } from "@opencode/core/push/list"
 import { PushRelays } from "@opencode/core/push/relays"
@@ -70,7 +72,7 @@ const sessions = new Map([
 
 const it = testEffect(
   LayerNode.compile(
-    LayerNode.group([PushWatcher.node, PhoneAttention.node, PushSender.node, PushList.node, KV.node, Bus.node]),
+    LayerNode.group([PushWatcher.node, PhoneAttention.node, PacerReviews.node, PushSender.node, PushList.node, KV.node, Bus.node]),
     {
       replacements: [
         LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay)),
@@ -456,6 +458,58 @@ describe("PushWatcher", () => {
         { v: 1, type: "clear", ids: ["frm_1"], time: cancelled.created },
         { v: 1, type: "clear", ids: [parentID], time: prompted.created },
       ])
+    }),
+  )
+
+  it.live("pushes a waiting review once per round and clears it when settled", () =>
+    Effect.gen(function* () {
+      const reviews = yield* PacerReviews.Service
+      const key = yield* phone()
+      const endpoint = PacerEndpoint.resolve({ baseURL: "https://cpp.example/v1", apiKey: "key-one" }, undefined)!
+
+      yield* reviews.read(endpoint, [])
+      yield* reviews.read(endpoint, [
+        {
+          project: { id: "proj_1", name: "QuettaForge" },
+          task: { id: "revtask12345", title: "Fix login redirect" },
+          round: 2,
+          items: 3,
+          waiting: 3,
+          first_item: 1,
+          since: 1_798_200_035_000,
+        },
+      ])
+      yield* waitUntil(Effect.sync(() => boxes.length === 1))
+
+      // Settling the review sends a silent clear for its cross-server key.
+      yield* reviews.read(endpoint, [])
+      yield* waitUntil(Effect.sync(() => boxes.length === 2))
+
+      expect(open(key, boxes[0]!)).toEqual({
+        v: 1,
+        type: "review",
+        id: "review/revtask12345/round-2",
+        time: 1_798_200_035_000,
+        sessionID: "",
+        directory: "",
+        attention: true,
+        kind: "review",
+        key: "review/revtask12345/round-2",
+        title: "Review waiting",
+        body: "Fix login redirect · 3 items",
+        data: {
+          ref: "review:QuettaForge/revtask12345/round-2/item-1",
+          task: "revtask12345",
+          round: 2,
+          item: 1,
+        },
+      })
+      expect(silent[1]).toBe(true)
+      expect(open(key, boxes[1]!)).toMatchObject({
+        v: 1,
+        type: "clear",
+        ids: ["review/revtask12345/round-2"],
+      })
     }),
   )
 })

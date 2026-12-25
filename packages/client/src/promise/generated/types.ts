@@ -2597,6 +2597,7 @@ export type PacerAttentionRaised = {
   location?: LocationRef
   data: {
     batch: string
+    key?: string
     title: string
     message: string
     link: string

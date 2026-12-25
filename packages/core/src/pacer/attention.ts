@@ -36,6 +36,7 @@ export const Item = Schema.Struct({
   page: Schema.String,
   params: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   members: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String, what: Schema.String }))),
+  since: Schema.optional(Schema.Finite),
 })
 export type Item = typeof Item.Type
 export const List = Schema.Struct({ items: Schema.Array(Item) })
@@ -84,7 +85,7 @@ export const make = Effect.gen(function* () {
         const batch = `${now}-${++batches}`
         claims.set(batch, false)
         for (const old of claims.keys()) if (claims.size > CLAIMS) claims.delete(old)
-        const raised = raise(batch, fresh, base)
+        const raised = raise(batch, fresh, base, next.things)
         yield* bus.publish(Pacer.Event.AttentionRaised, raised)
         yield* Effect.sleep(CLAIM_MS)
         if (!(yield* claim(batch))) return
@@ -146,13 +147,19 @@ function newMembers(item: Item, fresh: ReadonlySet<string>): Item {
 }
 
 /** One notification for the new items: one says what it is, several how many and what. */
-export function raise(batch: string, items: ReadonlyArray<Item>, base: string): Pacer.AttentionRaised {
+export function raise(
+  batch: string,
+  items: ReadonlyArray<Item>,
+  base: string,
+  freshThings?: ReadonlySet<string>,
+): Pacer.AttentionRaised {
   const first = items[0]
   const text = (item: Item) => (item.detail ? `${item.what} — ${item.detail}` : item.what)
   const query = new URLSearchParams(first.params ?? {}).toString()
   const params = first.params && Object.keys(first.params).length > 0 ? first.params : undefined
   return {
     batch,
+    key: crossServerKey(items, freshThings),
     title: TITLE,
     message: (items.length === 1
       ? text(first)
@@ -163,6 +170,22 @@ export function raise(batch: string, items: ReadonlyArray<Item>, base: string): 
     ...(params && { params }),
     items: items.map((item) => ({ id: item.id, tone: item.tone, what: item.what })),
   }
+}
+
+/** Deterministic key identical across all openforge servers seeing the same new CLIProxyPacer attention items. */
+function crossServerKey(items: ReadonlyArray<Item>, freshThings?: ReadonlySet<string>) {
+  const sig = [...items]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((item) => {
+      const members = (item.members ?? [])
+        .filter((member) => !freshThings || freshThings.has(member.id))
+        .map((member) => member.id)
+        .sort()
+      const suffix = members.length > 0 ? `:${members.join(",")}` : ""
+      return `${item.id}@${item.since ?? 0}${suffix}`
+    })
+    .join("|")
+  return `pacer/${new Bun.CryptoHasher("sha256").update(sig).digest("hex").slice(0, 16)}`
 }
 
 /** A short fingerprint of the key, so a kept list is the key's without the key in it. */

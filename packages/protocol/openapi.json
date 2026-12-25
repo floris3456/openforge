@@ -41550,6 +41550,9 @@
               "batch": {
                 "type": "string"
               },
+              "key": {
+                "type": "string"
+              },
               "title": {
                 "type": "string"
               },

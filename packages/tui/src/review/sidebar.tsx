@@ -108,7 +108,8 @@ export function SidebarReview(props: { sessionID: string; width: number }) {
               // The card with the whole names lies over the lines below, which stay theirs: it goes once he is on them.
               const mine = (event: MouseEvent) => event.y === row?.screenY
               const line = createMemo(() => lineOf(item, waited(item.since, review?.now() ?? Date.now()), room()))
-              const names = namesOf(item)
+              // Read anew: the list's rows stay as it changes, so another review can come to stand in this one.
+              const names = createMemo(() => namesOf(item))
               return (
                 <box
                   ref={(box: BoxRenderable) => (row = box)}
@@ -139,9 +140,9 @@ export function SidebarReview(props: { sessionID: string; width: number }) {
                   <Show when={hovered() && !line().whole}>
                     <box position="absolute" top={1} left={0} right={0} backgroundColor={theme.background.raised.high}>
                       <text fg={theme.text.base} wrapMode="word">
-                        {names.name}
+                        {names().name}
                         <span style={{ fg: theme.text.muted }}>
-                          {names.steps ? ` ${names.steps}` : names.task ? ` in ${names.task}` : ""}
+                          {names().steps ? ` ${names().steps}` : names().task ? ` in ${names().task}` : ""}
                         </span>
                       </text>
                     </box>

@@ -6,7 +6,7 @@ export * as ServiceRecorder from "./service-recorder"
 // stall of its event loop, seen from a worker thread with what the main thread was doing.
 
 import { ServiceRecord } from "@opencode/client/service-record"
-import { takeSlowStatements, type SlowStatements } from "@opencode/core/database/statement-time"
+import { takeSlowStatements, type SlowStatements } from "@opencode/server/slow-statements"
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { Worker } from "node:worker_threads"
 import { profile, samplingProfilerStackTraces, startSamplingProfiler, type SamplingProfileStackTraces } from "bun:jsc"

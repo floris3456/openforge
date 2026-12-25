@@ -11,9 +11,11 @@ type SessionStore<T> = {
   sync: (id: string, options?: { children?: boolean }) => Promise<void>
   message: {
     sync: (id: string) => Promise<void>
+    invalidate: (id: string) => void
   }
   pending: {
     sync: (id: string) => Promise<void>
+    invalidate: (id: string) => void
   }
 }
 
@@ -27,7 +29,13 @@ type SessionStore<T> = {
 export function createSessionResolution<T, P = never>(
   sessionID: () => string | undefined,
   sessions: () => SessionStore<T>,
-  options?: { children?: boolean; connected?: () => boolean; pending?: (sessionID: string) => P | undefined },
+  options?: {
+    children?: boolean
+    connected?: () => boolean
+    /** openforge: how long a session waits for the connection before it is read without one. Without it, until it is there. */
+    patienceMs?: number
+    pending?: (sessionID: string) => P | undefined
+  },
 ) {
   const [state, setState] = createSignal(createSessionResolutionState<T, SessionStore<T>, P>())
   const connected = createMemo(() => options?.connected?.() ?? true)
@@ -64,7 +72,8 @@ export function createSessionResolution<T, P = never>(
     }
 
     store
-      .sync(id, options?.children ? { children: true } : undefined)
+      // Children read without a connection would count as read once it is there, so they wait for it.
+      .sync(id, options?.children && untrack(connected) ? { children: true } : undefined)
       .then(() =>
         dispatch({
           type: "sync.settled",
@@ -125,11 +134,33 @@ export function createSessionResolution<T, P = never>(
         ),
       )
       createComputed(on(cached, (session) => dispatch({ type: "cache.changed", target, session }), { defer: true }))
+
+      let early = false
+
+      if (options?.patienceMs !== undefined && !untrack(connected)) {
+        const patience = setTimeout(() => {
+          if (untrack(connected)) return
+          early = true
+          dispatch({ type: "connected", target, refresh: true })
+        }, options.patienceMs)
+
+        onCleanup(() => clearTimeout(patience))
+      }
+
       createComputed(
         on(
           connected,
           (value) => {
-            if (value) dispatch({ type: "connected", target, refresh })
+            if (!value) return
+
+            // What was read without a connection may have missed events, so it is read again.
+            if (early) {
+              early = false
+              store.message.invalidate(id)
+              store.pending.invalidate(id)
+            }
+
+            dispatch({ type: "connected", target, refresh })
           },
           { defer: true },
         ),

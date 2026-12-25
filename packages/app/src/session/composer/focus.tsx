@@ -10,6 +10,7 @@ import {
 } from "solid-js"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { setCursorPosition } from "@/composer/editor/dom"
+import { inAppShell } from "@/app-shell/bridge"
 import {
   createComposerFocusState,
   transitionComposerFocus,
@@ -119,6 +120,9 @@ function createComposerFocus() {
 
     // The user already put the caret in this composer.
     if (active && element.contains(active)) return "focused"
+
+    // Inside the app a chat opens to be read: focus would raise the keyboard over it.
+    if (inAppShell) return "claimed"
 
     // A control chosen while the session was loading owns focus now.
     if (active && active !== document.body && active !== opener && !isTitlebarTabLink(active)) return "claimed"

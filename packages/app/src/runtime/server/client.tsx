@@ -9,6 +9,7 @@ import { setMediaBlobLoader } from "@/runtime/persistence/drafts"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ServerConnection } from "./registry"
 import { createRefCountMap } from "@/runtime/server/refcount"
+import { steadyFetch } from "@/app-shell/steady-fetch"
 import { createRequestQueue } from "@/runtime/server/request-queue"
 import { ServerScope } from "@/runtime/server/scope"
 import { useServer } from "./current"
@@ -241,7 +242,7 @@ export function createServerTransport(input: {
   fetch?: typeof globalThis.fetch
 }): ServerTransport {
   const queue = createRequestQueue({
-    fetch: input.fetch ?? globalThis.fetch,
+    fetch: steadyFetch(input.fetch ?? globalThis.fetch),
     prefix: () => serverPathPrefix(state.current.http.url),
   })
 

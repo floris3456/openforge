@@ -1,0 +1,214 @@
+/* openforge: the chat inside the person's phone app, from edge to edge: the app is its frame. Every rule needs the mark
+   the bridge sets, so a browser's page never sees them. */
+html[data-app-shell] {
+  /* The colours of the app's own pages (the dashboard's app.css): one ground, its panels for what lies on it, one white
+     for every text: none is grey, weight tells them apart (below). */
+  --v2-grey-1200: #0c0e12;
+  --v2-grey-1100: #0c0e12;
+  --v2-grey-1000: #14171d;
+  --v2-grey-900: #1a1e26;
+  --v2-grey-800: #242a34;
+  --v2-grey-700: #3b4350;
+  --v2-text-text-base: #f4f6fa;
+  --v2-text-text-muted: #f4f6fa;
+  --v2-text-text-faint: #f4f6fa;
+  --text-strong: #f4f6fa;
+  --text-base: #f4f6fa;
+  --text-weak: #f4f6fa;
+  --text-weaker: #f4f6fa;
+  --v2-text-text-accent: #9dcdf7;
+  background-color: #0c0e12 !important;
+
+  #root {
+    height: 100dvh;
+    padding: 0;
+  }
+
+  /* The room around the panels, which the shell's layout sets on itself. */
+  #root [style*="--shell-inline-inset"] {
+    --shell-inline-inset: 0px !important;
+    --shell-top-inset: 0px !important;
+    --shell-bottom-inset: 0px !important;
+  }
+
+  #root main {
+    padding-top: var(--app-shell-top, 0px) !important;
+  }
+
+  [data-slot="session-chat-panel"] > div {
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* Read at arm's length, in one hand. */
+  [data-slot="session-timeline-scroll"] [data-component="markdown"] {
+    font-size: var(--app-shell-text-size, 16px);
+    line-height: 1.55;
+  }
+
+  /* A finger needs more than a mouse: what is pressed in a question or a permission is 44px high. */
+  [data-component="dock-prompt"] [data-component="button-v2"],
+  [data-component="dock-prompt"] [data-component="icon-button-v2"] {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  [data-component="dock-prompt"] [data-slot="permission-footer-actions"] {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+
+  /* What a name, a choice or a command is, stands out from what is said beside it. */
+  [data-slot="composer-suggestion-label"],
+  [data-slot="composer-model-name"],
+  [data-slot="option-label"],
+  [data-component="question-answers"] [data-slot="answer-text"],
+  [data-slot="permission-action"],
+  [data-slot="permission-patterns"] code,
+  [data-slot="permission-input"] code,
+  [data-slot="app-chat-names"] h1 {
+    font-weight: 600;
+  }
+
+  [data-slot="composer-suggestion-note"],
+  [data-slot="composer-model-provider"],
+  [data-slot="option-description"],
+  [data-slot="text-part-meta"],
+  [data-slot="session-timeline-notice-label"],
+  [data-component="session-background-hint-row"] [data-component="button-v2"],
+  [data-component="question-answers"] [data-slot="question-text"],
+  [data-slot="permission-hint"],
+  [data-slot="app-chat-names"] :is(p, button) {
+    font-weight: 300;
+  }
+
+  /* A permission's command box sits in a darker well so commands stand apart from the hint above them. */
+  [data-slot="permission-patterns"],
+  [data-slot="permission-input"] {
+    padding: 8px 10px;
+    border: 1px solid #2a303b;
+    border-radius: 8px;
+    background: #0c0e12;
+  }
+
+  [data-slot="app-chat-menu"] [data-slot="menu-v2-group-label"] {
+    font-size: 12px;
+    font-weight: 300;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  /* A field's hint is never taken for what he wrote. */
+  [data-slot="composer-hint"],
+  ::placeholder {
+    font-style: italic;
+    font-weight: 300;
+  }
+
+  [data-slot="composer-touch-bar"] [data-component="icon-button-v2"][data-variant="ghost-muted"] {
+    color: var(--v2-text-text-base);
+  }
+
+  [data-slot="session-jump-to-latest"] {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+  }
+
+  /* A call's line opens it; the small signs beside a text keep their size and take the finger around them. */
+  [data-slot="session-timeline-scroll"] [data-slot="collapsible-trigger"] {
+    min-height: 40px;
+  }
+
+  [data-slot="session-timeline-scroll"] [data-component="icon-button-v2"] {
+    position: relative;
+
+    &::after {
+      position: absolute;
+      inset: -10px;
+      content: "";
+    }
+  }
+
+  /* Hints for keys that a phone doesn't have. */
+  [data-slot="composer-suggestion-keys"],
+  [data-component="keybind-v2"] {
+    display: none;
+  }
+}
+
+/* Shown only once the wait is one: most chats are there sooner. */
+[data-slot="app-chat-waiting"] {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  animation: app-chat-waiting 200ms 400ms both;
+}
+
+@keyframes app-chat-waiting {
+  from {
+    opacity: 0;
+  }
+}
+
+[data-slot="app-chat-header"] {
+  display: flex;
+  height: 56px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid #2a303b;
+  padding-inline: 4px;
+}
+
+[data-slot="app-chat-names"] {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+
+  & :is(h1, p, button) {
+    overflow: hidden;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & h1 {
+    color: var(--v2-text-text-base);
+    font-size: 16px;
+    font-weight: var(--font-weight-medium);
+    line-height: 22px;
+  }
+
+  & :is(p, button) {
+    color: var(--v2-text-text-muted);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  /* The way up: as high as the bar leaves, for a finger. */
+  & button {
+    display: flex;
+    max-width: 100%;
+    align-items: center;
+    gap: 4px;
+    align-self: flex-start;
+    padding-block: 4px 6px;
+    margin-block-end: -6px;
+
+    & span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+}
+
+[data-slot="app-chat-menu"] :is([role="menuitem"], [role="menuitemradio"]) {
+  min-width: 200px;
+  height: 48px;
+  font-size: 15px;
+}

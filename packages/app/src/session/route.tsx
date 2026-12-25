@@ -24,6 +24,8 @@ import { useTabs, type PendingSession } from "@/shell/tabs/tabs"
 import { requireServerKey } from "@/shell/routes/session"
 import { ErrorPage } from "@/shell/errors/error"
 import { useSessionModel } from "./model"
+import { inAppShell } from "@/app-shell/bridge"
+import { AppChatWaiting } from "@/app-shell/waiting"
 import { SessionPanelFrame } from "./session-frame"
 import { SessionIdentityHeader } from "./session-identity-header"
 import { ServerSignedOutPanel, ServerUnavailablePanel } from "./server-unavailable-panel"
@@ -47,6 +49,7 @@ export function TargetSessionRouteContent() {
     {
       children: true,
       connected: () => server.ctx.sdk.connection.status() === "connected",
+      patienceMs: inAppShell ? 1_500 : undefined,
       pending: (sessionID) => tabs.pendingSession(server.key, sessionID),
     },
   )
@@ -196,10 +199,15 @@ function TargetSessionSettingsCommand() {
 // Session resolution never throws; this only catches render crashes. Every session tab on a server
 // shares the route, so a crash belongs to one target and clears when the tab changes.
 function SessionRouteErrorBoundary(props: ParentProps<{ sessionID?: string; serverKey?: ServerConnection.Key }>) {
+  const server = useServer()
+
   return (
     <ErrorBoundary
       fallback={(error, reset) => {
+        const connected = createMemo(() => server.ctx.sdk.connection.status() === "connected")
         createEffect(on([() => props.serverKey, () => props.sessionID], reset, { defer: true }))
+        // openforge: what broke while the server was out of reach is tried again once it is back.
+        createEffect(on(connected, (now) => now && reset(), { defer: true }))
 
         return (
           <SessionStatePanel>
@@ -217,6 +225,9 @@ function PendingSessionState(props: { sessionID: string }) {
   return (
     <SessionStatePanel>
       <SessionIdentityHeader sessionID={props.sessionID} />
+      <Show when={inAppShell}>
+        <AppChatWaiting />
+      </Show>
     </SessionStatePanel>
   )
 }

@@ -35,6 +35,7 @@
     "./message-file": "./src/components/message-file.ts",
     "./attachment-card": "./src/message/attachment-card.tsx",
     "./comment-card": "./src/message/comment-card.tsx",
+    "./markdown-place-links": "./src/components/markdown-place-links.ts",
     "./markdown-stream": "./src/components/markdown-stream.ts",
     "./markdown-cache": "./src/components/markdown-cache.tsx",
     "./line-comment-styles": "./src/components/line-comment-styles.ts",

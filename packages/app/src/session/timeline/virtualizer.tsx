@@ -57,6 +57,7 @@ import {
   MIN_OVERFLOW,
   needsEndProbe,
   ZOOM_SLACK,
+  isFollowing,
 } from "./machine"
 
 const fallbackItemSize = 60
@@ -312,7 +313,13 @@ export function createTimelineVirtualizer(input: Input) {
       }
 
       return observeElementRect(instance, (rect) => {
-        if (active()) reportRect?.(rect)
+        if (!active()) return
+        reportRect?.(rect)
+        const root = listRoot()
+
+        // A view that gets shorter, as when a phone's keyboard opens, keeps its top: one at the end goes to the new end.
+        if (root && !untrack(coldHidden) && isFollowing(input.follow.peek()) && !atReachableEnd(root))
+          virtualizer.scrollToEnd()
       })
     },
     // Route navigation detaches and reattaches the scroll element, which drops its offset.
@@ -1190,6 +1197,7 @@ export function createTimelineVirtualizer(input: Input) {
         >
           <button
             type="button"
+            data-slot="session-jump-to-latest"
             aria-label={language.t("session.messages.jumpToLatest")}
             class="pointer-events-auto flex items-center justify-center w-8 h-7 px-2 py-1.5 rounded-lg border-none cursor-pointer text-v2-text-text-base backdrop-blur-[2px] hover:bg-[linear-gradient(var(--v2-overlay-simple-overlay-hover),var(--v2-overlay-simple-overlay-hover))] active:bg-[linear-gradient(var(--v2-overlay-simple-overlay-pressed),var(--v2-overlay-simple-overlay-pressed))]"
             style={{

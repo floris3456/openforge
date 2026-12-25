@@ -20,17 +20,22 @@ function createFixture(initial: Record<string, Session> = {}) {
   const resolves: string[] = []
   const messageSyncs: string[] = []
   const pendingSyncs: string[] = []
+  const invalidated: string[] = []
+  const children: boolean[] = []
   const messages = { syncs: messageSyncs, ...Promise.withResolvers<void>() }
   const pending = { syncs: pendingSyncs }
 
   return {
     resolves,
+    children,
+    invalidated,
     messages,
     pending,
     sessions: {
       get: (id: string) => cache()[id],
-      sync: (id: string) => {
+      sync: (id: string, options?: { children?: boolean }) => {
         resolves.push(id)
+        children.push(!!options?.children)
         const entry = deferred.get(id) ?? Promise.withResolvers<void>()
         deferred.set(id, entry)
 
@@ -42,6 +47,7 @@ function createFixture(initial: Record<string, Session> = {}) {
 
           return messages.promise
         },
+        invalidate: (id: string) => void invalidated.push(`message:${id}`),
       },
       pending: {
         sync: (id: string) => {
@@ -49,6 +55,7 @@ function createFixture(initial: Record<string, Session> = {}) {
 
           return Promise.resolve()
         },
+        invalidate: (id: string) => void invalidated.push(`pending:${id}`),
       },
     },
     settle(id: string, directory = `/dir/${id}`) {
@@ -345,6 +352,70 @@ test("a prepared session loads once its promotion settles, not when its cache en
 
     dispose()
   })
+})
+
+test("a session whose connection doesn't come is read without it, and again once it is there", async () => {
+  jest.useFakeTimers()
+
+  await createRoot(async (dispose) => {
+    const fixture = createFixture()
+    const [connection, setConnection] = createStore({ connected: false })
+
+    const current = createSessionResolution(
+      () => "ses_a",
+      () => fixture.sessions,
+      { children: true, connected: () => connection.connected, patienceMs: 1_500 },
+    )
+
+    jest.advanceTimersByTime(1_499)
+    expect(fixture.resolves).toEqual([])
+    jest.advanceTimersByTime(1)
+    expect(fixture.resolves).toEqual(["ses_a"])
+    expect(fixture.children).toEqual([false])
+    expect(fixture.messages.syncs).toEqual(["ses_a"])
+    expect(fixture.invalidated).toEqual([])
+    fixture.settle("ses_a")
+    await flush()
+    expect(resolved(current())).toEqual(sessionOf("ses_a"))
+
+    setConnection("connected", true)
+    expect(resolved(current())).toEqual(sessionOf("ses_a"))
+    expect(fixture.invalidated).toEqual(["message:ses_a", "pending:ses_a"])
+    expect(fixture.children).toEqual([false, true])
+    expect(fixture.messages.syncs).toEqual(["ses_a", "ses_a"])
+
+    setConnection("connected", false)
+    setConnection("connected", true)
+    expect(fixture.invalidated).toEqual(["message:ses_a", "pending:ses_a"])
+    dispose()
+  })
+
+  jest.useRealTimers()
+})
+
+test("a session whose connection comes in time is read once", () => {
+  jest.useFakeTimers()
+
+  createRoot((dispose) => {
+    const fixture = createFixture()
+    const [connection, setConnection] = createStore({ connected: false })
+
+    createSessionResolution(
+      () => "ses_a",
+      () => fixture.sessions,
+      { children: true, connected: () => connection.connected, patienceMs: 1_500 },
+    )
+
+    jest.advanceTimersByTime(200)
+    setConnection("connected", true)
+    jest.advanceTimersByTime(5_000)
+    expect(fixture.resolves).toEqual(["ses_a"])
+    expect(fixture.children).toEqual([true])
+    expect(fixture.invalidated).toEqual([])
+    dispose()
+  })
+
+  jest.useRealTimers()
 })
 
 test("an uncached session that never resolves shows as unreachable, and unmounting stops the timeout", () => {

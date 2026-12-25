@@ -1,5 +1,6 @@
 import type { IconProps } from "@opencode/ui/icon"
 import { createContext, useContext, type ParentProps } from "solid-js"
+import type { PlaceLinks } from "../components/markdown-place-links"
 import type { SessionReferenceMenu } from "../components/markdown-session-links"
 
 export type ReadMarkdownImage = (path: string, signal: AbortSignal) => Promise<Blob | undefined>
@@ -63,6 +64,7 @@ const context = createContext<{
   readonly openSession?: (sessionID: string) => void
   readonly sessionTitle?: (sessionID: string) => string | undefined
   readonly sessionMenu?: SessionReferenceMenu
+  readonly placeLinks?: PlaceLinks
   readonly codeBlocks?: MarkdownCodeBlocks
   readonly codeWrap?: boolean
 }>()
@@ -76,6 +78,8 @@ export function MarkdownProvider(
     openSession?: (id: string) => void
     sessionTitle?: (id: string) => string | undefined
     sessionMenu?: SessionReferenceMenu
+    /** Words that name a place outside the chat; inherited when omitted. */
+    placeLinks?: PlaceLinks
     /** Content for code blocks; inherited when omitted. `false` turns it off below, e.g. inside such content. */
     codeBlocks?: MarkdownCodeBlocks | false
     /** Whether code blocks wrap long lines by default; inherited when omitted. Each block can still switch. */
@@ -107,6 +111,9 @@ export function MarkdownProvider(
         },
         get sessionMenu() {
           return props.sessionMenu ?? parent?.sessionMenu
+        },
+        get placeLinks() {
+          return props.placeLinks ?? parent?.placeLinks
         },
         get codeBlocks() {
           if (props.codeBlocks === false) return undefined

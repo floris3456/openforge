@@ -164,13 +164,17 @@ function ComposerModelControl(props: {
         <Show when={props.label.provider}>
           {(name) => (
             <>
-              <bdi class="min-w-0 shrink-[2] truncate text-v2-text-text-faint">{name()}</bdi>
+              <bdi data-slot="composer-model-provider" class="min-w-0 shrink-[2] truncate text-v2-text-text-faint">
+                {name()}
+              </bdi>
               <Slash />
               <span class="sr-only">{" / "}</span>
             </>
           )}
         </Show>
-        <bdi class="min-w-0 truncate">{props.label.model}</bdi>
+        <bdi data-slot="composer-model-name" class="min-w-0 truncate">
+          {props.label.model}
+        </bdi>
       </span>
       <span class="-ml-0.5 -mr-1 flex shrink-0">
         <Icon name="chevron-down" />

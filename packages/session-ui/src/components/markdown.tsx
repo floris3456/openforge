@@ -72,6 +72,7 @@ import { createMarkdownImages } from "./markdown-image"
 import { createImagePreview } from "./image-preview"
 import { createDiagramPreview } from "./diagram-preview"
 import { setupFragmentLinks } from "./markdown-fragment-links"
+import { markPlaceLinks, setupPlaceLinks, type PlaceLinks } from "./markdown-place-links"
 import { markSessionLinks, sessionReferenceClipboardText, setupSessionLinks } from "./markdown-session-links"
 import { markdownClipboardHtml } from "./markdown-clipboard"
 import { createCopyFeedback } from "./copy"
@@ -1158,6 +1159,7 @@ export function Markdown(
   let diagramCleanup: (() => void) | undefined
   let faviconCleanup: (() => void) | undefined
   let sessionLinkCleanup: (() => void) | undefined
+  let placeLinkCleanup: (() => void) | undefined
   let fragmentLinkCleanup: (() => void) | undefined
   let readImage: ReadMarkdownImage | undefined
   let images: ReturnType<typeof createMarkdownImages> | undefined
@@ -1220,6 +1222,7 @@ export function Markdown(
     activeCodeKeys.clear()
     nextCodeKeys.forEach((key) => activeCodeKeys.add(key))
     const sessionLinks = markdown?.sessionTitle
+    const placeLinks = markdown?.placeLinks
     const localFileExists = markdown?.localFileExists
 
     renderedEvent.reused = content.length === renderedBlocks.length
@@ -1240,6 +1243,7 @@ export function Markdown(
             wrapDefault,
             plugins,
             sessionLinks,
+            placeLinks,
             lifetime.signal,
             markdown?.appLinks,
             localFileExists,
@@ -1260,6 +1264,8 @@ export function Markdown(
       })
 
     if (sessionLinks) markSessionLinks(container, sessionLinks)
+
+    if (placeLinks) markPlaceLinks(container, placeLinks)
 
     while (container.children.length > content.length) {
       const child = container.lastElementChild
@@ -1306,6 +1312,8 @@ export function Markdown(
         () => markdown?.sessionMenu,
       )
 
+    if (!placeLinkCleanup && placeLinks) placeLinkCleanup = setupPlaceLinks(container, () => markdown?.placeLinks)
+
     if (!fragmentLinkCleanup) fragmentLinkCleanup = setupFragmentLinks(container)
 
     if (!faviconCleanup) faviconCleanup = setupExternalLinkFavicons(container)
@@ -1329,6 +1337,8 @@ export function Markdown(
     if (diagramCleanup) diagramCleanup()
 
     if (sessionLinkCleanup) sessionLinkCleanup()
+
+    if (placeLinkCleanup) placeLinkCleanup()
 
     if (fragmentLinkCleanup) fragmentLinkCleanup()
 
@@ -1412,6 +1422,7 @@ function updateBlock(
   wrapDefault: () => boolean,
   plugins: CodePlugins | undefined,
   sessionLinks: ((id: string) => string | undefined) | undefined,
+  placeLinks: PlaceLinks | undefined,
   signal: AbortSignal,
   appLinks: boolean | undefined,
   localFileExists?: MarkdownLocalFileExists,
@@ -1459,6 +1470,8 @@ function updateBlock(
   wrapTables(source)
 
   if (sessionLinks) markSessionLinks(source, sessionLinks)
+
+  if (placeLinks) markPlaceLinks(source, placeLinks)
   markExternalLinkFavicons(source)
 
   if (rendered) {

@@ -9,6 +9,8 @@ import { PlatformProvider } from "@/runtime/platform/platform"
 import { createWebPlatform } from "@/runtime/platform/web"
 import { isStandalone, PwaRoutePersistence, restorePwaRoute } from "@/runtime/platform/pwa"
 import { KeyboardInsets } from "@/runtime/platform/keyboard"
+import { inAppShell } from "@/app-shell/bridge"
+import { AppShellBridge } from "@/app-shell/shell"
 import en from "@/runtime/i18n/en"
 import zh from "@/runtime/i18n/zh"
 import { authFromToken } from "@/runtime/server/api"
@@ -53,7 +55,8 @@ const clearAuthToken = () => {
 // package.json carries the last stable version on every channel, so the server's build passes its own release.
 const web = createWebPlatform(import.meta.env.VITE_OPENCODE_VERSION ?? pkg.version)
 
-if (import.meta.env.PROD && "serviceWorker" in navigator) {
+// Inside the phone app the files are the app's own: a worker would fetch the server's and answer with those from then on.
+if (import.meta.env.PROD && !inAppShell && "serviceWorker" in navigator) {
   window.addEventListener("load", () => void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`), {
     once: true,
   })
@@ -108,7 +111,7 @@ if (root instanceof HTMLElement && root.dataset.opencodeMounted === undefined) {
               canonicalLocalServer={server ? ServerConnection.key(server) : undefined}
               servers={server ? [server] : []}
             >
-              <KeyboardInsets />
+              {inAppShell ? <AppShellBridge /> : <KeyboardInsets />}
               <SessionTokenKeeper />
               {standalone && <PwaRoutePersistence />}
             </AppInterface>

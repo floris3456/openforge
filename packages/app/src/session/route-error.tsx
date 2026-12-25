@@ -1,6 +1,7 @@
 import { Button } from "@opencode/ui/button"
 import { createMemo, Show } from "solid-js"
 import { ErrorPage } from "@/shell/errors/error"
+import { leavePanel } from "@/app-shell/shell"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServer } from "@/runtime/server/current"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
@@ -46,6 +47,10 @@ export function SessionNotFoundPanel(props: { sessionID: string; serverKey: Serv
     return conn ? server.label(conn) : props.serverKey
   })
 
+  const leave = leavePanel(language, () =>
+    tabs.removeSessionTab({ server: props.serverKey, sessionId: props.sessionID }),
+  )
+
   return (
     <div class="flex-1 min-h-0 overflow-hidden">
       <div class="h-full px-6 pb-42 -mt-4 flex flex-col items-center justify-center text-center gap-4">
@@ -59,13 +64,8 @@ export function SessionNotFoundPanel(props: { sessionID: string; serverKey: Serv
             {props.sessionID}
           </code>
         </div>
-        <Button
-          variant="neutral"
-          size="normal"
-          icon="close"
-          onClick={() => tabs.removeSessionTab({ server: props.serverKey, sessionId: props.sessionID })}
-        >
-          {language.t("session.error.notFound.closeTab")}
+        <Button variant="neutral" size="normal" icon={leave.icon} onClick={leave.run}>
+          {leave.label}
         </Button>
       </div>
     </div>

@@ -738,9 +738,9 @@ describe("what a round says to the person", () => {
 // picture had begun an outline, and until Esc no answer and no arrow did anything.
 describe("whatever is in hand, an answer and a move do what they say", () => {
   const THREE = [
-    [36, 5],
-    [50, 5],
-    [43, 13],
+    [36, 13],
+    [50, 13],
+    [43, 21],
   ] as const
   type Setup = Awaited<ReturnType<typeof screen>>["setup"]
   const outline = async (setup: Setup, points: readonly (readonly [number, number])[]) => {
@@ -843,9 +843,9 @@ describe("whatever is in hand, an answer and a move do what they say", () => {
     setup.app.mockInput.pressEnter()
     await until(() => noteWrites(fake).length === 1, 5_000)
     expect((noteWrites(fake)[0]![2] as { points: unknown }).points).toEqual([
-      [718, 145],
-      [993, 145],
-      [856, 475],
+      [718, 173],
+      [993, 173],
+      [856, 503],
     ])
   })
 
@@ -879,7 +879,7 @@ describe("whatever is in hand, an answer and a move do what they say", () => {
     await setup.frame((frame) => frame.includes("Which size should the counter be?"))
     setup.app.mockInput.pressArrow("left")
     await setup.frame((frame) => frame.includes("make this bold"))
-    await outline(setup, [...THREE, [36, 13]])
+    await outline(setup, [...THREE, [36, 21]])
     setup.app.mockInput.pressKey("z", { ctrl: true })
     await Bun.sleep(20)
     setup.app.mockInput.pressEnter()
@@ -895,11 +895,10 @@ describe("whatever is in hand, an answer and a move do what they say", () => {
     fake.review.reviews[TASK] = review({ rounds: [{ ...first, items: first.items.slice(0, 1) }] })
     openReview(setup.dialog, { sessionID: CHAT, task: TASK })
     await setup.frame((frame) => frame.includes("1 Main · make this bold"))
-    // The panel is as high as its one picture, 22 rows inside its frame.
     await outline(setup, [
-      [36, 10],
-      [50, 10],
-      [43, 16],
+      [36, 18],
+      [50, 18],
+      [43, 24],
     ])
     setup.app.mockInput.pressKey("p")
     await setup.frame((frame) => frame.includes("Comment on the whole review") && frame.includes(DROPPED))
@@ -948,7 +947,7 @@ describe("whatever is in hand, an answer and a move do what they say", () => {
   test("a box just drawn stays selected, and P answers the item with the box kept", async () => {
     const { setup, fake } = await opened()
     await using _ = setup
-    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await setup.app.mockMouse.drag(...cell(10, 18), ...cell(19, 22))
     await setup.frame((frame) => frame.includes("Del  remove"))
     setup.app.mockInput.pressKey("p")
     await setup.frame((frame) => frame.includes("Which size should the counter be?"))
@@ -1033,8 +1032,8 @@ describe("whatever is in hand, an answer and a move do what they say", () => {
     setup.app.mockInput.pressKey("c")
     await typing(setup)
     await setup.app.mockInput.typeText("too ")
-    await setup.app.mockMouse.moveTo(...cell(20, 12))
-    await setup.app.mockMouse.moveTo(...cell(24, 14))
+    await setup.app.mockMouse.moveTo(...cell(20, 20))
+    await setup.app.mockMouse.moveTo(...cell(24, 22))
     await setup.app.mockInput.typeText("pale")
     await setup.frame((frame) => frame.includes("too pale"))
     expect(writes(fake)).toEqual([])
@@ -1196,7 +1195,7 @@ describe("the room of a round of pictures", () => {
   test("the signs stand on the small picture: its number, its answer, how many notes are on show", async () => {
     const { setup } = await pictures(3)
     await using _ = setup
-    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await setup.app.mockMouse.drag(...cell(10, 18), ...cell(19, 22))
     await setup.frame((frame) => barOf(frame).signs(1)?.notes === "2")
     setup.app.mockInput.pressEscape()
     setup.app.mockInput.pressKey("d")
@@ -1574,7 +1573,7 @@ describe("the room of a round of pictures", () => {
     setup.app.mockInput.pressKey("c")
     await until(() => setup.app.renderer.currentFocusedEditor !== null, 5_000)
     await setup.app.mockInput.typeText("too ")
-    await setup.app.mockMouse.scroll(...cell(20, 10), "up")
+    await setup.app.mockMouse.scroll(...cell(20, 18), "up")
     await setup.app.mockInput.typeText("dark")
     expect(barAt(await setup.frame((frame) => frame.includes("too dark")))).toEqual(small)
     setup.app.mockInput.pressEscape()
@@ -1604,16 +1603,16 @@ describe("the room of a round of pictures", () => {
 })
 
 describe("notes on a picture", () => {
-  // Hand-worked: inside tmux a cell is 10 × 21 px, the room 610 × 798 px, the picture shown at 0.5083 under two rows of
-  // words, from 42 px; outside it this terminal tells no cell, so 9 × 20 px, at 0.4575 from 40 px.
+  // Hand-worked: inside tmux a cell is 10 × 21 px, the room 610 × 798 px, the picture shown at 0.5083 in its
+  // middle, from 195.7 px; outside it this terminal tells no cell, so 9 × 20 px, at 0.4575 from 197 px.
   for (const [where, tmux, box] of [
-    ["inside tmux", true, { x: 197, y: 330, w: 196, h: 207 }],
-    ["outside tmux", false, { x: 197, y: 350, w: 196, h: 218 }],
+    ["inside tmux", true, { x: 197, y: 359, w: 196, h: 206 }],
+    ["outside tmux", false, { x: 197, y: 356, w: 196, h: 219 }],
   ] as const)
     test(`a drag keeps a box in the picture's pixels at once, without words, ${where}`, async () => {
       const { setup, fake } = await opened({ tmux })
       await using _ = setup
-      await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+      await setup.app.mockMouse.drag(...cell(10, 18), ...cell(19, 22))
       await until(() => noteWrites(fake).length === 1, 5_000)
       const [method, path, body] = noteWrites(fake)[0]!
       expect(method).toBe("PUT")
@@ -1628,15 +1627,15 @@ describe("notes on a picture", () => {
     const { setup, fake } = await opened()
     await using _ = setup
     for (const [column, row] of [
-      [36, 5],
-      [50, 5],
-      [43, 13],
+      [36, 13],
+      [50, 13],
+      [43, 21],
     ])
       await setup.app.mockMouse.click(...cell(column, row))
     await setup.frame((frame) => frame.includes("Enter  close it") && frame.includes("Backspace  a point back"))
     // While it is drawn every other note hides.
     expect(setup.app.captureCharFrame()).not.toContain("make this bold")
-    await setup.app.mockMouse.click(...cell(36, 5))
+    await setup.app.mockMouse.click(...cell(36, 13))
     await until(() => noteWrites(fake).length === 1, 5_000)
     expect(noteWrites(fake)[0]![2]).toEqual({
       item: 1,
@@ -1647,9 +1646,9 @@ describe("notes on a picture", () => {
       w: 275,
       h: 330,
       points: [
-        [718, 145],
-        [993, 145],
-        [856, 475],
+        [718, 173],
+        [993, 173],
+        [856, 503],
       ],
     })
   })
@@ -1658,10 +1657,10 @@ describe("notes on a picture", () => {
     const { setup, fake } = await opened()
     await using _ = setup
     for (const [column, row] of [
-      [36, 5],
-      [50, 5],
-      [55, 17],
-      [43, 13],
+      [36, 13],
+      [50, 13],
+      [55, 25],
+      [43, 21],
     ])
       await setup.app.mockMouse.click(...cell(column, row))
     setup.app.mockInput.pressBackspace()
@@ -1669,7 +1668,7 @@ describe("notes on a picture", () => {
     setup.app.mockInput.pressEnter()
     await until(() => noteWrites(fake).length === 1, 5_000)
     expect((noteWrites(fake)[0]![2] as { points: unknown[] }).points).toHaveLength(3)
-    await setup.app.mockMouse.click(...cell(36, 17))
+    await setup.app.mockMouse.click(...cell(36, 25))
     await setup.frame((frame) => frame.includes("Esc  drop it"))
     setup.app.mockInput.pressEscape()
     await setup.frame((frame) => frame.includes("Drag  box"))
@@ -1679,7 +1678,7 @@ describe("notes on a picture", () => {
   test("a mark is edited in a box under it, removed with Delete, brought back with Ctrl+Z", async () => {
     const { setup, fake } = await opened()
     await using _ = setup
-    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await setup.app.mockMouse.drag(...cell(10, 18), ...cell(19, 22))
     await until(() => noteWrites(fake).length === 1, 5_000)
     const [, path, made] = noteWrites(fake)[0]!
     // Selected once made: Enter opens its words.
@@ -1709,10 +1708,10 @@ describe("notes on a picture", () => {
   test("a right click on a mark opens its menu, whose Delete removes it", async () => {
     const { setup, fake } = await opened()
     await using _ = setup
-    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await setup.app.mockMouse.drag(...cell(10, 18), ...cell(19, 22))
     await until(() => noteWrites(fake).length === 1, 5_000)
     setup.app.mockInput.pressEscape()
-    await setup.app.mockMouse.click(...cell(14, 12), 2)
+    await setup.app.mockMouse.click(...cell(14, 20), 2)
     const frame = await setup.frame((frame) => frame.includes(" Delete  Del "))
     const row = frame.split("\n").findIndex((line) => line.includes(" Delete  Del "))
     await setup.app.mockMouse.click(columnOf(frame.split("\n")[row]!, " Delete ") + 2, row)
@@ -1740,15 +1739,15 @@ describe("notes on a picture", () => {
   test("Shift+arrows size a selected mark by one screen pixel, Alt+arrows move it", async () => {
     const { setup, fake } = await opened()
     await using _ = setup
-    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await setup.app.mockMouse.drag(...cell(10, 18), ...cell(19, 22))
     await until(() => noteWrites(fake).length === 1, 5_000)
     setup.app.mockInput.pressArrow("right", { shift: true })
     await until(() => noteWrites(fake).length === 2, 5_000)
     // One screen pixel at 0.5083 is two of the picture's.
-    expect(noteWrites(fake)[1]![2]).toMatchObject({ x: 197, y: 330, w: 198, h: 207 })
+    expect(noteWrites(fake)[1]![2]).toMatchObject({ x: 197, y: 359, w: 198, h: 206 })
     setup.app.mockInput.pressArrow("down", { meta: true })
     await until(() => noteWrites(fake).length === 3, 5_000)
-    expect(noteWrites(fake)[2]![2]).toMatchObject({ x: 197, y: 332, w: 198, h: 207 })
+    expect(noteWrites(fake)[2]![2]).toMatchObject({ x: 197, y: 361, w: 198, h: 206 })
   })
 
   test("+ zooms both pictures in, so the same drag is finer; 0 fits them again", async () => {
@@ -1756,7 +1755,7 @@ describe("notes on a picture", () => {
     await using _ = setup
     setup.app.mockInput.pressKey("+")
     await setup.frame((frame) => frame.includes("zoom 1.3×"))
-    await setup.app.mockMouse.drag(...cell(10, 10), ...cell(19, 14))
+    await setup.app.mockMouse.drag(...cell(10, 18), ...cell(19, 22))
     await until(() => noteWrites(fake).length === 1, 5_000)
     const zoomedBox = noteWrites(fake)[0]![2] as { w: number }
     expect(zoomedBox.w).toBeLessThan(196)
@@ -1772,7 +1771,7 @@ describe("notes on a picture", () => {
     setup.app.mockInput.pressKey("t")
     await setup.frame((frame) => !frame.includes("Result · after.png"))
     // The pointer on the picture's bottom right: the agent's mark, top left, leaves the view.
-    for (let turn = 0; turn < 8; turn++) await setup.app.mockMouse.scroll(...cell(58, 18), "up")
+    for (let turn = 0; turn < 8; turn++) await setup.app.mockMouse.scroll(...cell(58, 26), "up")
     await setup.frame((frame) => /zoom \d/.test(frame) && !frame.includes("make this bold"))
     setup.app.mockInput.pressKey("0")
     await setup.frame((frame) => frame.includes(" 1 Main · make this bold "))
@@ -1787,10 +1786,10 @@ describe("notes on a picture", () => {
     await Bun.sleep(50)
     const before = result().length
     // A drag of twelve moves on a clock that stands still: none goes until the clock moves on.
-    await setup.app.mockMouse.pressDown(...cell(10, 10))
+    await setup.app.mockMouse.pressDown(...cell(10, 18))
     for (let step = 1; step <= 12; step++)
-      await setup.app.mockMouse.emitMouseEvent("drag", ...cell(10 + step, 10 + Math.floor(step / 3)), 0, { delayMs: 1 })
-    await setup.app.mockMouse.release(...cell(22, 14))
+      await setup.app.mockMouse.emitMouseEvent("drag", ...cell(10 + step, 18 + Math.floor(step / 3)), 0, { delayMs: 1 })
+    await setup.app.mockMouse.release(...cell(22, 22))
     await until(() => noteWrites(fake).length === 1, 5_000)
     await Bun.sleep(50)
     expect(result().length).toBe(before)
@@ -1803,7 +1802,7 @@ describe("notes on a picture", () => {
     const body = noteWrites(fake)[0]![2] as { x: number; y: number; h: number }
     const scale = 610 / 1200
     const x = Math.round(body.x * scale + 1)
-    const y = Math.round((body.y + body.h / 2) * scale + 2 * 21)
+    const y = Math.round((body.y + body.h / 2) * scale + (798 - 800 * scale) / 2)
     const at = (y * 610 + x) * 4
     const lit = setup.theme.surface("dialog").text.base.toInts()
     expect(Array.from(last.rgba.subarray(at, at + 3))).toEqual(lit.slice(0, 3))

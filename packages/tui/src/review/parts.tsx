@@ -74,7 +74,7 @@ export function Header(props: {
       <text wrapMode="none" flexGrow={1} selectable={false}>
         <span style={{ fg: theme.text.muted }}>{left().counter}</span>
         {"  "}
-        <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{left().title}</span>
+        <b style={{ fg: theme.text.base }}>{left().title}</b>
         <Show when={left().parent}>
           <span style={{ fg: theme.text.muted }}>{`  in ${left().parent}`}</span>
         </Show>
@@ -120,7 +120,7 @@ export function Header(props: {
   )
 }
 
-// Figures three rows tall, as the dashboard's large count: its first number bold, the round's in thin lines.
+// Figures three rows tall, as the dashboard's large count: its first number bold, the round's lighter.
 // prettier-ignore
 const BOLD: Record<string, readonly [string, string, string]> = {
   "0": ["█▀█", "█ █", "▀▀▀"], "1": ["▀█ ", " █ ", "▀▀▀"], "2": ["▀▀█", "█▀▀", "▀▀▀"], "3": ["▀▀█", " ▀█", "▀▀▀"],
@@ -129,9 +129,9 @@ const BOLD: Record<string, readonly [string, string, string]> = {
 }
 // prettier-ignore
 const THIN: Record<string, readonly [string, string, string]> = {
-  "0": ["┌─┐", "│ │", "└─┘"], "1": ["╶┐ ", " │ ", "╶┴╴"], "2": ["╶─┐", "┌─┘", "└─╴"], "3": ["╶─┐", "╶─┤", "╶─┘"],
-  "4": ["╷ ╷", "└─┤", "  ╵"], "5": ["┌─╴", "└─┐", "╶─┘"], "6": ["┌─╴", "├─┐", "└─┘"], "7": ["╶─┐", "  │", "  ╵"],
-  "8": ["┌─┐", "├─┤", "└─┘"], "9": ["┌─┐", "└─┤", "╶─┘"],
+  "0": ["┏━┓", "┃ ┃", "┗━┛"], "1": ["╺┓ ", " ┃ ", "╺┻╸"], "2": ["╺━┓", "┏━┛", "┗━╸"], "3": ["╺━┓", "╺━┫", "╺━┛"],
+  "4": ["╻ ╻", "┗━┫", "  ╹"], "5": ["┏━╸", "┗━┓", "╺━┛"], "6": ["┏━╸", "┣━┓", "┗━┛"], "7": ["╺━┓", "  ┃", "  ╹"],
+  "8": ["┏━┓", "┣━┫", "┗━┛"], "9": ["┏━┓", "┗━┫", "╺━┛"],
 }
 const STROKE = ["  ╱", " ╱ ", "╱  "]
 
@@ -270,12 +270,13 @@ export function StripLine(props: {
     return props.name.length + props.about.length + whole.length + 4 <= width() ? whole : signs("‹", "›")
   }
   const room = () => width() - (more() ? more().length + 2 : 0)
-  // The name gives way to who answered it; who only sent it gives way to the name.
+  // The name gives way to who answered it, which is told whole or in its first word; who only sent it gives way to it.
   const words = () => {
-    const beside = Math.max(ABOUT_LEAST, props.judged ? props.about.length : 0)
-    const name = cut(props.name, props.judged && room() - beside - 2 >= ABOUT_LEAST ? room() - beside - 2 : room())
+    const whole = room() - props.about.length - 2 >= ABOUT_LEAST
+    const about = props.judged && !whole ? props.about.split(" ")[0]! : props.about
+    const name = cut(props.name, props.judged ? Math.max(ABOUT_LEAST, room() - about.length - 2) : room())
     const left = room() - name.length - 2
-    return { name, about: left >= Math.min(ABOUT_LEAST, props.about.length) ? cut(props.about, left) : "" }
+    return { name, about: left >= Math.min(ABOUT_LEAST, about.length) ? cut(about, left) : "" }
   }
   return (
     <box
@@ -291,7 +292,7 @@ export function StripLine(props: {
       <Switch
         fallback={
           <text wrapMode="none" height={1} flexGrow={1}>
-            <span style={{ fg: theme.text.base, attributes: TextAttributes.BOLD }}>{words().name}</span>
+            <b style={{ fg: theme.text.base }}>{words().name}</b>
             <span style={{ fg: props.judged ? props.colourOf(props.judged) : theme.text.muted }}>{`  ${words().about}`}</span>
           </text>
         }
@@ -464,7 +465,7 @@ export function Strip(props: {
                   top={0}
                   zIndex={1}
                   fg={theme.background.base}
-                  bg={theme.text.formfield.selected}
+                  bg={theme.text.feedback.info.base}
                   attributes={TextAttributes.BOLD}
                   wrapMode="none"
                   selectable={false}
@@ -511,9 +512,7 @@ export function Comment(props: {
   return (
     <box position="absolute" left={props.place.left} top={0} width={props.place.width}>
       <text wrapMode="none" height={1}>
-        <span style={{ fg: props.warn ? theme.text.feedback.warning.base : theme.text.base, attributes: TextAttributes.BOLD }}>
-          {title()}
-        </span>
+        <b style={{ fg: props.warn ? theme.text.feedback.warning.base : theme.text.base }}>{title()}</b>
         <Show when={cap()}>
           {" "}
           <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}>{cap()}</span>

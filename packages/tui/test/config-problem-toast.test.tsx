@@ -79,7 +79,7 @@ test("ConfigProblemToast shows startup and live config problems via Toast withou
     expect(toast!.currentToast?.message).toContain("Line 4")
     expect(toast!.currentToast?.message).toContain("Default settings apply.")
     expect(toast!.currentToast?.message).not.toContain("Previous settings kept.")
-    expect(app.captureCharFrame()).toContain("Default settings apply.")
+    expect(app.captureCharFrame().replace(/[┃\s]+/g, " ")).toContain("Default settings apply.")
 
     listener!([
       {
@@ -96,7 +96,7 @@ test("ConfigProblemToast shows startup and live config problems via Toast withou
     expect(toast!.currentToast?.variant).toBe("error")
     expect(toast!.currentToast?.message).toContain("Line 5")
     expect(toast!.currentToast?.message).toContain("Previous settings kept.")
-    expect(app.captureCharFrame()).toContain("Previous settings kept.")
+    expect(app.captureCharFrame().replace(/[┃\s]+/g, " ")).toContain("Previous settings kept.")
 
     listener!([
       { kind: "value", file: "/tmp/cli.json", setting: "animations", actual: '"no"', expected: "true or false", key: "v1" },

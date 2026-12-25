@@ -22,10 +22,23 @@ const ANSWERED_MS = 5_000
 
 type Host = Pick<HostClipboardService, "read"> & Partial<Pick<HostClipboardService, "dispose">>
 
-/** What the person runs here to reach that machine: ssh, the program of `--via`, or openforge itself, also in tmux. */
+const CONTAINERS = new Set(["docker", "podman"])
+const REMOTE_CONTAINER_FLAGS = new Set(["--context", "-c", "--host", "-H"])
+
+/** What the person runs here to reach that machine: ssh, the programs of `--via`, or openforge itself, also in tmux. */
 export function programs(route: Relay.Route | undefined) {
   if (route === undefined) return [Product.binary, "tmux"]
-  return ["target" in route ? "ssh" : path.basename(route.via[0] ?? "")]
+  if ("target" in route) return ["ssh"]
+  const execAt = route.via.indexOf("exec")
+  const head = execAt === -1 ? route.via : route.via.slice(0, execAt)
+  const first = path.basename(head[0] ?? "")
+  const found = [first]
+  for (const word of head.slice(1)) {
+    const name = path.basename(word)
+    if (CONTAINERS.has(name)) found.push(name)
+  }
+  if (CONTAINERS.has(first) && head.some((word) => REMOTE_CONTAINER_FLAGS.has(word))) found.push("ssh")
+  return [...new Set(found)]
 }
 
 export type Active = Follow.ClipboardOf & { readonly dispose: () => void }

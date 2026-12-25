@@ -947,6 +947,27 @@ describe("EditTool in a repository with areas", () => {
     ),
   )
 
+  it.live("edits what the file leaves open in an area, a part of a file too, and refuses the rest of the area", () =>
+    withTempDir((tmp) =>
+      areasRepository(tmp.path, [
+        { paths: ["library/cars/smoke.py"] },
+        { paths: ["library/cars/shared.py", ".opencode/areas.json"], only: ["set_smoke"] },
+      ]).pipe(
+        Effect.andThen(
+          withTool(tmp.path, makeEditFixture(), (registry) =>
+            Effect.forEach(
+              ["library/cars/smoke.py", "library/cars/shared.py", "library/cars/van.py", ".opencode/areas.json"],
+              (file) => executeTool(registry, call({ path: file, oldString: "before", newString: "after" })),
+            ),
+          ),
+        ),
+        Effect.map((settled) =>
+          expect(settled.map((result) => result.status)).toEqual(["completed", "completed", "error", "error"]),
+        ),
+      ),
+    ),
+  )
+
   it.live("refuses an edit of the areas file itself", () =>
     withTempDir((tmp) =>
       areasRepository(tmp.path).pipe(

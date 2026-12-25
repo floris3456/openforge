@@ -67,3 +67,71 @@ test("mini handler passes resolved CLI keybinds to the runtime", async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test("mini handler routes cli.json problems through config.onProblem instead of writing to stderr", async () => {
+  const root = await Bun.$`mktemp -d`.text().then((value) => value.trim())
+  const configDirectory = path.join(root, "config")
+  const stateDirectory = path.join(root, "state")
+  await mkdir(configDirectory, { recursive: true })
+  await Bun.write(
+    path.join(configDirectory, "cli.json"),
+    JSON.stringify({
+      leader: { timeout: "soon" },
+      animations: false,
+    }),
+  )
+  const receivedProblems: unknown[] = []
+  const mini = await import("../src/mini")
+  mock.module("../src/mini", () => ({
+    ...mini,
+    validateMiniTerminal() {},
+    runMini(input: Pick<MiniCommandInput, "config">) {
+      const unsub = input.config?.onProblem?.((problems) => receivedProblems.push(...problems))
+      unsub?.()
+      return Promise.resolve()
+    },
+  }))
+  const handler = (await import("../src/commands/handlers/mini")).default
+  const server = Bun.serve({
+    port: 0,
+    fetch: () => Response.json({ version: OPENCODE_VERSION, pid: process.pid, urls: [] }),
+  })
+  const stderrChunks: string[] = []
+  const originalWrite = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderrChunks.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+    return true
+  }) as typeof process.stderr.write
+
+  try {
+    await Effect.runPromise(
+      handler({
+        continue: false,
+        session: Option.none(),
+        fork: false,
+        replay: true as never,
+        replayLimit: Option.none(),
+        model: Option.none(),
+        agent: Option.none(),
+        prompt: Option.none(),
+        demo: false,
+      }).pipe(
+        Effect.provideService(Server, Option.some(server.url.toString())),
+        Effect.provide(Config.layer),
+        Effect.provide(Global.layerWith({ config: configDirectory, state: stateDirectory })),
+        Effect.provide(NodeFileSystem.layer),
+        Effect.scoped,
+      ),
+    )
+
+    expect(stderrChunks.join("")).toBe("")
+    expect(receivedProblems).toContainEqual(
+      expect.objectContaining({ kind: "value", setting: "leader.timeout", actual: '"soon"' }),
+    )
+  } finally {
+    process.stderr.write = originalWrite
+    server.stop(true)
+    mock.restore()
+    await rm(root, { recursive: true, force: true })
+  }
+})

@@ -82,7 +82,7 @@ type RunFooterOptions = {
   readFile?: ReadPicture
   /** The clipboard of the computer the person sits at, through the service. */
   askClipboard?: AskClipboard
-  config?: Partial<Pick<Config.Interface, "path" | "get">>
+  config?: Partial<Pick<Config.Interface, "path" | "get" | "onProblem">>
   agents: RunAgent[]
   references: RunReference[]
   wrote?: boolean

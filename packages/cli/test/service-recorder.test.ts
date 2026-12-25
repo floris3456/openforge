@@ -1,5 +1,6 @@
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { ServiceRecorder } from "../src/service-recorder"
@@ -46,6 +47,15 @@ linuxTest("records a stall of the event loop with what the main thread did", asy
     expect(stalls, lines.join("\n")).toHaveLength(2)
     expect(stalls[0]).toContain("main thread R (computing")
     expect(stalls[1]).toContain("main thread S (asleep")
+    // What it did at each look, not only at the first.
+    const looks = lines.flatMap((line) => / resumed: .*; (\d+) looks: (\d+)% (\S+)/.exec(line)?.slice(1) ?? [])
+    expect(looks, lines.join("\n")).toHaveLength(6)
+    expect(looks[2]).toBe("computing")
+    expect(looks[5]).toStartWith("futex")
+    for (const [count, share] of [looks.slice(0, 2), looks.slice(3, 5)]) {
+      expect(Number(count)).toBeGreaterThanOrEqual(5)
+      expect(Number(share)).toBeGreaterThanOrEqual(60)
+    }
     const [computed, slept] = lines.flatMap((line) => {
       const match =
         / resumed: the event loop ran again after ([\d.]+) s; meanwhile the main thread used ([\d.]+) s CPU/.exec(line)
@@ -86,6 +96,81 @@ test("names what the main thread ran in a stall", async () => {
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test("names the statement that held the database in a stall, without a value in it", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "openforge-service-recorder-"))
+  const file = path.join(directory, "service-record.log")
+  const stop = ServiceRecorder.watch(file, 200)
+  try {
+    await Bun.sleep(300)
+    // The driver wraps every connection's statements (sqlite.bun.ts), so a plain one is timed as the service's are.
+    await import("@opencode/core/database/database")
+    const db = new Database(":memory:")
+    const counted =
+      "with recursive n(i) as (select 1 union all select i + 1 from n where i < ?) select 'a secret', count(*) from n"
+    let rows = 1_000_000
+    for (;;) {
+      const began = performance.now()
+      db.query(counted).values(rows)
+      if (performance.now() - began > 400) break
+      rows *= 2
+      await Bun.sleep(300)
+    }
+    const line = await found(file, "stalled in", (line) => line.includes("database statement"))
+    expect(line).toContain(
+      "with recursive n(i) as (select ? union all select i + ? from n where i < ?) select ?, count(*) from n",
+    )
+    expect(line).not.toContain("a secret")
+  } finally {
+    await stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("says how many slow statements a stall had, and cuts a long one", () => {
+  const longest = { sql: `select\n  "a1" from t where x = 12 and y = 'it''s' ${"z ".repeat(300)}`, took: 900 }
+  expect(ServiceRecorder.statementsIn({ count: 1, took: 900, longest })).toStartWith(
+    'a database statement took 0.9 s: select "a1" from t where x = ? and y = ? z z',
+  )
+  const said = ServiceRecorder.statementsIn({ count: 3, took: 1500, longest })
+  expect(said).toStartWith("3 database statements took 1.5 s, the longest 0.9 s: select")
+  expect(said.length).toBeLessThan(470)
+})
+
+test("keeps the record bounded while it runs: its starts and ends, and the newest stalls", async () => {
+  const at = "2026-12-06T00:00:00.000Z 1"
+  const stalls = Array.from({ length: 2_000 }, (_, index) => `${at} stall: number ${index}\n`)
+  const text = `${at} start: 0.0.1: first\n${stalls.join("")}${at} exit: code 0\n`
+  const kept = ServiceRecorder.trimmed(text, 10_000)
+  expect(kept.length).toBeLessThanOrEqual(10_000)
+  expect(kept.split("\n").at(0)).toBe(`${at} start: 0.0.1: first`)
+  expect(kept).toEndWith(`${at} stall: number 1999\n${at} exit: code 0\n`)
+
+  const directory = await mkdtemp(path.join(os.tmpdir(), "openforge-service-recorder-"))
+  const file = path.join(directory, "service-record.log")
+  await writeFile(file, text)
+  const stop = ServiceRecorder.watch(file, 200, { limit: 20_000, kept: 10_000, every: 100 })
+  try {
+    const deadline = Date.now() + 10_000
+    while ((await stat(file)).size > 10_000 && Date.now() < deadline) await Bun.sleep(50)
+    expect(await readFile(file, "utf8")).toBe(kept)
+  } finally {
+    await stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+async function found(file: string, event: string, match: (line: string) => boolean) {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const line = (await readFile(file, "utf8").catch(() => ""))
+      .split("\n")
+      .find((line) => line.includes(` ${process.pid} ${event}: `) && match(line))
+    if (line) return line
+    await Bun.sleep(50)
+  }
+  throw new Error(`no ${event} line`)
+}
 
 function spinWithoutYielding(ms: number) {
   const end = performance.now() + ms

@@ -3,7 +3,7 @@ import { SqliteClient } from "@effect/sql-sqlite-bun"
 import { Layer } from "effect"
 import type { SqlClient } from "effect/sql"
 import { EventLoop } from "@opencode/ai/route"
-import { StatementTime } from "./statement-time.js"
+import { noteSlowStatement, StatementTime } from "./statement-time.js"
 
 /**
  * openforge (task 6aghfbm2zdq2): how many statements a connection keeps prepared. The client prepares every statement
@@ -33,7 +33,10 @@ Database.prototype.query = function (this: Database, sql: string) {
           return call.apply(statement, params)
         } finally {
           const took = performance.now() - began
-          if (took >= EventLoop.SLICE_MS) StatementTime.slow = Math.max(StatementTime.slow, took)
+          if (took >= EventLoop.SLICE_MS) {
+            StatementTime.slow = Math.max(StatementTime.slow, took)
+            noteSlowStatement(sql, took)
+          }
         }
       },
     })

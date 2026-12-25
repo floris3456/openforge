@@ -6,6 +6,7 @@ import type { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
 import { Terminals } from "@opencode/tui/terminals"
 import path from "node:path"
+import { Find } from "./find"
 import type { Follow } from "./follow"
 import type { Relay } from "./relay"
 
@@ -28,6 +29,23 @@ export function programs(route: Relay.Route | undefined) {
   return ["target" in route ? "ssh" : path.basename(route.via[0] ?? "")]
 }
 
+/**
+ * On a route over ssh into a container: whether a command enters that container without ssh, as `docker --context` does.
+ * Undefined on every other route, whose own program is the one way.
+ */
+export function container(route: Relay.Route | undefined) {
+  if (route === undefined || "target" in route || path.basename(route.via[0] ?? "") !== "ssh") return undefined
+  const name = entered(route.via)
+  if (name === undefined) return undefined
+  return (command: readonly string[]) =>
+    Find.CONTAINERS.includes(path.basename(command[0] ?? "")) && entered(command) === name
+}
+
+function entered(command: readonly string[]) {
+  const found = Find.route(command)
+  return found?.type === "via" && found.command.includes("exec") ? found.command.at(-1) : undefined
+}
+
 export type Active = Follow.ClipboardOf & { readonly dispose: () => void }
 
 const REFUSED: Attention.ClipboardReply = { type: "where", here: false, terminals: 0 }
@@ -43,7 +61,18 @@ export function create(input: {
   readonly desktop?: () => Promise<void>
 }): Active {
   const names = programs(input.route)
-  const pressed = input.pressed ?? (() => Terminals.pressedHere(names, input.keys))
+  const enters = container(input.route)
+  const leads =
+    enters &&
+    (async (processes: readonly Terminals.Process[]) => {
+      const found = await Promise.all(
+        processes
+          .filter((process) => process.tty !== undefined && Find.CONTAINERS.includes(process.program))
+          .map(async (process) => (enters(await Find.words(process.pid)) ? [process.pid] : [])),
+      )
+      return found.flat()
+    })
+  const pressed = input.pressed ?? (() => Terminals.pressedHere(names, input.keys, leads))
   const state = {
     /** When this computer last said yes, until its clipboard was read for it. */
     yes: undefined as number | undefined,

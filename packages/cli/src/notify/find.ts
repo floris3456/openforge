@@ -10,7 +10,7 @@ import { Relay } from "./relay"
 // `openforge notify --install --find <machine>`: the way to that machine, read off the command that shows openforge in a
 // terminal of this computer right now (`ssh host`, `docker exec -it box …`). The person needn't know or type it.
 
-const CONTAINERS = ["docker", "podman"]
+export const CONTAINERS = ["docker", "podman"]
 /** How long another machine may take to answer. */
 const ANSWER_MS = 20_000
 
@@ -98,7 +98,8 @@ export async function commands() {
   return Promise.all(running.map((process) => words(process.pid)))
 }
 
-async function words(pid: number) {
+/** The command a process runs, in words; none when it is gone. */
+export async function words(pid: number) {
   if (process.platform === "linux")
     return (await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "")).split("\0").slice(0, -1)
   return new Promise<string[]>((resolve) =>

@@ -26,14 +26,16 @@ export interface Process {
 
 /**
  * The terminals here in which one of `programs` runs: what leads to the other machine. Not one that came in over ssh
- * itself, since the person sits at the other end of that.
+ * itself, since the person sits at the other end of that. `also` are the pids of others that lead there.
  */
-export function running(processes: readonly Process[], programs: readonly string[]) {
+export function running(processes: readonly Process[], programs: readonly string[], also: readonly number[] = []) {
   const known = new Map(processes.map((process) => [process.pid, process]))
   return [
     ...new Set(
       processes.flatMap((process) =>
-        process.tty !== undefined && programs.includes(process.program) && !overSsh(process, known)
+        process.tty !== undefined &&
+        (programs.includes(process.program) || also.includes(process.pid)) &&
+        !overSsh(process, known)
           ? [process.tty]
           : [],
       ),
@@ -90,11 +92,19 @@ export type Keys = (tty: string) => { readonly since: number; readonly at?: numb
 /** What is told of a key reaches the one who watches this long after it, at most. */
 const TOLD_MS = 100
 
-/** Whether a key was just pressed at this computer, in a terminal that runs one of `programs`. */
-export async function pressedHere(programs: readonly string[], keys?: Keys): Promise<Pressed> {
+/**
+ * Whether a key was just pressed at this computer, in a terminal that runs one of `programs` or one of the processes
+ * `leads` finds.
+ */
+export async function pressedHere(
+  programs: readonly string[],
+  keys?: Keys,
+  leads?: (processes: readonly Process[]) => Promise<readonly number[]>,
+): Promise<Pressed> {
   const processes = await list()
+  const also = (await leads?.(processes)) ?? []
   const reads = (names: readonly string[]) =>
-    running(processes, names).flatMap((tty) => {
+    running(processes, names, also).flatMap((tty) => {
       const read = lastRead(tty)
       return read === undefined ? [] : [{ tty, read }]
     })

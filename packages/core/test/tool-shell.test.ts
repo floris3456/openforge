@@ -1,5 +1,5 @@
 import fs from "fs/promises"
-import { existsSync, mkdirSync, realpathSync, watch, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, realpathSync, symlinkSync, unlinkSync, watch, writeFileSync } from "node:fs"
 import path from "path"
 import { describe, expect, spyOn } from "bun:test"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream, Tracer } from "effect"
@@ -41,6 +41,7 @@ import { PermissionSaved } from "@opencode/core/permission/saved"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Shell } from "@opencode/core/shell"
+import { ShellProgram } from "@opencode/core/shell/program"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellResult } from "@opencode/core/shell/result"
 import { ShellRunner } from "@opencode/core/shell/runner"
@@ -2228,7 +2229,10 @@ describe("ShellTool", () => {
         return withSession(tmp.path, (registry) =>
           Effect.gen(function* () {
             const shell = yield* Shell.Service
-            const started = yield* executeTool(registry, call({ command: has, background: true }, "call-own-background"))
+            const started = yield* executeTool(
+              registry,
+              call({ command: has, background: true }, "call-own-background"),
+            )
             const id = ID.make((started.metadata as { shellID: string }).shellID)
             expect((yield* shell.result(yield* shell.get(id))).capture?.output).toBe("own\n")
             const helper = yield* executeTool(registry, {
@@ -2302,6 +2306,39 @@ describe("ShellTool", () => {
             }),
           )
         }),
+    )
+
+    posix("a command finds the commands' own file of this openforge, and the project's own openforge before it", () =>
+      withTempDir((tmp) => {
+        reset()
+        const release = path.join(realpathSync(tmp.path), "releases", "0.0.2")
+        const own = { file: path.join(release, "commands", "openforge"), program: path.join(release, "openforge") }
+        install(own.program, "the service's")
+        install(own.file, "the commands'")
+        mkdirSync(path.join(tmp.path, "bin"))
+        symlinkSync(own.program, path.join(tmp.path, "bin", "openforge"))
+        setting(tmp.path, ["bin"])
+        return Effect.gen(function* () {
+          yield* withSession(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              expect(yield* agent(registry, { command: "openforge; sh -c openforge" })).toStartWith(
+                "the commands'\nthe commands'\n",
+              )
+              unlinkSync(path.join(tmp.path, "bin", "openforge"))
+              install(path.join(tmp.path, "bin", "openforge"), "the project's")
+              expect(yield* agent(registry, { command: "openforge" })).toStartWith("the project's\n")
+            }),
+          )
+        }).pipe(
+          Effect.provide(
+            AppNodeBuilder.build(nodes, [
+              ...replacements,
+              PluginSupervisor.node.replace(shellPluginSupervisor),
+              ShellProgram.node.replace(ShellProgram.configured(own)),
+            ]).pipe(Layer.provide(noFlagOverrides)),
+          ),
+        )
+      }),
     )
 
     posix("each checkout of the project uses its own, one of another repository the project's", () =>

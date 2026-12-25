@@ -2527,12 +2527,12 @@ describe("note labels on a picture", () => {
       expect(first!.row !== second!.row || first!.column + one.length <= second!.column || second!.column + two.length <= first!.column).toBe(true)
 
       // Cycling through notes with Tab and hovering must not shift any label's cell.
-      setup.app.mockInput.pressKey("tab")
+      setup.app.mockInput.pressTab()
       await setup.frame((frame) => frame.includes("Enter  edit"))
       const afterTab1 = setup.app.captureCharFrame()
       expect(find(afterTab1, one)).toEqual(first)
       expect(find(afterTab1, two)).toEqual(second)
-      setup.app.mockInput.pressKey("tab")
+      setup.app.mockInput.pressTab()
       await setup.app.renderOnce()
       const afterTab2 = setup.app.captureCharFrame()
       expect(find(afterTab2, one)).toEqual(first)
@@ -2589,9 +2589,9 @@ describe("note labels on a picture", () => {
     // Snapshot the first label's position, then Tab -> Shift+Tab to select note 28: label 1 stays put, and note 28 shows whole.
     const firstPos = find(frame, " 1 Harbour streets · note numb… ")
     expect(firstPos).toBeDefined()
-    setup.app.mockInput.pressKey("tab")
+    setup.app.mockInput.pressTab()
     await setup.frame((frame) => frame.includes("Enter  edit"))
-    setup.app.mockInput.pressKey("tab", { shift: true })
+    setup.app.mockInput.pressTab({ shift: true })
     const lastFull = " 28 Harbour streets · note num… "
     const afterSelect = await setup.frame((frame) => frame.includes(lastFull))
     expect(find(afterSelect, " 1 Harbour streets · note numb… ")).toEqual(firstPos)

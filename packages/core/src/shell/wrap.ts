@@ -13,6 +13,7 @@ import { Config } from "../config.js"
 import { Location } from "../location.js"
 import { MachinePlacePath } from "../machine/place-path.js"
 import { MachineServerAccess } from "../machine/server-access.js"
+import { ShellProgram } from "./program.js"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -88,6 +89,7 @@ const sandboxed = (options: Options) =>
       const location = yield* Location.Service
       const global = yield* Global.Service
       const bus = yield* Bus.Service
+      const program = yield* ShellProgram.Service
       const ref = Location.ref(location)
       // openforge (workspace spec `docs/specs/enter-remote-folder.md`, section 9): at a home that stands for a folder on
       // a machine, the install's own sandbox settings alone hold, no command leaves the sandbox, none runs where it
@@ -153,7 +155,10 @@ const sandboxed = (options: Options) =>
           if (context.unsandboxed && !standsFor(entries)) return command
           const agent = yield* agents.get(context.agent)
           const policy = resolve(entries, agent, command.env)
-          const wrapped = Sandbox.wrap(policy, command.argv, options.self, options.machine)
+          const own = program.own()
+          const [first, ...rest] = options.self
+          const self: Sandbox.Argv = [own && own.program === first ? own.file : first, ...rest]
+          const wrapped = Sandbox.wrap(policy, command.argv, self, options.machine)
           if (wrapped.type === "refuse")
             return yield* new AppProcess.AppProcessError({
               command: command.argv.join(" "),
@@ -201,5 +206,5 @@ export const configured = (options: Options) =>
   makeLocationNode({
     service: Service,
     layer: sandboxed(options),
-    deps: [Config.node, Agent.node, Location.node, Global.node, Bus.node],
+    deps: [Config.node, Agent.node, Location.node, Global.node, Bus.node, ShellProgram.node],
   })

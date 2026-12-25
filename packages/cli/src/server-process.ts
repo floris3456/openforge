@@ -32,6 +32,7 @@ import { SwitchLock } from "./upgrade/switch-lock"
 import { AutoUpdateDriver } from "./upgrade/auto-update"
 import { Updater } from "./upgrade/updater"
 import { selfCommand } from "./util/process"
+import { CommandsProgram } from "@opencode/util/commands-program"
 
 export type Mode = "default" | "service" | "stdio"
 
@@ -121,6 +122,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             })
           : undefined
       const worker = selfCommand().length === 1 ? { file: selfCommand()[0], version: OPENCODE_VERSION } : undefined
+      const commands = worker ? CommandsProgram.place(worker.file) : undefined
       const machines = worker
         ? yield* Effect.gen(function* () {
             const { MachineBuilds } = yield* Effect.promise(() => import("@opencode/server/machine-builds"))
@@ -202,6 +204,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           },
           runner: { command: [...selfCommand(), "runner"] },
           sandbox: { command: selfCommand() },
+          ...(commands ? { commands } : {}),
           // A release binary is what a machine's worker runs; from source there is none to bring.
           ...(worker ? { machines: { worker } } : {}),
         },
@@ -273,6 +276,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         }),
       )
       if (server === undefined) return
+      if (commands) yield* Effect.forkScoped(Effect.promise(() => CommandsProgram.make(commands)))
       if (registrationFile !== undefined && config.remote !== undefined && NetAddress.isInetAddress(server.address)) {
         const bound = NetAddress.formatIp(server.address.address)
         // A wildcard bind also listens on loopback, which is all the tunnel needs to reach.

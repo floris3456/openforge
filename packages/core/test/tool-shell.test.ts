@@ -1,5 +1,15 @@
 import fs from "fs/promises"
-import { existsSync, mkdirSync, realpathSync, watch, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  utimesSync,
+  watch,
+  writeFileSync,
+} from "node:fs"
 import os from "node:os"
 import path from "path"
 import { describe, expect, spyOn } from "bun:test"
@@ -62,6 +72,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
+import { ShellProgram } from "@opencode/core/shell/program"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { ShellResult } from "@opencode/core/shell/result"
 import { ShellRunner } from "@opencode/core/shell/runner"
@@ -3293,6 +3304,45 @@ describe("ShellTool", () => {
             }),
           )
         }),
+    )
+
+    posix("a command finds the commands' own file of this openforge, and the project's own openforge before it", () =>
+      withTempDir((tmp) => {
+        reset()
+        const release = path.join(realpathSync(tmp.path), "releases", "0.0.2")
+        const own = { file: path.join(release, "commands", "openforge"), program: path.join(release, "openforge") }
+        install(own.program, "the service's")
+        mkdirSync(path.join(tmp.path, "bin"))
+        symlinkSync(own.program, path.join(tmp.path, "bin", "openforge"))
+        setting(tmp.path, ["bin"])
+        return Effect.gen(function* () {
+          yield* withSession(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              // The own file is made while the service runs: until it is there, whole, the program itself runs.
+              expect(yield* agent(registry, { command: "openforge" })).toStartWith("the service's\n")
+              install(own.file, "half")
+              expect(yield* agent(registry, { command: "openforge" })).toStartWith("the service's\n")
+              install(own.file, "the commands'")
+              const { atime, mtime } = statSync(own.program)
+              utimesSync(own.file, atime, mtime)
+              expect(yield* agent(registry, { command: "openforge; sh -c openforge" })).toStartWith(
+                "the commands'\nthe commands'\n",
+              )
+              unlinkSync(path.join(tmp.path, "bin", "openforge"))
+              install(path.join(tmp.path, "bin", "openforge"), "the project's")
+              expect(yield* agent(registry, { command: "openforge" })).toStartWith("the project's\n")
+            }),
+          )
+        }).pipe(
+          Effect.provide(
+            AppNodeBuilder.build(nodes, [
+              ...replacements,
+              PluginSupervisor.node.replace(shellPluginSupervisor),
+              ShellProgram.node.replace(ShellProgram.configured(own)),
+            ]).pipe(Layer.provide(noFlagOverrides)),
+          ),
+        )
+      }),
     )
 
     posix("each checkout of the project uses its own, one of another repository the project's", () =>

@@ -65,6 +65,22 @@ test("a request without a sign-in, or with the cookie of an earlier release, is 
   }
 })
 
+test("file and media download routes reject a session cookie and require Basic auth or auth_token", () => {
+  for (const path of ["/api/fs/file?path=README.md", "/api/experimental/media/abc123"]) {
+    const withCookie = HttpServerRequest.fromWeb(
+      new Request(`http://127.0.0.1:4096${path}`, { headers: { cookie: `opencode_session_4096=${token}` } }),
+    )
+    expect(Effect.runSync(authorizedRequest(withCookie, config))).toBe(false)
+
+    const withBasic = HttpServerRequest.fromWeb(
+      new Request(`http://127.0.0.1:4096${path}`, {
+        headers: { authorization: `Basic ${btoa(`openforge:${token}`)}` },
+      }),
+    )
+    expect(Effect.runSync(authorizedRequest(withBasic, config))).toBe(true)
+  }
+})
+
 test("a token signs in until its end, also one from before the cookie went", () => {
   expect(signIn("openforge", issued("secret", Date.now() - 30 * day + 60_000))).toEqual({
     authorized: true,

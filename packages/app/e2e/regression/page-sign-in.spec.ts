@@ -78,6 +78,25 @@ test("a page that was signed in by cookie goes on with the token it kept", async
   await signedIn(page)
 })
 
+test("a renewed token in storage replaces an older saved session token", async ({ page, baseURL }) => {
+  await serve(page, baseURL!)
+  const older = `${now + 10 * 24 * 60 * 60}.older`
+  await page.addInitScript(
+    ([url, saved, fresh]) => {
+      if (sessionStorage.getItem("set")) return
+      sessionStorage.setItem("set", "1")
+      localStorage.setItem("server.v3", JSON.stringify({ list: [{ type: "http", http: { url, password: saved } }] }))
+      localStorage.setItem("openforge.session-token", fresh!)
+    },
+    [baseURL!, older, token],
+  )
+  await page.goto("/")
+  await signedIn(page)
+  expect(await page.evaluate(() => localStorage.getItem("openforge.session-token"))).toBeNull()
+  await page.reload()
+  await signedIn(page)
+})
+
 test("a page whose token has run out says how to pair again", async ({ page, baseURL }) => {
   await serve(page, baseURL!)
   const past = `${now - 60}.signature`

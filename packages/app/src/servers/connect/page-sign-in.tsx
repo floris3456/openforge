@@ -11,6 +11,38 @@ const KEPT = "openforge.session-token"
 
 const CODE = /^[A-Za-z0-9_-]+$/
 
+const TOKEN_EXPIRY = /^(\d+)\./
+
+/** Expiry time in ms encoded in a `<seconds>.<mac>` session token; undefined for plain typed passwords. */
+export function tokenExpiry(value: string | undefined): number | undefined {
+  if (!value) return undefined
+  const match = TOKEN_EXPIRY.exec(value)
+
+  if (!match) return undefined
+  const seconds = Number(match[1])
+
+  return Number.isSafeInteger(seconds) ? seconds * 1000 : undefined
+}
+
+/**
+ * Whether an already-saved password for the page's server should stay instead of `signIn.token`.
+ * A fresh pairing link (`link`) always wins; a manually typed password (no expiry prefix) stays over a `cookie` token;
+ * between two session tokens, a newer expiry replaces an older or expired one.
+ */
+export function shouldKeepSavedPassword(
+  signIn: Extract<PageSignIn, { type: "token" }>,
+  savedPassword: string | undefined,
+  now = Date.now(),
+): boolean {
+  if (signIn.from !== "cookie" || !savedPassword || savedPassword === signIn.token) return false
+  const savedEnd = tokenExpiry(savedPassword)
+
+  if (savedEnd === undefined) return true
+  const nextEnd = tokenExpiry(signIn.token)
+
+  return savedEnd > now && (nextEnd === undefined || savedEnd >= nextEnd)
+}
+
 /** How the page opened: with a token to sign in with, or with a pairing link that gave none. */
 export type PageSignIn =
   | { readonly type: "token"; readonly token: string; readonly from: "link" | "cookie" }
@@ -45,8 +77,9 @@ export async function signInPage(url: string, code: string | undefined): Promise
 function keptToken(now = Date.now()): PageSignIn | undefined {
   try {
     const token = localStorage.getItem(KEPT)
+    const end = tokenExpiry(token ?? undefined)
 
-    if (token && Number(token.split(".")[0]) * 1000 > now) return { type: "token", token, from: "cookie" }
+    if (token && end !== undefined && end > now) return { type: "token", token, from: "cookie" }
   } catch {
     // Without storage no token was kept.
   }
@@ -90,8 +123,8 @@ export function PageSignInKeeper(props: { url: string; signIn: PageSignIn }) {
     forgetKeptToken()
     const saved = servers.list.find((server) => server.type === "http" && server.http.url === props.url)
 
-    // A password that was typed since is newer than the cookie; a link that was just opened is newer than both.
-    if (signIn.from === "cookie" && saved?.type === "http" && saved.http.password !== signIn.token) return
+    // A password typed by hand stays over a legacy token; a newer or renewed token replaces an older or expired one.
+    if (shouldKeepSavedPassword(signIn, saved?.type === "http" ? saved.http.password : undefined)) return
     servers.add({
       ...(saved?.type === "http" ? saved : { type: "http" }),
       http: { url: props.url, password: signIn.token },

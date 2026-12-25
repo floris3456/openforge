@@ -32,8 +32,8 @@ export const zoomed = (z: number) => Math.min(ZOOM_MAX, Math.max(1, z))
  * it fits below the room's top `clear` pixels.
  */
 export function viewOf(picture: Size, room: Size, zoom: number, place: { x: number; y: number }, words?: number) {
-  // At rest the picture keeps clear of the room's top `words` pixels (the words over it), as the dashboard's does, and
-  // stands right under them; without words to speak of, as a small picture, in the room's middle.
+  // The picture stands in the room's middle, as the dashboard's does; at rest it keeps clear of the room's top `words`
+  // pixels, the words over it.
   const clear = words ?? 0
   const rest = zoomed(zoom) === 1
   const fit = Math.min(1, room.width / picture.width, (room.height - (rest ? clear : 0)) / picture.height)
@@ -45,14 +45,22 @@ export function viewOf(picture: Size, room: Size, zoom: number, place: { x: numb
   return {
     scale,
     left: offset(place.x, width, room.width),
-    // Zoomed in, it leaves its place under the words only as it needs their rows, then the room's end.
-    top: words === undefined || height > room.height ? top : Math.min(clear, room.height - height),
+    // Zoomed in, it goes over the words only as it needs their rows.
+    top: height > room.height ? top : Math.max(top, Math.min(clear, room.height - height)),
     width,
     height,
   }
 }
 
 export type View = ReturnType<typeof viewOf>
+
+/** The view in which the picture fills the room, what is wider or higher cut off on both sides alike. */
+export function coverOf(picture: Size, room: Size): View {
+  const scale = Math.max(room.width / picture.width, room.height / picture.height)
+  const width = picture.width * scale
+  const height = picture.height * scale
+  return { scale, left: (room.width - width) / 2, top: (room.height - height) / 2, width, height }
+}
 
 /**
  * The view's place after zooming to `zoom` around the room's pixel `at` (the wheel's pointer): the picture's point under

@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import type { PacerReviewItem } from "@opencode/client"
 import { taskMentions, taskWords } from "../../src/review/ids"
-import { reviewLayout, rowFrom, type LayoutInput } from "../../src/review/layout"
-import { viewOf } from "../../src/review/marks"
-import { wordsSize } from "../../src/review/words"
+import { BAR, figuresWidth, reviewLayout, rowFrom, TILE } from "../../src/review/layout"
 
 // The workspace's spec docs/specs/review-in-openforge.md: which words may be tasks (section 2), and the screen's room at
 // the owner's size and others ("The size it is made for", "Other window sizes").
@@ -54,223 +51,49 @@ describe("task mentions", () => {
   })
 })
 
-const CELL = { width: 10, height: 21 }
-type Shown = { width?: number; height?: number; compare?: boolean | "text"; kind?: PacerReviewItem["kind"] }
-
-/** A round of items: pictures of a size, beside a comparison of it or not, texts and decisions. */
-const roundOf = (...shown: Shown[]) =>
-  shown.map(({ width = 1350, height = 900, compare = false, kind = "picture" }, at): PacerReviewItem => {
-    const picture = { sha256: "a".repeat(64), mime: "image/png", width, height }
-    const text = { sha256: "b".repeat(64), mime: "text/markdown", lines: 9 }
-    if (kind === "decision")
-      return {
-        n: at + 1,
-        kind,
-        name: "Which?",
-        question: "Which size?",
-        comment: "Large.",
-        options: ["Large", "Small"],
-      }
-    if (kind === "text") return { n: at + 1, kind, name: "a.md", file: text }
-    return {
-      n: at + 1,
-      kind,
-      name: `view-${at + 1}.png`,
-      comment: "The kerb now runs higher along the quay.",
-      file: picture,
-      ...(compare ? { compare: compare === "text" ? text : picture } : {}),
-    }
-  })
-const words = (item: PacerReviewItem) => ({ title: item.name, lines: item.comment ? [item.comment] : [] })
-const laid = (width: number, height: number, items: PacerReviewItem[], more: LayoutInput = {}) =>
-  reviewLayout(width, height, { items, cell: CELL, words, ...more })
-const times = (count: number, one: Shown) => Array.from({ length: count }, () => one)
-
 describe("the review screen's room", () => {
-  test("his 127 × 48 with three pictures beside their comparisons: the panel as high as they are, the rest for the bar", () => {
-    const layout = laid(127, 48, roundOf(...times(3, { compare: true })))
-    // Two rows of words and 407 px of picture, 20 rows, in the frame.
-    expect(layout).toMatchObject({ width: 125, beside: true, panel: 24, inner: { width: 123, height: 22 }, gap: 0 })
-    // Every row is somebody's: the header, the panel, the bar and the keys.
-    expect(1 + layout.panel + layout.bar.rows + 1).toBe(47)
-    // Three of the four places the row has, the count right of them, the comment below over the whole width.
-    expect(layout.bar.row).toEqual({ height: 11, width: 30, places: 3, columns: 92 })
-    expect(layout.bar.count).toEqual({ left: 93, top: 1, flat: false, figure: 8 })
-    expect(layout.bar.comment).toEqual({ left: 0, top: 12, width: 125, height: 8, indent: 0 })
-    // With more, the four places take the whole width and the count stands under them, beside the comment.
-    const many = laid(127, 48, roundOf(...times(12, { compare: true }))).bar
-    expect(many.row).toEqual({ height: 11, width: 30, places: 4, columns: 123 })
-    expect(many.count).toEqual({ left: 1, top: 13, flat: true, figure: 8 })
-    expect(many.comment).toMatchObject({ top: 12, height: 8 })
-    // With one, the box stands right of it over the bar's whole height, the count under it.
-    const one = laid(127, 48, roundOf({ compare: true })).bar
-    expect(one.row).toEqual({ height: 11, width: 30, places: 1, columns: 30 })
-    expect(one.comment).toMatchObject({ top: 1, height: 19 })
-  })
-
-  test("a text and a decision take the rows they need too, no less than half of the window without a picture", () => {
-    const text = (lines: number): PacerReviewItem => ({
-      n: 1,
-      kind: "text",
-      name: "a.md",
-      file: { sha256: "b".repeat(64), mime: "text/markdown", lines },
+  // The owner, 25 Dec 2026 (workspace task 9z7bppq68wdy): "it should just look similar to how the older review view from the
+  // web version looked". There, 1280 px wide, the small pictures start at 196 px, 76 px wide and 84 px apart, and the
+  // comment stands from 769 px to the right end.
+  test("his 127 × 48: the bar's parts stand where the dashboard has them, and the panel has every other row", () => {
+    const layout = reviewLayout(127, 48, { count: 12 })
+    expect(BAR).toBe(5)
+    expect(TILE).toEqual({ width: 8, height: 3 })
+    expect(layout).toMatchObject({ width: 125, beside: true, panel: 40, inner: { width: 123, height: 38 } })
+    // The header, the panel, the bar and the keys.
+    expect(1 + layout.panel + BAR + 1).toBe(47)
+    expect(layout.bar).toEqual({
+      count: { left: 1, width: 17 },
+      row: { left: 19, width: 54, places: 6 },
+      comment: { left: 75, width: 50 },
     })
-    // A decision, and a text of a few lines, alone: 24 of the 47 rows. A long text: every row, and it scrolls.
-    expect(laid(127, 48, roundOf({ kind: "decision" })).panel).toBe(24)
-    expect(laid(127, 48, [text(7)]).panel).toBe(24)
-    // Two rows a line, as nothing says how long they are; its name and an empty row over them.
-    expect(laid(127, 48, [text(14)]).panel).toBe(1 + 1 + 28 + 2)
-    expect(laid(127, 48, [text(300)])).toMatchObject({ panel: 38, gap: 1, bar: { rows: 6 } })
-    expect(laid(80, 24, [text(300)]).panel).toBe(15)
-    // Of a round without items nothing says anything.
-    expect(laid(127, 48, [])).toMatchObject({ panel: 38, gap: 1 })
-  })
-
-  test("two pictures side by side start under the longer words, and the panel has the rows for it", () => {
-    const uneven = (item: PacerReviewItem, pane: "result" | "compare") => ({
-      title: item.name,
-      lines: pane === "compare" ? ["One row of words.", "And a second."] : ["One row of words."],
+    expect(reviewLayout(80, 24, { count: 12 })).toMatchObject({
+      panel: 16,
+      bar: { row: { left: 19, width: 26, places: 3 }, comment: { left: 47, width: 31 } },
     })
-    expect(laid(127, 48, roundOf({ compare: true }), { words: uneven }).panel).toBe(1 + 2 + 20 + 2)
+    // Few items: their pictures stand right beside the count's words.
+    expect(reviewLayout(127, 48, { count: 3 }).bar).toMatchObject({ count: { width: 11 }, row: { left: 13, places: 3 } })
+    // Nothing handed in: the comment box alone.
+    expect(reviewLayout(127, 48).bar).toMatchObject({ row: { places: 0 }, comment: { left: 0, width: 125 } })
   })
 
-  describe("a round of mixed shapes", () => {
-    const wide: Shown = { compare: true }
-    const upright: Shown = { width: 675, height: 900, compare: true }
-
-    test("the panel suits the share of its pictures the number says, and the others are fitted in", () => {
-      const panel = (suits: number | undefined, ...shown: Shown[]) => laid(127, 48, roundOf(...shown), { suits }).panel
-      const mixed = [wide, upright, wide, upright, wide]
-      expect(panel(undefined, ...mixed)).toBe(24)
-      expect(panel(1, ...mixed)).toBe(38)
-      expect(panel(0.7, ...mixed)).toBe(38)
-      expect(panel(undefined, upright, upright, wide)).toBe(38)
-      // Decided on 24 Dec 2026: with as many wide as upright ones the wide decide, as the row then has its large places.
-      for (const [wides, uprights, rows] of [
-        [6, 6, 24],
-        [1, 1, 24],
-        [3, 2, 24],
-        [2, 3, 38],
-      ] as const)
-        expect(panel(undefined, ...times(uprights, upright), ...times(wides, wide))).toBe(rows)
-      // What isn't a picture has no say beside pictures; one whose size isn't known has none either.
-      expect(panel(undefined, wide, { kind: "decision" }, { kind: "text" }, { kind: "text" })).toBe(24)
-      const unknown = roundOf(wide, upright, upright).map((item, at) =>
-        at === 0 ? item : { ...item, file: { ...item.file!, width: undefined }, compare: undefined },
-      )
-      expect(laid(127, 48, unknown).panel).toBe(24)
-    })
-
-    test("a place's size is the window's alone: the same for every kind, shape and number of items", () => {
-      for (const [width, height] of [
-        [127, 48],
-        [136, 48],
-        [191, 48],
-        [80, 24],
-      ] as const) {
-        const sizes = [1, 2, 3, 4, 5, 12, 30].flatMap((count) =>
-          [[wide], [wide, upright, wide], [wide, { kind: "decision" as const }, wide, { kind: "text" as const }]].map(
-            (kinds) => {
-              const { row } = laid(width, height, roundOf(...times(count, wide).map((_, at) => kinds[at % kinds.length]!))).bar
-              return `${row.width}x${row.height}`
-            },
-          ),
-        )
-        expect([width, height, new Set(sizes).size]).toEqual([width, height, 1])
-      }
-    })
-  })
-
-  test("with F the panel takes the rows a larger picture can use", () => {
-    expect(laid(127, 48, roundOf(...times(3, { compare: true })), { single: true }).panel).toBe(38)
-  })
-
-  // What the pictures had until 0.0.165: every row the header, the bar's 6, the keys and the empty row left.
-  const before = (height: number) => height - 1 - 1 - 6 - 1 - (height - 1 >= 40 ? 1 : 0) - 2
-  const SHAPES = {
-    wide: [1800, 600],
-    window: [1270, 1008],
-    square: [1000, 1000],
-    tall: [1080, 2340],
-    small: [300, 200],
-  }
-
-  test("no picture gets smaller than it was, at any size and shape; every part keeps inside the bar, none on another", () => {
-    // Said together at the end: an expect for each of them, half a million, takes a machine's memory.
+  test("at any size and for any round no part of the bar stands on another or past the edges, and the count is whole", () => {
+    // Said together at the end: an expect for each of them takes a machine's memory.
     const wrong: string[] = []
-    for (let width = 80; width <= 240; width += 5)
-      for (let height = 24; height <= 80; height += 4)
-        for (const [name, [w, h]] of Object.entries(SHAPES))
-          for (const compare of [false, true])
-            for (const count of [1, 3, 12]) {
-              const holds = (what: string, holds: boolean) => {
-                if (!holds) wrong.push(`${what}: ${at}`)
-              }
-              const at = `${name} ${count} ${compare} at ${width} × ${height}`
-              const items = roundOf(...times(count, { width: w, height: h, compare }))
-              const layout = laid(width, height, items)
-              const columns = compare && layout.beside ? Math.floor((layout.inner.width - 1) / 2) : layout.inner.width
-              const scale = (rows: number) => {
-                const over = wordsSize(words(items[0]!), columns, layout.words).height * CELL.height
-                const room = { width: columns * CELL.width, height: rows * CELL.height }
-                return viewOf({ width: w!, height: h! }, room, 1, { x: 0.5, y: 0.5 }, over).scale
-              }
-              holds("a smaller picture", scale(layout.inner.height) >= scale(before(height)))
-              const { bar } = layout
-              holds("not every row used", 1 + layout.panel + layout.gap + bar.rows + 1 === height - 1)
-              const tiles = { left: 0, top: 1, right: bar.row.columns, bottom: 1 + bar.row.height }
-              const comment = {
-                left: bar.comment.left,
-                top: bar.comment.top,
-                right: bar.comment.left + bar.comment.width,
-                bottom: bar.comment.top + 1 + bar.comment.height,
-              }
-              const digits = String(count).length
-              // Its words beside the figures, or under them.
-              const [wide, high] = bar.count.flat ? [digits * 4 + 1, 3] : [0, 5]
-              const counted = {
-                left: bar.count.left,
-                top: bar.count.top,
-                right: bar.count.left + wide + `${count} answered · ${count} to go`.length,
-                bottom: bar.count.top + high,
-              }
-              const boxes = [tiles, { ...comment, top: comment.top + 1 }, counted]
-              // The comment's title and the strip's words on one line, three columns apart, or each on its own.
-              holds(
-                "the strip's words on the comment's title",
-                comment.top > 0 || bar.line + 3 <= comment.left + bar.comment.indent,
-              )
-              for (const box of boxes)
-                holds("outside the bar", box.left >= 0 && box.right <= layout.width && box.bottom <= bar.rows)
-              boxes.forEach((a, one) =>
-                boxes.slice(one + 1).forEach((b) => {
-                  holds(
-                    "one on another",
-                    a.right < b.left || b.right < a.left || a.bottom <= b.top || b.bottom <= a.top,
-                  )
-                }),
-              )
-              // The comment box and the small pictures are never smaller than they were either.
-              holds("a small comment box", comment.right - comment.left >= 28 && bar.comment.height >= 5)
-              holds("small places", bar.row.height >= 5 && bar.row.width >= 10 && bar.row.places >= 1)
-            }
-    expect(wrong).toEqual([])
-  })
-
-  test("at his widths the row is as wide as the window once more items are there than fit, or the box has the rest", () => {
-    for (const width of [127, 136, 191])
-      for (const [w, h] of [
-        [1350, 900],
-        [1920, 1080],
-        [1270, 1008],
-        [675, 900],
-      ] as const) {
-        const { width: columns, bar } = laid(width, 48, roundOf(...times(30, { width: w, height: h, compare: true })))
-        const at = `${w} × ${h} at ${width}`
-        expect(bar.row.places, at).toBeGreaterThanOrEqual(4)
-        const beside = bar.comment.top > bar.row.height ? 0 : bar.comment.left + bar.comment.width - bar.row.columns
-        expect(columns - bar.row.columns - beside, at).toBeLessThan(bar.row.places + 1)
+    for (let width = 80; width <= 240; width++)
+      for (const count of [0, 1, 2, 3, 9, 10, 12, 30, 99, 100, 120, 999]) {
+        const { bar, ...layout } = reviewLayout(width, 48, { count })
+        const holds = (what: string, holds: boolean) => {
+          if (!holds) wrong.push(`${what}: ${count} at ${width}`)
+        }
+        holds("the count cut", bar.count.left >= 1 && figuresWidth(count, count) <= bar.count.width)
+        holds("the row on the count", bar.row.left > bar.count.left + bar.count.width)
+        holds("a picture past the row's end", bar.row.places * (TILE.width + 1) - 1 <= bar.row.width)
+        holds("the comment on the row", bar.comment.left >= bar.row.left + bar.row.width + 2)
+        holds("the comment short of the right edge", bar.comment.left + bar.comment.width === layout.width)
+        holds("no place for the next item", bar.row.places >= Math.min(count, 2))
       }
+    expect(wrong).toEqual([])
   })
 
   // CLIProxyPacer's words on a blind round, 98 columns.
@@ -289,7 +112,7 @@ describe("the review screen's room", () => {
     expect(reviewLayout(127, 48, { notice: " \n" })).toEqual(reviewLayout(127, 48))
   })
 
-  test("where it doesn't fit it wraps into rows above the panel, whole, the empty row's place first", () => {
+  test("where it doesn't fit it wraps into rows above the panel, whole", () => {
     const low = reviewLayout(80, 24, { notice: BLIND })
     expect(low.notice).toEqual({
       rows: ["Blind: a job has judged this round already. Give your verdict first; its", "answer shows after yours."],
@@ -297,7 +120,7 @@ describe("the review screen's room", () => {
     expect(low.panel).toBe(reviewLayout(80, 24).panel - 2)
     const high = reviewLayout(105, 48, { notice: BLIND })
     expect(high.notice).toEqual({ rows: [BLIND] })
-    expect(high).toMatchObject({ gap: 0, panel: reviewLayout(105, 48).panel })
+    expect(high.panel).toBe(reviewLayout(105, 48).panel - 1)
     // Every row fits, whatever the words: a long one goes on in the next row.
     const long = reviewLayout(80, 48, { notice: `see ${"x".repeat(100)} 図面を先に見てください` })
     const rows = long.notice && "rows" in long.notice ? long.notice.rows : []
@@ -309,12 +132,11 @@ describe("the review screen's room", () => {
     expect(reviewLayout(99, 60)).toMatchObject({ beside: false, shortButtons: true })
   })
 
-  test("80 × 24 is the smallest that works: a panel of 13 rows inside; below it, too small", () => {
+  test("80 × 24 is the smallest that works: a panel of 14 rows inside; below it, too small", () => {
     expect(reviewLayout(80, 24)).toMatchObject({
       small: false,
       beside: false,
-      gap: 0,
-      inner: { width: 76, height: 13 },
+      inner: { width: 76, height: 14 },
     })
     expect(reviewLayout(79, 24).small).toBe(true)
     expect(reviewLayout(80, 23).small).toBe(true)

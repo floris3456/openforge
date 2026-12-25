@@ -12,6 +12,7 @@ import { FindText } from "../../src/routes/session/find-view"
 import { context } from "../../src/routes/session/render-context"
 import { useSessionLinks } from "../../src/ui/session-link"
 import { CHAT, NOW, pacerFake, renderPacer, status } from "../pacer/fixture"
+import { barOf } from "./bar"
 
 // The workspace's spec docs/specs/links-to-review-items.md: a reference to a review shows by its names, of the chat's
 // project and any other; a click opens exactly that round and item over the chat; what leads nowhere stays as written.
@@ -479,7 +480,7 @@ describe("what a reference opens", () => {
     fake.review.reviews[AWAY]!.rounds[1] = round(2, many)
     openReview(setup.dialog, { sessionID: CHAT, task: AWAY, round: 2, item: 9, linked: true })
     await drawnUntil(() => plain().includes("round-2-item-9.md"))
-    const shown = many.filter((n) => new RegExp(`─${n}[✓✕–]?─`).test(plain()))
+    const shown = many.filter((n) => barOf(plain()).places.some((place) => place.n === n))
     expect(shown).toContain(9)
     expect(shown).toContain(10)
     expect(shown).not.toContain(1)
@@ -492,7 +493,7 @@ describe("what a reference opens", () => {
     openReview(setup.dialog, { sessionID: CHAT, task: AWAY, round: 1, item: 2, linked: true })
     await drawnUntil(() => plain().includes("round-1-item-2.md"))
     expect(plain()).toContain("Round 1, denied")
-    expect(plain()).toMatch(/item 2 · 2 of 2/)
+    expect(barOf(plain()).counts(2, 2)).toBe(true)
     expect(plain()).not.toContain("closed")
     expect(plain()).toContain("Higher, please.")
     expect(plain()).not.toContain("Pass P")
@@ -515,7 +516,8 @@ describe("what a reference opens", () => {
     await drawnUntil(() => plain().includes("Nothing handed in for review."))
     expect(plain()).toContain("In todo")
     expect(plain()).toContain("There is nothing to comment on yet.")
-    for (const words of ["Pass P", "to go", "0 of 0", "What you think"]) expect(plain()).not.toContain(words)
+    expect(barOf(plain()).places).toEqual([])
+    for (const words of ["Pass P", "to go", "answered", "What you think"]) expect(plain()).not.toContain(words)
     expect(plain()).not.toMatch(/ C +comment/)
     // Nothing to go through either, and the box stands under its title.
     expect(plain()).not.toContain("items")

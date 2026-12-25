@@ -286,7 +286,7 @@ export const Plugin = {
                   .map((model) => ({
                     id: `${model.providerID}/${model.id}`,
                     name: model.name,
-                    ...(id === PacerEndpoint.id ? usage?.get(model.modelID ?? model.id) : undefined),
+                    ...(id === PacerEndpoint.id ? usage?.get(model.modelID) : undefined),
                     released: model.time.released,
                     variants: model.variants.map((variant) => variant.id),
                     cost: model.cost,

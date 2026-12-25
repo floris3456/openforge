@@ -421,7 +421,7 @@ const layer = () =>
             folders.filter((folder) => !MachinePlacePath.inside(hidden, folder)),
           )
           return here && !MachinePlacePath.inside(hidden, toolsDir)
-            ? withTools(CommandsProgram.first(own, program.own))
+            ? withTools(CommandsProgram.first(own, program.own()))
             : own
         }
         const unwrapped: ShellWrap.Wrapped = {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -37,33 +37,69 @@ const clones = (() => {
 })()
 
 describe("the commands' own file of a release's program", () => {
-  test.skipIf(!clones)("is a file of its own, made once and again for another build", () => {
-    expect(CommandsProgram.make(program)).toBe(own("0.0.2"))
+  const at = () => CommandsProgram.place(program, "linux")!
+
+  test.skipIf(!clones)("is a file of its own, made once and again for another build", async () => {
+    expect(at()).toEqual({ file: own("0.0.2"), program })
+    expect(CommandsProgram.ready(at())).toBe(false)
+    expect(await CommandsProgram.make(at())).toBe(true)
+    expect(CommandsProgram.ready(at())).toBe(true)
     const made = fs.statSync(own("0.0.2"))
     expect(made.ino).not.toBe(fs.statSync(program).ino)
     expect(Bun.spawnSync([own("0.0.2")]).stdout.toString()).toBe("0.0.2\n")
 
-    expect(CommandsProgram.make(program)).toBe(own("0.0.2"))
+    expect(await CommandsProgram.make(at())).toBe(true)
     expect(fs.statSync(own("0.0.2")).ino).toBe(made.ino)
 
     fs.writeFileSync(program, "#!/bin/sh\necho another\n")
-    expect(CommandsProgram.make(program)).toBe(own("0.0.2"))
+    expect(CommandsProgram.ready(at())).toBe(false)
+    expect(await CommandsProgram.make(at())).toBe(true)
     expect(Bun.spawnSync([own("0.0.2")]).stdout.toString()).toBe("another\n")
     expect(fs.readdirSync(path.dirname(own("0.0.2")))).toEqual(["openforge"])
   })
 
-  test.skipIf(clones)("isn't made where files can't be cloned", () => {
-    expect(CommandsProgram.make(program, "linux")).toBeUndefined()
+  test("holds nothing up while the copy takes long, and isn't ready before it is whole", async () => {
+    const copied = Promise.withResolvers<void>()
+    const copy = spyOn(fs.promises, "copyFile").mockImplementation(async (from, to) => {
+      fs.writeFileSync(to as string, "half")
+      await copied.promise
+      fs.copyFileSync(from as string, to as string)
+    })
+    try {
+      const making = CommandsProgram.make(at())
+      while (!copy.mock.calls.length) await Bun.sleep(1)
+      expect(CommandsProgram.ready(at())).toBe(false)
+      expect(fs.existsSync(own("0.0.2"))).toBe(false)
+      copied.resolve()
+      expect(await making).toBe(true)
+      expect(CommandsProgram.ready(at())).toBe(true)
+    } finally {
+      copy.mockRestore()
+    }
+  })
+
+  test("a copy that fails leaves nothing behind", async () => {
+    const copy = spyOn(fs.promises, "copyFile").mockImplementation(async (_, to) => {
+      fs.writeFileSync(to as string, "half")
+      throw new Error("no clones here")
+    })
+    try {
+      expect(await CommandsProgram.make(at())).toBe(false)
+      expect(CommandsProgram.ready(at())).toBe(false)
+      expect(fs.readdirSync(path.dirname(own("0.0.2")))).toEqual([])
+    } finally {
+      copy.mockRestore()
+    }
+  })
+
+  test.skipIf(clones)("isn't made where files can't be cloned", async () => {
+    expect(await CommandsProgram.make(at())).toBe(false)
     expect(fs.existsSync(own("0.0.2"))).toBe(false)
   })
 
-  test("is made for an installed release on Linux alone", () => {
-    const elsewhere = path.join(root, "bin", "built")
-    fs.writeFileSync(elsewhere, "")
-    expect(CommandsProgram.make(elsewhere, "linux")).toBeUndefined()
-    expect(CommandsProgram.make(program, "darwin")).toBeUndefined()
-    expect(fs.readdirSync(path.join(root, "bin")).toSorted()).toEqual(["built", "openforge"])
-    expect(fs.readdirSync(path.dirname(program))).toEqual(["openforge"])
+  test("belongs to an installed release on Linux alone", () => {
+    expect(CommandsProgram.place(path.join(root, "bin", "built"), "linux")).toBeUndefined()
+    expect(CommandsProgram.place(program, "darwin")).toBeUndefined()
   })
 })
 

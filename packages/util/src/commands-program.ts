@@ -23,28 +23,41 @@ const original = (file: string) =>
 const beside = (program: string, folder: string) =>
   path.basename(folder) === FOLDER && path.dirname(path.dirname(folder)) === path.dirname(path.dirname(program))
 
+/** The commands' own file and the program it stands for. */
+export type Own = { readonly file: string; readonly program: string }
+
+/** Where the commands' own file of `program` belongs: an installed release's on Linux, undefined for any other program. */
+export const place = (program: string, platform: NodeJS.Platform = process.platform): Own | undefined =>
+  platform === "linux" && path.basename(path.dirname(path.dirname(program))) === RELEASES
+    ? { file: path.join(path.dirname(program), FOLDER, path.basename(program)), program }
+    : undefined
+
+/** Whether the own file is there, of the program's build: until `make` is through, the commands run the program itself. */
+export const ready = (own: Own) => {
+  const is = fs.statSync(own.program, { throwIfNoEntry: false })
+  const was = fs.statSync(own.file, { throwIfNoEntry: false })
+  return !!is && !!was && was.size === is.size && Math.trunc(was.mtimeMs) === Math.trunc(is.mtimeMs)
+}
+
 /**
- * The commands' own file of `program`, an installed release's, made when it is missing or of another build. Undefined
- * for any other program, and where a file can't be cloned: a copy would take a release's size once more, so the commands
- * run `program` itself then.
+ * Makes the own file when it is missing or of another build, and tells whether it is there. A clone of a program that
+ * was just unpacked waits until that is on the disk, seconds on a busy one, so it runs beside the service, never before
+ * it answers. False where a file can't be cloned: a copy would take a release's size once more.
  */
-export const make = (program: string, platform: NodeJS.Platform = process.platform) => {
-  if (platform !== "linux" || path.basename(path.dirname(path.dirname(program))) !== RELEASES) return undefined
-  const file = path.join(path.dirname(program), FOLDER, path.basename(program))
-  const written = `${file}.${process.pid}`
+export const make = async (own: Own) => {
+  if (ready(own)) return true
+  const written = `${own.file}.${process.pid}`
   try {
-    const is = fs.statSync(program)
-    const was = fs.statSync(file, { throwIfNoEntry: false })
-    if (was && was.size === is.size && Math.trunc(was.mtimeMs) === Math.trunc(is.mtimeMs)) return file
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.copyFileSync(program, written, fs.constants.COPYFILE_FICLONE_FORCE)
-    fs.chmodSync(written, 0o755)
-    fs.utimesSync(written, is.atime, is.mtime)
-    fs.renameSync(written, file)
-    return file
+    const is = await fs.promises.stat(own.program)
+    await fs.promises.mkdir(path.dirname(own.file), { recursive: true })
+    await fs.promises.copyFile(own.program, written, fs.constants.COPYFILE_FICLONE_FORCE)
+    await fs.promises.chmod(written, 0o755)
+    await fs.promises.utimes(written, is.atime, is.mtime)
+    await fs.promises.rename(written, own.file)
+    return true
   } catch {
-    fs.rmSync(written, { force: true })
-    return undefined
+    await fs.promises.rm(written, { force: true }).catch(() => undefined)
+    return false
   }
 }
 
@@ -61,7 +74,7 @@ const without = (search: string, program: string) =>
  */
 export const first = <Value extends string | undefined>(
   env: Record<string, Value>,
-  own: { readonly file: string; readonly program: string } | undefined,
+  own: Own | undefined,
 ): Record<string, Value | string> => {
   if (!own || !env.PATH) return env
   const search = without(env.PATH, own.program)

@@ -1,5 +1,15 @@
 import fs from "fs/promises"
-import { existsSync, mkdirSync, realpathSync, symlinkSync, unlinkSync, watch, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  utimesSync,
+  watch,
+  writeFileSync,
+} from "node:fs"
 import path from "path"
 import { describe, expect, spyOn } from "bun:test"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream, Tracer } from "effect"
@@ -2314,13 +2324,19 @@ describe("ShellTool", () => {
         const release = path.join(realpathSync(tmp.path), "releases", "0.0.2")
         const own = { file: path.join(release, "commands", "openforge"), program: path.join(release, "openforge") }
         install(own.program, "the service's")
-        install(own.file, "the commands'")
         mkdirSync(path.join(tmp.path, "bin"))
         symlinkSync(own.program, path.join(tmp.path, "bin", "openforge"))
         setting(tmp.path, ["bin"])
         return Effect.gen(function* () {
           yield* withSession(tmp.path, (registry) =>
             Effect.gen(function* () {
+              // The own file is made while the service runs: until it is there, whole, the program itself runs.
+              expect(yield* agent(registry, { command: "openforge" })).toStartWith("the service's\n")
+              install(own.file, "half")
+              expect(yield* agent(registry, { command: "openforge" })).toStartWith("the service's\n")
+              install(own.file, "the commands'")
+              const { atime, mtime } = statSync(own.program)
+              utimesSync(own.file, atime, mtime)
               expect(yield* agent(registry, { command: "openforge; sh -c openforge" })).toStartWith(
                 "the commands'\nthe commands'\n",
               )

@@ -1,7 +1,7 @@
 export * as MemoryPlans from "./plans.js"
 
 import { eq, sql } from "drizzle-orm"
-import { Context, type Duration, Effect, Layer } from "effect"
+import { Context, type Effect, Layer } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"

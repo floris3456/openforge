@@ -25,7 +25,8 @@ import { ToolRefusal } from "../tool/refusal.js"
 //
 // While CPP says that chats keep going (the workspace's spec `docs/specs/keep-going.md`), a top-level chat's turn is
 // checked against all its open orders instead: it is sent back while one can go on, once for the same orders until
-// something changes.
+// something changes. That holds while work of its own runs in the background too, but for the orders it is on itself,
+// which that work may be for.
 
 /** The tools that change files, refused in a chat in no task. */
 const changing: ReadonlySet<string> = new Set([EditTool.name, WriteTool.name, PatchTool.name])
@@ -112,10 +113,10 @@ export const Plugin = {
       })
 
     /** Sends a top-level chat back to its next open order, unless the same orders did since something changed. */
-    const goOn = Effect.fn("TaskPlansPlugin.goOn")(function* (session: Session.Info) {
+    const goOn = Effect.fn("TaskPlansPlugin.goOn")(function* (session: Session.Info, running: boolean) {
       if (SessionSnooze.until(session.metadata, SOURCE, yield* Clock.currentTimeMillis) !== undefined) return
       if (!(yield* plans.planned(session))) return
-      const next = yield* plans.next(session)
+      const next = yield* plans.next(session, running)
       if (next === null) return
       const messages = yield* ctx.session.context({ sessionID: session.id })
       const since = messages.slice(messages.findLastIndex(moved) + 1)
@@ -133,12 +134,13 @@ export const Plugin = {
       sessionID: Session.ID,
       background: ReadonlyArray<SessionIdleBackground>,
     ) {
-      // The chat's own subagent, shell or image job wakes it with its notice, and the hook runs again then.
-      if (background.some((work) => work.sessionID === sessionID)) return
+      const running = background.some((work) => work.sessionID === sessionID)
       if (yield* plans.keepGoing()) {
         const top = yield* ctx.session.get({ sessionID })
-        if (top.parentID === undefined) return yield* goOn(top)
+        if (top.parentID === undefined) return yield* goOn(top, running)
       }
+      // The chat's own subagent, shell or image job wakes it with its notice, and the hook runs again then.
+      if (running) return
       if (changed.get(sessionID) === false) return
       changed.set(sessionID, false)
       const session = yield* ctx.session.get({ sessionID })

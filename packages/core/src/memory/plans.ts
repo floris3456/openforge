@@ -38,8 +38,14 @@ export interface Interface {
   readonly check: (session: SessionSchema.Info) => Effect.Effect<string | null, MemoryClient.Error>
   /** Whether top-level chats go on while an order of their own can: the server's switch. */
   readonly keepGoing: () => Effect.Effect<boolean>
-  /** What sends the chat back to its next open order, or null when none can go on; its place follows CPP's. */
-  readonly next: (session: SessionSchema.Info) => Effect.Effect<MemoryClient.Next | null, MemoryClient.Error>
+  /**
+   * What sends the chat back to its next open order, or null when none can go on; its place follows CPP's. While work
+   * of the chat's own runs in the background (`running`), the orders it is on itself are none.
+   */
+  readonly next: (
+    session: SessionSchema.Info,
+    running: boolean,
+  ) => Effect.Effect<MemoryClient.Next | null, MemoryClient.Error>
   /**
    * What an edit outside a task answers, when the chat could make a task now: one read of its place within
    * {@link REACH}. Undefined otherwise, so that a chat is never locked out of editing while memory cannot be reached.
@@ -80,7 +86,7 @@ const layer = Layer.effect(
     /** The chat's place as CPP says it, copied into its metadata when it moved, and the check's line. */
     const chat = Effect.fnUntraced(function* (
       session: SessionSchema.Info,
-      options?: { readonly timeout?: Duration.Input; readonly next?: boolean },
+      options?: Parameters<MemoryClient.Interface["chat"]>[1],
     ) {
       const named = yield* projects.session(session)
       if (named.project === undefined) return undefined
@@ -125,8 +131,8 @@ const layer = Layer.effect(
         return (yield* chat(session))?.check ?? null
       }),
       keepGoing: () => Effect.map(catalogs.get(), (catalog) => catalog?.pacer?.memory?.keepGoing === true),
-      next: Effect.fn("MemoryPlans.next")(function* (session) {
-        return (yield* chat(session, { timeout: REACH, next: true }))?.next ?? null
+      next: Effect.fn("MemoryPlans.next")(function* (session, running) {
+        return (yield* chat(session, { timeout: REACH, next: { running } }))?.next ?? null
       }),
       refusal: Effect.fn("MemoryPlans.refusal")(function* (session) {
         const refused = (yield* texts.get())?.refused

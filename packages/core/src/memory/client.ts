@@ -98,6 +98,8 @@ export interface Prompted {
 /** What sends a chat back to its next open order, and the mark of its open orders: the same while they are. */
 const Next = Schema.Struct({ text: Schema.String, mark: Schema.String })
 export type Next = typeof Next.Type
+const asked = (next: { readonly running: boolean } | undefined) =>
+  next === undefined ? "" : next.running ? "?next=true&running=true" : "?next=true"
 const ChatAnswer = Schema.Struct({
   place: Schema.optional(Place),
   check: maybe(Schema.String),
@@ -269,11 +271,12 @@ export interface Interface {
   ) => Effect.Effect<Prompted, Error>
   /**
    * The chat's place, and the task check's line while its task or subtask is active, else null; asked for `next`, also
-   * what sends it back to its next open order, null when none can go on.
+   * what sends it back to its next open order, null when none can go on. `running` says that work of the chat's own runs
+   * in the background: the orders the chat itself is on are none then.
    */
   readonly chat: (
     project: string,
-    options?: { readonly timeout?: Duration.Input; readonly next?: boolean },
+    options?: { readonly timeout?: Duration.Input; readonly next?: { readonly running: boolean } },
   ) => Effect.Effect<{ readonly place?: Place; readonly check: string | null; readonly next?: Next | null }, Error>
   /** With the lead's headers, before a subagent is started on task `id`: the child's place to be, or a refusal. */
   readonly assign: (project: string, id: string) => Effect.Effect<Step, Error>
@@ -366,7 +369,7 @@ export const layer = Layer.effect(
         ),
       chat: (project, options) =>
         http
-          .get(`${base(project)}/chat${options?.next ? "?next=true" : ""}`, ChatAnswer, {
+          .get(`${base(project)}/chat${asked(options?.next)}`, ChatAnswer, {
             ...options,
             ...read,
             headers,

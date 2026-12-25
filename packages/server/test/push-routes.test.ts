@@ -1,6 +1,7 @@
 import { expect } from "bun:test"
 import { createECDH } from "node:crypto"
 import { Effect } from "effect"
+import { PushRelays } from "@opencode/core/push/relays"
 import { HttpServer } from "effect/http"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
@@ -8,7 +9,7 @@ import { ServerProcess } from "../src/process"
 
 const authorization = `Basic ${btoa("opencode:secret")}`
 const id = "12345678-1234-1234-1234-123456789abc"
-const relay = "https://relay.example.com"
+const relay = PushRelays.defaults[0]
 
 const start = Effect.fnUntraced(function* () {
   const directory = (yield* tmpdirScoped("opencode-push-routes-")).path

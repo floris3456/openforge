@@ -6,6 +6,7 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { PluginPromise } from "@opencode/core/plugin/promise"
 import { PushCrypto } from "@opencode/core/push/crypto"
 import { PushList } from "@opencode/core/push/list"
+import { PushRelays } from "@opencode/core/push/relays"
 import { Push } from "@opencode/schema/push"
 import { Session } from "@opencode/schema/session"
 import { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
@@ -22,7 +23,10 @@ const relay = async (input: Request | string | URL, init?: RequestInit) => {
 }
 
 const it = testEffect(
-  makePluginTestLayer(undefined, undefined, [LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay))]),
+  makePluginTestLayer(undefined, undefined, [
+    LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay)),
+    PushRelays.node.replace(PushRelays.fixed(PushRelays.defaults)),
+  ]),
 )
 
 beforeEach(() => {
@@ -36,7 +40,7 @@ const phone = Effect.fn(function* () {
   const keys = createECDH("prime256v1")
   keys.generateKeys()
   const registered = yield* list.register(Push.DeviceID.make(id), {
-    callbackURL: "https://relay.example.com/v2/notify/ok",
+    callbackURL: `${PushRelays.defaults[0]}/v2/notify/ok`,
     expiresAt: Date.now() + 86_400_000,
     publicKey: keys.getPublicKey("base64"),
     platform: "android",

@@ -360,7 +360,11 @@ describe("kept releases", () => {
       yield* setKept("0.0.2", false)
       yield* setKept("0.0.2", false)
       expect(yield* prune("0.0.6")).toEqual(["0.0.2"])
-      expect((yield* leftovers(directory)).toSorted()).toEqual(["0.0.4", "0.0.5", "0.0.6"])
+      expect(yield* ReleaseLayout.installed(layout).pipe(Effect.provide(layer(directory)))).toEqual([
+        "0.0.6",
+        "0.0.5",
+        "0.0.4",
+      ])
     }),
   )
 

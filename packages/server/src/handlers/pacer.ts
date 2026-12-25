@@ -1,5 +1,7 @@
 import { isAbsolute } from "node:path"
 import { Agent } from "@opencode/core/agent"
+import { App } from "@opencode/core/app"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { FileSystem } from "@opencode/core/filesystem"
 import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
@@ -18,7 +20,6 @@ import { Session } from "@opencode/core/session"
 import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
 import type { RequestsQuery } from "@opencode/protocol/groups/pacer"
 import type { Pacer } from "@opencode/schema/pacer"
-import { Global } from "@opencode/util/global"
 import { Cause, Effect, FiberHandle } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiSchema } from "effect/http-api"
@@ -50,12 +51,14 @@ export const makePacer = Effect.gen(function* () {
   const reviews = yield* PacerReview.Service
   const sessions = yield* Session.Service
   const locations = yield* LocationServiceMap.Service
-  const global = yield* Global.Service
+  const app = yield* App.Service
+  const globalConfig = yield* ConfigGlobal.Service
+  const overrides = yield* Flag.Overrides
 
   /** Whether the `review_links` flag is on in the server's base configuration: a TUI shows chats of every folder. */
-  const reviewLinks = Flag.enabled("review_links").pipe(
-    Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))),
-    Effect.orElseSucceed(() => false),
+  const reviewLinks = Effect.map(
+    globalConfig.entries(),
+    (entries) => Flag.resolve({ entries, channel: app.channel, overrides }).review_links.enabled,
   )
 
   /**

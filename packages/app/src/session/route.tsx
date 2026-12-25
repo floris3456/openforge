@@ -196,10 +196,15 @@ function TargetSessionSettingsCommand() {
 // Session resolution never throws; this only catches render crashes. Every session tab on a server
 // shares the route, so a crash belongs to one target and clears when the tab changes.
 function SessionRouteErrorBoundary(props: ParentProps<{ sessionID?: string; serverKey?: ServerConnection.Key }>) {
+  const server = useServer()
+
   return (
     <ErrorBoundary
       fallback={(error, reset) => {
+        const connected = createMemo(() => server.ctx.sdk.connection.status() === "connected")
         createEffect(on([() => props.serverKey, () => props.sessionID], reset, { defer: true }))
+        // openforge: what broke while the server was out of reach is tried again once it is back.
+        createEffect(on(connected, (now) => now && reset(), { defer: true }))
 
         return (
           <SessionStatePanel>

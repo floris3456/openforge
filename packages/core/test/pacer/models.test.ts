@@ -994,6 +994,53 @@ describe("PacerModels", () => {
     }),
   )
 
+  it.live("says which models are closed to agents, and reads the list again before one is refused for it", () =>
+    Effect.gen(function* () {
+      const list = (closed: boolean) => () =>
+        Response.json({
+          object: "list",
+          data: [
+            { id: "custom-1", owned_by: "provc", ...(closed ? { closed_to_agents: true } : {}) },
+            { id: "manual-1", owned_by: "provc", closed_to_agents: false },
+          ],
+        })
+      const server = yield* serve({ ...cpp(), "/v1/models": list(true) })
+      const { models } = yield* start(endpoint(server.origin))
+      const catalog = yield* until(models, loaded)
+      expect(catalog?.models.map((model) => [model.id, model.closed])).toEqual([
+        ["custom-1", true],
+        ["manual-1", undefined],
+      ])
+      const ref = (id: string, providerID: string = PacerEndpoint.id) => ({ providerID, id })
+      // An open model, another provider's of the same name and no model at all cost no read.
+      expect(yield* PacerModels.closedToAgents(models, ref("manual-1"))).toBeUndefined()
+      expect(yield* PacerModels.closedToAgents(models, ref("custom-1", "other"))).toBeUndefined()
+      expect(yield* PacerModels.closedToAgents(models, undefined)).toBeUndefined()
+      expect(server.seen.length).toBe(3)
+      expect(yield* PacerModels.closedToAgents(models, ref("custom-1"))).toMatchObject({ id: "custom-1" })
+      // Opened since, and no notice of it came.
+      server.answers["/v1/models"] = list(false)
+      expect(yield* PacerModels.closedToAgents(models, ref("custom-1"))).toBeUndefined()
+      expect((yield* models.get())?.models[0]?.closed).toBeUndefined()
+    }),
+  )
+
+  it.live("takes every model of a server that knows no closed ones for open, and reads nothing for it", () =>
+    Effect.gen(function* () {
+      const server = yield* serve(cpp())
+      expect(JSON.stringify([listed, capabilities])).not.toContain("closed_to_agents")
+      const { models } = yield* start(endpoint(server.origin))
+      const catalog = (yield* until(models, loaded))!
+      expect(catalog.models.length).toBe(5)
+      for (const model of catalog.models) {
+        expect("closed" in model).toBe(false)
+        const ref = { providerID: PacerEndpoint.id, id: model.id }
+        expect(yield* PacerModels.closedToAgents(models, ref)).toBeUndefined()
+      }
+      expect(server.seen.length).toBe(3)
+    }),
+  )
+
   it.live("reads only at start, on an endpoint change and on refresh: no timer", () =>
     Effect.gen(function* () {
       const server = yield* serve(cpp())

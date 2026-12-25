@@ -10,6 +10,8 @@ import { Effect, Schema } from "effect"
 import { toolFailure } from "../runtime.js"
 import { FileAccess } from "../../file-access.js"
 import { Git } from "../../git.js"
+import { PacerEndpoint } from "../../pacer/endpoint.js"
+import { PacerModels } from "../../pacer/models.js"
 import { Permission } from "../../permission.js"
 import { Worktree } from "../../worktree.js"
 
@@ -91,6 +93,9 @@ const ModelsOutput = Schema.Struct({
       models: Schema.Array(ModelEntry).annotate({ description: "Newest first." }),
     }),
   ).annotate({ description: "Matching models grouped by provider. Your own provider comes first." }),
+  closed: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "Names of matching models left out: closed to agents, only a chat the person starts can use them.",
+  }),
 })
 
 export const Plugin = {
@@ -98,6 +103,7 @@ export const Plugin = {
   effect: Effect.fn("OpenCodeTools.Plugin")(function* (ctx: Context) {
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
+    const catalogs = yield* PacerModels.Service
     yield* ctx.tool
       .transform((draft) => {
         draft.namespace({
@@ -236,11 +242,24 @@ export const Plugin = {
             Effect.gen(function* () {
               const offset = input.offset ?? 0
               const limit = input.limit ?? 20
-              const own = (yield* ctx.session.get({ sessionID: context.sessionID })).model?.providerID
+              const session = yield* ctx.session.get({ sessionID: context.sessionID })
+              const own = session.model?.providerID
               const terms = input.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? []
               const names = new Map((yield* ctx.provider.list()).data.map((provider) => [provider.id, provider.name]))
               const provider = input.provider?.toLowerCase()
-              const matching = (yield* ctx.model.list({ types: [input.type ?? "chat"] })).data
+              // openforge: a model the owner keeps from agents is left out where the agent couldn't use it: a chat model
+              // is for a subagent, an image or video model for this chat itself. A search that meets one says so, or the
+              // person would be told that a model he named doesn't exist (the workspace's task 9fycf86rnkvv).
+              const PACER: string = PacerEndpoint.id
+              const barred = (input.type ?? "chat") === "chat" || session.parentID !== undefined
+              const shut = new Set(
+                barred
+                  ? (yield* catalogs.get())?.models.filter((model) => model.closed).map((model) => model.id)
+                  : undefined,
+              )
+              const isClosed = (model: Pick<Model.Info, "providerID" | "id">) =>
+                model.providerID === PACER && shut.has(model.id)
+              const found = (yield* ctx.model.list({ types: [input.type ?? "chat"] })).data
                 .filter(
                   (model) =>
                     provider === undefined ||
@@ -251,6 +270,9 @@ export const Plugin = {
                   const text = `${model.providerID}/${model.id} ${model.name}`.toLowerCase()
                   return terms.every((term) => text.includes(term))
                 })
+              const closed = terms.length === 0 ? [] : found.filter(isClosed).map((model) => model.name)
+              const matching = found
+                .filter((model) => !isClosed(model))
                 .toSorted(
                   (left, right) =>
                     Number(right.providerID === own) - Number(left.providerID === own) ||
@@ -286,6 +308,7 @@ export const Plugin = {
                   providers,
                   total: matching.length,
                   next: offset + limit < matching.length ? offset + limit : null,
+                  ...(closed.length > 0 ? { closed } : {}),
                 },
               }
             }).pipe(Effect.mapError((error) => new ToolFailure({ message: "Unable to list models", error }))),

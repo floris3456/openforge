@@ -7,9 +7,11 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import type { Model } from "@opencode/schema/model"
 import { Pacer } from "@opencode/schema/pacer"
 import { Event as JobEvent } from "@opencode/schema/job"
+import { Push } from "@opencode/schema/push"
 import type { SessionID } from "@opencode/schema/session-id"
 import { Bus } from "../bus.js"
 import { Job } from "../job.js"
+import { PushList } from "../push/list.js"
 import { Session } from "../session.js"
 import { SessionEvent } from "../session/event.js"
 import { SubagentCaps } from "../session/subagent-caps.js"
@@ -20,6 +22,7 @@ import { PacerModels } from "./models.js"
 import { PacerNews } from "./news.js"
 import { PacerNotices } from "./notices.js"
 import { PacerAttention } from "./attention.js"
+import { PacerReviews } from "./reviews.js"
 import { PacerBadges } from "./badges.js"
 import { PacerSessionID } from "./session-id.js"
 import { PacerStatus } from "./status.js"
@@ -362,6 +365,8 @@ export const layer = Layer.effect(
     const jobs = yield* Job.Service
     const notices = yield* PacerNotices.Service
     const attention = yield* PacerAttention.Service
+    const reviews = yield* PacerReviews.Service
+    const phones = yield* PushList.Service
     // Every view and list item names its chat's agent's badge (workspace spec agent-badges, 3.3).
     const badges = yield* PacerBadges.Service
     // Compaction reads the state there: it can't depend on this service.
@@ -1254,6 +1259,32 @@ export const layer = Layer.effect(
         if (answer) yield* attention.read(endpoint, answer.items, yield* dashboard(endpoint))
       }),
     )
+    // Reviews waiting for the owner (`GET /pacer/v1/reviews`, `reviews` notice). A key without `notify.attention` or a
+    // CPP without the route flips `reviewsOff` silently until `capabilities` or the next connect. Only phones hear of
+    // them: with none registered nothing is asked, and the first one's list tells nothing.
+    let reviewsOff = false
+    const readReviews = yield* trigger(
+      "reviews waiting",
+      Effect.gen(function* () {
+        const endpoint = link.endpoint
+        if (reviewsOff || !endpoint) return
+        if (!(yield* phones.hasDevices())) return yield* reviews.forget(endpoint)
+        const answer = yield* get("/pacer/v1/reviews", PacerReviews.List).pipe(
+          Effect.catchIf(
+            (error) =>
+              (error._tag === "PacerHttp.Refused" && error.type === "not_allowed") ||
+              error._tag === "PacerHttp.NoPacer" ||
+              error._tag === "PacerHttp.NotFound",
+            () => Effect.sync(() => void (reviewsOff = true)),
+          ),
+        )
+        if (answer) yield* reviews.read(endpoint, answer.items)
+      }),
+    )
+    yield* bus.subscribe([Push.Event.Updated]).pipe(
+      Stream.runForEach(() => Effect.sync(readReviews)),
+      Effect.forkScoped({ startImmediately: true }),
+    )
     // Blocker news (PacerNews; CPP's capability `memory.news`): the chats a `news` notice named, and whether the
     // pending list is still to be read, as each connect asks; both wait for the capability, whose arrival reads it.
     const newsNamed = new Map<string, PacerNews.Named>()
@@ -1479,7 +1510,12 @@ export const layer = Layer.effect(
         attentionOff = false
         readAttention()
       }
+      if (event === "capabilities" && reviewsOff) {
+        reviewsOff = false
+        readReviews()
+      }
       if (event === "attention") return readAttention()
+      if (event === "reviews") return readReviews()
       if (event === "news") {
         for (const named of PacerNews.notice(data)) newsNamed.set(named.session.toLowerCase(), named)
         return readNews()
@@ -1492,6 +1528,7 @@ export const layer = Layer.effect(
       if (event === "price" || event === "capabilities") return capabilities()
       if (event === "resync") {
         readAttention()
+        readReviews()
         return everything()
       }
       // A login may serve again (CPP since 2026-11-19): the catalog is read again, then a step waiting for one tries
@@ -1516,6 +1553,7 @@ export const layer = Layer.effect(
       link.endpoint = endpoint
       link.events = undefined
       attentionOff = false
+      reviewsOff = false
       // Another CPP knows nothing of the wakes told this one.
       toldWakes.clear()
       newsNamed.clear()
@@ -1570,8 +1608,10 @@ export const layer = Layer.effect(
         // The first time the catalog reads itself, on the endpoint's change; after a reconnect it is read again.
         if (!first) capabilities()
         attentionOff = false
+        reviewsOff = false
         newestAsked = false
         readAttention()
+        readReviews()
         // The change stream replays nothing: the chats with news are listed at each connect.
         newsListed = true
         readNews()
@@ -2194,6 +2234,8 @@ export const node = makeGlobalNode({
     PacerEnv.node,
     PacerNotices.node,
     PacerAttention.node,
+    PacerReviews.node,
+    PushList.node,
     PacerBadges.node,
     PacerStatus.node,
     PacerWarmth.node,

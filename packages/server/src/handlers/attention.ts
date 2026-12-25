@@ -1,8 +1,12 @@
+import { PhoneAttention } from "@opencode/core/attention/phone"
 import { PacerAttention } from "@opencode/core/pacer/attention"
+import { InvalidRequestError } from "@opencode/protocol/errors"
 import { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
 import { Clock, Deferred, Effect, Option, Queue, Stream } from "effect"
 import { HttpServerResponse } from "effect/http"
+import { HttpApiSchema } from "effect/http-api"
+import type { EventFeed } from "../event-feed"
 import { ServerInfo } from "../server-info"
 
 // A player that falls this far behind loses the newest occurrences rather than holding up the TUI that reports them.
@@ -39,6 +43,7 @@ const TEST_MESSAGES: Record<Attention.TestKind, string> = {
  */
 export const makeAttention = Effect.gen(function* () {
   const pacer = yield* PacerAttention.Service
+  const phone = yield* PhoneAttention.Service
   const first = createFirsts()
   // Whose the notification is: a player's that shows them, else the first TUI's that can show one. A TUI in tmux
   // without its terminal's sequence can't, and must not take it from one in a terminal that can.
@@ -89,6 +94,14 @@ export const makeAttention = Effect.gen(function* () {
 
   return {
     claim: (batch: string) => Effect.map(pacer.claim(batch), (data) => ({ data })),
+    watch: (payload: Attention.Watch) =>
+      Effect.gen(function* () {
+        if ((payload.stream !== undefined) === (payload.client !== undefined)) {
+          return yield* new InvalidRequestError({ message: "Exactly one of stream or client is required" })
+        }
+        yield* phone.watch(payload)
+        return HttpApiSchema.NoContent.make()
+      }),
     occurrence: (occurrence: Attention.Occurrence) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
@@ -216,6 +229,16 @@ export const makeAttention = Effect.gen(function* () {
       }),
   }
 })
+
+/** Lets a TUI name the chat it shows for as long as its `/api/event` stream is open. */
+export const phoneWatchExtension: Effect.Effect<EventFeed.Extension, never, PhoneAttention.Service> = Effect.gen(
+  function* () {
+    const phone = yield* PhoneAttention.Service
+    return {
+      open: (stream) => Effect.acquireRelease(phone.openStream(stream), () => phone.unwatchStream(stream)),
+    } satisfies EventFeed.Extension
+  },
+)
 
 function frame(event: Attention.FollowEvent) {
   return `data: ${JSON.stringify(event)}\n\n`

@@ -8,6 +8,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
 import { KV } from "../kv.js"
 import { PushCrypto } from "./crypto.js"
+import { PushRelays } from "./relays.js"
 
 export interface Stored extends Schema.Schema.Type<typeof Stored> {}
 export const Stored = Schema.Struct({
@@ -80,13 +81,10 @@ const decodeStored = Schema.decodeUnknownOption(Stored)
 const decodeSettings = Schema.decodeUnknownOption(Push.Settings)
 const decodeBell = Schema.decodeUnknownOption(Push.Bell)
 
-/** The production and dev notification relays, the only origins a phone's callback URL may be on. */
-export const relays = ["https://opencode-notify-relay.anomalyco.workers.dev", "https://notify.dev.opencode.ai"]
-
 // The token is base64url, the only characters the relay routes.
 const notifyPath = /^\/v2\/notify\/[A-Za-z0-9_-]+$/
 
-const validURL = (callbackURL: string) => {
+const validURL = (callbackURL: string, relays: readonly string[]) => {
   const url = URL.parse(callbackURL)
   if (!url || url.href !== callbackURL) return false
   if (url.protocol !== "https:") return false
@@ -120,6 +118,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const kv = yield* KV.Service
     const bus = yield* Bus.Service
+    const relays = yield* PushRelays.Service
     const lock = Semaphore.makeUnsafe(1)
 
     const changed = bus.publish(Push.Event.Updated, {}, { global: true }).pipe(Effect.asVoid)
@@ -182,13 +181,15 @@ const layer = Layer.effect(
 
     const register = Effect.fn("PushList.register")(function* (id: Push.DeviceID, input: Push.Register) {
       const now = yield* Clock.currentTimeMillis
-      if (!validURL(input.callbackURL))
+      if (!validURL(input.callbackURL, yield* relays.origins()))
         return yield* new InvalidError({ reason: "callbackURL must be a /v2/notify/ URL on a notification relay" })
       if (input.expiresAt <= now) return yield* new InvalidError({ reason: "expiresAt must be in the future" })
 
       const existing = Option.filter(yield* readDevice(id), (stored) => stored.expiresAt > now)
       const settings =
-        input.settings ?? Option.getOrUndefined(existing)?.settings ?? ({ default: "all" } satisfies Push.DeviceSettings)
+        input.settings ??
+        Option.getOrUndefined(existing)?.settings ??
+        ({ default: "all" } satisfies Push.DeviceSettings)
       if (Option.isSome(existing) && existing.value.phoneKey === input.publicKey) {
         yield* kv.set(deviceKey(id), {
           ...existing.value,
@@ -377,4 +378,4 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeGlobalNode({ service: Service, layer, deps: [Bus.node, KV.node] })
+export const node = makeGlobalNode({ service: Service, layer, deps: [Bus.node, KV.node, PushRelays.node] })

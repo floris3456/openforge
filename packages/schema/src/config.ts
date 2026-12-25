@@ -18,6 +18,7 @@ import { ConfigMemory } from "./config/memory.js"
 import { ConfigModel } from "./config/model.js"
 import { ConfigPlugin } from "./config/plugin.js"
 import { ConfigPolicy } from "./config/policy.js"
+import { ConfigPush } from "./config/push.js"
 import { ConfigProvider } from "./config/provider.js"
 import { ConfigQuestion } from "./config/question.js"
 import { ConfigReference } from "./config/reference.js"
@@ -107,6 +108,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   memory: ConfigMemory.Info.pipe(optional).annotate({
     description: "The shared memory CLIProxyPacer keeps for agents and people",
+  }),
+  push: ConfigPush.Info.pipe(optional).annotate({
+    description: "Push notifications to phones",
   }),
   compaction: ConfigCompaction.Info.pipe(optional).annotate({
     description: "Conversation compaction behavior",

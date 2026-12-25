@@ -1,5 +1,13 @@
 import { useRenderer } from "@opentui/solid"
-import { createContext, createSignal, onCleanup, useContext, type Accessor, type ParentProps } from "solid-js"
+import {
+  createContext,
+  createEffect,
+  createSignal,
+  onCleanup,
+  useContext,
+  type Accessor,
+  type ParentProps,
+} from "solid-js"
 import { createTuiAttention, type AttentionHost } from "../attention"
 import { createChatFilter } from "../attention-chats"
 import * as TuiAudio from "../audio"
@@ -42,6 +50,14 @@ export function AttentionProvider(props: ParentProps) {
       autoReplied: (sessionID) => autoReplied()().includes(sessionID),
       onScreen: () => onScreen(process.env),
     }),
+  })
+  // The service notifies phones about the chat shown here, also while no client is attached to its tmux session. A
+  // service from before that has no such route.
+  createEffect(() => {
+    const stream = client.stream?.()
+    if (!stream) return
+    const shown = tabs.current()
+    void client.api.experimental.attention.watch({ stream, sessionIDs: shown ? [shown] : [] }).catch(() => undefined)
   })
   onCleanup(() => attention.dispose())
   return (

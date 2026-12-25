@@ -2597,9 +2597,12 @@ export type PacerAttentionRaised = {
   location?: LocationRef
   data: {
     batch: string
+    key?: string
     title: string
     message: string
     link: string
+    page?: string
+    params?: { [x: string]: string }
     items: Array<{ id: string; tone: "bad" | "warn" | "info"; what: string }>
   }
 }
@@ -3348,6 +3351,7 @@ export type ConfigEntry =
           }
         }
         memory?: { project?: string }
+        push?: { relays?: Array<string> }
         compaction?: {
           auto?: boolean
           background?: boolean
@@ -5913,6 +5917,14 @@ export type ExperimentalAttentionFollowInput = {
 }
 
 export type ExperimentalAttentionFollowOutput = AttentionFollowEvent
+
+export type ExperimentalAttentionWatchInput = {
+  readonly stream?: string | undefined
+  readonly client?: string | undefined
+  readonly sessionIDs: ReadonlyArray<string>
+}
+
+export type ExperimentalAttentionWatchOutput = void
 
 export type ExperimentalAttentionClaimInput = { readonly batch: string }
 

@@ -1,6 +1,7 @@
 import { Attention } from "@opencode/schema/attention"
 import { Schema, SchemaGetter } from "effect"
 import { HttpApiEndpoint, HttpApiSchema, OpenApi } from "effect/http-api"
+import { InvalidRequestError } from "../errors.js"
 
 const EXPERIMENTAL = "Experimental: may change without compatibility guarantees."
 const annotations = (identifier: string, summary: string, description: string) =>
@@ -55,6 +56,17 @@ export const AttentionEndpoints = [
       "follow",
       "Follow notifications",
       "A player (`openforge notify`) follows the notifications this service's TUIs report. It counts as connected for as long as the stream is open.",
+    ),
+  ),
+  HttpApiEndpoint.post("attention.watch", "/api/experimental/attention/watch", {
+    payload: Attention.Watch,
+    success: HttpApiSchema.NoContent,
+    error: [InvalidRequestError],
+  }).annotateMerge(
+    annotations(
+      "watch",
+      "Set watched chats for phone notifications",
+      "Sets the chats a TUI shows (keyed by its `/api/event` `stream` ID, dropped when that stream closes) or the chats a phone client has opened (keyed by `client`, replacing that client's whole list and persisted).",
     ),
   ),
   HttpApiEndpoint.post("attention.claim", "/api/experimental/attention/claim", {

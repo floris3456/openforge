@@ -88,6 +88,7 @@ test("exposes every standard HTTP API group", () => {
   expect(Object.keys(client.experimental.attention)).toEqual([
     "occurrence",
     "follow",
+    "watch",
     "claim",
     "clipboard",
     "clipboardReply",

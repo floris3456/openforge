@@ -245,6 +245,7 @@ export function normalize(input: unknown): Result {
     admission: Info.fields.admission,
     command_limits: Info.fields.command_limits,
     command_path: Info.fields.command_path,
+    push: Info.fields.push,
   }
   Object.entries(nativeAtomic).forEach(([key, schema]) => {
     if (!own(input, key)) return

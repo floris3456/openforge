@@ -49,7 +49,10 @@ async function setup(permissions: "prompt" | "autoaccept", options: { tabs?: Cha
     await Bun.write(
       `${state.path}/test/tui/tabs.json`,
       JSON.stringify({
-        global: { tabs: options.tabs.map((sessionID) => ({ sessionID, title: sessions[sessionID].title })), unread: {} },
+        global: {
+          tabs: options.tabs.map((sessionID) => ({ sessionID, title: sessions[sessionID].title })),
+          unread: {},
+        },
         cwd: {},
       }),
     )
@@ -226,4 +229,34 @@ test("in prompt mode every permission of the chat it shows raises one occurrence
   await tui.until(() => tui.reported.length >= 2)
   expect(tui.kinds()).toEqual(["permission:ses_child", "permission:ses_open"])
   expect(tui.replies).toEqual([])
+})
+
+test("a TUI registers the chat it shows for phone notifications once server.connected carries a stream ID", async () => {
+  const watched: unknown[] = []
+  const wake = Promise.withResolvers<void>()
+  const app = await createAppFixture({
+    config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide" } } as Config.Info,
+    args: { sessionID: "ses_open" },
+    fetch: async (url, request) => {
+      if (url.pathname === "/api/experimental/attention/watch") {
+        watched.push(await request.json())
+        wake.resolve()
+        return new Response(null, { status: 204 })
+      }
+      if (url.pathname === "/api/session/ses_open") return json({ data: sessions.ses_open })
+      if (/^\/api\/session\/ses_\w+\/(permission|form|inbox|message)$/.test(url.pathname)) return json({ data: [] })
+      if (url.pathname === "/api/permission/request" || url.pathname === "/api/form")
+        return json({ location: { directory }, data: [] })
+      return undefined
+    },
+  })
+  await using _ = app
+  await app.ready
+  app.events.emit({
+    id: "evt_connected_stream",
+    type: "server.connected",
+    data: { stream: "stream-tui-1" },
+  } as OpenCodeEvent)
+  await Promise.race([wake.promise, Bun.sleep(5_000)])
+  expect(watched).toEqual([{ stream: "stream-tui-1", sessionIDs: ["ses_open"] }])
 })

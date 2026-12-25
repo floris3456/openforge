@@ -5,6 +5,7 @@ import { TestClock } from "effect/testing"
 import { Bus } from "@opencode/core/bus"
 import { KV } from "@opencode/core/kv"
 import { PushList } from "@opencode/core/push/list"
+import { PushRelays } from "@opencode/core/push/relays"
 import { Push } from "@opencode/schema/push"
 import { Session } from "@opencode/schema/session"
 import { SessionEvent } from "@opencode/schema/session-event"
@@ -12,11 +13,15 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { testEffect } from "./lib/effect"
 import { waitUntil } from "./lib/eventually"
 
-const it = testEffect(LayerNode.compile(LayerNode.group([PushList.node, KV.node, Bus.node])))
+const graph = LayerNode.group([PushList.node, KV.node, Bus.node])
+const withRelays = (relays: readonly string[]) =>
+  LayerNode.compile(graph, { replacements: [PushRelays.node.replace(PushRelays.fixed(relays))] })
+const it = testEffect(withRelays(PushRelays.defaults))
+const ours = testEffect(withRelays(["https://relay.tailnet.ts.net/"]))
 
 const id = Push.DeviceID.make("12345678-1234-1234-1234-123456789abc")
 const sessionID = Session.ID.make("ses_push_bells")
-const callbackURL = `${PushList.relays[0]}/v2/notify/sealed-ref`
+const callbackURL = `${PushRelays.defaults[0]}/v2/notify/sealed-ref`
 
 const phoneKey = () => {
   const phone = createECDH("prime256v1")
@@ -86,10 +91,28 @@ describe("PushList", () => {
   it.effect("accepts callback URLs on the production and dev relays", () =>
     Effect.gen(function* () {
       const list = yield* PushList.Service
-      expect(PushList.relays).toHaveLength(2)
-      for (const relay of PushList.relays) {
+      expect(PushRelays.defaults).toHaveLength(2)
+      for (const relay of PushRelays.defaults) {
         yield* list.register(id, { ...input(phoneKey()), callbackURL: `${relay}/v2/notify/x` })
       }
+    }),
+  )
+
+  ours.effect("accepts only the configured relays when config names its own", () =>
+    Effect.gen(function* () {
+      const list = yield* PushList.Service
+      yield* list.register(id, { ...input(phoneKey()), callbackURL: "https://relay.tailnet.ts.net/v2/notify/x" })
+      const refused = [
+        ...PushRelays.defaults.map((relay) => `${relay}/v2/notify/x`),
+        "https://other.tailnet.ts.net/v2/notify/x",
+        "https://relay.tailnet.ts.net:8443/v2/notify/x",
+        "http://relay.tailnet.ts.net/v2/notify/x",
+      ]
+      for (const url of refused) {
+        const exit = yield* list.register(id, { ...input(phoneKey()), callbackURL: url }).pipe(Effect.exit)
+        expect(Exit.isFailure(exit)).toBe(true)
+      }
+      expect((yield* list.info()).devices).toHaveLength(1)
     }),
   )
 
@@ -100,9 +123,9 @@ describe("PushList", () => {
       const urls = [
         "http://opencode-notify-relay.anomalyco.workers.dev/v2/notify/x",
         "https://relay.example.com/v2/notify/x",
-        `${PushList.relays[0]}/v1/notify/x`,
-        `${PushList.relays[0]}/v2/notify/x?debug=1`,
-        `${PushList.relays[0]}/v2/notify/x.`,
+        `${PushRelays.defaults[0]}/v1/notify/x`,
+        `${PushRelays.defaults[0]}/v2/notify/x?debug=1`,
+        `${PushRelays.defaults[0]}/v2/notify/x.`,
         "https://user:pass@opencode-notify-relay.anomalyco.workers.dev/v2/notify/x",
       ]
       for (const url of urls) {

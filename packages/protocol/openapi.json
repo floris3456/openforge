@@ -15743,6 +15743,51 @@
         "summary": "Follow notifications"
       }
     },
+    "/api/experimental/attention/watch": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.attention.watch",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Sets the chats a TUI shows (keyed by its `/api/event` `stream` ID, dropped when that stream closes) or the chats a phone client has opened (keyed by `client`, replacing that client's whole list and persisted). Experimental: may change without compatibility guarantees.",
+        "summary": "Set watched chats for phone notifications",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Attention.Watch"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/attention/claim": {
       "post": {
         "tags": ["experimental"],
@@ -26954,6 +26999,30 @@
         "required": ["kind"],
         "additionalProperties": false
       },
+      "Attention.Watch": {
+        "type": "object",
+        "properties": {
+          "stream": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "client": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "sessionIDs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "maxItems": 500
+          }
+        },
+        "required": ["sessionIDs"],
+        "additionalProperties": false
+      },
       "AutoUpdate.Failure": {
         "type": "object",
         "properties": {
@@ -28005,6 +28074,18 @@
                 "type": "string",
                 "pattern": "^[A-Za-z0-9._-]{1,128}$",
                 "description": "1 to 128 characters of A-Z a-z 0-9 . _ -"
+              }
+            },
+            "additionalProperties": false
+          },
+          "push": {
+            "type": "object",
+            "properties": {
+              "relays": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "additionalProperties": false
@@ -41469,6 +41550,9 @@
               "batch": {
                 "type": "string"
               },
+              "key": {
+                "type": "string"
+              },
               "title": {
                 "type": "string"
               },
@@ -41477,6 +41561,15 @@
               },
               "link": {
                 "type": "string"
+              },
+              "page": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
               },
               "items": {
                 "type": "array",

@@ -59,19 +59,35 @@ export interface Data {
   }
   /** How many background jobs are still running under the session, by kind. */
   readonly background?: Readonly<Record<string, number>>
+  /** Dashboard page for a CLIProxyPacer attention notification (`management.html#/<page>?<params>`). */
+  readonly page?: string
+  /** Query parameters for `page`. */
+  readonly params?: Readonly<Record<string, string>>
+  /** Review reference for a `review` notification (`review:<project>/<task>/round-<n>/item-<n>`). */
+  readonly ref?: string
+  /** Task ID for a `review` notification. */
+  readonly task?: string
+  /** Round number for a `review` notification. */
+  readonly round?: number
+  /** First waiting item number for a `review` notification. */
+  readonly item?: number
   /** Something in `data` was cut or left out; the full version can be read by id. */
   readonly truncated?: true
 }
 
 export interface Notification {
-  /** What a later `clear` names: the permission request, the form, or the session for a finished turn. */
+  /** What a later `clear` names: the permission request, the form, the session for a finished turn, a pacer key, or a review key. */
   readonly id: string
-  readonly type: "turn" | "form" | "permission"
-  /** The top-level session, and the folder it works in. */
+  readonly type: "turn" | "form" | "permission" | "pacer" | "review"
+  /** The top-level session, and the folder it works in (empty for `pacer`). */
   readonly sessionID: string
   readonly directory: string
   /** When the event happened, in ms since the epoch. */
   readonly time: number
+  /** Semantic notification kind (`done`, `reply`, `subagent_done`, `question`, `permission`, `error`, `pacer`). */
+  readonly kind?: string
+  /** Deterministic event key for phone-side deduplication. */
+  readonly key?: string
   readonly title: string
   readonly body: string
   readonly data: Data
@@ -191,6 +207,8 @@ export const message = (notification: Notification) => {
       sessionID: notification.sessionID,
       directory,
       ...(notification.attention && { attention: true }),
+      ...(notification.kind && { kind: notification.kind }),
+      ...(notification.key && { key: notification.key }),
       title: notification.title,
       body,
       data,
@@ -209,6 +227,12 @@ export const message = (notification: Notification) => {
     messageID: data.messageID,
     idleMessageID: data.idleMessageID,
     background: data.background,
+    page: data.page,
+    params: data.params,
+    ref: data.ref,
+    task: data.task,
+    round: data.round,
+    item: data.item,
     truncated: true,
   })
 }
@@ -284,13 +308,15 @@ const layer = Layer.effect(
         return true
       })
       if (devices.length === 0) return
-      const previous = yield* getSent(notification.id)
-      own.add(notification.id)
-      // Recorded before pushing, so a clear that comes while the pushes are in flight still reaches these phones.
-      yield* kv.set(sentKey(notification.id), {
-        sessionID: notification.sessionID,
-        devices: Array.from(new Set([...(previous?.devices ?? []), ...devices.map((device) => device.id)])),
-      })
+      if (notification.sessionID || notification.type === "review") {
+        const previous = yield* getSent(notification.id)
+        own.add(notification.id)
+        // Recorded before pushing, so a clear that comes while the pushes are in flight still reaches these phones.
+        yield* kv.set(sentKey(notification.id), {
+          sessionID: notification.sessionID,
+          devices: Array.from(new Set([...(previous?.devices ?? []), ...devices.map((device) => device.id)])),
+        })
+      }
       yield* Effect.forEach(devices, (device) => queue(device, notification.id, message(notification), false), {
         discard: true,
       })
@@ -338,9 +364,11 @@ const layer = Layer.effect(
       clear: (ids, time) => inTurn(clear(ids, time)),
       clearSession: (sessionID, time) =>
         inTurn(sentIDs((_, sent) => sent === sessionID).pipe(Effect.flatMap((ids) => clear(ids, time)))),
-      // A finished turn's id is its session's. The time is from before anything this service asks again.
+      // A finished turn's id is its session's; a review has no sessionID and must stay across restarts.
       clearLeft: inTurn(
-        sentIDs((id, sessionID) => id !== sessionID && !own.has(id)).pipe(Effect.flatMap((ids) => clear(ids, started))),
+        sentIDs((id, sessionID) => sessionID !== "" && id !== sessionID && !own.has(id)).pipe(
+          Effect.flatMap((ids) => clear(ids, started)),
+        ),
       ),
     })
   }),

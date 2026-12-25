@@ -58,6 +58,7 @@ import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerNotices } from "@opencode/core/pacer/notices"
 import { PacerAttention } from "@opencode/core/pacer/attention"
+import { PacerReviews } from "@opencode/core/pacer/reviews"
 import { AutoUpdate } from "./auto-update"
 import { ServiceEnvironment } from "./service-environment"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
@@ -66,7 +67,9 @@ import { MediaKeeper } from "@opencode/core/media/keeper"
 import { PluginUpdate } from "@opencode/core/plugin/update"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { WellKnown } from "@opencode/core/wellknown"
+import { PhoneAttention } from "@opencode/core/attention/phone"
 import { PushList } from "@opencode/core/push/list"
+import { PushRelays } from "@opencode/core/push/relays"
 import { PushSender } from "@opencode/core/push/sender"
 import { PushWatcher } from "@opencode/core/push/watcher"
 import { Workspace } from "@opencode/core/workspace"
@@ -154,6 +157,7 @@ const applicationServiceNodes = [
   PacerModels.node,
   PacerNotices.node,
   PacerAttention.node,
+  PacerReviews.node,
   PacerCalls.node,
   PacerIdle.node,
   PacerInspect.node,
@@ -164,8 +168,10 @@ const applicationServiceNodes = [
   ServiceEnvironment.node,
   // openforge: its work on the media files runs in the server process (spec pictures-files).
   MediaKeeper.node,
+  PushRelays.node,
   PushList.node,
   PushSender.node,
+  PhoneAttention.node,
   PushWatcher.node,
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)
@@ -253,6 +259,7 @@ function makeRoutes(
     PacerEndpoint.node.replace(
       PacerEndpoint.configured({ file: options.config?.file, content: options.config?.content }),
     ),
+    PushRelays.node.replace(PushRelays.configured({ file: options.config?.file, content: options.config?.content })),
     // openforge: a chat's commands reach the service at its first address, the loopback one when it listens on all.
     PacerInspect.node.replace(PacerInspect.configured({ url: () => serviceURLs()[0] })),
     InstructionDiscovery.node.replace(

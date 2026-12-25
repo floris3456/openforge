@@ -318,3 +318,38 @@ it.live("with a helper that offers no clipboard connected, notifications reach i
     expect((yield* Effect.promise(() => events.next())).value).toEqual({ type: "occurrence", occurrence: second })
   }),
 )
+
+// Watching chats for phone notifications never counts as a desktop player, and rejects malformed payloads.
+it.live("attention.watch accepts TUI stream and phone client lists without counting as a player", () =>
+  Effect.gen(function* () {
+    const server = yield* start
+    const baseUrl = HttpServer.formatAddress(server.address)
+    const api = OpenCode.make({ baseUrl, headers: { authorization } })
+
+    yield* Effect.promise(() =>
+      api.experimental.attention.watch({ stream: "stream-1", sessionIDs: ["ses_attention"] }),
+    )
+    yield* Effect.promise(() =>
+      api.experimental.attention.watch({ client: "phone-1", sessionIDs: ["ses_attention"] }),
+    )
+    yield* Effect.promise(() => api.experimental.attention.watch({ client: "phone-1", sessionIDs: [] }))
+
+    // Desktop player state is completely unaffected by phone watches.
+    expect(
+      yield* Effect.promise(() =>
+        api.experimental.attention.occurrence({ ...occurrence, key: "ses_attention/evt_watch_check" }),
+      ),
+    ).toEqual({ sound: false, desktop: false })
+
+    for (const bad of [{ sessionIDs: ["ses_attention"] }, { stream: "s", client: "c", sessionIDs: [] }]) {
+      const invalid = yield* Effect.promise(() =>
+        fetch(new URL("/api/experimental/attention/watch", baseUrl), {
+          method: "POST",
+          headers: { authorization, "content-type": "application/json" },
+          body: JSON.stringify(bad),
+        }),
+      )
+      expect(invalid.status).toBe(400)
+    }
+  }),
+)

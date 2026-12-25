@@ -284,6 +284,29 @@ describe("PhoneAttention", () => {
     }),
   )
 
+  it.effect("a task that waits for review tells once however much of it waits, and anew once it was answered", () =>
+    Effect.gen(function* () {
+      const phone = yield* PhoneAttention.Service
+      const reviews = yield* PacerReviews.Service
+      yield* registerPhone(yield* PushList.Service)
+      const told: string[] = []
+      yield* phone.onNotice((notice) => Effect.sync(() => void told.push(`${notice.key} ${notice.ref}`)))
+      yield* phone.onClear((stale) => Effect.sync(() => void told.push(`clear ${"ids" in stale ? stale.ids : ""}`)))
+      const endpoint = PacerEndpoint.resolve({ baseURL: "https://cpp.example/v1", apiKey: "key-one" }, undefined)!
+      const waits = (waiting: number) => [
+        { project: { id: "proj_1", name: "QuettaForge" }, task: { id: "revtask12345", title: "Review test" }, waiting },
+      ]
+      yield* reviews.read(endpoint, [])
+      yield* reviews.read(endpoint, waits(1))
+      yield* reviews.read(endpoint, waits(5))
+      yield* reviews.read(endpoint, [])
+      yield* reviews.read(endpoint, waits(2))
+      yield* flush
+      const notice = "review/revtask12345 review:QuettaForge/revtask12345"
+      expect(told).toEqual([notice, "clear review/revtask12345", notice])
+    }),
+  )
+
   it.effect("a client watch replaces that client's whole list and persists across restarts", () =>
     Effect.gen(function* () {
       const base = yield* Layer.build(

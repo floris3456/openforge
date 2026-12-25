@@ -2,6 +2,8 @@ import { expect } from "bun:test"
 import { NodeHttpServer } from "@effect/platform-node"
 import { NodeWS } from "@effect/platform-node-shared"
 import { Environment } from "@opencode/core/environment/index"
+import { Flag } from "@opencode/core/flag"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Frames } from "@opencode/core/machine/frames"
 import { Identity } from "@opencode/core/machine/identity"
 import { Join } from "@opencode/core/machine/join"
@@ -35,6 +37,7 @@ import { randomBytes } from "node:crypto"
 import { once } from "node:events"
 import { createServer, type IncomingMessage } from "node:http"
 import { connect } from "node:net"
+import path from "node:path"
 import { makeWorker } from "../../core/test/fixture/machine-worker"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
@@ -66,12 +69,16 @@ const OTHER = "/api/experimental/machine/other"
 /** A path that is another route's, though a URL parser reads it as the link's: that route's to guard. */
 const BORROWED = `/api/fs/read/../..${MACHINE_LINK_PATH.slice("/api".length)}`
 
-const options = (directory: string, machines: boolean) => ({
+const options = (directory: string, machines?: boolean) => ({
   password: "secret",
   app: { version: "test-version" },
   database: { path: ":memory:" },
   models: { fetch: false },
-  config: { directory, project: false, content: JSON.stringify({ experimental: { machines } }) },
+  config: {
+    directory,
+    project: false,
+    ...(machines === undefined ? {} : { content: JSON.stringify({ experimental: { machines } }) }),
+  },
   fs: { filewatcher: false },
 })
 
@@ -86,9 +93,16 @@ const options = (directory: string, machines: boolean) => ({
  * length have begun in a span of a name, which is how a wait of the link is told from the server's own.
  */
 const home = Effect.fnUntraced(function* (
-  input: { readonly machines?: boolean; readonly password?: boolean; readonly upgrades?: boolean } = {},
+  input: {
+    readonly machines?: boolean
+    readonly configFile?: Record<string, unknown>
+    readonly password?: boolean
+    readonly upgrades?: boolean
+  } = {},
 ) {
   const directory = (yield* tmpdirScoped("opencode-machine-link-")).path
+  if (input.configFile !== undefined)
+    yield* Effect.promise(() => Bun.write(path.join(directory, "opencode.json"), JSON.stringify(input.configFile)))
   const server = createServer()
   const http = yield* NodeHttpServer.make(() => server, { port: 0, host: "127.0.0.1" })
   yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()))
@@ -123,10 +137,11 @@ const home = Effect.fnUntraced(function* (
   })
   const watched: Array<NodeWS.WebSocketServer> = []
   const most = { sockets: 0 }
+  const flag = input.configFile !== undefined ? input.machines : (input.machines ?? true)
   const context = yield* Layer.build(
     (input.password === false
-      ? createEmbeddedRoutes(options(directory, input.machines ?? true), overrides)
-      : createRoutes(options(directory, input.machines ?? true), () => [], overrides)
+      ? createEmbeddedRoutes(options(directory, flag), overrides)
+      : createRoutes(options(directory, flag), () => [], overrides)
     ).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
   ).pipe(
     Effect.provideService(Clock.Clock, clock),
@@ -143,6 +158,7 @@ const home = Effect.fnUntraced(function* (
     base,
     url: link(base),
     machines: Context.get(context, Machines.Service),
+    locations: Context.get(context, LocationServiceMap.Service),
     /** How many `ws` servers the endpoint has made: none until its first link, and one from then on. */
     made: () => watched.length,
     get sockets() {
@@ -849,6 +865,49 @@ it.live("leaves no socket and no handshake behind, whichever side ends a connect
     vanishing.terminate()
     yield* offline
     yield* idle(server)
+  }),
+)
+
+it.live("a paired machine connecting reads the machines flag without booting a Location at the global config folder", () =>
+  Effect.gen(function* () {
+    // Enabled via opencode.json in global config (no content override).
+    const on = yield* home({ configFile: { experimental: { machines: true } } }).pipe(
+      Effect.provideService(Flag.Overrides, undefined),
+    )
+    const id = yield* on.machines.add("gpu")
+    const printed = yield* invite(on.machines, id)
+    const gpu = yield* worker(on.url, on.machines, {
+      home: printed.home,
+      identity: Identity.fromSeed(randomBytes(32)),
+      secret: printed.secret,
+    })
+    expect(yield* online(on.machines)).toEqual([id])
+    const listed = yield* Effect.promise(() =>
+      fetch(`${on.base}/api/experimental/machine`, { headers: { authorization } }).then((r) => r.status),
+    )
+    expect(listed).toBe(200)
+    expect(yield* on.locations.keys).toEqual([])
+    yield* gpu.fake.cut
+
+    // Disabled via global config: machine routes refuse (403) without booting a Location either.
+    const off = yield* home({ configFile: { experimental: { machines: false } } }).pipe(
+      Effect.provideService(Flag.Overrides, undefined),
+    )
+    const denied = yield* Effect.promise(() =>
+      fetch(`${off.base}/api/experimental/machine`, { headers: { authorization } }).then((r) => r.status),
+    )
+    expect(denied).toBe(403)
+    expect(yield* off.locations.keys).toEqual([])
+
+    // Enabled via Flag.Overrides even when config file leaves machines off: still boots no Location.
+    const envOn = yield* home({ configFile: { experimental: { machines: false } } }).pipe(
+      Effect.provideService(Flag.Overrides, "machines"),
+    )
+    const envStatus = yield* Effect.promise(() =>
+      fetch(`${envOn.base}/api/experimental/machine`, { headers: { authorization } }).then((r) => r.status),
+    )
+    expect(envStatus).toBe(200)
+    expect(yield* envOn.locations.keys).toEqual([])
   }),
 )
 

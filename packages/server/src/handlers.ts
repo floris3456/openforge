@@ -1,3 +1,4 @@
+import type { PhoneAttention } from "@opencode/core/attention/phone"
 import { Layer } from "effect"
 import { GenerateHandler } from "./handlers/generate"
 import { VoiceHandler } from "./handlers/voice"
@@ -62,7 +63,11 @@ export const handlers = Layer.mergeAll(
   CommandHandler,
   SkillHandler,
   RpcHandler,
-  EventHandler.pipe(Layer.provide(EventFeed.layer(SpaceStore.extension, phoneWatchExtension))),
+  EventHandler.pipe(
+    Layer.provide(
+      EventFeed.layer<SpaceStore.Service | PhoneAttention.Service>(SpaceStore.extension, phoneWatchExtension),
+    ),
+  ),
   PtyHandler,
   PersistentPtyHandler,
   ShellHandler,

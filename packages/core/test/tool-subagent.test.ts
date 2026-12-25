@@ -2369,7 +2369,8 @@ describe("SubagentTool with a model closed to agents", () => {
       expect(yield* call("call-switch", { sessionID: child.id, model: "cliproxypacer/shut-1" })).toMatchObject(
         refusal(`Not sent: ${why} Leave out model, or name one the models tool lists.`),
       )
-      expect((yield* sessions.get(child.id)).model).toEqual(childModel)
+      expect(child.model).toMatchObject(childModel)
+      expect((yield* sessions.get(child.id)).model).toEqual(child.model)
       yield* sessions.switchModel({ sessionID: child.id, model: pacer("shut-1") })
       expect(yield* call("call-follow-up", { sessionID: child.id })).toMatchObject(
         refusal(`Not sent: ${why} Name another model, one the models tool lists, or do this work yourself.`),

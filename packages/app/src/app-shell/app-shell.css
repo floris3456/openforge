@@ -1,6 +1,19 @@
 /* openforge: the chat inside the person's phone app, from edge to edge: the app is its frame. Every rule needs the mark
    the bridge sets, so a browser's page never sees them. */
 html[data-app-shell] {
+  /* The colours of the app's own pages (the dashboard's app.css): one ground, its panels for what lies on it, one white
+     for text. */
+  --v2-grey-1200: #0c0e12;
+  --v2-grey-1100: #0c0e12;
+  --v2-grey-1000: #14171d;
+  --v2-grey-900: #1a1e26;
+  --v2-grey-800: #242a34;
+  --v2-grey-700: #3b4350;
+  --v2-text-text-base: #f4f6fa;
+  --v2-text-text-muted: #f4f6fa;
+  --v2-text-text-accent: #9dcdf7;
+  background-color: #0c0e12 !important;
+
   #root {
     height: 100dvh;
     padding: 0;
@@ -83,7 +96,7 @@ html[data-app-shell] {
   flex-shrink: 0;
   align-items: center;
   gap: 4px;
-  border-bottom: 1px solid var(--v2-border-border-base);
+  border-bottom: 1px solid #2a303b;
   padding-inline: 4px;
 }
 

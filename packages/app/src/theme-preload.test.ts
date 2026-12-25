@@ -17,9 +17,21 @@ beforeEach(() => {
   document.documentElement.style.removeProperty("background-color")
   localStorage.clear()
   setSystemDark(false)
+  delete window.appShell
+  delete document.documentElement.dataset.appShell
 })
 
 describe("theme preload", () => {
+  test("inside the phone app the first frame is dark, whatever was chosen before", () => {
+    localStorage.setItem("opencode-color-scheme", "light")
+    window.appShell = { postMessage() {}, addEventListener() {}, removeEventListener() {} }
+    run()
+
+    expect(document.documentElement.dataset.colorScheme).toBe("dark")
+    expect(document.documentElement.style.backgroundColor).toBe("#0c0e12")
+    expect(localStorage.getItem("opencode-color-scheme")).toBe("dark")
+  })
+
   test.each([
     { stored: undefined, systemDark: false, scheme: "light", background: "#fafafa" },
     { stored: "dark", systemDark: false, scheme: "dark", background: "#080808" },

@@ -4,12 +4,11 @@ import { useServer } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { mentions, type Mention } from "../../../tui/src/review/ids"
 import { tellShell } from "./bridge"
+import { placeName, type NamedTask } from "./place-names"
 
 // openforge: tasks and reviews named in a reply, as links in the app. Which words name one is the terminal's own finder;
 // whether there is such a task, and what it is called, CLIProxyPacer says through the chat's server. A tap goes over the
 // bridge to the app's pages.
-
-type Known = { readonly title: string; readonly project?: { readonly name: string } }
 
 /** Words asked together, so that a reply that names many asks once. */
 const GATHER_MS = 40
@@ -25,7 +24,7 @@ export function createReviewLinks(sessionID: () => string | undefined): PlaceLin
   const server = useServer()
   const [version, setVersion] = createSignal(0)
   // By how the word is asked and the word: a reference reaches every project, a plain id the chat's own.
-  const known = new Map<string, { readonly task?: Known; readonly at: number }>()
+  const known = new Map<string, { readonly task?: NamedTask; readonly at: number }>()
   const wanted = new Map<string, Mention>()
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -66,11 +65,11 @@ export function createReviewLinks(sessionID: () => string | undefined): PlaceLin
 
   return {
     find: (text) => mentions(text),
-    name(mention, source) {
+    name(mention) {
       version()
       const held = known.get(keyOf(mention))
 
-      if (held?.task) return mention.named ? nameOf(held.task, mention) : source
+      if (held?.task) return placeName(held.task, mention)
 
       if (!held || Date.now() - held.at > UNKNOWN_MS) {
         wanted.set(keyOf(mention), mention)
@@ -101,13 +100,4 @@ export function createReviewLinks(sessionID: () => string | undefined): PlaceLin
       })
     },
   }
-}
-
-function nameOf(task: Known, mention: Mention) {
-  const where = [
-    ...(mention.round === undefined ? [] : [`round ${mention.round}`]),
-    ...(mention.item === undefined ? [] : [`item ${mention.item}`]),
-  ].join(", ")
-
-  return ["▣", [task.project?.name, task.title, where].filter(Boolean).join(" · ")].join(" ")
 }

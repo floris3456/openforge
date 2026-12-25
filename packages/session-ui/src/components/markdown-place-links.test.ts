@@ -1,5 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator"
 import { afterAll, beforeAll, expect, test } from "bun:test"
+import { sessionReferenceClipboardText } from "./markdown-session-links"
 import { markPlaceLinks, setupPlaceLinks, type PlaceLinks } from "./markdown-place-links"
 
 const names = new Map([
@@ -53,6 +54,15 @@ test("a block that is drawn again keeps its links, takes a new name and gives up
   markPlaceLinks(root, places(new Map([["#one", "Renamed"]])).links)
   expect(root.textContent).toBe("See Renamed and #two.")
   expect(root.querySelectorAll("button")).toHaveLength(1)
+})
+
+test("copying a link gives what was written, not its name", () => {
+  const root = draw("<p>See #one and more.</p>", places().links)
+  document.body.append(root)
+  const range = document.createRange()
+  range.selectNodeContents(root)
+  expect(sessionReferenceClipboardText(root, [range])).toBe("See #one and more.")
+  root.remove()
 })
 
 test("a tap opens the place and nothing around it", () => {

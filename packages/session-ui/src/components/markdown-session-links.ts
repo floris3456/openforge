@@ -143,16 +143,19 @@ function sessionReferenceTarget(root: HTMLElement, target: EventTarget | null) {
   return reference && root.contains(reference) ? reference : undefined
 }
 
+/** Links that show a name for what was written: to a chat, or to a place outside it. */
+const REFERENCE = "[data-session-reference], [data-place-reference]"
+
 /** Undefined when the selection holds no session reference, so the caller keeps its usual copy. */
 export function sessionReferenceClipboardText(root: HTMLElement, ranges: readonly Range[]) {
-  const references = Array.from(root.querySelectorAll("[data-session-reference]"))
+  const references = Array.from(root.querySelectorAll(REFERENCE))
 
   if (!ranges.some((range) => references.some((reference) => range.intersectsNode(reference)))) return
   const container = document.createElement("div")
   container.style.cssText = "position:fixed;top:0;left:-100000px"
   ranges.forEach((range) => container.append(sessionReferenceRange(range).cloneContents()))
-  container.querySelectorAll<HTMLElement>("[data-session-reference]").forEach((reference) => {
-    reference.replaceWith(reference.dataset.sessionReference ?? "")
+  container.querySelectorAll<HTMLElement>(REFERENCE).forEach((reference) => {
+    reference.replaceWith(reference.dataset.sessionReference ?? reference.dataset.placeReference ?? "")
   })
   // `innerText` needs layout to keep line breaks.
   root.append(container)
@@ -168,9 +171,9 @@ export function sessionReferenceRange(range: Range) {
 
   const end = range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement
 
-  const first = start?.closest("[data-session-reference]")
+  const first = start?.closest(REFERENCE)
 
-  const last = end?.closest("[data-session-reference]")
+  const last = end?.closest(REFERENCE)
 
   if (!first && !last) return range
   const selection = range.cloneRange()

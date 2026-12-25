@@ -259,15 +259,17 @@ function temporary(home: string, env: Env) {
  */
 function secrets(context: Context) {
   const database = context.database ?? path.join(context.data, "opencode.db")
+  // The copies a switch no longer needs, until they are removed (packages/cli/src/upgrade/removal.ts).
+  const old = path.join(context.data, "releases", ".old")
   const files = (base: string) => databaseSuffixes.map((suffix) => base + suffix)
   return [
     ...files(database),
     path.join(context.data, "auth.json"),
     ...matching(context.data, databaseFile),
-    ...folders(path.join(context.data, "releases")).flatMap((folder) => [
-      ...files(path.join(folder, path.basename(database))),
-      ...matching(folder, databaseFile),
-    ]),
+    old,
+    ...folders(path.join(context.data, "releases"))
+      .filter((folder) => folder !== old)
+      .flatMap((folder) => [...files(path.join(folder, path.basename(database))), ...matching(folder, databaseFile)]),
     path.join(context.state, "service.json"),
     path.join(context.state, "service.json.pty-handoff"),
     ...matching(context.state, serviceFile),

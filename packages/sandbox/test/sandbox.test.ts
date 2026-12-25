@@ -132,6 +132,8 @@ describe("resolve", () => {
       path.join(state, "pty"),
       touch(path.join(config, "service.json")),
       path.join(data, "opencode.db-shm"),
+      // What a switch set aside, whole: its files have names of their own.
+      touch(path.join(data, "releases/.old/0.0.1.a1b2/opencode.db")).replace(/\/0\.0\.1\.a1b2.*$/, ""),
       path.join(fixture.home, ".ssh"),
     ]
     const readable = [
@@ -165,6 +167,7 @@ describe("resolve", () => {
         path.join(data, "releases/0.2.0/opencode.db.replaced"),
         path.join(data, "opencode.db.restore"),
         path.join(data, "opencode.db.replaced"),
+        path.join(data, "releases/.old"),
       ]),
     )
     expect(result.denyRead).not.toContain(path.join(data, "releases/0.2.0/openforge"))

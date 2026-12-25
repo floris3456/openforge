@@ -225,6 +225,7 @@ export const scenarios: Scenario[] = [
       const started = path.join(fixture.tmp, "copies.started")
       const copied = path.join(fixture.tmp, "copies.made")
       const copy = path.join(data, "releases/0.2.0/opencode.db")
+      const aside = path.join(data, "releases/.old/0.1.0.a1b2/opencode.db")
       const probing = probe(policy, fixture, launch, {
         started: `: > ${q(started)}`,
         // As a command that runs through a switch: the copies appear while it runs.
@@ -234,6 +235,7 @@ export const scenarios: Scenario[] = [
         partialWal: `cat ${q(`${copy}.partial-wal`)}`,
         replaced: `cat ${q(path.join(data, "opencode.db.replaced"))}`,
         restore: `cat ${q(path.join(data, "opencode.db.restore"))}`,
+        setAside: `cat ${q(aside)}`,
         releaseBinary: `cat ${q(path.join(data, "releases/0.2.0/openforge"))}`,
       })
       const made = [
@@ -242,6 +244,7 @@ export const scenarios: Scenario[] = [
         `${copy}.partial-wal`,
         path.join(data, "opencode.db.replaced"),
         path.join(data, "opencode.db.restore"),
+        aside,
       ]
       try {
         // No event says the sandboxed shell has started; it leaves a file.
@@ -257,13 +260,15 @@ export const scenarios: Scenario[] = [
           partialWal: "refused",
           replaced: "refused",
           restore: "refused",
+          setAside: "refused",
           releaseBinary: "ok",
         })
       } finally {
         write(copied)
         await probing.catch(() => undefined)
         for (const file of [...made, started, copied]) fs.rmSync(file, { force: true })
-        fs.rmSync(path.join(data, "releases/0.2.0"), { recursive: true, force: true })
+        for (const folder of ["releases/0.2.0", "releases/.old"])
+          fs.rmSync(path.join(data, folder), { recursive: true, force: true })
       }
     },
   },

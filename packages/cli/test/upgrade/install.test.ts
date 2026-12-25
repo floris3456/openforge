@@ -198,6 +198,11 @@ describe("kept releases", () => {
         "0.0.3",
         "0.0.1",
       ])
+      // Whole, for the background service to remove.
+      const [old, ...others] = yield* Effect.promise(() => fs.readdir(layout.old))
+      expect(others).toEqual([])
+      expect(old).toStartWith("0.0.2.")
+      expect(yield* Effect.promise(() => fs.readdir(path.join(layout.old, old!)))).toEqual(["openforge"])
     }),
   )
 

@@ -2,7 +2,8 @@
 // the database's own `migration` journal with SQLite directly instead of asking Core for its migrations.
 
 import type { Database } from "bun:sqlite"
-import { Deferred, Effect, Exit, FileSystem, Option, Queue } from "effect"
+import { Context, Deferred, Effect, Exit, FileSystem, Option, Queue } from "effect"
+import { randomUUID } from "node:crypto"
 import path from "node:path"
 import { errorMessage } from "../util/error"
 import type { Copied, Finished, Go, Options, Reply, Request } from "./database-worker"
@@ -10,6 +11,14 @@ import { UpgradeError } from "./release"
 
 // `-whole` belongs to a copy that is being folded (see database-worker.ts); it goes first, so it never outlives one.
 const sidecars = ["-whole", "-wal", "-shm", "-journal"]
+
+/**
+ * The folder for files no longer needed, which the background service empties without holding anything up (removal.ts).
+ * Without one they go at once, in the steps `discard` takes.
+ */
+export const Old = Context.Reference<string | undefined>("@opencode/cli/ReleaseDatabase/Old", {
+  defaultValue: () => undefined,
+})
 
 /** The first part of a copy (see `prepare`), and its second and third. */
 export type Prepared = Copied & {
@@ -33,11 +42,10 @@ export const prepare = Effect.fn("upgrade.database.prepare")(function* (
   const fs = yield* FileSystem.FileSystem
   if (!(yield* fs.exists(database))) return undefined
   const partial = `${target}.partial`
-  const old = `${target}.replaced`
   yield* fs.makeDirectory(path.dirname(target), { recursive: true })
   yield* remove(partial)
   // What a switch that was cut off left, removed here, while no chat waits for it.
-  yield* Effect.forEach([target, database], (file) => discard(`${file}.replaced`))
+  yield* Effect.forEach([target, database], (file) => letGo(`${file}.replaced`))
   // A copy can be as large as the database, so one that isn't finished never stays.
   let finished = false
   yield* Effect.addFinalizer(() => (finished ? Effect.void : remove(partial).pipe(Effect.ignore)))
@@ -46,7 +54,8 @@ export const prepare = Effect.fn("upgrade.database.prepare")(function* (
   // The copy from when this release was left before is out of date since it runs again. It goes now, so that nothing
   // can take it for the new one, in steps at the end of the scope.
   if (yield* fs.exists(target)) {
-    yield* Effect.addFinalizer(() => discard(old))
+    const old = `${target}.replaced`
+    yield* Effect.addFinalizer(() => letGo(old))
     yield* fs.rename(target, old)
   }
   return {
@@ -156,12 +165,28 @@ const replace = Effect.fnUntraced(function* (source: string, target: string) {
   yield* fs.remove(old, { force: true })
   // A file system without hard links just drops it.
   yield* fs.link(target, old).pipe(Effect.ignore)
-  yield* Effect.addFinalizer(() => discard(old))
+  yield* Effect.addFinalizer(() => letGo(old))
   yield* fs.rename(source, target)
 })
 
 /** Removes `file`, a copy or a database that is no longer needed, in steps that don't hold up the running service. */
 export const discard = (file: string) => run({ type: "discard", file }).pipe(Effect.ignore)
+
+/** Moves `file`, a file or folder that is no longer needed, into the folder `old`, at once whatever its size. */
+export const setAside = Effect.fn("upgrade.database.set-aside")(function* (file: string, old: string) {
+  const fs = yield* FileSystem.FileSystem
+  yield* fs.makeDirectory(old, { recursive: true, mode: 0o700 })
+  yield* fs.rename(file, path.join(old, `${path.basename(file)}.${randomUUID()}`))
+})
+
+/** Takes `file` out of the way: into `Old`, or in steps where there is none or it lies on another file system. */
+const letGo = Effect.fnUntraced(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem
+  if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => true)))) return
+  const old = yield* Old
+  if (old !== undefined && Exit.isSuccess(yield* setAside(file, old).pipe(Effect.exit))) return
+  yield* discard(file)
+})
 
 /**
  * Deletes `database` and its sidecars: for a rollback to a release that ran before any database existed, and for what a
@@ -169,6 +194,7 @@ export const discard = (file: string) => run({ type: "discard", file }).pipe(Eff
  */
 export const remove = Effect.fn("upgrade.database.remove")(function* (database: string) {
   const fs = yield* FileSystem.FileSystem
+  yield* letGo(database)
   yield* Effect.forEach(["", ...sidecars], (suffix) => fs.remove(database + suffix, { force: true }))
 })
 

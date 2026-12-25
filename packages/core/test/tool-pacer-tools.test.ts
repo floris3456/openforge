@@ -1300,8 +1300,9 @@ describe.skipIf(!LIVE)("PacerToolsPlugin files, live", () => {
           return
         }
         const made = yield* h.run({
-          // a title of its own each run: CPP refuses a second task of the same title
-          title: `Live picture review check ${new Date().toISOString().slice(11, 19)}`,
+          // a title of its own each run, of at most four words, and work of its own: CPP refuses any other
+          title: `Live pictures ${new Date().toISOString().slice(11, 19)}`,
+          distinct: true,
           subtasks: [{ title: "Make the pictures" }],
         })
         said("made", made)

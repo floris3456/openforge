@@ -56,6 +56,7 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Permission } from "@opencode/core/permission"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
+import { toSessionError } from "@opencode/core/session/to-session-error"
 import { ToolRefusal } from "@opencode/core/tool/refusal"
 import { Tool } from "@opencode/core/tool"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
@@ -2315,17 +2316,26 @@ describe("SubagentTool with a model closed to agents", () => {
       }),
     ).pipe(Effect.provide(place))
     const registry = yield* Tool.Service.pipe(Effect.provide(place))
+    // `executeTool` leaves out a failure's metadata, which holds the refusal's mark.
     const call = (id: string, input: Record<string, unknown>) =>
-      executeTool(registry, {
-        sessionID: parent.id,
-        ...toolIdentity,
-        call: {
-          type: "tool-call" as const,
-          id,
-          name: SubagentTool.name,
-          input: { background: true, agent: "reviewer", description: "review", prompt: "review this", ...input },
-        },
-      })
+      registry.snapshot(undefined).pipe(
+        Effect.flatMap((tools) =>
+          tools.execute({
+            sessionID: parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id,
+              name: SubagentTool.name,
+              input: { background: true, agent: "reviewer", description: "review", prompt: "review this", ...input },
+            },
+          }),
+        ),
+        Effect.map((result) => ({ status: "completed" as const, ...result })),
+        Effect.catchTag("Tool.Error", (failure) =>
+          Effect.succeed({ status: "error" as const, error: toSessionError(failure), metadata: failure.metadata }),
+        ),
+      )
     const children = sessions.list({ parentID: parent.id }).pipe(Effect.map((page) => page.data))
     return { sessions, call, children }
   })

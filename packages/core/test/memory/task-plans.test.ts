@@ -835,13 +835,44 @@ describe("the check at the end of a turn", () => {
 // orders, which CPP names; the same ones send it back once, until something changes.
 describe("the end of a turn while chats keep going", () => {
   type Harness = Effect.Success<ReturnType<typeof setup>>
-  /** What CPP answers `GET …/chat?next=true` with from now on; everything else is the small server's. */
-  const orders = (h: Harness, next: { readonly text: string; readonly mark: string } | null) => {
+  type Next = { readonly text: string; readonly mark: string } | null
+  const RUNNING = "?next=true&running=true"
+  /**
+   * What CPP answers `GET …/chat?next=true` with from now on, and what while work of the chat's own runs; everything
+   * else is the small server's.
+   */
+  const orders = (h: Harness, next: Next, running: Next = next) => {
     server.control.answer = (request) =>
-      request.path === `/pacer/v1/memory/${h.project}/chat` && request.search === "?next=true"
-        ? Response.json({ place: null, check: null, next })
+      request.path === `/pacer/v1/memory/${h.project}/chat` && ["?next=true", RUNNING].includes(request.search)
+        ? Response.json({ place: null, check: null, next: request.search === RUNNING ? running : next })
         : server.pass(request)
   }
+  /** Work of the chat's own in the background, a subagent or a shell command, until `end` is called. */
+  const work = Effect.fnUntraced(function* (h: Harness, type: "subagent" | "shell") {
+    const jobs = yield* Job.Service
+    const done = yield* Deferred.make<string>()
+    const child =
+      type === "subagent"
+        ? yield* h.session.create({ parentID: h.sessionID, title: "Explore", agent: Agent.ID.make("explore") })
+        : undefined
+    const id = child?.id ?? `sh_${crypto.randomUUID()}`
+    yield* jobs.start({
+      id,
+      type,
+      recovery: child
+        ? {
+            kind: "subagent",
+            parentSessionID: h.sessionID,
+            childSessionID: child.id,
+            agent: "explore",
+            description: "Explore",
+          }
+        : { kind: "shell", sessionID: h.sessionID, shellID: id, command: "bun test" },
+      run: Deferred.await(done),
+    })
+    yield* jobs.background(id)
+    return { end: Deferred.succeed(done, "Done").pipe(Effect.andThen(jobs.wait({ id }))) }
+  })
   const one = { text: "Go on with one.", mark: "m1" }
   const two = { text: "Go on with two.", mark: "m2" }
   const told = (h: Harness) =>
@@ -905,35 +936,44 @@ describe("the end of a turn while chats keep going", () => {
     }),
   )
 
-  it.live("isn't sent back while its own subagent runs, while the check is snoozed, or when the read fails", () =>
+  for (const type of ["subagent", "shell"] as const) {
+    it.live(`while its own ${type} runs, another order that can go on sends it back, once`, () =>
+      Effect.gen(function* () {
+        const h = yield* setup({ keepGoing: true })
+        orders(h, one, two)
+        const running = yield* work(h, type)
+        yield* h.llm.push(TestLLM.text("It works on it.", "a"), TestLLM.text("Still the same.", "b"))
+        yield* h.prompt("go on")
+        expect(yield* told(h)).toEqual([two.text])
+        expect(h.requests()).toHaveLength(2)
+        yield* running.end
+      }),
+    )
+
+    it.live(`while its own ${type} runs, the order it works on itself waits for it, and sends it back after it`, () =>
+      Effect.gen(function* () {
+        const h = yield* setup({ keepGoing: true })
+        orders(h, one, null)
+        const running = yield* work(h, type)
+        yield* h.llm.push(TestLLM.text("It works on it.", "a"))
+        yield* h.prompt("go on")
+        expect(yield* told(h)).toEqual([])
+        expect(asks(h, RUNNING)).toHaveLength(1)
+
+        yield* running.end
+        yield* h.llm.push(TestLLM.text("Got it.", "b"), TestLLM.text("Still the same.", "c"))
+        yield* h.session.synthetic({ sessionID: h.sessionID, text: "It ended" })
+        yield* h.session.wait(h.sessionID)
+        expect(yield* told(h)).toEqual([one.text])
+        expect(h.requests()).toHaveLength(3)
+      }),
+    )
+  }
+
+  it.live("isn't sent back while the check is snoozed, or when the read fails", () =>
     Effect.gen(function* () {
       const h = yield* setup({ keepGoing: true })
       orders(h, one)
-      const jobs = yield* Job.Service
-      const child = yield* h.session.create({
-        parentID: h.sessionID,
-        title: "Explore",
-        agent: Agent.ID.make("explore"),
-      })
-      const done = yield* Deferred.make<string>()
-      yield* jobs.start({
-        id: child.id,
-        type: "subagent",
-        recovery: {
-          kind: "subagent",
-          parentSessionID: h.sessionID,
-          childSessionID: child.id,
-          agent: "explore",
-          description: "Explore",
-        },
-        run: Deferred.await(done),
-      })
-      yield* jobs.background(child.id)
-      yield* h.llm.push(TestLLM.text("It works on it.", "a"))
-      yield* h.prompt("go on")
-      yield* Deferred.succeed(done, "Found it")
-      yield* jobs.wait({ id: child.id })
-
       yield* h.session.snooze({ sessionID: h.sessionID, source: TaskPlansPlugin.SOURCE, until: Date.now() + 3_600_000 })
       yield* h.llm.push(TestLLM.text("Snoozed.", "b"))
       yield* h.prompt("go on")
@@ -947,7 +987,7 @@ describe("the end of a turn while chats keep going", () => {
       yield* h.llm.push(TestLLM.text("Unread.", "c"))
       yield* h.prompt("go on")
       expect(yield* told(h)).toEqual([])
-      expect(h.requests()).toHaveLength(3)
+      expect(h.requests()).toHaveLength(2)
     }),
   )
 

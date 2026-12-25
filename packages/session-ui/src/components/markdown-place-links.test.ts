@@ -43,7 +43,10 @@ test("known places in prose and as inline code become links; code, links and unk
     places().links,
   )
 
-  expect([...root.querySelectorAll("button")].map((one) => one.dataset.placeReference)).toEqual(["#one", "#two"])
+  expect([...root.querySelectorAll<HTMLElement>("[role=link]")].map((one) => one.dataset.placeReference)).toEqual([
+    "#one",
+    "#two",
+  ])
   expect(root.textContent).toBe("See First place, Second place, open #two, #nine and #one.#one")
 })
 
@@ -53,7 +56,7 @@ test("a block that is drawn again keeps its links, takes a new name and gives up
   root.innerHTML = root.innerHTML
   markPlaceLinks(root, places(new Map([["#one", "Renamed"]])).links)
   expect(root.textContent).toBe("See Renamed and #two.")
-  expect(root.querySelectorAll("button")).toHaveLength(1)
+  expect(root.querySelectorAll("[role=link]")).toHaveLength(1)
 })
 
 test("copying a link gives what was written, not its name", () => {
@@ -65,6 +68,18 @@ test("copying a link gives what was written, not its name", () => {
   root.remove()
 })
 
+test("a link runs on in its sentence, which a button never does, and Enter opens it", () => {
+  const { links, opened } = places()
+  const root = draw("<p>See #one, and more.</p>", links)
+  const link = root.querySelector<HTMLElement>("[role=link]")!
+  setupPlaceLinks(root, () => links)
+  link.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }))
+  link.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+  expect(root.querySelector("button")).toBeNull()
+  expect(link.tabIndex).toBe(0)
+  expect(opened).toEqual(["#one"])
+})
+
 test("a tap opens the place and nothing around it", () => {
   const { links, opened } = places()
   const root = draw("<p>See #two.</p>", links)
@@ -73,9 +88,9 @@ test("a tap opens the place and nothing around it", () => {
   outer.append(root)
   outer.addEventListener("click", () => void reached++)
   const stop = setupPlaceLinks(root, () => links)
-  root.querySelector("button")?.click()
+  root.querySelector<HTMLElement>("[role=link]")?.click()
   stop()
-  root.querySelector("button")?.click()
+  root.querySelector<HTMLElement>("[role=link]")?.click()
   expect(opened).toEqual(["#two"])
   expect(reached).toBe(1)
 })

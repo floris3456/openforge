@@ -24,16 +24,11 @@
 
 /* A word that leads to a place outside the chat. It wraps as text does, and the finger gets the line's full height. */
 .markdown-place-link {
-  display: inline;
   padding: 3px 0;
-  border: 0;
-  background: none;
   color: var(--v2-text-text-accent);
   cursor: pointer;
-  font: inherit;
   font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
-  text-align: start;
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
@@ -73,10 +68,13 @@
   max-width: 100%;
   /* Bare prose keeps its collapsed margins and rasterization. Markup that could pick up layout from the app's
      styles is paint-contained, including fixed descendants, without creating a scrollport for sticky headers. */
-  &:has([data-markdown-contain]) { contain: paint; }
+  &:has([data-markdown-contain]) {
+    contain: paint;
+  }
   /* Each base is an existing atomic line box. Clip its positioned ink without making the whole formula atomic
      (which would change wrapping), changing its baseline, or introducing a scroll container. */
-  .katex .katex-base, .katex .katex-tag {
+  .katex .katex-base,
+  .katex .katex-tag {
     overflow: clip;
     overflow-clip-margin: 0.125em;
   }

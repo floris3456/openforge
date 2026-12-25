@@ -52,7 +52,7 @@ export function markPlaceLinks(root: HTMLElement, links: PlaceLinks) {
     // SAFETY: SHOW_TEXT restricts this walk to Text nodes.
     const node = walker.currentNode as Text
 
-    if (!node.parentElement?.closest("a, button, code, pre")) nodes.push(node)
+    if (!node.parentElement?.closest("a, button, code, pre, [data-place-reference]")) nodes.push(node)
   }
 
   nodes.forEach((node) => {
@@ -72,33 +72,45 @@ export function markPlaceLinks(root: HTMLElement, links: PlaceLinks) {
   })
 }
 
-/** Its source is all it needs: a block that streams makes its elements anew from their attributes. */
+/**
+ * Its source is all it needs: a block that streams makes its elements anew from their attributes. No button: a browser
+ * lays that out as one block, whatever its style says, so a long name and the comma after it would start new lines.
+ */
 function placeLink(source: string, name: string) {
-  const button = document.createElement("button")
-  button.type = "button"
-  button.className = "markdown-place-link"
-  button.dataset.placeReference = source
-  button.title = source
-  button.textContent = name
+  const link = document.createElement("span")
+  link.setAttribute("role", "link")
+  link.tabIndex = 0
+  link.className = "markdown-place-link"
+  link.dataset.placeReference = source
+  link.title = source
+  link.textContent = name
 
-  return button
+  return link
 }
 
 export function setupPlaceLinks(root: HTMLElement, links: () => PlaceLinks | undefined) {
-  const click = (event: MouseEvent) => {
+  const open = (event: Event) => {
     if (event.defaultPrevented || !(event.target instanceof Element)) return
-    const button = event.target.closest<HTMLElement>("button[data-place-reference]")
+    const link = event.target.closest<HTMLElement>("[data-place-reference]")
     const places = links()
 
-    if (!button || !root.contains(button) || !places) return
-    const mention = places.find(button.dataset.placeReference!)[0]
+    if (!link || !root.contains(link) || !places) return
+    const mention = places.find(link.dataset.placeReference!)[0]
 
     if (!mention) return
     event.stopPropagation()
     places.open(mention)
   }
 
-  root.addEventListener("click", click)
+  const key = (event: KeyboardEvent) => {
+    if (event.key === "Enter") open(event)
+  }
 
-  return () => root.removeEventListener("click", click)
+  root.addEventListener("click", open)
+  root.addEventListener("keydown", key)
+
+  return () => {
+    root.removeEventListener("click", open)
+    root.removeEventListener("keydown", key)
+  }
 }

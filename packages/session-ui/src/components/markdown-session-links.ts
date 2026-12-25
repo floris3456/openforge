@@ -26,7 +26,7 @@ export function markSessionLinks(root: HTMLElement, title: SessionTitle) {
   if (!root.querySelector("p, li, blockquote, td, th, h1, h2, h3, h4, h5, h6")) return
 
   root.querySelectorAll("code").forEach((code) => {
-    if (code.closest("pre, a, button, [data-session-reference]")) return
+    if (code.closest("pre, a, button, [data-session-reference], [data-place-reference]")) return
     const source = code.textContent ?? ""
     const mention = parseSessionMention(source)
 
@@ -40,7 +40,7 @@ export function markSessionLinks(root: HTMLElement, title: SessionTitle) {
     // SAFETY: SHOW_TEXT restricts this walk to Text nodes.
     const node = walker.currentNode as Text
 
-    if (node.parentElement?.closest("a, button, code, pre, [data-session-reference]")) continue
+    if (node.parentElement?.closest("a, button, code, pre, [data-session-reference], [data-place-reference]")) continue
 
     if (node.data.includes("ses_")) nodes.push(node)
   }

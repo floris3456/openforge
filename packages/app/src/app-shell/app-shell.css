@@ -55,6 +55,12 @@ html[data-app-shell] {
     gap: 8px;
   }
 
+  [data-slot="session-jump-to-latest"] {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+  }
+
   /* A call's line opens it; the small signs beside a text keep their size and take the finger around them. */
   [data-slot="session-timeline-scroll"] [data-slot="collapsible-trigger"] {
     min-height: 40px;

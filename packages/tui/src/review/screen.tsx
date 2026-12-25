@@ -455,6 +455,8 @@ export function DialogReview(props: {
     // A round without items is passed or denied whole, then asks for its comment.
     if ((round() || noted()) && items().length === 0 && verdict !== "dismiss" && choice === undefined) {
       letGo()
+      setJustEnded(undefined)
+      setRefusal(undefined)
       setWholeVerdict(verdict)
       return askEnd()
     }

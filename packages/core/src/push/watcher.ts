@@ -3,208 +3,192 @@ export * as PushWatcher from "./watcher.js"
 import { absurd, Effect, Layer, Option, Schema, Stream } from "effect"
 import { Form } from "@opencode/schema/form"
 import { Permission } from "@opencode/schema/permission"
-import { SessionError } from "@opencode/schema/session-error"
+import { Product } from "@opencode/schema/product"
 import { SessionEvent } from "@opencode/schema/session-event"
-import { SessionMessage } from "@opencode/schema/session-message"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import { PhoneAttention } from "../attention/phone.js"
 import { Bus } from "../bus.js"
-import { Job } from "../job.js"
 import { Session } from "../session.js"
-import { SessionBackground } from "../session/background.js"
-import { PushList } from "./list.js"
 import { PushSender } from "./sender.js"
 
 // A client with the session already open reports the view the moment the turn ends, whether or not anyone is
 // looking. Only a later view counts as the user having seen it.
 const viewedAfter = 5_000
 
-const bodies = {
-  succeeded: "Finished",
-  failed: "Failed",
-}
-
-// The tool call a question form was asked from, as the question tool records it.
 const Tool = Schema.Struct({ messageID: Schema.String, id: Schema.String })
 
 const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const sessions = yield* Session.Service
-    const jobs = yield* Job.Service
-    const list = yield* PushList.Service
     const sender = yield* PushSender.Service
-    const stepped = new Set<Session.ID>()
+    const phone = yield* PhoneAttention.Service
 
-    const topLevel = Effect.fn("PushWatcher.topLevel")(function* (sessionID: Session.ID) {
-      let session = yield* sessions.get(sessionID)
-      while (session.parentID) session = yield* sessions.get(session.parentID)
-      return session
-    })
-
-    const finished = Effect.fn("PushWatcher.finished")(function* (
-      sessionID: Session.ID,
-      outcome: keyof typeof bodies,
-      ran: boolean,
-      time: number,
-      idleMessageID: SessionMessage.ID,
-      error?: SessionError.Error,
-    ) {
-      if (!(yield* list.hasDevices())) return
-      const session = yield* sessions.get(sessionID)
-      if (session.parentID) return
-      // A running subagent's report starts another turn, so this one isn't the last. Running shells don't hold the
-      // push, or a session with a dev server running would never send one.
-      const running = yield* SessionBackground.outstanding(
-        jobs,
-        { get: (id) => sessions.get(id).pipe(Effect.option, Effect.map(Option.getOrUndefined)) },
-        sessionID,
-        yield* sessions.active,
-      )
-      if (outcome === "succeeded" && running.some((job) => job.kind === "subagent" && job.sessionID === sessionID))
-        return
-      const background = running.reduce<Record<string, number>>(
-        (counts, job) => ({ ...counts, [job.kind]: (counts[job.kind] ?? 0) + 1 }),
-        {},
-      )
-      // The newest assistant message is the turn's last step, so only read it when this turn ran one.
-      const [last] = ran ? yield* sessions.messages({ sessionID, type: "assistant", order: "desc", limit: 1 }) : []
-      const text = Array.from(
-        (last?.type === "assistant" ? last.content : [])
-          .flatMap((part) => (part.type === "text" ? [part.text] : []))
-          .join("\n")
-          .trim(),
-      )
-        .slice(-500)
-        .join("")
-      yield* sender.send({
-        id: sessionID,
-        type: "turn",
-        sessionID,
-        directory: session.location.directory,
-        time,
-        title: session.title || "OpenCode",
-        body: bodies[outcome],
-        data: {
-          outcome,
-          ...(last && { messageID: last.id }),
-          idleMessageID,
-          ...(text && { text }),
-          ...(error && {
-            error: {
-              type: error.type,
-              message: error.message || undefined,
-              status: error.status,
-              retryAfterMs: error.retryAfterMs,
+    const deliver = Effect.fn("PushWatcher.deliver")(function* (notice: PhoneAttention.Notice) {
+      const detail = notice.detail
+      switch (detail.type) {
+        case "turn": {
+          const background = detail.running.reduce<Record<string, number>>(
+            (counts, job) => ({ ...counts, [job.kind]: (counts[job.kind] ?? 0) + 1 }),
+            {},
+          )
+          const [last] = detail.ran
+            ? yield* sessions.messages({ sessionID: detail.session.id, type: "assistant", order: "desc", limit: 1 })
+            : []
+          const text = Array.from(
+            (last?.type === "assistant" ? last.content : [])
+              .flatMap((part) => (part.type === "text" ? [part.text] : []))
+              .join("\n")
+              .trim(),
+          )
+            .slice(-500)
+            .join("")
+          yield* sender.send({
+            id: detail.session.id,
+            type: "turn",
+            sessionID: detail.root.id,
+            directory: detail.root.location.directory,
+            time: notice.time,
+            kind: notice.kind,
+            key: notice.key,
+            title: notice.title,
+            body: notice.message,
+            data: {
+              outcome: detail.outcome,
+              ...(detail.session.id !== detail.root.id && { replySessionID: detail.session.id }),
+              ...(last && { messageID: last.id }),
+              idleMessageID: detail.idleMessageID,
+              ...(text && { text }),
+              ...(detail.error && {
+                error: {
+                  type: detail.error.type,
+                  message: detail.error.message || undefined,
+                  status: detail.error.status,
+                  retryAfterMs: detail.error.retryAfterMs,
+                },
+              }),
+              ...(detail.running.length > 0 && { background }),
             },
-          }),
-          ...(running.length > 0 && { background }),
-        },
-        attention: false,
-      })
-    })
-
-    const question = Effect.fn("PushWatcher.question")(function* (form: Form.Info, time: number) {
-      const kind = form.metadata?.kind
-      if (kind !== "question") return
-      const sessionID = Schema.decodeUnknownOption(Session.ID)(form.sessionID)
-      if (Option.isNone(sessionID)) return
-      if (!(yield* list.hasDevices())) return
-      const session = yield* topLevel(sessionID.value)
-      const field = form.fields[0]
-      const choices = field.type === "string" || field.type === "multiselect" ? field : undefined
-      const options = choices?.options ?? []
-      const tool = Schema.decodeUnknownOption(Tool)(form.metadata?.tool)
-      yield* sender.send({
-        id: form.id,
-        type: "form",
-        sessionID: session.id,
-        directory: session.location.directory,
-        time,
-        title: session.title || "OpenCode",
-        body: field.description || field.title || form.title,
-        // The top-level session is the one to open and the one bells apply to; the form belongs to this one.
-        data: {
-          formID: form.id,
-          replySessionID: sessionID.value,
-          kind,
-          fieldCount: form.fields.length,
-          ...(choices && form.fields.length === 1 && { inlineReply: true }),
-          ...(Option.isSome(tool) && { source: { type: "tool", ...tool.value } }),
-          fields: [
-            {
-              key: field.key,
-              type: field.type,
-              ...(field.title && { title: field.title }),
-              ...(field.description && { description: field.description }),
-              ...(choices?.custom && { custom: true }),
-              ...(options.length > 0 && {
-                options: options.map((option) => ({
-                  label: option.label,
-                  ...(option.value !== option.label && { value: option.value }),
-                  ...(option.description && { description: option.description }),
-                })),
+            attention: false,
+          })
+          return
+        }
+        case "form": {
+          const form = detail.form
+          const field = form.fields[0]
+          const choices = field && (field.type === "string" || field.type === "multiselect") ? field : undefined
+          const options = choices?.options ?? []
+          const tool = Schema.decodeUnknownOption(Tool)(form.metadata?.tool)
+          const formKind = typeof form.metadata?.kind === "string" ? form.metadata.kind : undefined
+          yield* sender.send({
+            id: form.id,
+            type: "form",
+            sessionID: detail.root.id,
+            directory: detail.root.location.directory,
+            time: notice.time,
+            kind: notice.kind,
+            key: notice.key,
+            title: detail.root.title || Product.name,
+            body: field?.description || field?.title || form.title || notice.message,
+            data: {
+              formID: form.id,
+              replySessionID: form.sessionID,
+              ...(formKind && { kind: formKind }),
+              fieldCount: form.fields.length,
+              ...(choices && form.fields.length === 1 && { inlineReply: true }),
+              ...(Option.isSome(tool) && { source: { type: "tool", ...tool.value } }),
+              ...(field && {
+                fields: [
+                  {
+                    key: field.key,
+                    type: field.type,
+                    ...(field.title && { title: field.title }),
+                    ...(field.description && { description: field.description }),
+                    ...(choices?.custom && { custom: true }),
+                    ...(options.length > 0 && {
+                      options: options.map((option) => ({
+                        label: option.label,
+                        ...(option.value !== option.label && { value: option.value }),
+                        ...(option.description && { description: option.description }),
+                      })),
+                    }),
+                  },
+                ],
               }),
             },
-          ],
-        },
-        attention: true,
-      })
+            attention: true,
+          })
+          return
+        }
+        case "permission": {
+          const request = detail.request
+          yield* sender.send({
+            id: request.id,
+            type: "permission",
+            sessionID: detail.root.id,
+            directory: detail.root.location.directory,
+            time: notice.time,
+            kind: notice.kind,
+            key: notice.key,
+            title: detail.root.title || Product.name,
+            body: `Needs permission: ${request.action}`,
+            data: {
+              requestID: request.id,
+              replySessionID: request.sessionID,
+              action: request.action,
+              resources: request.resources,
+              ...(request.save?.length && { save: request.save }),
+              decisions: request.save?.length ? ["once", "always", "reject"] : ["once", "reject"],
+              message: request.message,
+              source: request.source,
+            },
+            attention: true,
+          })
+          return
+        }
+        case "pacer": {
+          yield* sender.send({
+            id: notice.key,
+            type: "pacer",
+            sessionID: "",
+            directory: "",
+            time: notice.time,
+            kind: notice.kind,
+            key: notice.key,
+            title: notice.title,
+            body: notice.message,
+            data: {
+              ...(notice.page && { page: notice.page }),
+              ...(notice.params && { params: notice.params }),
+            },
+            attention: true,
+          })
+          return
+        }
+      }
     })
 
-    const permission = Effect.fn("PushWatcher.permission")(function* (request: Permission.Request, time: number) {
-      if (!(yield* list.hasDevices())) return
-      const session = yield* topLevel(request.sessionID)
-      yield* sender.send({
-        id: request.id,
-        type: "permission",
-        sessionID: session.id,
-        directory: session.location.directory,
-        time,
-        title: session.title || "OpenCode",
-        body: `Needs permission: ${request.action}`,
-        // A reply has to name the session that asked, which may be a subagent's.
-        data: {
-          requestID: request.id,
-          replySessionID: request.sessionID,
-          action: request.action,
-          resources: request.resources,
-          ...(request.save?.length && { save: request.save }),
-          decisions: request.save?.length ? ["once", "always", "reject"] : ["once", "reject"],
-          message: request.message,
-          source: request.source,
-        },
-        attention: true,
-      })
-    })
+    const unsubscribe = yield* phone.onNotice((notice) =>
+      deliver(notice).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to notify phones" })),
+    )
+    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
 
-    // One subscription, handled one event after the other: a notification is asked for before what clears it.
+    // Clears stale phone notifications when answered, cancelled, prompted, viewed, archived or deleted.
     yield* bus
       .subscribe([
-        Form.Event.Created,
         Form.Event.Replied,
         Form.Event.Cancelled,
-        Permission.Event.Asked,
         Permission.Event.Replied,
         Permission.Event.Cancelled,
         SessionEvent.InboxEnqueued,
         SessionEvent.Viewed,
         SessionEvent.Deleted,
         SessionEvent.Archived,
-        SessionEvent.Step.Started,
-        SessionEvent.Execution.Succeeded,
-        SessionEvent.Execution.Failed,
-        SessionEvent.Execution.Interrupted,
       ])
       .pipe(
         Stream.runForEach((event) =>
           Effect.suspend(() => {
             switch (event.type) {
-              case "form.created":
-                return question(event.data.form, event.created)
-              case "permission.asked":
-                return permission(event.data, event.created)
-              // An answer on any client makes the notification stale, and so does the end of what asked, and a new
-              // prompt or a view for a finished turn.
               case "form.replied":
               case "form.cancelled":
                 return sender.clear([event.data.id], event.created)
@@ -217,33 +201,13 @@ const layer = Layer.effectDiscard(
               case "session.viewed":
                 if (event.created - event.data.idle < viewedAfter) return Effect.void
                 return sender.clear([event.data.sessionID], event.created)
-              // A deleted session has nothing left to open, and an archived one has been dealt with.
               case "session.deleted":
-                stepped.delete(event.data.sessionID)
-                return sender.clearSession(event.data.sessionID, event.created)
               case "session.archived":
                 return sender.clearSession(event.data.sessionID, event.created)
-              case "session.step.started":
-                stepped.add(event.data.sessionID)
-                return Effect.void
-              case "session.execution.interrupted":
-                stepped.delete(event.data.sessionID)
-                return Effect.void
-              case "session.execution.succeeded": {
-                const { sessionID } = event.data
-                // A busy period without a model step (a move, a revert, a manual compaction) is not a finished turn.
-                if (!stepped.delete(sessionID)) return Effect.void
-                return finished(sessionID, "succeeded", true, event.created, SessionMessage.ID.fromEvent(event.id))
-              }
-              case "session.execution.failed": {
-                const { sessionID, error } = event.data
-                const ran = stepped.delete(sessionID)
-                return finished(sessionID, "failed", ran, event.created, SessionMessage.ID.fromEvent(event.id), error)
-              }
               default:
                 return absurd<Effect.Effect<void>>(event)
             }
-          }).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to notify phones" })),
+          }).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to clear phone notifications" })),
         ),
         Effect.forkScoped({ startImmediately: true }),
       )
@@ -253,5 +217,5 @@ const layer = Layer.effectDiscard(
 export const node = makeGlobalNode({
   name: "push-watcher",
   layer,
-  deps: [Bus.node, Job.node, PushList.node, PushSender.node, Session.node],
+  deps: [Bus.node, PhoneAttention.node, PushSender.node, Session.node],
 })

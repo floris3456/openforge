@@ -214,6 +214,7 @@ it.live("a claim of a batch the service didn't tell is refused", () =>
   }),
 )
 
+<<<<<<< HEAD
 // A paste reads the clipboard of the computer the person sits at: every player that can read one is asked whether the
 // key was pressed there, and only the one computer that says so for what it holds.
 it.live("a paste asks one computer for its clipboard, and none when it isn't sure which", () =>
@@ -316,5 +317,38 @@ it.live("with a helper that offers no clipboard connected, notifications reach i
       desktop: true,
     })
     expect((yield* Effect.promise(() => events.next())).value).toEqual({ type: "occurrence", occurrence: second })
+  }),
+)
+
+// Watching chats for phone notifications never counts as a desktop player, and rejects malformed payloads.
+it.live("attention.watch accepts TUI stream and phone client lists without counting as a player", () =>
+  Effect.gen(function* () {
+    const server = yield* start
+    const baseUrl = HttpServer.formatAddress(server.address)
+    const api = OpenCode.make({ baseUrl, headers: { authorization } })
+
+    yield* Effect.promise(() =>
+      api.experimental.attention.watch({ stream: "stream-1", sessionIDs: ["ses_attention"] }),
+    )
+    yield* Effect.promise(() =>
+      api.experimental.attention.watch({ client: "phone-1", sessionIDs: ["ses_attention"] }),
+    )
+    yield* Effect.promise(() => api.experimental.attention.watch({ client: "phone-1", sessionIDs: [] }))
+
+    // Desktop player state is completely unaffected by phone watches.
+    expect(
+      yield* Effect.promise(() =>
+        api.experimental.attention.occurrence({ ...occurrence, key: "ses_attention/evt_watch_check" }),
+      ),
+    ).toEqual({ sound: false, desktop: false })
+
+    const invalid = yield* Effect.promise(() =>
+      fetch(new URL("/api/experimental/attention/watch", baseUrl), {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({ sessionIDs: ["ses_attention"] }),
+      }),
+    )
+    expect(invalid.status).toBe(400)
   }),
 )

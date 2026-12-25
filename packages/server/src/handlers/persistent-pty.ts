@@ -110,6 +110,7 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("attention.occurrence", (ctx) => attention.occurrence(ctx.payload))
         .handle("attention.test", (ctx) => attention.test(ctx.payload.kind))
         .handle("attention.claim", (ctx) => attention.claim(ctx.payload.batch))
+        .handle("attention.watch", (ctx) => attention.watch(ctx.payload))
         .handleRaw("attention.follow", (ctx) => attention.follow(ctx.query.desktop === true, ctx.query.clipboard))
         .handle("attention.clipboard", (ctx) => attention.clipboard(ctx.payload.terminals))
         .handle("attention.clipboardReply", (ctx) => attention.clipboardReply(ctx.payload.id, ctx.payload.reply))

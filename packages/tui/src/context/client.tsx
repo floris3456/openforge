@@ -36,6 +36,7 @@ export const {
     let headers = props.headers
     let persistentPty = url ? createPersistentPtyClient(api, { url }) : undefined
     const media = createMediaCache(() => api)
+    const [stream, setStream] = createSignal<string | undefined>(undefined)
     const [unanswered, setUnanswered] = createSignal(resender?.unanswered() ?? 0)
     if (resender) onCleanup(resender.watchUnanswered(setUnanswered))
 
@@ -51,6 +52,7 @@ export const {
           }
         : undefined,
       onEvent(event) {
+        if (event.type === "server.connected") setStream(event.data.stream)
         resender?.observe(event)
         events.emit(event.type, event)
       },
@@ -80,6 +82,7 @@ export const {
         on: events.on,
         listen: events.listen,
       },
+      stream,
       connection,
       media,
       restart: service?.restart,

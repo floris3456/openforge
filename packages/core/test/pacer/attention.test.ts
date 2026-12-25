@@ -76,6 +76,8 @@ describe("PacerAttention", () => {
         title: "CLIProxyPacer",
         message: "b needs you",
         link: `${BASE}#/providers?f=provider%3Ab`,
+        page: "providers",
+        params: { f: "provider:b" },
       })
     }),
   )

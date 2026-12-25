@@ -297,6 +297,8 @@ import type {
   ExperimentalAttentionOccurrenceOutput,
   ExperimentalAttentionFollowInput,
   ExperimentalAttentionFollowOutput,
+  ExperimentalAttentionWatchInput,
+  ExperimentalAttentionWatchOutput,
   ExperimentalAttentionClaimInput,
   ExperimentalAttentionClaimOutput,
   ExperimentalAttentionClipboardInput,
@@ -2055,6 +2057,18 @@ export function make(options: ClientOptions) {
               successStatus: 200,
               declaredStatuses: [400, 401],
               empty: false,
+            },
+            requestOptions,
+          ),
+        watch: (input: ExperimentalAttentionWatchInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalAttentionWatchOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/attention/watch`,
+              body: input["payload"],
+              successStatus: 204,
+              declaredStatuses: [400, 401],
+              empty: true,
             },
             requestOptions,
           ),

@@ -150,6 +150,7 @@ export function raise(batch: string, items: ReadonlyArray<Item>, base: string): 
   const first = items[0]
   const text = (item: Item) => (item.detail ? `${item.what} — ${item.detail}` : item.what)
   const query = new URLSearchParams(first.params ?? {}).toString()
+  const params = first.params && Object.keys(first.params).length > 0 ? first.params : undefined
   return {
     batch,
     title: TITLE,
@@ -158,6 +159,8 @@ export function raise(batch: string, items: ReadonlyArray<Item>, base: string): 
       : `${items.length} things need attention: ${items.map((item) => item.what).join("; ")}`
     ).slice(0, 1000),
     link: `${base}#/${first.page}${query ? `?${query}` : ""}`,
+    page: first.page,
+    ...(params && { params }),
     items: items.map((item) => ({ id: item.id, tone: item.tone, what: item.what })),
   }
 }

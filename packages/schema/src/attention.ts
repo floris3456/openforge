@@ -227,3 +227,19 @@ export const FollowEvent = Schema.Union([
   }),
 ]).annotate({ identifier: "Attention.FollowEvent" })
 export type FollowEvent = typeof FollowEvent.Type
+
+/**
+ * Chats watched for phone notifications: a TUI's `/api/event` `stream` ID (ephemeral, cleared when that stream closes)
+ * or a phone `client` ID (replaces that client's whole list each time, persisted across restarts).
+ */
+export const Watch = Schema.Union([
+  Schema.Struct({
+    stream: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+    sessionIDs: Schema.Array(SessionID).check(Schema.isMaxLength(500)),
+  }),
+  Schema.Struct({
+    client: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+    sessionIDs: Schema.Array(SessionID).check(Schema.isMaxLength(500)),
+  }),
+]).annotate({ identifier: "Attention.Watch" })
+export type Watch = typeof Watch.Type

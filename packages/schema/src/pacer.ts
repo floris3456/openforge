@@ -1028,6 +1028,10 @@ export const AttentionRaised = Schema.Struct({
   title: Schema.String,
   message: Schema.String,
   link: Schema.String,
+  /** Dashboard page where the first item is fixed (`management.html#/<page>?<params>`). */
+  page: Schema.String.pipe(optional),
+  /** Query parameters for `page`. */
+  params: Schema.Record(Schema.String, Schema.String).pipe(optional),
   items: Schema.Array(
     Schema.Struct({ id: Schema.String, tone: Schema.Literals(["bad", "warn", "info"]), what: Schema.String }),
   ),

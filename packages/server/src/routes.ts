@@ -66,6 +66,7 @@ import { MediaKeeper } from "@opencode/core/media/keeper"
 import { PluginUpdate } from "@opencode/core/plugin/update"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { WellKnown } from "@opencode/core/wellknown"
+import { PhoneAttention } from "@opencode/core/attention/phone"
 import { PushList } from "@opencode/core/push/list"
 import { PushRelays } from "@opencode/core/push/relays"
 import { PushSender } from "@opencode/core/push/sender"
@@ -168,6 +169,7 @@ const applicationServiceNodes = [
   PushRelays.node,
   PushList.node,
   PushSender.node,
+  PhoneAttention.node,
   PushWatcher.node,
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)

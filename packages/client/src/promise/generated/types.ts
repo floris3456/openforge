@@ -2600,6 +2600,8 @@ export type PacerAttentionRaised = {
     title: string
     message: string
     link: string
+    page?: string
+    params?: { [x: string]: string }
     items: Array<{ id: string; tone: "bad" | "warn" | "info"; what: string }>
   }
 }
@@ -5914,6 +5916,14 @@ export type ExperimentalAttentionFollowInput = {
 }
 
 export type ExperimentalAttentionFollowOutput = AttentionFollowEvent
+
+export type ExperimentalAttentionWatchInput = {
+  readonly payload:
+    | { readonly stream: string; readonly sessionIDs: ReadonlyArray<string> }
+    | { readonly client: string; readonly sessionIDs: ReadonlyArray<string> }
+}
+
+export type ExperimentalAttentionWatchOutput = void
 
 export type ExperimentalAttentionClaimInput = { readonly batch: string }
 

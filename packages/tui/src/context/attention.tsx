@@ -1,5 +1,5 @@
 import { useRenderer } from "@opentui/solid"
-import { createContext, createSignal, onCleanup, useContext, type Accessor, type ParentProps } from "solid-js"
+import { createContext, createEffect, createSignal, onCleanup, useContext, type Accessor, type ParentProps } from "solid-js"
 import { createTuiAttention, type AttentionHost } from "../attention"
 import { createChatFilter } from "../attention-chats"
 import * as TuiAudio from "../audio"
@@ -43,7 +43,19 @@ export function AttentionProvider(props: ParentProps) {
       onScreen: () => onScreen(process.env),
     }),
   })
-  onCleanup(() => attention.dispose())
+  createEffect(() => {
+    const stream = client.stream?.()
+    if (!stream) return
+    const shown = tabs.current()
+    void client.api.experimental.attention
+      .watch({ stream, sessionIDs: shown ? [shown] : [] })
+      .catch(() => undefined)
+  })
+  onCleanup(() => {
+    const stream = client.stream?.()
+    if (stream) void client.api.experimental.attention.watch({ stream, sessionIDs: [] }).catch(() => undefined)
+    attention.dispose()
+  })
   return (
     <AutoReplyContext.Provider value={autoReply}>
       <AttentionContext.Provider value={attention}>{props.children}</AttentionContext.Provider>

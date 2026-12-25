@@ -2924,6 +2924,16 @@ export type ExperimentalAttentionFollowOperation<E = never> = (
   input?: ExperimentalAttentionFollowInput,
 ) => Stream.Stream<ExperimentalAttentionFollowOutput, E>
 
+export type ExperimentalAttentionWatchInput = {
+  readonly payload:
+    | { readonly stream: string; readonly sessionIDs: ReadonlyArray<Session.ID> }
+    | { readonly client: string; readonly sessionIDs: ReadonlyArray<Session.ID> }
+}
+export type ExperimentalAttentionWatchOutput = void
+export type ExperimentalAttentionWatchOperation<E = never> = (
+  input: ExperimentalAttentionWatchInput,
+) => Effect.Effect<ExperimentalAttentionWatchOutput, E>
+
 export type ExperimentalAttentionClaimInput = { readonly batch: string }
 export type ExperimentalAttentionClaimOutput = boolean
 export type ExperimentalAttentionClaimOperation<E = never> = (
@@ -3465,6 +3475,7 @@ export interface ExperimentalApi<E = never> {
   readonly attention: {
     readonly occurrence: ExperimentalAttentionOccurrenceOperation<E>
     readonly follow: ExperimentalAttentionFollowOperation<E>
+    readonly watch: ExperimentalAttentionWatchOperation<E>
     readonly claim: ExperimentalAttentionClaimOperation<E>
     readonly clipboard: ExperimentalAttentionClipboardOperation<E>
     readonly clipboardReply: ExperimentalAttentionClipboardReplyOperation<E>

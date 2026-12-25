@@ -280,7 +280,7 @@ function positionCost(
       top === other.top + other.height - 1 ||
       left <= other.left ||
       right >= other.left + other.width
-    otherPenalty += onBorder ? 16 : 2
+    otherPenalty += onBorder ? 30 : 2
   }
   return (dy * 2 + dx) * 10 + sideRank * 4 + Math.min(align, 20) + touch + otherPenalty
 }

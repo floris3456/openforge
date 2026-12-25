@@ -103,6 +103,16 @@ describe("label placement on pictures", () => {
     // Neither covers the other's mark either.
     expect(overlaps(rectOf(placed[0]!), marks[1]!.box)).toBe(false)
     expect(overlaps(rectOf(placed[1]!), marks[0]!.box)).toBe(false)
+
+    // Reversed order (right box first, left box second — as seen in Views twelve at 80x24): still covers neither mark.
+    const reversed: LabelMark[] = [
+      { id: "m1", box: { left: 23, top: 2, width: 3, height: 2 }, width: 32 },
+      { id: "m2", box: { left: 20, top: 2, width: 4, height: 2 }, width: 32 },
+    ]
+    const placedRev = placeLabels(reversed, pane, covered)
+    expectClean(placedRev, reversed, pane, covered)
+    expect(overlaps(rectOf(placedRev[0]!), reversed[1]!.box)).toBe(false)
+    expect(overlaps(rectOf(placedRev[1]!), reversed[0]!.box)).toBe(false)
   })
 
   test("two marks stacked vertically: first above, second below rather than covering the first mark", () => {

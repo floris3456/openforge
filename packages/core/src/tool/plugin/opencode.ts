@@ -10,10 +10,10 @@ import { Effect, Schema } from "effect"
 import { toolFailure } from "../runtime.js"
 import { FileAccess } from "../../file-access.js"
 import { Git } from "../../git.js"
-import { PacerEndpoint } from "../../pacer/endpoint.js"
 import { PacerHttp } from "../../pacer/http.js"
 import { PacerUsage } from "../../pacer/usage.js"
 import { Permission } from "../../permission.js"
+import { providerID as pacerID } from "../../plugin/provider/cliproxypacer.js"
 import { Worktree } from "../../worktree.js"
 
 export const RenameInput = Schema.Struct({
@@ -275,7 +275,7 @@ export const Plugin = {
                   return newest?.time.released === model.time.released
                 })
               const page = matching.slice(offset, offset + limit)
-              const usage = page.some((model) => model.providerID === PacerEndpoint.id)
+              const usage = page.some((model) => model.providerID === pacerID)
                 ? yield* PacerUsage.read(http)
                 : undefined
               const providers = Array.from(new Set(page.map((model) => model.providerID))).map((id) => ({
@@ -286,7 +286,7 @@ export const Plugin = {
                   .map((model) => ({
                     id: `${model.providerID}/${model.id}`,
                     name: model.name,
-                    ...(id === PacerEndpoint.id ? usage?.get(model.modelID) : undefined),
+                    ...(id === pacerID ? usage?.get(model.modelID) : undefined),
                     released: model.time.released,
                     variants: model.variants.map((variant) => variant.id),
                     cost: model.cost,

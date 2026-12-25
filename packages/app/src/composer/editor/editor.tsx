@@ -446,6 +446,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
             />
             <Show when={!props.controller.value()}>
               <div
+                data-slot="composer-hint"
                 dir={mode() === "normal" ? "auto" : "ltr"}
                 class="pointer-events-none absolute inset-x-0 top-0 ps-4 pe-[var(--composer-scroll-end)] pt-4 text-[13px] font-[440] leading-5 text-v2-text-text-faint"
                 classList={{ "font-mono! tracking-[-0.04px]": mode() === "shell" }}
@@ -1446,15 +1447,19 @@ function ComposerEditorPopover(props: {
               >
                 <div class="flex min-w-0 flex-1 items-center gap-2">
                   <ComposerSuggestionIcon item={item()} />
-                  <bdi dir="auto" class="shrink-0 text-v2-text-text-base">
+                  <bdi data-slot="composer-suggestion-label" dir="auto" class="shrink-0 text-v2-text-text-base">
                     {item().label}
                   </bdi>
                   <Show when={item().description}>
-                    <span class="min-w-0 truncate text-v2-text-text-muted">{item().description}</span>
+                    <span data-slot="composer-suggestion-note" class="min-w-0 truncate text-v2-text-text-muted">
+                      {item().description}
+                    </span>
                   </Show>
                 </div>
                 <Show when={item().keybind?.length}>
-                  <span class="shrink-0 text-v2-text-text-muted">{item().keybind?.join("+")}</span>
+                  <span data-slot="composer-suggestion-keys" class="shrink-0 text-v2-text-text-muted">
+                    {item().keybind?.join("+")}
+                  </span>
                 </Show>
               </button>
             )}

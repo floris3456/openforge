@@ -84,7 +84,7 @@ export const layer = Layer.effect(
         sessionID: SessionSchema.ID.make(question.form.sessionID),
         ...(state.status === "answered"
           ? answeredMessage(question.form, state.answer)
-          : dismissedMessage(question.form)),
+          : dismissedMessage(question.form, state.message)),
       }).pipe(
         // A chat deleted meanwhile has no one left to tell.
         Effect.catchTag("Session.NotFoundError", () => Effect.void),
@@ -200,8 +200,10 @@ export const node = makeGlobalNode({
   deps: [Bus.node, SessionInbox.node, SessionStore.node, SessionExecution.node, Instance.node, SessionContinuity.node],
 })
 
-/** What the call reads when it returns without an answer. */
+/** What the call reads when it returns without an answer: at once, or as something `arrived`. */
 export function waiting(arrived: ReadonlyArray<string>) {
+  if (arrived.length === 0)
+    return "Your question is on the person's screen, and the answer will reach you as a message. Go on now with everything that doesn't depend on it; what it asks about is theirs to decide, so act on that once the answer is here."
   return `No answer yet: ${list(arrived)} arrived while your question waited. Your question stays on the person's screen and the answer will reach you as a message. Go on with what doesn't depend on it; don't act on what it asks until the answer arrives.`
 }
 
@@ -238,10 +240,12 @@ function answeredMessage(form: Form.Info, answer: Form.Answer) {
   }
 }
 
-function dismissedMessage(form: Form.Info) {
+/** With `message`, a client that has nobody to answer dismissed it, and says so to the model. */
+function dismissedMessage(form: Form.Info, message: string | undefined) {
   const asked = questions(form)
+  const named = `${asked.length === 1 ? "question" : "questions"} ${quoted(asked)}`
   return {
-    text: `The person dismissed your ${asked.length === 1 ? "question" : "questions"} ${quoted(asked)}.`,
+    text: message === undefined ? `The person dismissed your ${named}.` : `Your ${named} got no answer: ${message}`,
     description:
       asked.length === 1 ? `Question "${short(asked[0]!.text)}" dismissed` : `${asked.length} questions dismissed`,
     metadata: { source: "question", state: "dismissed", formID: form.id, ...SessionSender.mark("unknown") },

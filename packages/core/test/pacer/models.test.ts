@@ -629,6 +629,11 @@ describe("PacerModels", () => {
           reviewOwed: true,
           orderRulings: true,
         })
+        // A server whose switch for chats that keep going is on says so (workspace spec keep-going); any other says
+        // nothing of it.
+        expect((yield* told({ ...block, embedding: null, keep_going: true }))?.pacer?.memory).toMatchObject({
+          keepGoing: true,
+        })
         // A server with the reads of other projects says so (workspace spec cpp-inspect-cli).
         expect((yield* told({ ...block, embedding: null, inspect: true }))?.pacer?.memory).toMatchObject({
           reviewItems: false,

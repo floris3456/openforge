@@ -5,6 +5,7 @@ import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Schema } from "effect"
 import { Config } from "../../config.js"
 import { Form } from "../../form.js"
+import { PacerModels } from "../../pacer/models.js"
 import { Permission } from "../../permission.js"
 import { SessionOpenQuestions } from "../../session/open-questions.js"
 import { Question } from "@opencode/schema/question"
@@ -56,10 +57,13 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const config = yield* Config.Service
     const open = yield* SessionOpenQuestions.Service
+    const catalogs = yield* PacerModels.Service
 
     // openforge: with `question.wait: background` (the default), the question stops holding the chat when one of its
     // subagents or background commands ends; it stays open, and its answer reaches the chat as a message. A new
-    // question withdraws the chat's open one (the workspace's spec docs/specs/questions-dont-block.md).
+    // question withdraws the chat's open one (the workspace's spec docs/specs/questions-dont-block.md). While
+    // CLIProxyPacer says that chats keep going (docs/specs/keep-going.md), it never holds the chat, and an open one
+    // stays beside a new one: the person finds every question a chat asked while they were away.
     const ask = (
       context: Tool.Context,
       fields: Form.Fields,
@@ -74,11 +78,13 @@ export const Plugin = {
           metadata: { kind: "question", tool: { messageID: context.messageID, id: context.id } },
           fields,
         }
-        yield* open.withdraw(context.sessionID)
         // The document that sets it last wins, as for the other settings.
         const wait = (yield* config.entries()).findLast(
           (entry): entry is Document => entry.type === "document" && entry.info.question?.wait !== undefined,
         )?.info.question?.wait
+        if (wait !== "always" && (yield* catalogs.get())?.pacer?.memory?.keepGoing === true)
+          return yield* forms.askUntil(request, Effect.succeed([]), (state) => open.follow(forms, state))
+        yield* open.withdraw(context.sessionID)
         if (wait === "always") return yield* forms.ask(request)
         return yield* forms.askUntil(request, open.arrived(context.sessionID), (state) => open.follow(forms, state))
       })

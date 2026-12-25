@@ -14,6 +14,7 @@ import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { McpInstructions } from "@opencode/core/mcp/instructions"
 import { PacerTools } from "@opencode/core/pacer/tools"
+import { PacerModels } from "@opencode/core/pacer/models"
 import { Permission } from "@opencode/core/permission"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
@@ -70,7 +71,7 @@ const questionTool = makeLocationNode({
       )
     }),
   ),
-  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node],
+  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node, PacerModels.node],
 })
 
 const it = testEffect(
@@ -98,6 +99,7 @@ const it = testEffect(
           askUntil: answer,
         }),
       ),
+      PacerModels.node.replace(Layer.mock(PacerModels.Service, { get: () => Effect.undefined })),
       SessionOpenQuestions.node.replace(
         Layer.mock(SessionOpenQuestions.Service, { arrived: () => Effect.never, withdraw: () => Effect.void }),
       ),

@@ -212,6 +212,12 @@ export interface Memory {
    * `docs/specs/cpp-cli.md`, the Jobs family): `PacerInspect` relays `openforge cpp dataset` only then.
    */
   readonly datasets: boolean
+  /**
+   * Whether a top-level chat goes on while an order of its own can (workspace spec `docs/specs/keep-going.md`), there
+   * only while the server's switch is on: its question then holds no chat (`QuestionTool`), and the end of its turn is
+   * checked against all its open orders (`TaskPlansPlugin`).
+   */
+  readonly keepGoing?: true
 }
 
 /** USD per million tokens; undefined where CPP has no rate, which it counts as unpriced. */
@@ -407,6 +413,7 @@ const MemoryBlock = Schema.Struct({
   rules: Schema.optional(Schema.Unknown),
   posts: Schema.optional(Schema.Unknown),
   datasets: Schema.optional(Schema.Unknown),
+  keep_going: Schema.optional(Schema.Unknown),
 })
 const decodeMemory = Schema.decodeUnknownOption(MemoryBlock)
 const decodeRedaction = Schema.decodeUnknownOption(Schema.Struct({ env: Schema.optional(Schema.Unknown) }))
@@ -619,6 +626,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           rules: memory.rules === true,
           posts: memory.posts === true,
           datasets: memory.datasets === true,
+          ...(memory.keep_going === true ? { keepGoing: true as const } : {}),
         },
       }),
     }),

@@ -277,11 +277,20 @@ const setup = Effect.fnUntraced(function* (
     /** Which chat made the subtask: this one, its lead, or (left out) another. */
     readonly subtaskBy?: "self" | "lead"
     readonly catalog?: PacerModels.Catalog
+    /** The server's switch for chats that keep going. */
+    readonly keepGoing?: boolean
     /** The server's `tools.task_codemode`: `task` runs in Code Mode, as its capabilities and its list say. */
     readonly codemode?: boolean
   } = {},
 ) {
-  Effect.runSync(SubscriptionRef.set(catalogRef, input.codemode ? codeMode() : (input.catalog ?? planned())))
+  Effect.runSync(
+    SubscriptionRef.set(
+      catalogRef,
+      input.codemode
+        ? codeMode()
+        : (input.catalog ?? catalogOf(true, { prompt: false, plans: true, keepGoing: input.keepGoing ?? false })),
+    ),
+  )
   server.reset()
   // The list's meta says it too, or a list read would learn `task` back as a direct tool.
   server.control.answer = input.codemode ? codeModeList(server, ["task"]) : undefined
@@ -818,6 +827,186 @@ describe("the check at the end of a turn", () => {
       yield* h.session.synthetic({ sessionID: h.sessionID, text: "Subagent finished" })
       yield* h.session.wait(h.sessionID)
       expect(yield* h.checks()).toHaveLength(1)
+    }),
+  )
+})
+
+// The workspace's spec `docs/specs/keep-going.md`, section 3: a top-level chat's turn is checked against all its open
+// orders, which CPP names; the same ones send it back once, until something changes.
+describe("the end of a turn while chats keep going", () => {
+  type Harness = Effect.Success<ReturnType<typeof setup>>
+  type Next = { readonly text: string; readonly mark: string } | null
+  const RUNNING = "?next=true&running=true"
+  /**
+   * What CPP answers `GET …/chat?next=true` with from now on, and what while work of the chat's own runs; everything
+   * else is the small server's.
+   */
+  const orders = (h: Harness, next: Next, running: Next = next) => {
+    server.control.answer = (request) =>
+      request.path === `/pacer/v1/memory/${h.project}/chat` && ["?next=true", RUNNING].includes(request.search)
+        ? Response.json({ place: null, check: null, next: request.search === RUNNING ? running : next })
+        : server.pass(request)
+  }
+  /** Work of the chat's own in the background, a subagent or a shell command, until `end` is called. */
+  const work = Effect.fnUntraced(function* (h: Harness, type: "subagent" | "shell") {
+    const jobs = yield* Job.Service
+    const done = yield* Deferred.make<string>()
+    const child =
+      type === "subagent"
+        ? yield* h.session.create({ parentID: h.sessionID, title: "Explore", agent: Agent.ID.make("explore") })
+        : undefined
+    const id = child?.id ?? `sh_${crypto.randomUUID()}`
+    yield* jobs.start({
+      id,
+      type,
+      recovery: child
+        ? {
+            kind: "subagent",
+            parentSessionID: h.sessionID,
+            childSessionID: child.id,
+            agent: "explore",
+            description: "Explore",
+          }
+        : { kind: "shell", sessionID: h.sessionID, shellID: id, command: "bun test" },
+      run: Deferred.await(done),
+    })
+    yield* jobs.background(id)
+    return { end: Deferred.succeed(done, "Done").pipe(Effect.andThen(jobs.wait({ id }))) }
+  })
+  const one = { text: "Go on with one.", mark: "m1" }
+  const two = { text: "Go on with two.", mark: "m2" }
+  const told = (h: Harness) =>
+    h.checks().pipe(Effect.map((checks) => checks.map((check) => check.type === "synthetic" && check.text)))
+  const asks = (h: Harness, search: string) =>
+    server.calls().filter((call) => call.path === `/pacer/v1/memory/${h.project}/chat` && call.search === search)
+
+  it.live("a turn in no task that changed nothing is sent back to the next open order, in CPP's words, once", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ keepGoing: true })
+      orders(h, one)
+      yield* h.llm.push(
+        TestLLM.text("I leave it at that.", "a"),
+        TestLLM.toolCall("call-shell", "shell", { command: "git status" }),
+        TestLLM.text("Still the same.", "b"),
+      )
+      yield* h.prompt("how is it going?")
+      expect(yield* told(h)).toEqual([one.text])
+      expect(h.requests()).toHaveLength(3)
+      expect(JSON.stringify(h.requests()[1]?.messages.at(-1))).toContain(one.text)
+      const [check] = yield* h.checks()
+      expect(check?.type === "synthetic" && SessionSnooze.snoozable(check.metadata)).toBe(TaskPlansPlugin.SOURCE)
+    }),
+  )
+
+  it.live("comes after a turn that called the task tool, and again once the orders changed, until none can go on", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ inside: "task", keepGoing: true })
+      orders(h, one)
+      // Sent back by the first: by the end of that step one is done and two is next, then nothing is left.
+      const steps = [
+        () => TestLLM.toolCall("call-task", "task", { id: h.task!.id }),
+        () => TestLLM.text("Blocked it.", "a"),
+        () => (orders(h, two), TestLLM.text("One is done.", "b")),
+        () => (orders(h, null), TestLLM.text("Two is done.", "c")),
+      ]
+      yield* h.llm.serve(() => steps.shift()!())
+      yield* h.prompt("go on")
+      expect(yield* told(h)).toEqual([one.text, two.text])
+      expect(h.requests()).toHaveLength(4)
+    }),
+  )
+
+  it.live("the same orders send it back again after the person's next message, and after it changed a file", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ inside: "task", keepGoing: true })
+      orders(h, one)
+      yield* h.llm.push(TestLLM.text("Later.", "a"), TestLLM.text("Later still.", "b"))
+      yield* h.prompt("go on")
+      expect(yield* told(h)).toHaveLength(1)
+      const written = file("written.txt")
+      yield* h.llm.push(
+        TestLLM.text("Later.", "c"),
+        TestLLM.toolCall("call-write", "write", { path: written.name, content: "new" }),
+        TestLLM.text("A part is there.", "d"),
+        TestLLM.text("Nothing more.", "e"),
+      )
+      yield* h.prompt("go on, please")
+      expect(written.read()).toBe("new")
+      expect(yield* told(h)).toEqual([one.text, one.text, one.text])
+    }),
+  )
+
+  for (const type of ["subagent", "shell"] as const) {
+    it.live(`while its own ${type} runs, another order that can go on sends it back, once`, () =>
+      Effect.gen(function* () {
+        const h = yield* setup({ keepGoing: true })
+        orders(h, one, two)
+        const running = yield* work(h, type)
+        yield* h.llm.push(TestLLM.text("It works on it.", "a"), TestLLM.text("Still the same.", "b"))
+        yield* h.prompt("go on")
+        expect(yield* told(h)).toEqual([two.text])
+        expect(h.requests()).toHaveLength(2)
+        yield* running.end
+      }),
+    )
+
+    it.live(`while its own ${type} runs, the order it works on itself waits for it, and sends it back after it`, () =>
+      Effect.gen(function* () {
+        const h = yield* setup({ keepGoing: true })
+        orders(h, one, null)
+        const running = yield* work(h, type)
+        yield* h.llm.push(TestLLM.text("It works on it.", "a"))
+        yield* h.prompt("go on")
+        expect(yield* told(h)).toEqual([])
+        expect(asks(h, RUNNING)).toHaveLength(1)
+
+        yield* running.end
+        yield* h.llm.push(TestLLM.text("Got it.", "b"), TestLLM.text("Still the same.", "c"))
+        yield* h.session.synthetic({ sessionID: h.sessionID, text: "It ended" })
+        yield* h.session.wait(h.sessionID)
+        expect(yield* told(h)).toEqual([one.text])
+        expect(h.requests()).toHaveLength(3)
+      }),
+    )
+  }
+
+  it.live("isn't sent back while the check is snoozed, or when the read fails", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ keepGoing: true })
+      orders(h, one)
+      yield* h.session.snooze({ sessionID: h.sessionID, source: TaskPlansPlugin.SOURCE, until: Date.now() + 3_600_000 })
+      yield* h.llm.push(TestLLM.text("Snoozed.", "b"))
+      yield* h.prompt("go on")
+      expect(asks(h, "?next=true")).toEqual([])
+
+      yield* h.session.snooze({ sessionID: h.sessionID, source: TaskPlansPlugin.SOURCE, until: null })
+      server.control.answer = (request) =>
+        request.path.endsWith("/chat")
+          ? Response.json({ error: { type: "internal", message: "boom" } }, { status: 500 })
+          : server.pass(request)
+      yield* h.llm.push(TestLLM.text("Unread.", "c"))
+      yield* h.prompt("go on")
+      expect(yield* told(h)).toEqual([])
+      expect(h.requests()).toHaveLength(2)
+    }),
+  )
+
+  it.live("a subagent gets the check it got, and so does every chat with the switch off", () =>
+    Effect.gen(function* () {
+      for (const input of [{ child: true, keepGoing: true }, { keepGoing: false }]) {
+        const h = yield* setup({ inside: "task", ...input })
+        yield* h.llm.push(
+          TestLLM.toolCall("call-shell", "shell", { command: "ls" }),
+          TestLLM.text("Ran.", "ran"),
+          TestLLM.text("It goes on.", "goes-on"),
+        )
+        yield* h.prompt("go on")
+        expect({ input, told: yield* told(h) }).toEqual({
+          input,
+          told: [`Task check (fake): [${h.task!.id}] ${h.task!.title}.`],
+        })
+        expect(asks(h, "?next=true")).toEqual([])
+      }
     }),
   )
 })

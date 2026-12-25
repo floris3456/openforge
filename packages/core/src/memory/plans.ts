@@ -1,7 +1,7 @@
 export * as MemoryPlans from "./plans.js"
 
 import { eq, sql } from "drizzle-orm"
-import { Context, type Duration, Effect, Layer } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
@@ -36,6 +36,16 @@ export interface Interface {
   readonly planned: (session: SessionSchema.Info) => Effect.Effect<boolean>
   /** CPP's task check for the chat, or null when its task or subtask is not active; the chat's place follows CPP's. */
   readonly check: (session: SessionSchema.Info) => Effect.Effect<string | null, MemoryClient.Error>
+  /** Whether top-level chats go on while an order of their own can: the server's switch. */
+  readonly keepGoing: () => Effect.Effect<boolean>
+  /**
+   * What sends the chat back to its next open order, or null when none can go on; its place follows CPP's. While work
+   * of the chat's own runs in the background (`running`), the orders it is on itself are none.
+   */
+  readonly next: (
+    session: SessionSchema.Info,
+    running: boolean,
+  ) => Effect.Effect<MemoryClient.Next | null, MemoryClient.Error>
   /**
    * What an edit outside a task answers, when the chat could make a task now: one read of its place within
    * {@link REACH}. Undefined otherwise, so that a chat is never locked out of editing while memory cannot be reached.
@@ -44,7 +54,7 @@ export interface Interface {
   readonly refusal: (session: SessionSchema.Info) => Effect.Effect<string | undefined>
 }
 
-/** How long the read that says whether memory can be reached may take before an edit goes ahead. */
+/** How long the read that says whether memory can be reached may take before an edit or the end of a turn goes ahead. */
 export const REACH = "2 seconds"
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/MemoryPlans") {}
@@ -74,7 +84,10 @@ const layer = Layer.effect(
     })
 
     /** The chat's place as CPP says it, copied into its metadata when it moved, and the check's line. */
-    const chat = Effect.fnUntraced(function* (session: SessionSchema.Info, timeout?: Duration.Input) {
+    const chat = Effect.fnUntraced(function* (
+      session: SessionSchema.Info,
+      options?: Parameters<MemoryClient.Interface["chat"]>[1],
+    ) {
       const named = yield* projects.session(session)
       if (named.project === undefined) return undefined
       // A chat that names no agent runs as the default one.
@@ -88,7 +101,7 @@ const layer = Layer.effect(
             agent,
           }),
         )
-        .chat(named.project, timeout === undefined ? undefined : { timeout })
+        .chat(named.project, options)
       if (answer.place !== undefined) {
         const place = MemoryTask.fromPlace(answer.place)
         if (!MemoryTask.at(session.metadata, place))
@@ -117,10 +130,14 @@ const layer = Layer.effect(
       check: Effect.fn("MemoryPlans.check")(function* (session) {
         return (yield* chat(session))?.check ?? null
       }),
+      keepGoing: () => Effect.map(catalogs.get(), (catalog) => catalog?.pacer?.memory?.keepGoing === true),
+      next: Effect.fn("MemoryPlans.next")(function* (session, running) {
+        return (yield* chat(session, { timeout: REACH, next: { running } }))?.next ?? null
+      }),
       refusal: Effect.fn("MemoryPlans.refusal")(function* (session) {
         const refused = (yield* texts.get())?.refused
         if (refused === undefined) return undefined
-        const answer = yield* chat(session, REACH).pipe(
+        const answer = yield* chat(session, { timeout: REACH }).pipe(
           Effect.catch((error) =>
             Effect.logWarning("memory cannot be reached, so an edit outside a task goes ahead", {
               sessionID: session.id,

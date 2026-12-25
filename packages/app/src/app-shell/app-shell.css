@@ -63,7 +63,12 @@ html[data-app-shell] {
   /* What a name, a choice or a command is, stands out from what is said beside it. */
   [data-slot="composer-suggestion-label"],
   [data-slot="composer-model-name"],
-  [data-slot="option-label"] {
+  [data-slot="option-label"],
+  [data-component="question-answers"] [data-slot="answer-text"],
+  [data-slot="permission-action"],
+  [data-slot="permission-patterns"] code,
+  [data-slot="permission-input"] code,
+  [data-slot="app-chat-names"] h1 {
     font-weight: 600;
   }
 
@@ -72,8 +77,27 @@ html[data-app-shell] {
   [data-slot="option-description"],
   [data-slot="text-part-meta"],
   [data-slot="session-timeline-notice-label"],
-  [data-component="session-background-hint-row"] [data-component="button-v2"] {
+  [data-component="session-background-hint-row"] [data-component="button-v2"],
+  [data-component="question-answers"] [data-slot="question-text"],
+  [data-slot="permission-hint"],
+  [data-slot="app-chat-names"] :is(p, button) {
     font-weight: 300;
+  }
+
+  /* A permission's command box sits in a darker well so commands stand apart from the hint above them. */
+  [data-slot="permission-patterns"],
+  [data-slot="permission-input"] {
+    padding: 8px 10px;
+    border: 1px solid #2a303b;
+    border-radius: 8px;
+    background: #0c0e12;
+  }
+
+  [data-slot="app-chat-menu"] [data-slot="menu-v2-group-label"] {
+    font-size: 12px;
+    font-weight: 300;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
 
   /* A field's hint is never taken for what he wrote. */

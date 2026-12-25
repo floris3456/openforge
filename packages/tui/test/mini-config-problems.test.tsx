@@ -6,7 +6,7 @@ import { resolve, type Config } from "../src/config"
 import { Keymap } from "../src/context/keymap"
 import { RunFooterView } from "../src/mini/footer.view"
 import { RUN_THEME_FALLBACK } from "../src/mini/theme"
-import type { FooterState, FooterSubagentState, FooterViewState } from "../src/mini/types"
+import type { FooterState, FooterSubagentState, FooterView } from "../src/mini/types"
 
 test("mini RunFooterView forwards config problems to its notice channel instead of stderr", async () => {
   const config = resolve({}, { terminalSuspend: true })
@@ -19,9 +19,9 @@ test("mini RunFooterView forwards config problems to its notice channel instead 
     model: "",
     interrupt: 0,
     exit: 0,
-    usage: {},
+    usage: undefined,
   })
-  const [view] = createSignal<FooterViewState>({ mode: "prompt" })
+  const [view] = createSignal<FooterView>({ type: "prompt" })
   const [subagents] = createSignal<FooterSubagentState>({ tabs: [], details: {}, permissions: [], forms: [] })
   const statuses: string[] = []
   const configService: Partial<Pick<Config.Interface, "path" | "get" | "onProblem">> = {

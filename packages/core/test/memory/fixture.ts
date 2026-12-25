@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, SubscriptionRef } from "effect"
+import { Context, Effect, Layer, Stream, SubscriptionRef } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { SessionID } from "@opencode/schema/session-id"
 import { Bus } from "@opencode/core/bus"
@@ -141,6 +141,36 @@ export const catalogOf = (
         },
   models: [],
 })
+
+/**
+ * CLIProxyPacer's catalog with one model, `id`, closed to agents. `opened` set, the next read finds it open; `reads`
+ * counts them.
+ */
+export const closedCatalog = (id: string) => {
+  const state = { opened: false, reads: 0, closed: true }
+  return {
+    state,
+    layer: Layer.succeed(
+      PacerModels.Service,
+      PacerModels.Service.of({
+        get: () =>
+          Effect.sync(() => ({
+            ...catalogOf(false),
+            models: [
+              { id, name: "Shut 1", ...(state.closed ? { closed: true as const } : {}) },
+              { id: "open-1", name: "Open 1" },
+            ],
+          })),
+        changes: () => Stream.empty,
+        refresh: () =>
+          Effect.sync(() => {
+            state.reads++
+            state.closed = !state.opened
+          }),
+      }),
+    ),
+  }
+}
 
 /**
  * The small memory server behind a proxy that keeps every request it gets, so a test can say what was sent (or that

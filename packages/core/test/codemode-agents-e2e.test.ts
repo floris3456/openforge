@@ -19,6 +19,7 @@ import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Model } from "@opencode/core/model"
+import { PacerModels } from "@opencode/core/pacer/models"
 import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -40,6 +41,7 @@ import { Global } from "@opencode/util/global"
 import { Context, Effect, Layer } from "effect"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
+import { closedCatalog } from "./memory/fixture"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { registerToolPlugin } from "./lib/tool"
@@ -66,6 +68,7 @@ const pluginSupervisor = makeLocationNode({
     Job.node,
     Location.node,
     Model.node,
+    PacerModels.node,
     Permission.node,
     PluginHooks.node,
     Session.node,
@@ -115,7 +118,8 @@ const script = (responses: Record<string, ReadonlyArray<Response>>) => {
     queues.get(request.model.id)?.shift() ?? TestLLM.text("unexpected request", "unexpected")
 }
 
-const harness = Effect.fnUntraced(function* () {
+/** `closed`: a CLIProxyPacer model closed to agents, which the reviewer runs on. */
+const harness = Effect.fnUntraced(function* (closed?: string) {
   const dir = yield* tmpdirScoped()
   yield* Effect.promise(() =>
     Bun.write(path.join(dir.path, "opencode.json"), JSON.stringify({ experimental: { codemode_agents: true } })),
@@ -135,6 +139,7 @@ const harness = Effect.fnUntraced(function* () {
       PluginSupervisor.node.replace(pluginSupervisor),
       LayerNodePlatform.llmClient.replace(Layer.succeedContext(llmContext as Context.Context<LLMClientService>)),
       SessionRunnerModel.node.replace(modelLayer),
+      ...(closed === undefined ? [] : [PacerModels.node.replace(closedCatalog(closed).layer)]),
     ]),
     scope,
   )
@@ -147,6 +152,8 @@ const harness = Effect.fnUntraced(function* () {
       })
       editor.update(Agent.ID.make("reviewer"), (agent) => {
         agent.mode = "subagent"
+        if (closed !== undefined)
+          agent.model = Model.Ref.make({ id: Model.ID.make(closed), providerID: Provider.ID.make("cliproxypacer") })
         agent.permissions.push({ action: "*", resource: "*", effect: "allow" })
       })
       editor.update(Agent.ID.make("readonly"), (agent) => {
@@ -245,6 +252,18 @@ describe("agent()", () => {
       expect(JSON.parse(result)).toEqual({ ok: true })
       const child = (yield* h.llm.requests()).filter((request) => request.model.id === "readonly")
       expect(child).toHaveLength(1)
+    }),
+  )
+
+  e2e.live("starts no child on a model closed to agents, and says so", () =>
+    Effect.gen(function* () {
+      const h = yield* harness("shut-1")
+      const result = yield* h.run(
+        `return await agent("Find bugs in src", { agent: "reviewer" }).catch((error) => error.message)`,
+        {},
+      )
+      expect(result).toContain("Not started: Shut 1 is closed to agents: only a chat the person starts can use it.")
+      expect((yield* h.sessions.list({ parentID: h.parent.id })).data).toEqual([])
     }),
   )
 

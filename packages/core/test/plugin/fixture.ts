@@ -29,6 +29,7 @@ import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Model } from "@opencode/core/model"
 import { PacerHttp } from "@opencode/core/pacer/http"
+import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { ModelsDev } from "@opencode/core/models-dev"
@@ -147,6 +148,7 @@ export const makePluginTestLayer = (
       KV.node,
       Mcp.node,
       PacerHttp.node,
+      PacerModels.node,
       PacerTools.node,
       PacerProject.node,
       SessionInbox.node,

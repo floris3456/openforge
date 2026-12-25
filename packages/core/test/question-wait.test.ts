@@ -53,6 +53,7 @@ import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { record, transcript } from "./fixture/continuity"
 import { testEffect } from "./lib/effect"
+import { catalogOf } from "./memory/fixture"
 import { registerToolPlugin } from "./lib/tool"
 
 // Questions don't block (the workspace's spec docs/specs/questions-dont-block.md, section 4): with `question.wait:
@@ -135,7 +136,7 @@ const nodes = LayerNode.group([
 const it = testEffect(Layer.mergeAll(AppNodeBuilder.build(Database.node), TestLLM.testLayer(), tempGlobalLayer))
 
 /** Starts a service generation over the shared database; `stop` is the SIGTERM. */
-const start = (options: { readonly paused?: boolean } = {}) =>
+const start = (options: { readonly paused?: boolean; readonly keepGoing?: boolean } = {}) =>
   Effect.gen(function* () {
     const database = yield* Database.Service
     const llm = yield* TestLLM.Test
@@ -149,6 +150,16 @@ const start = (options: { readonly paused?: boolean } = {}) =>
         LayerNodePlatform.llmClient.replace(ServiceClient.llm(Layer.succeed(LLMClient.Service, llm))),
         SessionContinuity.node.replace(SessionContinuity.configured({ paused: options.paused })),
         PluginSupervisor.node.replace(plugins),
+        ...(options.keepGoing
+          ? [
+              PacerModels.node.replace(
+                Layer.mock(PacerModels.Service, {
+                  get: () => Effect.succeed(catalogOf(true, { keepGoing: true })),
+                  changes: () => Stream.empty,
+                }),
+              ),
+            ]
+          : []),
         offlineModels,
         fixedModel,
       ]),
@@ -671,6 +682,116 @@ describe("questions don't block", () => {
       const requests = yield* parentRequests(llm)
       expect(requests).toHaveLength(4)
       expect(requests[3]).toContain(quoted(ANSWERED))
+    }),
+  )
+})
+
+// The workspace's spec docs/specs/keep-going.md, section 2: while CLIProxyPacer says that chats keep going, a question
+// never holds its chat.
+describe("a question while chats keep going", () => {
+  const ASKED =
+    "Your question is on the person's screen, and the answer will reach you as a message. Go on now with everything that doesn't depend on it; what it asks about is theirs to decide, so act on that once the answer is here."
+
+  it.effect("returns at once with nothing in the background; it stays shown, and the answer wakes the idle chat", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [
+        TestLLM.toolCall("call_question", "question", question),
+        TestLLM.text("went on", "p2"),
+        TestLLM.text("read the answer", "p3"),
+      ])
+      const first = yield* start({ keepGoing: true })
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "ask, and go on" })
+      yield* succeededTimes(first, session.id, 1)
+      const asked = first.events.of(Form.Event.Created)
+      expect(asked).toHaveLength(1)
+      const before = yield* parentRequests(llm)
+      expect(before).toHaveLength(2)
+      expect(before[1]).toContain(quoted(ASKED))
+      const form = yield* first.form(session.location)
+      expect((yield* form.list({ sessionID: session.id })).map((item) => item.id)).toEqual([asked[0]!.data.form.id])
+
+      yield* form.reply({ id: asked[0]!.data.form.id, answer: { q0: "Yes" } })
+      yield* succeededTimes(first, session.id, 2)
+      const requests = yield* parentRequests(llm)
+      expect(requests).toHaveLength(3)
+      expect(requests[2]).toContain(quoted(ANSWERED))
+      expect(yield* form.list({ sessionID: session.id })).toEqual([])
+    }),
+  )
+
+  it.effect("a second question leaves the first on the screen, and each answer reaches the chat", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [
+        TestLLM.toolCall("call_question", "question", question),
+        TestLLM.toolCall("call_question2", "question", other),
+        TestLLM.text("went on", "p3"),
+        TestLLM.text("read the second", "p4"),
+        TestLLM.text("read the first", "p5"),
+      ])
+      const first = yield* start({ keepGoing: true })
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "ask both" })
+      yield* succeededTimes(first, session.id, 1)
+      const [one, two] = first.events.of(Form.Event.Created).map((event) => event.data.form.id)
+      const form = yield* first.form(session.location)
+      expect((yield* form.list({ sessionID: session.id })).map((item) => item.id).toSorted()).toEqual(
+        [one!, two!].toSorted(),
+      )
+      expect(first.events.of(Form.Event.Cancelled)).toEqual([])
+      yield* form.reply({ id: two!, answer: { q0: "main" } })
+      yield* succeededTimes(first, session.id, 2)
+      yield* form.reply({ id: one!, answer: { q0: "Yes" } })
+      yield* succeededTimes(first, session.id, 3)
+      const requests = yield* parentRequests(llm)
+      expect(requests[3]).toContain(quoted('The person answered your question "Which branch?": main'))
+      expect(requests[4]).toContain(quoted(ANSWERED))
+      expect(requests[4]).not.toContain("withdrawn")
+    }),
+  )
+
+  it.effect("with question.wait always, it holds the chat until it is answered", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [TestLLM.toolCall("call_question", "question", question), TestLLM.text("thanks", "p2")])
+      const first = yield* start({ keepGoing: true })
+      const session = yield* createSession(first, { question: { wait: "always" } })
+      yield* first.sessions.prompt({ sessionID: session.id, text: "ask me" })
+      const asked = yield* first.events.waitFor(Form.Event.Created)
+      yield* TestClock.adjust("1 hour")
+      expect((yield* parentRequests(llm)).length).toBe(1)
+      const form = yield* first.form(session.location)
+      yield* form.reply({ id: asked.data.form.id, answer: { q0: "Yes" } })
+      yield* succeededTimes(first, session.id, 1)
+      expect((yield* parentRequests(llm))[1]).toContain(quoted('User has answered your questions: "Continue?"="Yes"'))
+    }),
+  )
+
+  it.effect("a client with nobody to answer says so to the chat, not that the person dismissed it", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLM.Test
+      yield* script(llm, [
+        TestLLM.toolCall("call_question", "question", question),
+        TestLLM.text("went on", "p2"),
+        TestLLM.text("assumed", "p3"),
+      ])
+      const first = yield* start({ keepGoing: true })
+      const session = yield* createSession(first)
+      yield* first.sessions.prompt({ sessionID: session.id, text: "ask" })
+      yield* succeededTimes(first, session.id, 1)
+      const form = yield* first.form(session.location)
+      yield* form.cancel(first.events.of(Form.Event.Created)[0]!.data.form.id, {
+        sessionID: session.id,
+        message: "Nobody can answer here. Make reasonable assumptions.",
+      })
+      yield* succeededTimes(first, session.id, 2)
+      const requests = yield* parentRequests(llm)
+      expect(requests[2]).toContain(
+        quoted('Your question "Continue?" got no answer: Nobody can answer here. Make reasonable assumptions.'),
+      )
+      expect(requests[2]).not.toContain(quoted(DISMISSED))
     }),
   )
 })

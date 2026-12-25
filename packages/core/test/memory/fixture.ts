@@ -55,7 +55,7 @@ export const catalogOf = (
    * clients (workspace spec review-in-openforge); `rules`: whether it keeps
    * standing rules and takes them posted from another project (`openforge cpp rule`); `posts`: whether it takes tasks
    * and goals filed into another project (`openforge cpp task` and `goal`); `datasets`: whether it serves its datasets
-   * (`openforge cpp dataset`); `codemode`: the
+   * (`openforge cpp dataset`); `keepGoing`: whether its switch for chats that keep going is on; `codemode`: the
    * tools its capabilities say run in Code Mode (`tools.task_codemode`), whose list keeps them direct otherwise.
    */
   options: {
@@ -78,6 +78,7 @@ export const catalogOf = (
     readonly rules?: boolean
     readonly posts?: boolean
     readonly datasets?: boolean
+    readonly keepGoing?: boolean
     readonly codemode?: ReadonlyArray<string>
   } = {},
 ): PacerModels.Catalog => ({
@@ -131,6 +132,7 @@ export const catalogOf = (
                   rules: options.rules ?? false,
                   posts: options.posts ?? false,
                   datasets: options.datasets ?? false,
+                  ...(options.keepGoing ? { keepGoing: true as const } : {}),
                 },
               }
             : {}),

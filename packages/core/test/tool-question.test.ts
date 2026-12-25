@@ -4,6 +4,7 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Config } from "@opencode/core/config"
 import { Form } from "@opencode/core/form"
+import { PacerModels } from "@opencode/core/pacer/models"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
@@ -65,13 +66,14 @@ const openQuestions = Layer.mock(SessionOpenQuestions.Service, {
 const questionToolNode = makeLocationNode({
   name: "test/question-tool-plugin",
   layer: Layer.effectDiscard(registerToolPlugin(QuestionTool.Plugin)),
-  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node],
+  deps: [Tool.node, Permission.node, Form.node, Config.node, SessionOpenQuestions.node, PacerModels.node],
 })
 
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Tool.node, questionToolNode]), [
     ...toolNodeReplacements(permission),
     Form.node.replace(form),
+    PacerModels.node.replace(Layer.mock(PacerModels.Service, { get: () => Effect.undefined })),
     SessionOpenQuestions.node.replace(openQuestions),
   ]),
 )

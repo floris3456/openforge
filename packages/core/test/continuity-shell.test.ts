@@ -48,6 +48,7 @@ import { Tool } from "@opencode/core/tool"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { Form } from "@opencode/core/form"
+import { PacerModels } from "@opencode/core/pacer/models"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { App } from "@opencode/core/app"
 import { service as admission, start as turn, type Asked } from "../../runner/test/fixture/admission"
@@ -93,6 +94,7 @@ const plugins = makeLocationNode({
     Session.node,
     SessionOpenQuestions.node,
     Job.node,
+    PacerModels.node,
     SessionArrivals.node,
     Shell.node,
     ShellSelect.node,

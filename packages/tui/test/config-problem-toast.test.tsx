@@ -1,0 +1,83 @@
+/** @jsxImportSource @opentui/solid */
+import { testRender } from "@opentui/solid"
+import { expect, test } from "bun:test"
+import { ConfigProvider, resolve, type Interface } from "../src/config"
+import { ThemeProvider } from "../src/context/theme"
+import { Toast, ToastProvider, useToast, type ToastContext } from "../src/ui/toast"
+import { emptyThemeSource } from "./fixture/fixture"
+import { onMount } from "solid-js"
+
+test("ConfigProblemToast shows startup and live config problems via Toast without inventing a new notice", async () => {
+  const { ConfigProblemToast } = await import("../src/component/config-problem-toast")
+  let listener: ((problems: readonly any[]) => void) | undefined
+  const service: Interface & { onProblem?: (cb: (problems: readonly any[]) => void) => () => void } = {
+    get: async () => ({}),
+    update: async () => ({}),
+    onProblem: (cb) => {
+      listener = cb
+      return () => {
+        if (listener === cb) listener = undefined
+      }
+    },
+  }
+
+  let toast: ToastContext | undefined
+  function Capture() {
+    const t = useToast()
+    onMount(() => (toast = t))
+    return null
+  }
+
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={resolve({}, { terminalSuspend: true })} service={service}>
+        <ToastProvider>
+          <ThemeProvider mode="dark" source={emptyThemeSource()}>
+            <Capture />
+            <ConfigProblemToast />
+            <Toast />
+          </ThemeProvider>
+        </ToastProvider>
+      </ConfigProvider>
+    ),
+    { width: 90, height: 15 },
+  )
+
+  try {
+    await app.waitFor(() => toast !== undefined && listener !== undefined)
+    listener!([
+      {
+        kind: "value",
+        file: "/tmp/cli.json",
+        setting: "leader.timeout",
+        actual: '"soon"',
+        expected: "a whole number greater than 0",
+        key: 'value:leader.timeout:"soon"',
+      },
+    ])
+    await app.renderOnce()
+    expect(toast!.currentToast?.variant).toBe("warning")
+    expect(toast!.currentToast?.title).toContain("cli.json")
+    expect(toast!.currentToast?.message).toContain("leader.timeout")
+    expect(toast!.currentToast?.message).toContain('"soon"')
+    expect(toast!.currentToast?.message).toContain("whole number")
+    expect(app.captureCharFrame()).toContain("leader.timeout")
+
+    listener!([
+      {
+        kind: "parse",
+        file: "/tmp/cli.json",
+        line: 4,
+        column: 1,
+        reason: "missing closing brace '}'",
+        key: "parse:4:CloseBraceExpected",
+      },
+    ])
+    await app.renderOnce()
+    expect(toast!.currentToast?.variant).toBe("error")
+    expect(toast!.currentToast?.message).toContain("Line 4")
+    expect(app.captureCharFrame()).toContain("Line 4")
+  } finally {
+    app.renderer.destroy()
+  }
+})

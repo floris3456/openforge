@@ -2065,7 +2065,7 @@ export function make(options: ClientOptions) {
             {
               method: "POST",
               path: `/api/experimental/attention/watch`,
-              body: input["payload"],
+              body: { stream: input["stream"], client: input["client"], sessionIDs: input["sessionIDs"] },
               successStatus: 204,
               declaredStatuses: [400, 401],
               empty: true,

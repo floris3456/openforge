@@ -2925,9 +2925,9 @@ export type ExperimentalAttentionFollowOperation<E = never> = (
 ) => Stream.Stream<ExperimentalAttentionFollowOutput, E>
 
 export type ExperimentalAttentionWatchInput = {
-  readonly payload:
-    | { readonly stream: string; readonly sessionIDs: ReadonlyArray<Session.ID> }
-    | { readonly client: string; readonly sessionIDs: ReadonlyArray<Session.ID> }
+  readonly stream?: string | undefined
+  readonly client?: string | undefined
+  readonly sessionIDs: ReadonlyArray<Session.ID>
 }
 export type ExperimentalAttentionWatchOutput = void
 export type ExperimentalAttentionWatchOperation<E = never> = (

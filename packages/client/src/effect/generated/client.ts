@@ -1978,13 +1978,12 @@ const EndpointExperimentalAttentionFollow =
       ),
     )
 
-type ExperimentalAttentionWatchRequest = Parameters<RawClient["server.experimental"]["attention.watch"]>[0]
 const EndpointExperimentalAttentionWatch =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalAttentionWatchInput) =>
     preserveEffect<ExperimentalAttentionWatchOutput>()(
-      raw["attention.watch"]({ payload: input["payload"] } as ExperimentalAttentionWatchRequest).pipe(
-        Effect.mapError(mapClientError),
-      ),
+      raw["attention.watch"]({
+        payload: { stream: input["stream"], client: input["client"], sessionIDs: input["sessionIDs"] },
+      }).pipe(Effect.mapError(mapClientError)),
     )
 
 const EndpointExperimentalAttentionClaim =

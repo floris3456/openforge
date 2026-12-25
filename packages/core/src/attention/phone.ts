@@ -174,11 +174,12 @@ const layer = Layer.effect(
     const watch = Effect.fn("PhoneAttention.watch")(function* (input: Attention.Watch) {
       const roots = new Set<Session.ID>()
       for (const id of input.sessionIDs) roots.add(yield* rootIDOf(id))
-      if ("stream" in input) {
+      if (input.stream !== undefined) {
         if (roots.size === 0) streams.delete(input.stream)
         else streams.set(input.stream, roots)
         return
       }
+      if (input.client === undefined) return
       const key = `${WATCH_PREFIX}${input.client}`
       if (roots.size === 0) {
         clients.delete(input.client)

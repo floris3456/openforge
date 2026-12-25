@@ -1,5 +1,6 @@
 import { PhoneAttention } from "@opencode/core/attention/phone"
 import { PacerAttention } from "@opencode/core/pacer/attention"
+import { InvalidRequestError } from "@opencode/protocol/errors"
 import { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
 import { Clock, Deferred, Effect, Option, Queue, Stream } from "effect"
@@ -93,7 +94,14 @@ export const makeAttention = Effect.gen(function* () {
 
   return {
     claim: (batch: string) => Effect.map(pacer.claim(batch), (data) => ({ data })),
-    watch: (payload: Attention.Watch) => phone.watch(payload).pipe(Effect.as(HttpApiSchema.NoContent.make())),
+    watch: (payload: Attention.Watch) =>
+      Effect.gen(function* () {
+        if ((payload.stream !== undefined) === (payload.client !== undefined)) {
+          return yield* new InvalidRequestError({ message: "Exactly one of stream or client is required" })
+        }
+        yield* phone.watch(payload)
+        return HttpApiSchema.NoContent.make()
+      }),
     occurrence: (occurrence: Attention.Occurrence) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis

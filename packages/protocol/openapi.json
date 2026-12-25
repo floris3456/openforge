@@ -27000,46 +27000,28 @@
         "additionalProperties": false
       },
       "Attention.Watch": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "stream": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
-              "sessionIDs": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Session.ID"
-                },
-                "maxItems": 500
-              }
-            },
-            "required": ["stream", "sessionIDs"],
-            "additionalProperties": false
+        "type": "object",
+        "properties": {
+          "stream": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           },
-          {
-            "type": "object",
-            "properties": {
-              "client": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
-              "sessionIDs": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Session.ID"
-                },
-                "maxItems": 500
-              }
+          "client": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "sessionIDs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Session.ID"
             },
-            "required": ["client", "sessionIDs"],
-            "additionalProperties": false
+            "maxItems": 500
           }
-        ]
+        },
+        "required": ["sessionIDs"],
+        "additionalProperties": false
       },
       "AutoUpdate.Failure": {
         "type": "object",

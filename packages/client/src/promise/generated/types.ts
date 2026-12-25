@@ -5918,9 +5918,9 @@ export type ExperimentalAttentionFollowInput = {
 export type ExperimentalAttentionFollowOutput = AttentionFollowEvent
 
 export type ExperimentalAttentionWatchInput = {
-  readonly payload:
-    | { readonly stream: string; readonly sessionIDs: ReadonlyArray<string> }
-    | { readonly client: string; readonly sessionIDs: ReadonlyArray<string> }
+  readonly stream?: string | undefined
+  readonly client?: string | undefined
+  readonly sessionIDs: ReadonlyArray<string>
 }
 
 export type ExperimentalAttentionWatchOutput = void

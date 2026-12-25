@@ -63,7 +63,7 @@ describe("Attention", () => {
     })
   })
 
-  test("watch accepts a TUI stream or a phone client and rejects missing or empty identifiers", () => {
+  test("watch accepts a TUI stream or a phone client and rejects empty identifiers", () => {
     const id = SessionID.make("ses_watch")
     expect(Schema.decodeUnknownSync(Attention.Watch)({ stream: "str_1", sessionIDs: [id] })).toEqual({
       stream: "str_1",
@@ -74,6 +74,6 @@ describe("Attention", () => {
       sessionIDs: [],
     })
     expect(() => Schema.decodeUnknownSync(Attention.Watch)({ stream: "", sessionIDs: [] })).toThrow()
-    expect(() => Schema.decodeUnknownSync(Attention.Watch)({ sessionIDs: [id] })).toThrow()
+    expect(() => Schema.decodeUnknownSync(Attention.Watch)({ client: "", sessionIDs: [] })).toThrow()
   })
 })

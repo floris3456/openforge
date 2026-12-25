@@ -342,13 +342,15 @@ it.live("attention.watch accepts TUI stream and phone client lists without count
       ),
     ).toEqual({ sound: false, desktop: false })
 
-    const invalid = yield* Effect.promise(() =>
-      fetch(new URL("/api/experimental/attention/watch", baseUrl), {
-        method: "POST",
-        headers: { authorization, "content-type": "application/json" },
-        body: JSON.stringify({ sessionIDs: ["ses_attention"] }),
-      }),
-    )
-    expect(invalid.status).toBe(400)
+    for (const bad of [{ sessionIDs: ["ses_attention"] }, { stream: "s", client: "c", sessionIDs: [] }]) {
+      const invalid = yield* Effect.promise(() =>
+        fetch(new URL("/api/experimental/attention/watch", baseUrl), {
+          method: "POST",
+          headers: { authorization, "content-type": "application/json" },
+          body: JSON.stringify(bad),
+        }),
+      )
+      expect(invalid.status).toBe(400)
+    }
   }),
 )

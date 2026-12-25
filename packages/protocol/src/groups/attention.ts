@@ -1,6 +1,7 @@
 import { Attention } from "@opencode/schema/attention"
 import { Schema, SchemaGetter } from "effect"
 import { HttpApiEndpoint, HttpApiSchema, OpenApi } from "effect/http-api"
+import { InvalidRequestError } from "../errors.js"
 
 const EXPERIMENTAL = "Experimental: may change without compatibility guarantees."
 const annotations = (identifier: string, summary: string, description: string) =>
@@ -60,6 +61,7 @@ export const AttentionEndpoints = [
   HttpApiEndpoint.post("attention.watch", "/api/experimental/attention/watch", {
     payload: Attention.Watch,
     success: HttpApiSchema.NoContent,
+    error: [InvalidRequestError],
   }).annotateMerge(
     annotations(
       "watch",

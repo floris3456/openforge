@@ -1,0 +1,132 @@
+import { expect } from "bun:test"
+import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
+import { Plugin } from "@opencode/core/plugin"
+import { PluginHost } from "@opencode/core/plugin/host"
+import { Provider } from "@opencode/core/provider"
+import { Location } from "@opencode/core/location"
+import { Session } from "@opencode/core/session"
+import { Tool } from "@opencode/core/tool"
+import { OpenCodeTools } from "@opencode/core/tool/plugin/opencode"
+import { Model } from "@opencode/schema/model"
+import { Effect, Layer, Stream } from "effect"
+import { testEffect } from "./lib/effect"
+import { executeTool, toolIdentity } from "./lib/tool"
+import { makePluginTestLayer } from "./plugin/fixture"
+
+const ROUTE = "/pacer/v1/models/usage"
+const fixture = {
+  asked: 0,
+  answer: (): Response | Promise<Response> => new Response(null, { status: 404 }),
+}
+const server = Bun.serve({
+  port: 0,
+  hostname: "127.0.0.1",
+  fetch: (request) => {
+    if (new URL(request.url).pathname !== ROUTE) return new Response(null, { status: 404 })
+    fixture.asked++
+    return fixture.answer()
+  },
+})
+server.unref()
+const endpoint = PacerEndpoint.resolve({ baseURL: `http://127.0.0.1:${server.port}/v1`, apiKey: "test-key" }, undefined)
+
+const it = testEffect(
+  makePluginTestLayer(undefined, undefined, [
+    PacerEndpoint.node.replace(
+      Layer.succeed(
+        PacerEndpoint.Service,
+        PacerEndpoint.Service.of({ get: () => Effect.succeed(endpoint), changes: () => Stream.make(endpoint) }),
+      ),
+    ),
+  ]),
+)
+
+/** The tool's list as a program gets it: the models by their ids. */
+const setup = Effect.gen(function* () {
+  const catalog = yield* Provider.Service
+  const plugins = yield* Plugin.Service
+  const location = yield* Location.Service
+  yield* catalog.transform((editor) => {
+    for (const [provider, id] of [
+      [PacerEndpoint.id, "used"],
+      [PacerEndpoint.id, "empty"],
+      ["other", "used"],
+    ] as const)
+      editor.models.update(Provider.ID.make(provider), Model.ID.make(id), () => {})
+  })
+  yield* OpenCodeTools.Plugin.effect(yield* PluginHost.make(plugins, "test"))
+  const session = yield* (yield* Session.Service).create({
+    location: Location.Ref.make({ directory: location.directory }),
+  })
+  const registry = yield* Tool.Service
+  return (input: Record<string, unknown> = {}) =>
+    executeTool(registry, {
+      sessionID: session.id,
+      ...toolIdentity,
+      call: {
+        type: "tool-call",
+        id: `call-${JSON.stringify(input)}`,
+        name: "execute",
+        input: { code: `return await tools.openforge.models(${JSON.stringify(input)})` },
+      },
+    }).pipe(
+      Effect.map((result) => {
+        const part = result.content?.[0]
+        const list = JSON.parse(part?.type === "text" ? part.text : "") as {
+          providers: { models: { id: string; out?: string; usage?: string[] }[] }[]
+        }
+        return new Map(list.providers.flatMap((provider) => provider.models).map((model) => [model.id, model]))
+      }),
+    )
+})
+
+const window = { seconds: 18_000, left: 37, pace: 0, pace_seconds: 600, reset: null, out_until: null, runs_out: null }
+
+it.live("each listed model says whether it is out and what is left, asked anew at each call", () =>
+  Effect.gen(function* () {
+    const models = yield* setup
+    fixture.asked = 0
+    fixture.answer = () =>
+      Response.json({
+        at: Date.now(),
+        models: { used: { out_until: null, windows: [window] }, empty: { out_until: 0, windows: [] } },
+      })
+    const list = yield* models()
+    expect(list.get("cliproxypacer/used")).toMatchObject({ usage: ["5h: 37% left"] })
+    expect(list.get("cliproxypacer/used")).not.toHaveProperty("out")
+    expect(list.get("cliproxypacer/empty")).toMatchObject({ out: "OUT" })
+    expect(list.get("cliproxypacer/empty")).not.toHaveProperty("usage")
+    // Another provider's model of the same name is not the server's.
+    expect(list.get("other/used")).not.toHaveProperty("usage")
+
+    fixture.answer = () => Response.json({ at: Date.now(), models: { used: { out_until: 0, windows: [window] } } })
+    expect((yield* models()).get("cliproxypacer/used")).toMatchObject({ out: "OUT", usage: ["5h: 37% left"] })
+    expect(fixture.asked).toBe(2)
+    // A page without a model of the server asks nothing.
+    yield* models({ provider: "other" })
+    expect(fixture.asked).toBe(2)
+  }),
+)
+
+it.live("a server without the route, one that fails, answers something else or nothing leaves the list as it is", () =>
+  Effect.gen(function* () {
+    const models = yield* setup
+    fixture.asked = 0
+    const answers = [
+      () => new Response(null, { status: 404 }),
+      () => new Response("down", { status: 500 }),
+      () => Response.json({ models: [] }),
+      () => new Promise<Response>(() => {}),
+    ]
+    for (const [index, answer] of answers.entries()) {
+      fixture.answer = answer
+      const list = yield* models()
+      expect(fixture.asked).toBe(index + 1)
+      expect([...list.keys()].toSorted()).toEqual(["cliproxypacer/empty", "cliproxypacer/used", "other/used"])
+      for (const model of list.values()) {
+        expect(model).not.toHaveProperty("out")
+        expect(model).not.toHaveProperty("usage")
+      }
+    }
+  }),
+)

@@ -49,6 +49,9 @@ import { usePlatform } from "@/runtime/platform/platform"
 import { useServer } from "@/runtime/server/current"
 import { reviewGlyphFill, SessionReviewToggle } from "./header/session-header-actions"
 import { createTimelineCache } from "./timeline/cache"
+import { inAppShell } from "@/app-shell/bridge"
+import { AppChatHeader, AppChatWaiting } from "@/app-shell/header"
+import { keepPlace } from "@/app-shell/place"
 import { createPanelMotion, holdLandingWidth, panelOpacity, setPanelResizing } from "@/shell/panel-motion"
 
 export function SessionScreenView(props: { session: SessionModel }) {
@@ -140,6 +143,14 @@ function SessionScreenContent(props: {
   })
 
   const messagesReady = timeline.ready
+
+  if (inAppShell)
+    keepPlace({
+      sessionID: session.identity.sessionID,
+      scroller: timeline.scroller,
+      follow: timeline.follow,
+      toEnd: () => timeline.actions.resume(),
+    })
 
   const [store, setStore] = createStore<{
     timelineScrollbarHidden: boolean
@@ -360,7 +371,7 @@ function SessionScreenContent(props: {
   )
 
   const mobileTabs = () => (
-    <Show when={session.identity.sessionKey()} keyed>
+    <Show when={!inAppShell && session.identity.sessionKey()} keyed>
       {(_key) => (
         <MobileViewTabs
           bottom={bottomMobileTabs()}
@@ -384,9 +395,12 @@ function SessionScreenContent(props: {
         identity={session.layout.tabKey}
       />
       <TimelineQuote controller={quote} />
+      <Show when={inAppShell}>
+        <AppChatHeader session={session} views={mobile} current={mobileView()} onSelect={attachment.mobile.select} />
+      </Show>
       <Show when={!isDesktop() && !!session.identity.params.id && !bottomMobileTabs()}>{mobileTabs()}</Show>
       {/* Narrow screens hide the timeline header, so the session's location gets its own bar. */}
-      <Show when={!isDesktop() && !!session.identity.params.id && mobileView() === "session"}>
+      <Show when={!inAppShell && !isDesktop() && !!session.identity.params.id && mobileView() === "session"}>
         <div
           data-slot="session-location-bar"
           class="flex h-9 shrink-0 items-center border-b border-v2-border-border-base px-2"
@@ -450,6 +464,9 @@ function SessionScreenContent(props: {
           <Match when={session.identity.params.id}>
             <Show when={isDesktop() && !messagesReady()}>
               <SessionIdentityHeader sessionID={session.identity.params.id ?? ""} session={session.data.info()} />
+            </Show>
+            <Show when={inAppShell && !messagesReady()}>
+              <AppChatWaiting />
             </Show>
             <Show when={messagesReady() && session.identity.params.id}>{timelineView()}</Show>
           </Match>

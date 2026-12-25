@@ -1,0 +1,138 @@
+/* openforge: the chat inside the person's phone app, from edge to edge: the app is its frame. Every rule needs the mark
+   the bridge sets, so a browser's page never sees them. */
+html[data-app-shell] {
+  #root {
+    height: 100dvh;
+    padding: 0;
+  }
+
+  /* The room around the panels, which the shell's layout sets on itself. */
+  #root [style*="--shell-inline-inset"] {
+    --shell-inline-inset: 0px !important;
+    --shell-top-inset: 0px !important;
+    --shell-bottom-inset: 0px !important;
+  }
+
+  #root main {
+    padding-top: var(--app-shell-top, 0px) !important;
+  }
+
+  [data-slot="session-chat-panel"] > div {
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* Read at arm's length, in one hand. */
+  [data-slot="session-timeline-scroll"] [data-component="markdown"] {
+    font-size: var(--app-shell-text-size, 16px);
+    line-height: 1.55;
+  }
+
+  /* A finger needs more than a mouse: what is pressed in a question or a permission is 44px high. */
+  [data-component="dock-prompt"] [data-component="button-v2"],
+  [data-component="dock-prompt"] [data-component="icon-button-v2"] {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  [data-component="dock-prompt"] [data-slot="permission-footer-actions"] {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+
+  /* A call's line opens it; the small signs beside a text keep their size and take the finger around them. */
+  [data-slot="session-timeline-scroll"] [data-slot="collapsible-trigger"] {
+    min-height: 40px;
+  }
+
+  [data-slot="session-timeline-scroll"] [data-component="icon-button-v2"] {
+    position: relative;
+
+    &::after {
+      position: absolute;
+      inset: -10px;
+      content: "";
+    }
+  }
+
+  /* Hints for keys that a phone doesn't have. */
+  [data-component="keybind-v2"] {
+    display: none;
+  }
+}
+
+/* Shown only once the wait is one: most chats are there sooner. */
+[data-slot="app-chat-waiting"] {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  animation: app-chat-waiting 200ms 400ms both;
+}
+
+@keyframes app-chat-waiting {
+  from {
+    opacity: 0;
+  }
+}
+
+[data-slot="app-chat-header"] {
+  display: flex;
+  height: 56px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--v2-border-border-base);
+  padding-inline: 4px;
+}
+
+[data-slot="app-chat-names"] {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+
+  & :is(h1, p, button) {
+    overflow: hidden;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & h1 {
+    color: var(--v2-text-text-base);
+    font-size: 16px;
+    font-weight: var(--font-weight-medium);
+    line-height: 22px;
+  }
+
+  & :is(p, button) {
+    color: var(--v2-text-text-muted);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  /* The way up: as high as the bar leaves, for a finger. */
+  & button {
+    display: flex;
+    max-width: 100%;
+    align-items: center;
+    gap: 4px;
+    align-self: flex-start;
+    padding-block: 4px 6px;
+    margin-block-end: -6px;
+
+    & span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+}
+
+[data-slot="app-chat-menu"] :is([role="menuitem"], [role="menuitemradio"]) {
+  min-width: 200px;
+  height: 48px;
+  font-size: 15px;
+}

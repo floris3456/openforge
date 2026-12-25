@@ -714,6 +714,11 @@ export const dict = {
   "session.error.incompatible": "This server version isn't supported",
   "session.error.incompatible.description":
     "{{server}} is running OpenCode {{version}}, which isn't compatible with this app. Upgrade the server to OpenCode V2 to continue.",
+  "session.app.textSize": "Text size",
+  "session.app.textSize.small": "Small",
+  "session.app.textSize.usual": "Usual",
+  "session.app.textSize.large": "Large",
+  "session.app.textSize.larger": "Larger",
   "session.error.unreachable": "Can't reach this server",
   "session.error.unreachable.description":
     "{{server}} isn't responding, so this session can't load. It will open automatically once the server is reachable again.",

@@ -2,6 +2,7 @@ import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { Icon } from "@opencode/ui/icon"
 import { Show } from "solid-js"
+import { leavePanel } from "@/app-shell/shell"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServer } from "@/runtime/server/current"
 import { selectServerVersion } from "@/runtime/server/health-machine"
@@ -11,6 +12,7 @@ export function ServerUnavailablePanel(props: { reason: "incompatible" | "unreac
   const language = useLanguage()
   const server = useServer()
   const servers = useServers()
+  const leave = leavePanel(language, () => props.onClose?.())
 
   return (
     <div class="flex-1 min-h-0 overflow-hidden">
@@ -32,8 +34,8 @@ export function ServerUnavailablePanel(props: { reason: "incompatible" | "unreac
           </div>
         </div>
         <Show when={props.onClose}>
-          <Button variant="neutral" size="normal" icon="close" onClick={() => props.onClose?.()}>
-            {language.t("session.error.notFound.closeTab")}
+          <Button variant="neutral" size="normal" icon={leave.icon} onClick={leave.run}>
+            {leave.label}
           </Button>
         </Show>
       </div>

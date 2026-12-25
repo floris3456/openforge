@@ -1221,7 +1221,7 @@ describe("the room of a round of pictures", () => {
     )
     await using _ = setup
     expect(barOf(frame).bar[0]).toContain("view-1.png  Denied by Item reviewer, a job")
-    expect([1, 2, 3, 4].map((n) => barOf(frame).signs(n)?.answer)).toEqual(["✕", "✓ ✕", "2", undefined])
+    expect([1, 2, 3, 4].map((n) => barOf(frame).signs(n)?.answer)).toEqual(["✕", "✓✕", "2", undefined])
     // His own stands on its colour, the reviewer's is written in it.
     const row = setup.app.captureSpans().lines[barOf(frame).panel + 1 + 3]!
     const of = (text: string) => row.spans.filter((span) => span.text.includes(text)).map((span) => span.fg.toInts().join() + "/" + span.bg.toInts().join())
@@ -1329,7 +1329,7 @@ describe("the room of a round of pictures", () => {
     for (let n = 0; n < 30; n++) setup.app.mockInput.pressArrow("right")
     const end = await setup.frame((frame) => barOf(frame).counts(12, 12))
     expect(numbers(end)).toEqual([7, 8, 9, 10, 11, 12])
-    expect(end).toMatch(/‹ 6/)
+    expect(end).toContain("‹")
     expect(end).not.toContain("›")
   })
 

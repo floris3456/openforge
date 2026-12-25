@@ -19,7 +19,8 @@ const pack = promisify(deflate)
 const UNREADABLE = "This picture can't be shown: its file is damaged."
 
 export function MarkedPicture(props: {
-  readonly bytes: Uint8Array
+  /** The picture's file, or one colour in its place. */
+  readonly bytes: Uint8Array | RGBA
   /** The picture's size in the pixels its marks are in (CLIProxyPacer's), which the bytes may show smaller. */
   readonly picture: Size
   readonly columns: number
@@ -37,7 +38,9 @@ export function MarkedPicture(props: {
   const [image, setImage] = createSignal<NativeImage | "unreadable">()
 
   // The same bytes given again (a parent drawn anew) are not decoded and sent again.
-  const bytes = createMemo(() => props.bytes)
+  const bytes = createMemo(() => props.bytes, undefined, {
+    equals: (a, b) => a === b || (a instanceof RGBA && b instanceof RGBA && a.equals(b)),
+  })
   createEffect(
     on(
       bytes,
@@ -49,6 +52,10 @@ export function MarkedPicture(props: {
           active = false
           decoded?.dispose()
         })
+        if (bytes instanceof RGBA) {
+          decoded = NativeImage.fromRgba(new Uint8Array(bytes.toInts()), 1, 1)
+          return setImage(decoded)
+        }
         decodeImage(bytes).then(
           (result) => {
             if (!active) return result.dispose()

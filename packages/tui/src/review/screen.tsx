@@ -1826,8 +1826,8 @@ export function DialogReview(props: {
                   refusal={refusal()}
                   dropped={dropped() && !draft()}
                   ended={justEnded()}
-                  before={hidden().before}
-                  after={hidden().after}
+                  before={hidden().before > 0}
+                  after={hidden().after > 0}
                   colourOf={colourOf}
                 />
                 <Show when={!empty()}>

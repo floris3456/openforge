@@ -10,9 +10,9 @@ export function barOf(frame: string) {
   const rows = frame.split("\n").map(columnsOf)
   const panel = rows.findIndex((row) => row.startsWith(" └"))
   const bar = rows.slice(panel + 1, panel + 1 + BAR)
-  // Each small picture's number, by the space before it: in their last row, where the count's first words stand too.
+  // Each small picture's number, on its left edge with the picture right beside it: the count's words stand in its row too.
   const numbers = bar[TILE.height] ?? ""
-  const places = [...numbers.matchAll(/ (\d+) (?!answered|to go|picture|decision|text)/g)].map((found) => ({
+  const places = [...numbers.matchAll(/(?<= )(\d+)(?=[^ \d])/g)].map((found) => ({
     n: Number(found[1]),
     left: found.index,
     top: panel + 2,
@@ -35,7 +35,7 @@ export function barOf(frame: string) {
       const left = places.find((place) => place.n === n)?.left
       if (left === undefined) return undefined
       const row = (at: number) => bar[at]!.slice(left, left + TILE.width)
-      return { answer: row(3).match(/ ([✓✕–\d]|[✓✕–\d] [✓✕–]) ?$/)?.[1], notes: row(1).match(/ (\d+) $/)?.[1] }
+      return { answer: row(3).match(/[^\d][✓✕–\d]+$/)?.[0].slice(1), notes: row(1).match(/\d+$/)?.[0] }
     },
   }
 }

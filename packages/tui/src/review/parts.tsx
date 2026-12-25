@@ -4,7 +4,7 @@ import { createMemo, For, Index, Match, Show, Switch } from "solid-js"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { BAR, figuresWidth, TILE, type Bar } from "./layout"
-import { coverOf } from "./marks"
+import { coverOf, type Point, type Stroke } from "./marks"
 import { MarkedPicture } from "./picture"
 import { wrap } from "./words"
 
@@ -211,6 +211,24 @@ export type Tile = {
 }
 
 const NONE: readonly never[] = []
+/** The size of the plain picture that an item without one of its own has. */
+const PLAIN = { width: 1, height: 1 }
+/**
+ * The dashboard's "?" of a decision and "¶" of a text, drawn into that picture in shares of a cell: as a character it
+ * would cut the edge over it.
+ */
+const LETTER: Record<"decision" | "text", readonly (readonly Point[])[]> = {
+  decision: [
+    [[0.1, 0.4], [0.25, 0.28], [0.65, 0.28], [0.8, 0.4], [0.8, 0.5], [0.45, 0.62], [0.45, 0.68]],
+    [[0.45, 0.86], [0.45, 0.88]],
+  ],
+  text: [
+    [[0.9, 0.28], [0.3, 0.28], [0.15, 0.4], [0.3, 0.54], [0.55, 0.54]],
+    [[0.35, 0.4], [0.55, 0.4]],
+    [[0.55, 0.28], [0.55, 0.88]],
+    [[0.9, 0.28], [0.9, 0.88]],
+  ],
+}
 
 /** A review just ended: its title, and the state it stays in when its end didn't move it. */
 export type Ended = { readonly verdict: "pass" | "deny"; readonly title: string; readonly stays?: string }
@@ -237,7 +255,7 @@ const ABOUT_LEAST = 10
 
 /**
  * The line over the small pictures: the item's name and who answered it, else who sent it, and at its end what there is
- * before and after those in view. In their place a refusal, or what was dropped or ended.
+ * before and after those in view, an arrow each way. In their place a refusal, or what was dropped or ended.
  */
 export function StripLine(props: {
   readonly place: Bar["row"]
@@ -250,8 +268,9 @@ export function StripLine(props: {
   readonly refusal?: string
   readonly dropped: boolean
   readonly ended?: Ended
-  readonly before: number
-  readonly after: number
+  /** Whether more of them stand before and after those in view. */
+  readonly before: boolean
+  readonly after: boolean
   readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
 }) {
   const theme = useTheme().surface("dialog")
@@ -261,14 +280,7 @@ export function StripLine(props: {
       : props.refusal.length > props.place.width
   const width = () => (over() ? props.whole : props.place.width)
   const said = () => props.refusal !== undefined || props.dropped || props.ended !== undefined
-  // Their numbers give way to the item's words, the arrows don't.
-  const more = () => {
-    if (said()) return ""
-    const signs = (before: string, after: string) =>
-      [props.before ? before : "", props.after ? after : ""].filter(Boolean).join(" ")
-    const whole = signs(`‹ ${props.before}`, `${props.after} ›`)
-    return props.name.length + props.about.length + whole.length + 4 <= width() ? whole : signs("‹", "›")
-  }
+  const more = () => (said() ? "" : [props.before ? "‹" : "", props.after ? "›" : ""].filter(Boolean).join(" "))
   const room = () => width() - (more() ? more().length + 2 : 0)
   // The name gives way to who answered it, which is told whole or in its first word; who only sent it gives way to it.
   const words = () => {
@@ -372,11 +384,20 @@ export function Strip(props: {
           const place = () => tile()!.at - props.first
           const size = () => ({ width: file()?.width ?? 1, height: file()?.height ?? 1 })
           const lit = () => tile()!.at === props.index
-          /** Whether his answer and its reviewer's stand side by side, as far as the number leaves the columns. */
-          const both = () =>
-            tile()!.answer !== undefined && tile()!.judged !== undefined && String(n).length + 6 <= TILE.width
           const drawn = () =>
             tile()!.item.kind === "picture" && tile()!.thumb instanceof Uint8Array && file()?.width !== undefined
+          const letter = createMemo((): readonly Stroke[] => {
+            const kind = tile()!.item.kind
+            const [red, green, blue] = theme.text.base.toInts()
+            const cell = terminal.cell()
+            return kind === "picture"
+              ? NONE
+              : LETTER[kind].map((points) => ({
+                  points: points.map(([x, y]) => [(1 + x) * cell.width, y * cell.height] as const),
+                  closed: false,
+                  color: [red, green, blue] as const,
+                }))
+          })
           return (
             <box
               position="absolute"
@@ -385,38 +406,32 @@ export function Strip(props: {
               visible={place() >= 0 && place() < props.place.places}
               width={TILE.width}
               height={TILE.height}
-              backgroundColor={
-                lit() ? theme.text.base : drawn() ? theme.background.base : theme.background.raised.high
-              }
+              backgroundColor={lit() ? theme.text.base : theme.background.base}
               onMouseUp={() => props.onItem(tile()!.at)}
             >
-              <Show
-                when={drawn()}
-                fallback={
-                  <text
-                    position="absolute"
-                    left={1}
-                    top={0}
-                    fg={lit() ? theme.background.base : theme.text.muted}
-                    wrapMode="none"
-                    selectable={false}
-                  >
-                    {tile()!.item.kind === "decision" ? "?" : tile()!.item.kind === "text" ? "¶" : "…"}
-                    {"\n"}
-                    {cut(tile()!.item.name, TILE.width - 2)}
-                  </text>
-                }
-              >
-                <MarkedPicture
-                  bytes={tile()!.thumb as Uint8Array}
-                  picture={size()}
-                  columns={TILE.width}
-                  rows={TILE.height}
-                  view={coverOf(size(), room())}
-                  strokes={NONE}
-                  edge={edge()}
-                  clock={props.clock}
-                />
+              <MarkedPicture
+                bytes={drawn() ? (tile()!.thumb as Uint8Array) : theme.background.raised.high}
+                picture={drawn() ? size() : PLAIN}
+                columns={TILE.width}
+                rows={TILE.height}
+                view={coverOf(drawn() ? size() : PLAIN, room())}
+                strokes={letter()}
+                edge={edge()}
+                clock={props.clock}
+              />
+              <Show when={!drawn() && (tile()!.item.kind !== "picture" || tile()!.thumb === "failed")}>
+                <text
+                  position="absolute"
+                  left={1}
+                  top={1}
+                  zIndex={1}
+                  fg={theme.text.base}
+                  bg={theme.background.raised.high}
+                  wrapMode="none"
+                  selectable={false}
+                >
+                  {cut(tile()!.item.name, TILE.width - 2)}
+                </text>
               </Show>
               <text
                 position="absolute"
@@ -429,7 +444,7 @@ export function Strip(props: {
                 wrapMode="none"
                 selectable={false}
               >
-                {` ${n} `}
+                {n}
               </text>
               <box position="absolute" right={0} top={TILE.height - 1} zIndex={1} flexDirection="row">
                 <Show when={tile()!.answer}>
@@ -441,11 +456,11 @@ export function Strip(props: {
                       wrapMode="none"
                       selectable={false}
                     >
-                      {both() ? ` ${mark().sign}` : ` ${mark().sign} `}
+                      {mark().sign}
                     </text>
                   )}
                 </Show>
-                <Show when={!tile()!.answer || both() ? tile()!.judged : undefined}>
+                <Show when={tile()!.judged}>
                   {(mark) => (
                     <text
                       fg={props.colourOf(mark().verdict)}
@@ -453,7 +468,7 @@ export function Strip(props: {
                       wrapMode="none"
                       selectable={false}
                     >
-                      {both() ? ` ${mark().sign}` : ` ${mark().sign} `}
+                      {mark().sign}
                     </text>
                   )}
                 </Show>
@@ -470,7 +485,7 @@ export function Strip(props: {
                   wrapMode="none"
                   selectable={false}
                 >
-                  {` ${tile()!.notes} `}
+                  {tile()!.notes}
                 </text>
               </Show>
             </box>

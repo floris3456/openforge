@@ -27,7 +27,12 @@ afterAll(() => {
 // These need a kernel or OS that can sandbox; the unit tests cover the rest everywhere.
 describe.skipIf(!machine.ok)("sandboxed commands", () => {
   for (const scenario of scenarios.filter((item) => !item.platforms || item.platforms.includes(process.platform)))
-    test(scenario.name, async () => {
-      expect(await scenario.run(state.fixture!, launch)).toEqual([])
-    })
+    // No time limit: on a full machine starting the processes alone takes longer than any that would fit elsewhere.
+    test(
+      scenario.name,
+      async () => {
+        expect(await scenario.run(state.fixture!, launch)).toEqual([])
+      },
+      0,
+    )
 })

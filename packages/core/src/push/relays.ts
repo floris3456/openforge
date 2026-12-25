@@ -10,6 +10,7 @@ import { App } from "../app.js"
 import { Bus } from "../bus.js"
 import { Config } from "../config.js"
 import { Credential } from "../credential.js"
+import { EnvironmentHost } from "../environment/host.js"
 import { Watcher } from "../filesystem/watcher.js"
 import { Location } from "../location.js"
 import { AbsolutePath } from "../schema.js"
@@ -75,6 +76,7 @@ export const configured = (options?: Config.Options) =>
       FSUtil.node,
       Global.node,
       Credential.node,
+      EnvironmentHost.node,
       WellKnown.node,
       AppProcess.node,
       App.node,

@@ -656,7 +656,7 @@ test("a project's theme is written under its id, keeping comments and other keys
   )
   expect(result.loaded).toEqual({
     theme: { name: "dracula", mode: "dark" },
-    projects: { proj_a: { theme: { name: "nord" } }, proj_broken: {}, proj_odd: { theme: undefined } },
+    projects: { proj_a: { theme: { name: "nord" } }, proj_odd: { theme: {} } },
     animations: false,
   })
   expect(result.added.projects?.proj_c).toEqual({ theme: { name: "gruvbox" } })

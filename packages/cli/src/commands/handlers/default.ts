@@ -202,6 +202,7 @@ export default Runtime.handler(Commands, (input) =>
         path: config.path,
         get: () => runPromise(config.get()),
         update: (update) => runPromise(config.update(update)),
+        onProblem: config.onProblem,
       },
       updater: {
         subscribe: (notify) => {

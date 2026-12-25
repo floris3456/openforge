@@ -89,6 +89,7 @@ import { createPaneResize } from "./ui/pane-resize"
 import { PaneResizeHandle } from "./ui/pane-resize-handle"
 import { clickedLink } from "./ui/link"
 import { ThemeErrorToast } from "./component/theme-error-toast"
+import { ConfigProblemToast } from "./component/config-problem-toast"
 import { createThemeSource, ThemeProvider, useTheme, useThemes } from "./context/theme"
 import { ThemeHueSync, ThemeSubjectSync } from "./context/theme-subject"
 import { Home } from "./routes/home"
@@ -242,9 +243,12 @@ export type TuiInput = {
 export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   const log = input.log ?? (() => {})
   const global = yield* Global.Service
-  const config = Config.resolve(yield* Effect.tryPromise(() => input.config.get()), {
-    terminalSuspend: process.platform !== "win32",
-  })
+  const configProblems = Config.createProblemBuffer(input.config.onProblem)
+  const configService: Config.Interface = { ...input.config, onProblem: configProblems.onProblem }
+  return yield* Effect.gen(function* () {
+    const config = Config.resolve(yield* Effect.tryPromise(() => input.config.get()), {
+      terminalSuspend: process.platform !== "win32",
+    })
   // openforge: behind tmux, tmux is asked for the attached terminal (at most 300 ms) while the TUI connects, for the
   // notifications' `auto` and for images (spec image-view).
   const tmux = askTmux(process.env)
@@ -461,11 +465,12 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                     <ArgsProvider {...input.args}>
                                       <ConfigProvider
                                         config={config}
-                                        service={input.config}
+                                        service={configService}
                                         options={{ terminalSuspend: process.platform !== "win32" }}
                                       >
                                         <Keymap.Provider>
                                           <ToastProvider>
+                                            <ConfigProblemToast />
                                             <RouteProvider
                                               initialRoute={
                                                 input.args.continue
@@ -585,6 +590,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   })
   // openforge: how the screen closed, for the CLI's record of the end (task 6h5p0kmm5xhz).
   return { error, sessionID: result.session?.sessionID }
+  }).pipe(Effect.ensuring(Effect.sync(() => configProblems.dispose())))
 })
 
 /** `onPointerMove`: the mouse moved with no button held. */

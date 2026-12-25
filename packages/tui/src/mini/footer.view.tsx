@@ -35,7 +35,7 @@ import { footerStatuslinePolicy } from "./footer.width"
 import { Keymap } from "../context/keymap"
 import { createTuiClipboard, type OwnedClipboardService } from "../clipboard"
 import { type AskClipboard, createElsewhere, outside } from "../clipboard-elsewhere"
-import { pastesFromElsewhere, watchConfigFile, type Config } from "../config"
+import { formatConfigNotice, pastesFromElsewhere, watchConfigFile, type Config } from "../config"
 import type { ClipboardService } from "../context/clipboard"
 import { modelInfo } from "./variant.shared"
 import { monoShortcut } from "./mono"
@@ -106,7 +106,7 @@ type RunFooterViewProps = {
   history?: () => RunPrompt[]
   clipboard?: Pick<ClipboardService, "read">
   askClipboard?: AskClipboard
-  config?: Partial<Pick<Config.Interface, "path" | "get">>
+  config?: Partial<Pick<Config.Interface, "path" | "get" | "onProblem">>
   onSubmit: (input: RunPrompt) => boolean | Promise<boolean>
   onPermissionReply: (input: PermissionReply) => void | Promise<void>
   onFormReply: (input: FormReply) => void | Promise<void>
@@ -382,6 +382,13 @@ export function RunFooterView(props: RunFooterViewProps) {
         .catch(() => {})
     })
     onCleanup(() => watchers.forEach((watcher) => watcher?.close()))
+  }
+  if (props.config?.onProblem) {
+    const unsubscribe = props.config.onProblem((problems) => {
+      const notice = formatConfigNotice(problems)
+      if (notice) props.onStatus(notice)
+    })
+    onCleanup(unsubscribe)
   }
   let host: OwnedClipboardService | undefined
   onCleanup(() => void host?.dispose().catch(() => {}))

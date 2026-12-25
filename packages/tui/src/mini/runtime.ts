@@ -64,7 +64,7 @@ type RunRuntimeInput = {
   replayLimit?: number
   demo?: RunInput["demo"]
   tuiConfig?: RunTuiConfig | Promise<RunTuiConfig>
-  config?: Pick<Config.Interface, "update"> & Partial<Pick<Config.Interface, "path" | "get">>
+  config?: Pick<Config.Interface, "update"> & Partial<Pick<Config.Interface, "path" | "get" | "onProblem">>
 }
 
 export type RunDeferredInput = {
@@ -85,7 +85,7 @@ export type RunDeferredInput = {
   replayLimit?: number
   demo?: RunInput["demo"]
   tuiConfig?: RunTuiConfig | Promise<RunTuiConfig>
-  config?: Pick<Config.Interface, "update"> & Partial<Pick<Config.Interface, "path" | "get">>
+  config?: Pick<Config.Interface, "update"> & Partial<Pick<Config.Interface, "path" | "get" | "onProblem">>
 }
 
 type StreamTransportModule = Pick<

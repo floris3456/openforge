@@ -63,7 +63,7 @@ export type LifecycleInput = {
   findFiles: (query: string) => Promise<string[]>
   readFile?: ReadPicture
   askClipboard?: AskClipboard
-  config?: Partial<Pick<Config.Interface, "path" | "get">>
+  config?: Partial<Pick<Config.Interface, "path" | "get" | "onProblem">>
   agents: RunAgent[]
   references: RunReference[]
   sessionID: string

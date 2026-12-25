@@ -71,6 +71,20 @@ export function formatConfigToast(problems: readonly ConfigProblem[]) {
   }
 }
 
+export function formatConfigNotice(problems: readonly ConfigProblem[]) {
+  if (!problems.length) return undefined
+  const parseProblem = problems.find((problem) => problem.kind === "parse")
+  if (parseProblem)
+    return `cli.json line ${parseProblem.line}: ${parseProblem.reason}. ${parseProblem.keptPrevious ? "Previous settings kept." : "Default settings apply."}`
+  const valueProblems = problems.filter((problem) => problem.kind === "value")
+  const items = valueProblems.map((problem) =>
+    problem.setting
+      ? `${problem.setting} is ${problem.actual}; takes ${problem.expected}`
+      : `file is ${problem.actual}; takes ${problem.expected}`,
+  )
+  return `cli.json: ${items.join("; ")}.`
+}
+
 export function createProblemBuffer(subscribe?: Interface["onProblem"]) {
   const pending: ConfigProblem[] = []
   let listener: ConfigProblemListener | undefined

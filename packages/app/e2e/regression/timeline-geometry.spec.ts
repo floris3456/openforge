@@ -830,7 +830,11 @@ async function scrollsBehindComposerRegion(
       const viewport = document.querySelector<HTMLElement>('[data-slot="session-timeline-scroll"] > *')!
       const region = document.querySelector('[data-component="session-composer-dock"]')!
       const dock = region.getBoundingClientRect()
-      const card = region.querySelector('[data-component="composer"]')!.getBoundingClientRect()
+      // openforge: when a chat has subagents, SessionSubagentList is an opaque card above the composer inside the dock,
+      // so content fades at that card's top rather than passing un-faded behind it.
+      const card = (
+        region.querySelector('[data-component="subagent-list"]') ?? region.querySelector('[data-component="composer"]')
+      )!.getBoundingClientRect()
       const pill = region.querySelector('[data-slot="session-activity-chip"]')!.getBoundingClientRect()
       const row = viewport.querySelector('[data-component="session-background-hint-row"]')!
       const hint = row.getBoundingClientRect()

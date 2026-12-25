@@ -108,6 +108,19 @@ it.live("each listed model says whether it is out and what is left, asked anew a
   }),
 )
 
+it.live("a model whose usage can't be read loses only its own, and fields may be missing", () =>
+  Effect.gen(function* () {
+    const models = yield* setup
+    fixture.answer = () =>
+      Response.json({ models: { used: { windows: [{ seconds: 18_000, left: 37 }] }, empty: { windows: "none" } } })
+    const list = yield* models()
+    expect(list.get("cliproxypacer/used")).toMatchObject({ usage: ["5h: 37% left"] })
+    expect(list.get("cliproxypacer/used")).not.toHaveProperty("out")
+    expect(list.get("cliproxypacer/empty")).not.toHaveProperty("out")
+    expect(list.get("cliproxypacer/empty")).not.toHaveProperty("usage")
+  }),
+)
+
 it.live("a server without the route, one that fails, answers something else or nothing leaves the list as it is", () =>
   Effect.gen(function* () {
     const models = yield* setup

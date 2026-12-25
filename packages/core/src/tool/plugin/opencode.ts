@@ -10,7 +10,10 @@ import { Effect, Schema } from "effect"
 import { toolFailure } from "../runtime.js"
 import { FileAccess } from "../../file-access.js"
 import { Git } from "../../git.js"
+import { PacerHttp } from "../../pacer/http.js"
+import { PacerUsage } from "../../pacer/usage.js"
 import { Permission } from "../../permission.js"
+import { providerID as pacerID } from "../../plugin/provider/cliproxypacer.js"
 import { Worktree } from "../../worktree.js"
 
 export const RenameInput = Schema.Struct({
@@ -73,6 +76,11 @@ export const ModelsInput = Schema.Struct({
 const ModelEntry = Schema.Struct({
   id: Schema.String.annotate({ description: "providerID/modelID" }),
   name: Schema.String,
+  out: Schema.optionalKey(Schema.String).annotate({ description: "Only while requests are refused." }),
+  usage: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description:
+      "Each usage window: what is left of all accounts together, the pace now across the server, when it runs out at exactly that pace, and the next reset.",
+  }),
   released: Model.Info.fields.time.fields.released.annotate({
     description: "Release date as a Unix timestamp in milliseconds, or 0 when unknown.",
   }),
@@ -98,6 +106,7 @@ export const Plugin = {
   effect: Effect.fn("OpenCodeTools.Plugin")(function* (ctx: Context) {
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
+    const http = yield* PacerHttp.Service
     yield* ctx.tool
       .transform((draft) => {
         draft.namespace({
@@ -228,7 +237,7 @@ export const Plugin = {
         draft.add({
           name: "models",
           description:
-            "Search the models available to use. Use this to turn a model name the user mentions into an exact reference for a tool that takes a model. Check your own provider first. Prefer the standard offering unless the user explicitly requests another tier. Use the listed pricing to compare costs when available; missing pricing does not mean free.",
+            "Search the models available to use. Use this to turn a model name the user mentions into an exact reference for a tool that takes a model. Check your own provider first. Prefer the standard offering unless the user explicitly requests another tier. Use the listed pricing to compare costs when available; missing pricing does not mean free. `out` on a model means its requests are refused until that time: take another model or wait for it.",
           input: ModelsInput,
           output: ModelsOutput,
           options: { namespace: "openforge", codemode: true },
@@ -267,6 +276,9 @@ export const Plugin = {
                   return newest?.time.released === model.time.released
                 })
               const page = matching.slice(offset, offset + limit)
+              const usage = page.some((model) => model.providerID === pacerID)
+                ? yield* PacerUsage.read(http)
+                : undefined
               const providers = Array.from(new Set(page.map((model) => model.providerID))).map((id) => ({
                 id,
                 name: names.get(id) ?? id,
@@ -275,6 +287,7 @@ export const Plugin = {
                   .map((model) => ({
                     id: `${model.providerID}/${model.id}`,
                     name: model.name,
+                    ...(id === pacerID ? usage?.get(model.modelID) : undefined),
                     released: model.time.released,
                     variants: model.variants.map((variant) => variant.id),
                     cost: model.cost,

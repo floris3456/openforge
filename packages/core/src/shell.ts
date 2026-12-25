@@ -5,6 +5,7 @@ import path from "path"
 import { Context, Duration, Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { Shell } from "@opencode/schema/shell"
 import { AppProcess } from "@opencode/util/process"
+import { CommandsProgram } from "@opencode/util/commands-program"
 import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
@@ -31,6 +32,7 @@ import { MachineShell } from "./machine/shell.js"
 import { MachinePlacePath } from "./machine/place-path.js"
 import { ShellAdmission } from "./shell/admission.js"
 import { CommandPath } from "./shell/command-path.js"
+import { ShellProgram } from "./shell/program.js"
 import { ShellTools } from "./shell/tools.js"
 import { ShellWrap } from "./shell/wrap.js"
 
@@ -181,6 +183,7 @@ const layer = () =>
       const runner = yield* ShellRunner.Service
       const machineShell = yield* MachineShell.Service
       const wrap = yield* ShellWrap.Service
+      const program = yield* ShellProgram.Service
       const location = yield* Location.Service
       const global = yield* Global.Service
       const shell = yield* ShellSelect.Service
@@ -417,7 +420,9 @@ const layer = () =>
             env,
             folders.filter((folder) => !MachinePlacePath.inside(hidden, folder)),
           )
-          return here && !MachinePlacePath.inside(hidden, toolsDir) ? withTools(own) : own
+          return here && !MachinePlacePath.inside(hidden, toolsDir)
+            ? withTools(CommandsProgram.first(own, program.own))
+            : own
         }
         const unwrapped: ShellWrap.Wrapped = {
           argv: [invocation.shell, ...ShellSelect.args(invocation.shell, script)],
@@ -506,6 +511,7 @@ export const node = makeLocationNode({
     ShellRunner.node,
     MachineShell.node,
     ShellWrap.node,
+    ShellProgram.node,
     Location.node,
     Global.node,
     ShellSelect.node,

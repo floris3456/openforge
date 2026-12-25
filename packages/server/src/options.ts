@@ -73,6 +73,8 @@ export const AppOptions = Schema.Struct({
       command: Schema.optional(Schema.NonEmptyArray(Schema.String)),
     }),
   ),
+  /** openforge: the file its commands find in place of `program`, this openforge (`CommandsProgram`). */
+  commands: Schema.optional(Schema.Struct({ file: Schema.String, program: Schema.String })),
   machines: Schema.optional(
     Schema.Struct({
       /**

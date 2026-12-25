@@ -1,10 +1,12 @@
 import { expect } from "bun:test"
+import path from "node:path"
 import { Flag } from "@opencode/core/flag"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
-import { Effect, Layer, Stream } from "effect"
+import { Context, Effect, Layer, Stream } from "effect"
 import { it } from "../../core/test/lib/effect"
 import { initRepo } from "../../core/test/fixture/git"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
@@ -54,11 +56,21 @@ const cpp = (answer: (seen: Seen) => Response) =>
   )
 
 /** The service in process, CPP at `origin` saying `person_review` in its capabilities or not. */
-const service = Effect.fnUntraced(function* (origin: string, personReview: boolean) {
+const service = Effect.fnUntraced(function* (
+  origin: string,
+  personReview: boolean,
+  config?: { readonly directory?: string; readonly content?: string },
+) {
   const endpoint = PacerEndpoint.resolve({ baseURL: `${origin}/v1`, apiKey: KEY }, undefined)
   const catalog = catalogOf(true, { personReview })
-  const handler = yield* ServerFetch.make(
-    { app: { version: "test" }, database: { path: ":memory:" }, fs: { filewatcher: false }, models: { fetch: false } },
+  const { handler, context } = yield* ServerFetch.makeWithContext(
+    {
+      app: { version: "test" },
+      database: { path: ":memory:" },
+      fs: { filewatcher: false },
+      models: { fetch: false },
+      ...(config ? { config } : {}),
+    },
     {
       overrides: [
         PacerEndpoint.node.replace(
@@ -111,7 +123,7 @@ const service = Effect.fnUntraced(function* (origin: string, personReview: boole
       expect(made.status).toBe(200)
       return made.body.data.id as string
     })
-  return { call, session }
+  return { call, session, locations: Context.get(context, LocationServiceMap.Service) }
 })
 
 const TASK = "m08pfywx4es4"
@@ -182,6 +194,27 @@ it.live("links from references to reviews are off until the service's flag names
       expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
         data: { identities: false, badges: false, review: true, reviewLinks },
       })
+    }
+  }),
+)
+
+it.live("reading pacer features reads review_links from global config without booting a Location", () =>
+  Effect.gen(function* () {
+    const stand = yield* cpp(() => Response.json(REVIEW))
+    const configDir = (yield* tmpdirScoped("opencode-pacer-features-config-")).path
+    const emptyDir = (yield* tmpdirScoped("opencode-pacer-features-empty-")).path
+    yield* Effect.promise(() =>
+      Bun.write(path.join(configDir, "opencode.json"), JSON.stringify({ experimental: { review_links: true } })),
+    )
+    for (const [directory, expected] of [
+      [emptyDir, false],
+      [configDir, true],
+    ] as const) {
+      const svc = yield* service(stand.origin, true, { directory }).pipe(Effect.provideService(Flag.Overrides, undefined))
+      expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
+        data: { identities: false, badges: false, review: true, reviewLinks: expected },
+      })
+      expect(yield* svc.locations.keys).toEqual([])
     }
   }),
 )

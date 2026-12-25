@@ -285,3 +285,36 @@ it.live("a paste asks one computer for its clipboard, and none when it isn't sur
     expect(yield* Effect.promise(() => api.experimental.attention.clipboardReply(late))).toBe(false)
   }),
 )
+
+it.live("with a helper that offers no clipboard connected, notifications reach it and a clipboard ask reads nothing", () =>
+  Effect.gen(function* () {
+    const server = yield* start
+    const api = OpenCode.make({ baseUrl: HttpServer.formatAddress(server.address), headers: { authorization } })
+    const stop = new AbortController()
+    yield* Effect.addFinalizer(() => Effect.sync(() => stop.abort()))
+
+    const events = api.experimental.attention.follow({ desktop: true }, { signal: stop.signal })[Symbol.asyncIterator]()
+    expect((yield* Effect.promise(() => events.next())).value).toEqual({ type: "following", version: "test-version" })
+
+    const first = { ...occurrence, key: "ses_attention/no_clip_1" }
+    expect(yield* Effect.promise(() => api.experimental.attention.occurrence(first))).toEqual({
+      sound: true,
+      desktop: true,
+    })
+    expect((yield* Effect.promise(() => events.next())).value).toEqual({ type: "occurrence", occurrence: first })
+
+    expect(yield* Effect.promise(() => api.experimental.attention.clipboard({ terminals: 1 }))).toEqual({
+      type: "unknown",
+      computers: [],
+      players: 0,
+    })
+
+    // The next event on the helper's stream is the next occurrence, never a clipboard question.
+    const second = { ...occurrence, key: "ses_attention/no_clip_2" }
+    expect(yield* Effect.promise(() => api.experimental.attention.occurrence(second))).toEqual({
+      sound: true,
+      desktop: true,
+    })
+    expect((yield* Effect.promise(() => events.next())).value).toEqual({ type: "occurrence", occurrence: second })
+  }),
+)

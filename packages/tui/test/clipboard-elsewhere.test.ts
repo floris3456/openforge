@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { ClientError } from "@opencode/client/promise"
 import type { Attention } from "@opencode/schema/attention"
 import { createElsewhere, setupCommand, whyNot } from "../src/clipboard-elsewhere"
+import { pastesFromElsewhere } from "../src/config"
 
 const paste = (input: { remote?: boolean; answer?: Attention.Clipboard; wait?: number }) => {
   const said: string[] = []
@@ -119,5 +120,12 @@ describe("a paste where openforge runs on another machine", () => {
   test("a sentence for each reason", () => {
     for (const why of ["empty", "too_large", "timed_out", "unsupported", "failed"] as const)
       expect(whyNot({ type: "nothing", computer: "desk", why })).toContain("desk")
+  })
+
+  test("off by default: missing or false are the same, only true turns it on", () => {
+    expect(pastesFromElsewhere({})).toBe(false)
+    expect(pastesFromElsewhere({ experimental: {} })).toBe(false)
+    expect(pastesFromElsewhere({ experimental: { "clipboard-elsewhere": false } })).toBe(false)
+    expect(pastesFromElsewhere({ experimental: { "clipboard-elsewhere": true } })).toBe(true)
   })
 })

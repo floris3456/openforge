@@ -52,7 +52,7 @@ linuxTest("records a stall of the event loop with what the main thread did", asy
     const looks = lines.flatMap((line) => / resumed: .*; (\d+) looks: (\d+)% (\S+)/.exec(line)?.slice(1) ?? [])
     expect(looks, lines.join("\n")).toHaveLength(6)
     expect(looks[2]).toBe("computing")
-    expect(looks[5]).toStartWith("futex")
+    expect(looks[5]).toMatch(/^_*futex/)
     for (const [count, share] of [looks.slice(0, 2), looks.slice(3, 5)]) {
       expect(Number(count)).toBeGreaterThanOrEqual(5)
       expect(Number(share)).toBeGreaterThanOrEqual(60)
@@ -106,8 +106,7 @@ test("names the statement that held the database in a stall, without a value in 
     await Bun.sleep(300)
     // The driver wraps every connection's statements (sqlite.bun.ts), so a plain one is timed as the service's are. It is
     // Core's, which the CLI reaches through Server alone.
-    const server = path.dirname(Bun.resolveSync("@opencode/server/slow-statements", import.meta.dir))
-    await import(Bun.resolveSync("@opencode/core/database/database", server))
+    await import("@opencode/server/options")
     const db = new Database(":memory:")
     const counted =
       "with recursive n(i) as (select 1 union all select i + 1 from n where i < ?) select 'a secret', count(*) from n"

@@ -274,7 +274,7 @@ export interface Interface {
   readonly chat: (
     project: string,
     options?: { readonly timeout?: Duration.Input; readonly next?: boolean },
-  ) => Effect.Effect<{ readonly place?: Place; readonly check: string | null; readonly next: Next | null }, Error>
+  ) => Effect.Effect<{ readonly place?: Place; readonly check: string | null; readonly next?: Next | null }, Error>
   /** With the lead's headers, before a subagent is started on task `id`: the child's place to be, or a refusal. */
   readonly assign: (project: string, id: string) => Effect.Effect<Step, Error>
   /** With the child's headers, before its first step: sets task `id` active in its name, or a refusal. */
@@ -375,7 +375,7 @@ export const layer = Layer.effect(
             Effect.map((answer) => ({
               ...(answer.body.place === undefined ? {} : { place: placeOf(answer.body.place) }),
               check: answer.body.check ?? null,
-              next: answer.body.next ?? null,
+              ...(options?.next ? { next: answer.body.next ?? null } : {}),
             })),
             Effect.mapError(failure()),
           ),

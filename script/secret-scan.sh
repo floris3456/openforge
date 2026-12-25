@@ -51,16 +51,48 @@ if [ -n "$big" ]; then
   printf '%s\n' "$big" >&2
   exit 1
 fi
-# Gitleaks exits 0 when its own `git log` fails, so an error line also stops the push.
+# Gitleaks says "no leaks found" and exits 0 when it has read nothing: when its own `git log` fails, and also when a merge
+# driver of the repository, which git runs to show what a merge changed itself, prints a word on the error output. So its
+# `git log` keeps those words in a file here, with its exit code, and the commits it read are counted: at least those that
+# leave changed lines of text in a file, as it counts none that only renames, deletes a file, or adds a binary one.
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+git=$(command -v git)
+cat > "$scratch/git" << EOF
+#!/bin/sh
+[ "\$1 \$3" = "-C log" ] || exec "$git" "\$@"
+"$git" "\$@" 2> "$scratch/words"
+code=\$?
+echo \$code > "$scratch/ended"
+exit \$code
+EOF
+chmod +x "$scratch/git"
+# shellcheck disable=SC2086
+expected=$({ git log -p -U0 --no-color --diff-merges=remerge --format='commit %H' $tips --not --remotes 2> "$scratch/words" || echo failed; } | awk '
+  /^commit / { commits += text; text = 0 }
+  /^diff --git / { gone = 0 }
+  /^deleted file mode / { gone = 1 }
+  /^@@ / && !gone { text = 1 }
+  /^failed$/ { failed = 1 }
+  END { print failed ? "failed" : commits + text }')
+if [ "$expected" = failed ]; then
+  echo "secret scan: git log failed, push stopped: $(tail -n 1 "$scratch/words")" >&2
+  exit 1
+fi
 status=0
-output=$(gitleaks git "$root" --log-opts="--diff-merges=remerge $tips --not --remotes" --config "$root/.gitleaks.toml" \
+output=$(PATH="$scratch:$PATH" gitleaks git "$root" --log-opts="--diff-merges=remerge $tips --not --remotes" --config "$root/.gitleaks.toml" \
   --redact --no-banner --no-color --verbose 2>&1) || status=$?
 printf '%s\n' "$output"
 if [ "$status" -ne 0 ]; then
   echo "secret scan: push stopped. Remove the secret from the commits, or mark a test value with a 'gitleaks:allow' comment." >&2
   exit 1
 fi
-if printf '%s\n' "$output" | grep -q ' ERR '; then
+if [ "$(cat "$scratch/ended" 2> /dev/null || echo 0)" != 0 ] || printf '%s\n' "$output" | grep -q ' ERR '; then
   echo "secret scan: gitleaks failed, push stopped." >&2
+  exit 1
+fi
+read=$(printf '%s\n' "$output" | sed -n 's/.*[^0-9]\([0-9][0-9]*\) commits scanned.*/\1/p; s/^\([0-9][0-9]*\) commits scanned.*/\1/p' | head -n 1)
+if [ "${read:-0}" -lt "$expected" ]; then
+  echo "secret scan: gitleaks read ${read:-0} of $expected commits that change text, push stopped." >&2
   exit 1
 fi

@@ -17,6 +17,7 @@ import { parseArgs } from "node:util"
 import { Release } from "../../packages/cli/src/upgrade/release"
 import { Product } from "../../packages/schema/src/product"
 import { repositoryInputs } from "./inputs"
+import { pack } from "./pack"
 
 const targets = Release.platforms
 type Target = Release.Platform
@@ -68,10 +69,11 @@ async function build(version: string) {
   const commit = (await $`git rev-parse HEAD`.cwd(root).text()).trim()
   const dirty = (await $`git status --porcelain`.cwd(root).text()).trim() !== ""
   if (dirty) console.warn("warning: the worktree has uncommitted changes; --publish will refuse this build")
+  const at = Number(await $`git show -s --format=%ct HEAD`.cwd(root).text())
   await fs.mkdir(out, { recursive: true })
 
   const seconds = await buildTargets(version)
-  const builds = await Promise.all(targets.map((target) => finishTarget(version, target)))
+  const builds = await Promise.all(targets.map((target) => finishTarget(version, target, at)))
 
   await fs.copyFile(installer, path.join(out, "install.sh"))
   const files = repositoryInputs(
@@ -130,11 +132,11 @@ async function buildTargets(version: string) {
   return seconds
 }
 
-async function finishTarget(version: string, target: Target) {
+async function finishTarget(version: string, target: Target, at: number) {
   const binary = path.join(releaseDir, `cli-${target}`, "bin", Product.binary)
   if (target === `${process.platform}-${process.arch}`) await checkVersion(binary, version)
   const inputs: string[] = await Bun.file(path.join(releaseDir, `cli-${target}.inputs.json`)).json()
-  return { target, inputs, archive: await pack(binary, target) }
+  return { target, inputs, archive: await pack(binary, path.join(out, Release.archive(target)), at) }
 }
 
 // The built binary must report the release's version ("openforge v1.2.3"). It runs in a throwaway home, since starting
@@ -161,16 +163,6 @@ async function checkVersion(binary: string, version: string) {
     throw new Error(
       `${binary} --version printed "${printed}" instead of "${Product.binary} v${version}": ${result.stderr.toString()}`,
     )
-}
-
-// Each archive holds the binary alone, at its top level.
-async function pack(binary: string, target: Target) {
-  const archive = path.join(out, Release.archive(target))
-  await $`tar --format=ustar --owner=0 --group=0 --numeric-owner -czf ${archive} -C ${path.dirname(binary)} ${Product.binary}`
-  const entries = (await $`tar -tzf ${archive}`.text()).trim().split("\n")
-  if (entries.length !== 1 || entries[0] !== Product.binary)
-    throw new Error(`${archive} must hold only ${Product.binary}, found: ${entries.join(", ")}`)
-  return archive
 }
 
 async function publish(version: string) {

@@ -49,7 +49,7 @@ export type Error = Refused | Unavailable
 
 export interface Interface {
   /** What the connected CPP offers, from its capabilities as last read; nothing offered before they are. */
-  readonly features: () => Effect.Effect<Pacer.Features>
+  readonly features: () => Effect.Effect<Omit<Pacer.Features, "reviewLinks">>
   /** The identities of the chat's project, the most recently active first, and the one the chat is now. */
   readonly list: (chat: Chat) => Effect.Effect<Pacer.Identities, Error>
   /** Links the chat to an identity of its project, to the one another chat is now, or with `new` to its own again. */

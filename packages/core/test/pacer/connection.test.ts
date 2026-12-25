@@ -574,6 +574,7 @@ const memoryCatalog = (
       identities: false,
       badges,
       personReview: false,
+      reviewRefs: false,
       news,
       newsHeld: news && held,
       newsSteps: news && steps,
@@ -3963,7 +3964,7 @@ describe("PacerConnection reads", () => {
       }),
   )
 
-  it.effect("a list kept current reads only the rows CPP stored after one it holds, by that row's number", () =>
+  it.effect("a list kept current reads only the rows CPP stored from one it holds on, by that row's number", () =>
     Effect.gen(function* () {
       // Task 2gxea2qs4gy6: a TUI showing a busy chat read its whole first page at every new request.
       const h = yield* harness()
@@ -3977,18 +3978,25 @@ describe("PacerConnection reads", () => {
       h.cpp.rows = [...h.cpp.rows, row(4, { session_ext: uuid }), row(5, { session_ext: uuid, ext: "", kind: 6 })]
 
       const newer = yield* h.connection.requests(parent, { filter: "all", after: "req-2" })
-      expect(lists().at(-1)?.query.get("after")).toBe("2")
+      expect(lists().at(-1)?.query.get("after")).toBe("1")
       expect(newer.after).toBe("req-2")
-      expect(newer.items.map((item) => item.id)).toEqual(["row:5", "req-4", "req-3"])
+      expect(newer.items.map((item) => item.id)).toEqual(["row:5", "req-4", "req-3", "req-2"])
       // A web tool call's ID carries its row's number.
       const none = yield* h.connection.requests(parent, { filter: "misses", after: "row:5" })
-      expect(lists().at(-1)?.query.get("after")).toBe("5")
+      expect(lists().at(-1)?.query.get("after")).toBe("4")
       expect(none).toMatchObject({ items: [], after: "row:5" })
       // A request this service holds no row of: the first page, as without `after`.
       const first = yield* h.connection.requests(parent, { filter: "all", after: "req-unknown" })
       expect(lists().at(-1)?.query.has("after")).toBe(false)
       expect(first.after).toBeUndefined()
       expect(first.items).toHaveLength(5)
+      // Task 1wp5t5zfsv93: request 6 began with request 3 and ended after them all. From it on, those above it, whose
+      // verdict CPP may refine just after storing them, are read again though their numbers are lower.
+      h.cpp.rows = [...h.cpp.rows, row(6, { session_ext: uuid, at: h.cpp.rows[2]!.at })]
+      yield* h.connection.requests(parent, { filter: "all" })
+      const above = yield* h.connection.requests(parent, { filter: "all", after: "req-6" })
+      expect(lists().at(-1)?.query.get("after")).toBe("2")
+      expect(above.items.map((item) => item.id)).toEqual(["req-6", "row:5", "req-4", "req-3"])
     }),
   )
 

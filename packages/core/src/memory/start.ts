@@ -1,7 +1,7 @@
 export * as MemoryStart from "./start.js"
 
 import { and, desc, eq, sql } from "drizzle-orm"
-import { Context, Effect, Layer, Stream } from "effect"
+import { Clock, Context, Effect, Layer, Option, Stream, type Duration } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
@@ -22,6 +22,7 @@ import { MemoryPrompt } from "./prompt.js"
 import { MemorySummary } from "./summary.js"
 import { MemoryTask } from "./task.js"
 import { MemoryTexts } from "./texts.js"
+import { MemoryWait } from "./wait.js"
 
 // The start block (the workspace's spec `docs/specs/memory.md`, section 3): one durable synthetic message per span of
 // a chat the model sees, put in at the step boundary before the step's request is built. CPP writes it (`POST …/start`
@@ -32,11 +33,13 @@ import { MemoryTexts } from "./texts.js"
 // (`MemorySummary`). It is stored, so every step of the span sends the same bytes. It goes in only where the chat's
 // prompt cache is new anyway, before the span's first step: a chat that stepped without one gets none until its next
 // compaction, nor does a chat whose project CPP keeps memory from (`MemoryClient.Closed`, workspace spec
-// `docs/specs/cpp-projects.md`). Its memory tools are its tool list's (`PacerOffer`).
+// `docs/specs/cpp-projects.md`). One whose first step only had no time left for it (`MemoryWait`) gets it before its
+// next step, at the chat's end, where it changes nothing sent before. Its memory tools are its tool list's
+// (`PacerOffer`).
 
-/** How long the start call may take before the chat goes on without it. */
+/** How long the start call may take before a step that no prompt waits for goes on without it. */
 const TIMEOUT = "2 seconds"
-/** How long the start call may take when it carries a compaction's summary, which the server searches part by part. */
+/** The same when it carries a compaction's summary, which the server searches part by part. */
 const SUMMARY_TIMEOUT = "5 seconds"
 /** How many entries the block holds at most, on a server that answers no prompts (`MemoryPrompt`). */
 const LIMIT = 5
@@ -44,7 +47,8 @@ const LIMIT = 5
 export interface Interface {
   /**
    * Puts a start block in the chat when none is in view, then the entries close to each new prompt (`MemoryPrompt`).
-   * Never fails, and waits at most {@link TIMEOUT} for memory, for each call.
+   * Never fails. A prompt that waits, `since` when it came in, waits at most `MemoryWait.LIMIT` for all of it; where none
+   * does, each call has its own limit.
    */
   readonly ensure: (input: {
     readonly session: SessionSchema.Info
@@ -54,6 +58,7 @@ export interface Interface {
     readonly recall: boolean
     readonly remember: boolean
     readonly task: boolean
+    readonly since?: number
   }) => Effect.Effect<void>
 }
 
@@ -86,7 +91,11 @@ const layer = Layer.effect(
       Effect.forkScoped({ startImmediately: true }),
     )
 
-    const ensure = Effect.fn("MemoryStart.ensure")(function* (input: Parameters<Interface["ensure"]>[0]) {
+    // The chats whose step had no time left for the block, and since when: their next step tries again.
+    const missed = new Map<SessionSchema.ID, number>()
+
+    /** The block the chat is to get now; undefined when it gets none. Writes nothing. */
+    const read = Effect.fnUntraced(function* (input: Parameters<Interface["ensure"]>[0]) {
       const endpoint = yield* endpoints.get()
       if (endpoint === undefined) return
       // Whether the server serves memory before anything of the chat is looked up: on a server without it, a step
@@ -101,7 +110,7 @@ const layer = Layer.effect(
       const sessionID = input.session.id
       const last = yield* MemoryOffer.newestBlock(db, sessionID)
       if (last?.visible) return
-      if (yield* MemoryOffer.stepped(db, sessionID)) return
+      if (yield* MemoryOffer.stepped(db, sessionID, missed.get(sessionID))) return
       // A server that answers each prompt gives the block no entries: they come with the prompts.
       const limit = catalog?.pacer?.memory?.prompt === true ? 0 : LIMIT
       const prompt = yield* newestPrompt(sessionID)
@@ -121,14 +130,16 @@ const layer = Layer.effect(
           ? yield* MemoryOffer.newestCompaction(db, sessionID)
           : undefined
       const summary = compaction ? MemorySummary.parts(compaction.summary) : []
-      const plain = memory.start(project, request, { timeout: TIMEOUT })
-      const block = yield* (
+      // The limit of a prompt that waits ends the calls itself.
+      const limited = (own: Duration.Input) => (input.since === undefined ? { timeout: own } : {})
+      const plain = memory.start(project, request, limited(TIMEOUT))
+      return yield* (
         summary.length
           ? memory
               .start(
                 project,
                 { ...request, summary, exclude: yield* MemoryOffer.inView(db, sessionID) },
-                { timeout: SUMMARY_TIMEOUT },
+                limited(SUMMARY_TIMEOUT),
               )
               .pipe(
                 Effect.map((started) => ({ started, summary: true })),
@@ -183,6 +194,17 @@ const layer = Layer.effect(
           }),
         ),
       )
+    })
+
+    const ensure = Effect.fn("MemoryStart.ensure")(function* (input: Parameters<Interface["ensure"]>[0]) {
+      const sessionID = input.session.id
+      const found = yield* MemoryWait.within(read(input), input.since)
+      if (Option.isNone(found)) {
+        if (!missed.has(sessionID)) missed.set(sessionID, yield* Clock.currentTimeMillis)
+        return
+      }
+      missed.delete(sessionID)
+      const block = found.value
       if (block === undefined) return
       if (block.place !== undefined) {
         const place = MemoryTask.fromPlace(block.place)
@@ -217,7 +239,7 @@ const layer = Layer.effect(
       ensure: (input) =>
         ensure(input).pipe(
           Effect.catchDefect((defect) => Effect.logWarning("memory's start block failed", { defect: String(defect) })),
-          Effect.andThen(prompts.ask({ session: input.session, agent: input.agent })),
+          Effect.andThen(prompts.ask({ session: input.session, agent: input.agent, since: input.since })),
         ),
     })
   }),

@@ -1,4 +1,5 @@
 import { expect } from "bun:test"
+import { Flag } from "@opencode/core/flag"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
@@ -135,7 +136,7 @@ it.live("reads a task's review and writes the person's answer with the chat's pr
     })
     const svc = yield* service(stand.origin, true)
     expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
-      data: { identities: false, badges: false, review: true },
+      data: { identities: false, badges: false, review: true, reviewLinks: false },
     })
     const chat = yield* svc.session(repo)
     const read = yield* svc.call("GET", `/api/experimental/pacer/chat/${chat}/review/task/${TASK}`)
@@ -169,6 +170,22 @@ it.live("reads a task's review and writes the person's answer with the chat's pr
   }),
 )
 
+it.live("links from references to reviews are off until the service's flag names them", () =>
+  Effect.gen(function* () {
+    const stand = yield* cpp(() => Response.json(REVIEW))
+    for (const [overrides, reviewLinks] of [
+      [undefined, false],
+      ["all", false],
+      ["review_links", true],
+    ] as const) {
+      const svc = yield* service(stand.origin, true).pipe(Effect.provideService(Flag.Overrides, overrides))
+      expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
+        data: { identities: false, badges: false, review: true, reviewLinks },
+      })
+    }
+  }),
+)
+
 it.live("without person_review in CPP's capabilities the review routes ask CPP nothing", () =>
   Effect.gen(function* () {
     const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
@@ -180,6 +197,8 @@ it.live("without person_review in CPP's capabilities the review routes ask CPP n
     expect(read.status).toBe(503)
     const known = yield* svc.call("POST", `/api/experimental/pacer/chat/${chat}/review/known`, { ids: [TASK] })
     expect(known).toMatchObject({ status: 200, body: { data: { items: [] } } })
+    const refs = yield* svc.call("POST", `/api/experimental/pacer/chat/${chat}/review/refs`, { ids: [TASK] })
+    expect(refs).toMatchObject({ status: 200, body: { data: { items: [] } } })
     expect(stand.seen).toEqual([])
   }),
 )

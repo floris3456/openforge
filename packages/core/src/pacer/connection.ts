@@ -2114,14 +2114,26 @@ export const layer = Layer.effect(
           if (chat.storeID === undefined && !chat.missing) yield* readView(chat)
           const now = yield* context()
           if (chat.storeID === undefined) return { items: [], asOf: now.now }
-          // A list kept current asks for the rows stored after one it holds: CPP's number for that row, held here for
-          // the rows read last (a web tool call's ID carries it).
-          const after =
+          // A list kept current asks for the rows stored from one it holds on: CPP's number for that row, held here for
+          // the rows read last (a web tool call's ID carries it). CPP numbers a request as it ends and lists it by when
+          // it began, so a row above that one may have a lower number: the lowest is asked from, and every row above is
+          // read again, that one too.
+          const named =
             input.after === undefined || input.cursor !== undefined
               ? undefined
               : Pacer.promptless(input.after)
                 ? Number(input.after.slice("row:".length))
                 : heldIDs.get(input.after)
+          const since = named === undefined ? undefined : heldRows.get(named)?.at
+          const after =
+            named === undefined
+              ? undefined
+              : heldRows
+                  .values()
+                  .reduce(
+                    (least, row) => (since !== undefined && row.at >= since ? Math.min(least, row.id) : least),
+                    named,
+                  ) - 1
           const query = new URLSearchParams({
             session: String(chat.storeID),
             children: "1",

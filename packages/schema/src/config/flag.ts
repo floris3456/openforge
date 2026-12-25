@@ -47,6 +47,8 @@ export const registry = {
     "Offer Portkey in /connect and load the models a Portkey API key can use from its Model Catalog, with limits, capabilities and prices from models.dev.",
   bifrost:
     "Offer Bifrost in /connect and load the models a Bifrost virtual key can use from the gateway, with its limits and prices and capabilities from models.dev.",
+  review_links:
+    "Show a reference to a review that an agent writes, review:<project>/<task>/round-2/item-3, and the lines the dashboard's copy key gives as a link with their names, which opens that round and item. Off by default in every build; opt in with OPENCODE_FLAGS=review_links or experimental.review_links: true. Task ids are links either way.",
   browser_stream_tunnel:
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
   rich_media:
@@ -62,8 +64,9 @@ export type Key = keyof typeof registry
 /** Flags the server reports to clients at `GET /api/experimental/flag`, so they can adapt their UI. */
 export const ui: readonly Key[] = ["full_codemode", "session_move", "mcp_apps", "sidebar_multi_select", "no_project"]
 
-// openforge: free models stay off unless a home names them (task: free models off by default).
-export const optInOnly: ReadonlySet<Key> = new Set(["todo", "model_speeds", "free_models"])
+// openforge: free models stay off unless a home names them (task: free models off by default), and references to reviews
+// until the owner has passed their page (the workspace's spec `docs/specs/links-to-review-items.md`).
+export const optInOnly: ReadonlySet<Key> = new Set(["todo", "model_speeds", "free_models", "review_links"])
 
 /** openforge: flags our release builds turn on by default too (remote machines, spec remote-machines). */
 export const onInReleases: ReadonlySet<Key> = new Set(["machines"])

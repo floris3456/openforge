@@ -13,6 +13,8 @@ const PR_SET_NO_NEW_PRIVS = 38
 const PR_GET_SECCOMP = 21
 const PR_SET_SECCOMP = 22
 const SECCOMP_MODE_FILTER = 2n
+const SECCOMP_SET_MODE_FILTER = 1n
+const SECCOMP_FILTER_FLAG_TSYNC = 1n
 const SECCOMP_GET_ACTION_AVAIL = 2n
 const O_PATH = 0o10000000
 const O_CLOEXEC = 0o2000000
@@ -114,6 +116,19 @@ export function installFilter(program: Uint8Array) {
   const fprog = new BigUint64Array([BigInt(program.byteLength / 8), address(program)])
   if (libc().prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, address(fprog), 0n, 0n) !== 0)
     throw failure("prctl(PR_SET_SECCOMP)")
+}
+
+/**
+ * Installs one on every thread this process has, with `no_new_privs` where this thread has set that, and so on whatever
+ * any of them starts. A thread with another filter of its own can't take it, and then none does.
+ */
+export function installFilterOnThreads(program: Uint8Array) {
+  const nr = process.arch === "x64" || process.arch === "arm64" ? SYS_seccomp[process.arch] : undefined
+  if (nr === undefined) throw new Error(`no seccomp on ${process.arch}`)
+  const fprog = new BigUint64Array([BigInt(program.byteLength / 8), address(program)])
+  const result = Number(libc().syscall(nr, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, address(fprog), 0n))
+  if (result < 0) throw failure("seccomp(SECCOMP_SET_MODE_FILTER)")
+  if (result > 0) throw new Error(`seccomp(SECCOMP_SET_MODE_FILTER): thread ${result} has a filter of its own`)
 }
 
 /** Resets signals to their default action. Bun ignores SIGPIPE and SIGXFSZ, and execve would pass that on. */

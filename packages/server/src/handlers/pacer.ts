@@ -1,6 +1,7 @@
 import { isAbsolute } from "node:path"
 import { Agent } from "@opencode/core/agent"
 import { FileSystem } from "@opencode/core/filesystem"
+import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { MachinePlacePath } from "@opencode/core/machine/place-path"
@@ -17,6 +18,7 @@ import { Session } from "@opencode/core/session"
 import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
 import type { RequestsQuery } from "@opencode/protocol/groups/pacer"
 import type { Pacer } from "@opencode/schema/pacer"
+import { Global } from "@opencode/util/global"
 import { Cause, Effect, FiberHandle } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiSchema } from "effect/http-api"
@@ -48,6 +50,13 @@ export const makePacer = Effect.gen(function* () {
   const reviews = yield* PacerReview.Service
   const sessions = yield* Session.Service
   const locations = yield* LocationServiceMap.Service
+  const global = yield* Global.Service
+
+  /** Whether the `review_links` flag is on in the server's base configuration: a TUI shows chats of every folder. */
+  const reviewLinks = Flag.enabled("review_links").pipe(
+    Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))),
+    Effect.orElseSucceed(() => false),
+  )
 
   /**
    * The chat as `/identity` names it to CPP: its project (a helper's own, else its lead's) and agent, in its own
@@ -184,7 +193,9 @@ export const makePacer = Effect.gen(function* () {
         Effect.map((data) => ({ data })),
         Effect.mapError(unavailable),
       ),
-    features: Effect.map(identity.features(), (data) => ({ data })),
+    features: Effect.map(Effect.all({ offered: identity.features(), reviewLinks }), ({ offered, reviewLinks }) => ({
+      data: { ...offered, reviewLinks },
+    })),
     badges: (input: Pacer.BadgesQuery) => Effect.map(badges.get(input.sessionIDs), (data) => ({ data })),
     identities: (sessionID: Session.ID) =>
       identityChat(sessionID).pipe(
@@ -203,6 +214,8 @@ export const makePacer = Effect.gen(function* () {
     review: {
       known: (sessionID: Session.ID, ids: ReadonlyArray<string>) =>
         reviewed(sessionID, (chat) => reviews.known(chat, ids)),
+      refs: (sessionID: Session.ID, ids: ReadonlyArray<string>) =>
+        reviewed(sessionID, (chat) => reviews.refs(chat, ids)),
       waiting: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.waiting(chat)),
       read: (sessionID: Session.ID, task: string) => reviewed(sessionID, (chat) => reviews.read(chat, task)),
       mark: (sessionID: Session.ID, task: string, n: number, mark: Pacer.ReviewMark) =>

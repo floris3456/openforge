@@ -14,6 +14,7 @@ import type {
   PacerSettings,
   PacerReview,
   PacerReviewKnown,
+  PacerReviewRefs,
   PacerReviewWaiting,
   PacerStatus,
   SessionMessageInfo,
@@ -263,7 +264,7 @@ export function pacerFake(input: { delay?: number } = {}) {
     /** The cache notices the service holds, newest first; a dismissal drops one. */
     notices: [] as PacerNotice[],
     /** What CPP offers the TUI's commands: without identities, no `/identity`; without badges, no coloured titles. */
-    features: { identities: false, badges: false, review: false } as PacerFeatures,
+    features: { identities: false, badges: false, review: false, reviewLinks: false } as PacerFeatures,
     /**
      * Each chat's badge as the service knows it (workspace spec agent-badges, 3.3): `null` for a chat without an
      * identity; a chat not named here the service doesn't know yet, and leaves out of its answer.
@@ -281,17 +282,26 @@ export function pacerFake(input: { delay?: number } = {}) {
       known: {} as Record<string, PacerReviewKnown["items"][number]>,
       /** Resolves when the words' read may answer: until then it is under way. */
       knownAnswered: Promise.resolve() as Promise<unknown>,
+      /** What references name, by task, and when their read may answer. */
+      refs: {} as Record<string, PacerReviewRefs["items"][number]>,
+      refsAnswered: Promise.resolve() as Promise<unknown>,
       waiting: {} as Record<string, PacerReviewWaiting["items"]>,
+      /** Set, what waits can't be read, as while CLIProxyPacer doesn't answer. */
+      waitingDown: false,
       reviews: {} as Record<string, PacerReview>,
       files: {} as Record<string, Uint8Array<ArrayBuffer>>,
       refuse: undefined as string | undefined,
       /** Set, each write answers that the round had been ended since, which makes the screen read it again. */
       withdrawn: undefined as number | undefined,
+      /** Set, the round a verdict says it ended. */
+      ended: undefined as number | undefined,
     },
     /** Requests, prompts, settings and updates answer 503, as when the pacer is not on. */
     unavailable: false,
     /** Whether a list read takes `after` (task 2gxea2qs4gy6); an older service answers the first page. */
     after: true,
+    /** CPP's number of a request, by its ID, where it isn't its place in the list: a long one is stored late. */
+    stored: {} as Record<string, number>,
     calls: [] as Call[],
     /** Calls to the pacer routes made after `since` (a `performance.now()`). */
     since: (since: number) => fake.calls.filter((call) => call.at >= since),
@@ -353,6 +363,13 @@ export function pacerFake(input: { delay?: number } = {}) {
           json({ data: { items: ids.flatMap((id) => (fake.review.known[id] ? [fake.review.known[id]] : [])) } }),
         )
       }
+      if (parts[3] === "refs" && call.method === "POST") {
+        const ids = (call.body as { ids: string[] }).ids
+        return fake.review.refsAnswered.then(() =>
+          json({ data: { items: ids.flatMap((id) => (fake.review.refs[id] ? [fake.review.refs[id]] : [])) } }),
+        )
+      }
+      if (parts[3] === "waiting" && fake.review.waitingDown) return refuse()
       if (parts[3] === "waiting") return json({ data: { items: fake.review.waiting[parts[1]!] ?? [] } })
       if (parts[3] === "task") {
         const task = decodeURIComponent(parts[4]!)
@@ -369,7 +386,9 @@ export function pacerFake(input: { delay?: number } = {}) {
           return json({ _tag: "InvalidRequestError", message: fake.review.refuse, kind: "review" }, { status: 400 })
         const { withdrawn } = fake.review
         return json({
-          data: parts[5] === "verdict" ? { state: "done", moved: true } : withdrawn === undefined ? {} : { withdrawn },
+          data: parts[5] === "verdict"
+              ? { state: "done", moved: true, ...(fake.review.ended === undefined ? {} : { round: fake.review.ended }) }
+              : withdrawn === undefined ? {} : { withdrawn },
         })
       }
     }
@@ -402,12 +421,15 @@ export function pacerFake(input: { delay?: number } = {}) {
       const all = fake.requests[parts[1]!] ?? []
       const list = call.query.filter === "misses" ? all.filter((item) => item.miss) : all
       const limit = Number(call.query.limit ?? 50)
-      // The rows stored after a listed one are those above it, newest first.
-      const above =
-        call.query.after === undefined || !fake.after ? -1 : list.findIndex((item) => item.id === call.query.after)
-      if (above >= 0) {
-        const items = list.slice(0, Math.min(above, limit))
-        const cursor = above > limit ? items.at(-1)?.id : undefined
+      // From the lowest number of the rows down to the one named, as the service asks CPP; newest first.
+      const from =
+        call.query.after === undefined || !fake.after ? -1 : all.findIndex((item) => item.id === call.query.after)
+      if (from >= 0) {
+        const places = new Map(all.map((item, index) => [item.id, fake.stored[item.id] ?? all.length - index]))
+        const least = Math.min(...all.slice(0, from + 1).map((item) => places.get(item.id)!))
+        const since = list.filter((item) => places.get(item.id)! >= least)
+        const items = since.slice(0, limit)
+        const cursor = since.length > limit ? items.at(-1)?.id : undefined
         return json({ data: { items, ...(cursor ? { cursor } : {}), after: call.query.after, asOf: NOW } })
       }
       const start = call.query.cursor === undefined ? 0 : list.findIndex((item) => item.id === call.query.cursor) + 1

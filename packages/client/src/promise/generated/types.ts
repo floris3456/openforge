@@ -600,7 +600,7 @@ export type PacerPromptItem = {
 
 export type PacerSummaryWriter = "cliproxypacer" | "openforge"
 
-export type PacerFeatures = { identities: boolean; badges: boolean; review: boolean }
+export type PacerFeatures = { identities: boolean; badges: boolean; review: boolean; reviewLinks: boolean }
 
 export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; since: number; current: boolean }
 
@@ -615,6 +615,16 @@ export type PacerReviewKnown = {
   }>
 }
 
+export type PacerReviewRefs = {
+  items: Array<{
+    id: string
+    title: string
+    state: string
+    parent?: { id: string; title: string }
+    project?: { id: string; name: string }
+  }>
+}
+
 export type PacerReviewWaiting = {
   items: Array<{
     task: { id: string; title: string; parent?: { id: string; title: string } }
@@ -622,6 +632,8 @@ export type PacerReviewWaiting = {
     since: number
     items: number
     waiting: number
+    steps?: number
+    step?: { id: string; title: string }
   }>
 }
 
@@ -648,7 +660,7 @@ export type PacerReviewNote = {
   quote?: string
 }
 
-export type PacerReviewWritten = { withdrawn?: number; state?: string; moved?: boolean }
+export type PacerReviewWritten = { withdrawn?: number; round?: number; state?: string; moved?: boolean }
 
 export type MachineTransport =
   | { type: "websocket" }
@@ -1616,6 +1628,7 @@ export type PacerIdentity = {
 
 export type PacerReviewItem = {
   n: number
+  place?: number
   kind: "picture" | "text" | "decision"
   name: string
   comment?: string
@@ -3380,6 +3393,7 @@ export type PacerReviewRound = {
   notice?: string
   comment?: string
   verdict?: "pass" | "deny"
+  lead?: true
   closed?: { why?: string; task?: string; round?: number }
   decided?: number
   items: Array<PacerReviewItem>
@@ -3819,6 +3833,7 @@ export type ConfigEntry =
           litellm_gateways?: boolean
           portkey?: boolean
           bifrost?: boolean
+          review_links?: boolean
           browser_stream_tunnel?: boolean
           rich_media?: boolean
           mcp_apps?: boolean
@@ -3983,8 +3998,10 @@ export type PacerReview = {
   project: { id: string; name: string }
   goal?: { id: string; title: string }
   rounds: Array<PacerReviewRound>
+  opens?: number
   waiting?: Array<{ task: string; title: string; round: number; items: Array<number> }>
   summary?: string
+  unattached?: { description?: string; notes: Array<{ text: string; by?: string; at: number }> }
 }
 
 export type PushInfo = { settings: PushSettings; devices: Array<PushDevice>; sessions: { [x: string]: PushBell } }
@@ -6578,6 +6595,10 @@ export type ExperimentalPacerChatIdentityOutput = { data: PacerIdentityLinked }[
 export type ExperimentalPacerReviewKnownInput = { readonly sessionID: string; readonly ids: ReadonlyArray<string> }
 
 export type ExperimentalPacerReviewKnownOutput = { data: PacerReviewKnown }["data"]
+
+export type ExperimentalPacerReviewRefsInput = { readonly sessionID: string; readonly ids: ReadonlyArray<string> }
+
+export type ExperimentalPacerReviewRefsOutput = { data: PacerReviewRefs }["data"]
 
 export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string }
 

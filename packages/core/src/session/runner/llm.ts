@@ -2,7 +2,7 @@ export * as SessionRunnerLLM from "./llm.js"
 
 import { Message } from "@opencode/ai/effect"
 import { and, desc, eq, inArray, sql } from "drizzle-orm"
-import { Cause, Effect, Exit, FiberMap, Layer } from "effect"
+import { Cause, Clock, DateTime, Effect, Exit, FiberMap, Layer } from "effect"
 import { Database } from "../../database/database.js"
 import { Bus } from "../../bus.js"
 import { SessionContinuity } from "../../continuity.js"
@@ -51,6 +51,7 @@ import { Plugin } from "../../plugin.js"
 import { PluginHooks } from "../../plugin/hooks.js"
 import { ImageBudget } from "../../image/budget.js"
 import { MemoryStart } from "../../memory/start.js"
+import { MemoryWait } from "../../memory/wait.js"
 import { PacerEndpoint } from "../../pacer/endpoint.js"
 import { PacerNews } from "../../pacer/news.js"
 import { StepReads } from "../../database/step-reads.js"
@@ -132,6 +133,10 @@ const layer = Layer.effect(
           return SessionInbox.plan(items, reach(at, entering, promotable), holdsSilent(at))
         }),
       )
+      // openforge: when this drain began, and since when the chat is free to take a prompt after work of its own; so a
+      // prompt's wait for memory counts from its arrival, or from then when the chat was still at work (MemoryWait).
+      const began = yield* Clock.currentTimeMillis
+      let free = at._tag === "Fresh" ? undefined : began
       if (at._tag === "Fresh" && !at.forced) {
         const pending = yield* look
         if (pending._tag === "Empty" || pending._tag === "Parked") return DrainResult.Complete()
@@ -166,6 +171,7 @@ const layer = Layer.effect(
           tools: restored.tools,
         })
         step = rest.step + 1
+        free = yield* Clock.currentTimeMillis
         at = continuing ? { _tag: "Continue", step } : { _tag: "BetweenTurns" }
         entering = false
       }
@@ -282,6 +288,7 @@ const layer = Layer.effect(
                   return yield* Effect.failCause(compacted.cause)
                 }
                 if (at._tag === "Fresh") at = { _tag: "Fresh", forced: false }
+                free = yield* Clock.currentTimeMillis
                 continue
               }
               if ((at._tag === "BetweenTurns" || (at._tag === "Fresh" && !at.forced)) && pending._tag !== "Promote") {
@@ -330,7 +337,11 @@ const layer = Layer.effect(
                       onlyIfMissing: true,
                     })
                   if (promoted > 0) step = 1
-                  return { _tag: "Ready" as const, context: yield* loadContext(selected) }
+                  // One that came while an earlier run was at work waited in the queue.
+                  const idle = selected.session.time.idle
+                  const from = free ?? (idle && (delivered.arrived ?? 0) < DateTime.toEpochMillis(idle) ? began : 0)
+                  const since = delivered.arrived === undefined ? undefined : Math.max(delivered.arrived, from)
+                  return { _tag: "Ready" as const, since, context: yield* loadContext(selected, since) }
                 }),
               )
               if (ready) return ready
@@ -349,12 +360,21 @@ const layer = Layer.effect(
             hooked = false
             return {
               next,
-              continuing: yield* runStep(sessionID, next.context, step, input.interruption, input.stopReason),
+              continuing: yield* runStep(
+                sessionID,
+                next.context,
+                step,
+                input.interruption,
+                input.stopReason,
+                undefined,
+                next.since,
+              ),
             }
           }),
         )
         if (ran.next._tag !== "Ready") return ran.next
         const continuing = ran.continuing!
+        free = yield* Clock.currentTimeMillis
         step++
         at = continuing ? { _tag: "Continue", step } : { _tag: "BetweenTurns" }
         entering = false
@@ -447,30 +467,34 @@ const layer = Layer.effect(
     // openforge: memory's start block goes in once the prompt is in and before the request is built, so the first
     // call holds it; after an automatic compaction too, which reloads here without a boundary. Then the board's news
     // CLIProxyPacer named the working chat with (`PacerNews`), and what kept its home from being refreshed, at the
-    // chat's end.
-    const load = (selected: SessionContext.Selection) => {
+    // chat's end. `since`: when the prompt that waits for this came in (`MemoryWait`).
+    const load = (selected: SessionContext.Selection, since?: number) => {
       // A chat has a tool when it is a direct definition or a top-level tool of Code Mode's catalog (`task` is one
       // when CLIProxyPacer's list puts it in Code Mode); a namespaced tool (`foo.task`) is not the tool itself.
       const holds = (name: string) =>
         selected.tools.definitions.some((tool) => tool.name === name) ||
         (selected.tools.codeModeCatalog?.tools ?? []).some((entry) => entry.type === "tool" && entry.name === name)
-      return memory
+      const remembered = memory
         .ensure({
           session: selected.session,
           agent: selected.agent.id,
           recall: holds("recall"),
           remember: holds("remember"),
           task: holds("task"),
+          since,
         })
-        .pipe(
-          Effect.andThen(news.between(selected.session.id)),
-          Effect.andThen(homes.tell(selected.session.id)),
-          Effect.andThen(context.load(selected)),
-        )
+        .pipe(Effect.andThen(news.between(selected.session.id, since)))
+      return MemoryWait.said(selected.session.id, since, remembered).pipe(
+        Effect.andThen(homes.tell(selected.session.id)),
+        Effect.andThen(context.load(selected)),
+      )
     }
 
-    const loadContext = Effect.fn("SessionRunner.loadContext")(function* (selected: SessionContext.Selection) {
-      const loaded = yield* load(selected)
+    const loadContext = Effect.fn("SessionRunner.loadContext")(function* (
+      selected: SessionContext.Selection,
+      since?: number,
+    ) {
+      const loaded = yield* load(selected, since)
       if (selected.replModeKey !== undefined && CodeModeRepl.needsEmptyNotice(loaded.messages)) {
         if (yield* repl.isEmpty(db, selected.session.id, selected.replModeKey)) {
           yield* bus.publish(SessionEvent.Synthetic, {
@@ -499,7 +523,10 @@ const layer = Layer.effect(
         readonly rest: SessionContinuity.RetryRest | SessionContinuity.ToolsRest
         readonly tools: SessionContinuity.Restored["tools"]
       },
+      waits?: number,
     ) {
+      // openforge: since when a prompt waits for memory; what a compaction took, and the request before it, isn't counted.
+      let since = waits
       let assistantMessageID = resume?.rest.assistantMessageID ?? SessionMessage.ID.create()
       const retry = yield* SessionRunnerRetry.make(
         bus,
@@ -527,8 +554,14 @@ const layer = Layer.effect(
         // Reuse boundary preparation once; retries refresh context without delivering more input.
         const checked =
           initial ??
-          (yield* prepareContext(sessionID).pipe(Effect.flatMap(retryAttempt === undefined ? loadContext : load)))
+          (yield* prepareContext(sessionID).pipe(
+            Effect.flatMap((selected) => (retryAttempt === undefined ? loadContext : load)(selected, since)),
+          ))
         initial = undefined
+        const reached = yield* Clock.currentTimeMillis
+        const afterCompaction = Clock.currentTimeMillis.pipe(
+          Effect.map((now) => void (since = since === undefined ? undefined : since + now - reached)),
+        )
         const checkedEstimate = SessionCompaction.estimatePrompt(checked)
         const finish = finishing && (yield* unsettled(finishing, resume?.tools))
         if (finishing && !finish) {
@@ -541,6 +574,7 @@ const layer = Layer.effect(
           const compacted = yield* compaction.compact({ reason: "auto", context: checked, estimate: checkedEstimate })
           if (compacted.status === "failed") return yield* new StepFailedError({ error: compacted.error })
           if (compacted.status === "completed") {
+            yield* afterCompaction
             assistantMessageID = SessionMessage.ID.create()
             compactedSinceStep = true
             continue
@@ -557,6 +591,7 @@ const layer = Layer.effect(
               inbox,
             }))
           ) {
+            yield* afterCompaction
             assistantMessageID = SessionMessage.ID.create()
             compactedSinceStep = true
             continue
@@ -565,7 +600,7 @@ const layer = Layer.effect(
         // Only once the check has passed, so what the hook records can't start another compaction.
         const loaded =
           !finish && compactedSinceStep && (yield* recordStep(sessionID, false))
-            ? yield* prepareContext(sessionID).pipe(Effect.flatMap(load))
+            ? yield* prepareContext(sessionID).pipe(Effect.flatMap((selected) => load(selected, since)))
             : checked
         compactedSinceStep = false
         const estimate = loaded === checked ? checkedEstimate : SessionCompaction.estimatePrompt(loaded)
@@ -640,6 +675,7 @@ const layer = Layer.effect(
         if (prepared.crowded && !finish) {
           const compacted = yield* compaction.compact({ reason: "auto", context: loaded, estimate, images: true })
           if (compacted.status === "completed") {
+            yield* afterCompaction
             assistantMessageID = SessionMessage.ID.create()
             compactedSinceStep = true
             continue
@@ -763,11 +799,13 @@ const layer = Layer.effect(
           Compacted: Effect.fnUntraced(function* () {
             recoverOverflow = false
             mediaLimits.clearSession(sessionID)
+            yield* afterCompaction
             assistantMessageID = SessionMessage.ID.create()
             compactedSinceStep = true
             retry.decide.changed()
           }),
           Asked: Effect.fnUntraced(function* () {
+            yield* afterCompaction
             assistantMessageID = SessionMessage.ID.create()
             retry.decide.changed()
           }),

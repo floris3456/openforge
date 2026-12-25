@@ -8,6 +8,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import type { Session } from "../session.js"
+import { MemoryWait } from "../memory/wait.js"
 import { SessionEvent } from "../session/event.js"
 import { SessionMessage } from "../session/message.js"
 import { SessionInboxTable, SessionMessageTable } from "../session/sql.js"
@@ -172,10 +173,12 @@ export interface Interface {
   /**
    * A step's, before its request is built: the rule news of a chat held, and the news of one marked by
    * {@link Interface.defer}, claimed as a working chat's, go in at the chat's end as one synthetic message, each item
-   * once, and are acked; so do its quiet lines ({@link Interface.quiet}). A chat neither held nor marked costs nothing. Never fails, and waits at most {@link TIMEOUT}
-   * for the claim; a marked chat whose claim failed stays marked.
+   * once, and are acked; so do its quiet lines ({@link Interface.quiet}). A chat neither held nor marked costs nothing.
+   * Never fails, and waits at most {@link TIMEOUT} for the claim; a marked chat whose claim failed stays marked. A
+   * prompt that waits, `since` when it came in, waits no longer than for memory (`MemoryWait`): a chat it leaves no time
+   * for stays held and marked for its next step.
    */
-  readonly between: (sessionID: SessionID) => Effect.Effect<void>
+  readonly between: (sessionID: SessionID, since?: number) => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerNews") {}
@@ -194,30 +197,41 @@ export const layer = Layer.effect(
     // Those of `due` whose news would wake them.
     const waking = yield* PacerNewsWaking.Service
 
-    const between = Effect.fnUntraced(function* (sessionID: SessionID) {
+    const between = Effect.fnUntraced(function* (sessionID: SessionID, since?: number) {
+      if (!held.has(sessionID) && !due.has(sessionID) && !quiet.has(sessionID))
+        return yield* Effect.asVoid(waking.unmark(sessionID))
+      if ((yield* MemoryWait.left(since)) === 0) return
       const news = due.delete(sessionID)
       const lines = quiet.delete(sessionID)
       const wakes = yield* waking.unmark(sessionID)
-      if (!held.delete(sessionID) && !news && !lines) return
-      const endpoint = yield* endpoints.get()
-      if (endpoint === undefined) return
+      const rules = held.delete(sessionID)
       const path = `/pacer/v1/sessions/${encodeURIComponent(PacerSessionID.make(sessionID))}/news`
-      const items = (yield* http
-        .post(path, news || lines ? { working: true, news: true } : { working: true }, Claimed, {
-          endpoint,
-          timeout: TIMEOUT,
-        })
-        .pipe(
-          Effect.onError(() =>
-            Effect.suspend(() => {
-              if (lines) add(quiet, sessionID)
-              return news ? defer(sessionID, wakes) : Effect.void
-            }),
-          ),
-        )).body.items
-      if (items.length === 0) return
-      // A claim answered again after a lost ack holds items the chat already has.
-      const known = yield* delivered(db, sessionID)
+      const claimed = yield* MemoryWait.within(
+        Effect.gen(function* () {
+          const endpoint = yield* endpoints.get()
+          if (endpoint === undefined) return undefined
+          const body = news || lines ? { working: true, news: true } : { working: true }
+          const items = (yield* http.post(path, body, Claimed, { endpoint, timeout: TIMEOUT })).body.items
+          // A claim answered again after a lost ack holds items the chat already has.
+          return { endpoint, items, known: items.length ? yield* delivered(db, sessionID) : new Set<string>() }
+        }),
+        since,
+      ).pipe(
+        Effect.onError(() =>
+          Effect.suspend(() => {
+            if (lines) add(quiet, sessionID)
+            return news ? defer(sessionID, wakes) : Effect.void
+          }),
+        ),
+      )
+      if (Option.isNone(claimed)) {
+        if (rules) add(held, sessionID)
+        if (lines) add(quiet, sessionID)
+        if (news) yield* defer(sessionID, wakes)
+        return
+      }
+      if (claimed.value === undefined || claimed.value.items.length === 0) return
+      const { endpoint, items, known } = claimed.value
       const fresh = items.filter((item) => !known.has(item.id))
       if (fresh.length > 0)
         yield* bus.publish(SessionEvent.Synthetic, {
@@ -226,10 +240,16 @@ export const layer = Layer.effect(
           description: `Board news · ${fresh.map((item) => item.summary).join("; ")}`,
           metadata: { ...metadataOf(fresh), between: true },
         })
-      for (let at = 0; at < items.length; at += ACKED)
-        yield* http.post(`${path}/told`, { ids: items.slice(at, at + ACKED).map((item) => item.id) }, Told, {
-          endpoint,
-        })
+      // An ack that is cut short is one that is lost: the news comes again, and is known.
+      yield* MemoryWait.within(
+        Effect.gen(function* () {
+          for (let at = 0; at < items.length; at += ACKED)
+            yield* http.post(`${path}/told`, { ids: items.slice(at, at + ACKED).map((item) => item.id) }, Told, {
+              endpoint,
+            })
+        }),
+        since,
+      )
     })
 
     const defer = Effect.fnUntraced(function* (sessionID: SessionID, wakes = false) {
@@ -244,8 +264,8 @@ export const layer = Layer.effect(
       take: (sessionID) => Effect.map(waking.unmark(sessionID), () => due.delete(sessionID)),
       known: (sessionID) => delivered(db, sessionID),
       // A help, never a condition of the step: a failure is logged and the step goes on.
-      between: (sessionID) =>
-        between(sessionID).pipe(
+      between: (sessionID, since) =>
+        between(sessionID, since).pipe(
           Effect.catch((error) =>
             Effect.logWarning("CLIProxyPacer: the chat's news before its step failed", {
               sessionID,

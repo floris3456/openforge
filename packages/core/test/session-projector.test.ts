@@ -1652,7 +1652,7 @@ describe("SessionProjector", () => {
       expect(yield* SessionHistory.firstUserMessage(db, sessionID)).toEqual({ id: userID, text: "user attachment" })
       expect(yield* SessionInbox.boundary(db, sessionID, "input")).toEqual({
         _tag: "Promote",
-        items: [{ id: inboxID, type: "user", delivery: "queue" }],
+        items: [{ id: inboxID, type: "user", delivery: "queue", created: 3 }],
       })
 
       yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID })

@@ -1,8 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test"
-import { SyntaxStyle, TextAttributes } from "@opentui/core"
+import { SyntaxStyle, TextAttributes, type MarkdownRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
-import { onCleanup } from "solid-js"
+import { createEffect, onCleanup } from "solid-js"
+import { useReview } from "../../src/review/store"
 import { useSessionLinks } from "../../src/ui/session-link"
 import { until } from "../fixture/wait"
 import { CHAT, NOW, pacerFake, renderPacer, status } from "../pacer/fixture"
@@ -15,20 +16,37 @@ const TASK = "m08pfywx4es4"
 const SPEC = "ekc3k89yxff9"
 const TEXT = `See ${TASK} and round 2 of ${SPEC}; not strengthened, nor \`${TASK} --flag\`.`
 
-function Transcript() {
+function Transcript(props: { text?: string; redrawn?: string }) {
   const renderer = useRenderer()
   const syntaxStyle = SyntaxStyle.fromStyles(
     { default: { fg: "#ffffff" }, "markup.link.url": { fg: "#00ff00" } },
     renderer.nativeScene,
   )
   onCleanup(() => syntaxStyle.destroy())
-  return <markdown ref={useSessionLinks()} syntaxStyle={syntaxStyle} content={TEXT} />
+  const links = useSessionLinks()
+  const review = useReview()!
+  let markdown!: MarkdownRenderable
+  // As a chat's Markdown draws the blocks of a list: in an effect, which follows whatever the draw reads.
+  createEffect(() => {
+    const block = props.redrawn
+    if (review.on() && block) markdown.rerunInlineHook((source) => source.startsWith(block))
+  })
+  return (
+    <markdown
+      ref={(node) => {
+        markdown = node
+        links(node)
+      }}
+      syntaxStyle={syntaxStyle}
+      content={props.text ?? TEXT}
+    />
+  )
 }
 
-async function transcript(offered: boolean) {
+async function transcript(offered: boolean, show: { text?: string; redrawn?: string } = {}) {
   const fake = pacerFake()
   fake.status = status("on")
-  fake.features = { identities: false, badges: false, review: offered }
+  fake.features = { identities: false, badges: false, review: offered, reviewLinks: false }
   fake.review.known[TASK] = { id: TASK, title: "Review inside openforge", state: "active", round: 1, waiting: 0 }
   fake.review.known[SPEC] = { id: SPEC, title: "Spec for approval", state: "done", round: 2, waiting: 0 }
   fake.review.reviews[SPEC] = {
@@ -39,7 +57,7 @@ async function transcript(offered: boolean) {
       { round: 2, opened: NOW, items: [{ n: 1, kind: "text", name: "summary.md" }], notes: [] },
     ],
   }
-  const setup = await renderPacer({ fake, width: 100, height: 30, content: () => <Transcript /> })
+  const setup = await renderPacer({ fake, width: 100, height: 30, content: () => <Transcript {...show} /> })
   const linked = () =>
     setup.app
       .captureSpans()
@@ -75,6 +93,14 @@ describe("task links", () => {
     await setup.app.mockMouse.click(rows[row]!.indexOf(SPEC) + 2, row)
     const frame = await setup.frame((frame) => frame.includes("Spec for approval") && frame.includes("summary.md"))
     expect(frame).toContain("In done")
+  })
+
+  test("a task named in two blocks links in both, though one of them draws again by itself as the answer comes", async () => {
+    const text = `First ${TASK}.\n\n- Last ${TASK}.`
+    const { setup, linked, drawnUntil } = await transcript(true, { text, redrawn: "Last" })
+    await using _ = setup
+    await drawnUntil(() => linked().length === 2)
+    expect(linked()).toEqual([TASK, TASK])
   })
 
   test("a draw while the words' read is under way asks them no second time", async () => {

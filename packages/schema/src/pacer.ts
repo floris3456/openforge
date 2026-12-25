@@ -289,7 +289,7 @@ export const SettingsUpdate = Schema.Struct({
   keepUserMessages: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.SettingsUpdate" })
 
-/** What the connected CPP offers that the TUI's commands follow, from its capabilities as last read. */
+/** What the TUI's commands and links follow: what the connected CPP offers, from its capabilities as last read, and a flag. */
 export interface Features extends Schema.Schema.Type<typeof Features> {}
 export const Features = Schema.Struct({
   /**
@@ -307,6 +307,11 @@ export const Features = Schema.Struct({
    * links and the sidebar's Review section show only then.
    */
   review: Schema.Boolean,
+  /**
+   * References to reviews as links (the workspace's spec `docs/specs/links-to-review-items.md`), which the service's flag
+   * `review_links` turns on: without it they stay as written, and task ids alone are links.
+   */
+  reviewLinks: Schema.Boolean,
 }).annotate({ identifier: "Pacer.Features" })
 
 // The person's review in the TUI (the workspace's spec `docs/specs/review-in-openforge.md`): a task's review as the
@@ -339,6 +344,8 @@ export type ReviewAnswer = typeof ReviewAnswer.Type
 export interface ReviewItem extends Schema.Schema.Type<typeof ReviewItem> {}
 export const ReviewItem = Schema.Struct({
   n: Schema.Finite,
+  /** The number people and agents know it by, when it isn't `n`, by which it is written to. */
+  place: Schema.Finite.pipe(optional),
   kind: Schema.Literals(["picture", "text", "decision"]),
   name: Schema.String,
   /** The agent's words on the item. */
@@ -407,6 +414,8 @@ export const ReviewRound = Schema.Struct({
   notice: Schema.String.pipe(optional),
   comment: Schema.String.pipe(optional),
   verdict: Schema.Literals(["pass", "deny"]).pipe(optional),
+  /** An open round that a lead or a job is to judge before the person; he may answer it all the same. */
+  lead: Schema.Literal(true).pipe(optional),
   /**
    * Set on a round that ended without a verdict, which takes no answers: `why` as CPP says it (`task`: its task ended,
    * `taken`: its lead took it back, `replaced`: round `round` of `task` has its items), nothing when CPP doesn't.
@@ -428,6 +437,8 @@ export const Review = Schema.Struct({
   project: Schema.Struct({ id: Schema.String, name: Schema.String }),
   goal: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
   rounds: Schema.Array(ReviewRound),
+  /** The round to open when none is asked for: the newest ready for the person, else the newest; from a CPP that says. */
+  opens: Schema.Finite.pipe(optional),
   /**
    * A top-level task whose steps have items waiting for the person: each part that waits, a step's round or the task's
    * own, with its waiting items' numbers.
@@ -442,6 +453,14 @@ export const Review = Schema.Struct({
   ).pipe(optional),
   /** The summary for the person of a round without items. */
   summary: Schema.String.pipe(optional),
+  /**
+   * Set while it waits for the person with nothing attached: what he judges it by, the notes written on it, newest first
+   * (without `by` his own), and what it asked for. His verdict is on the task or step whole.
+   */
+  unattached: Schema.Struct({
+    description: Schema.String.pipe(optional),
+    notes: Schema.Array(Schema.Struct({ text: Schema.String, by: Schema.String.pipe(optional), at: Instant })),
+  }).pipe(optional),
 }).annotate({ identifier: "Pacer.Review" })
 
 /** The words of a chat a TUI asks about: which of them are tasks. */
@@ -464,6 +483,24 @@ export const ReviewKnown = Schema.Struct({
   ),
 }).annotate({ identifier: "Pacer.ReviewKnown" })
 
+/** The tasks a TUI's review references name (`review:<project>/<task>/…`), of any project the person can see. */
+export interface ReviewRefsQuery extends Schema.Schema.Type<typeof ReviewRefsQuery> {}
+export const ReviewRefsQuery = Schema.Struct({
+  ids: Schema.Array(Schema.String).check(Schema.isMaxLength(200)),
+}).annotate({ identifier: "Pacer.ReviewRefsQuery" })
+
+/** Those of the tasks asked that are there. */
+export interface ReviewRefs extends Schema.Schema.Type<typeof ReviewRefs> {}
+export const ReviewRefs = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      ...ReviewTask.fields,
+      /** Its project; absent for the chat's own. */
+      project: Schema.Struct({ id: Schema.String, name: Schema.String }).pipe(optional),
+    }),
+  ),
+}).annotate({ identifier: "Pacer.ReviewRefs" })
+
 /** The reviews waiting for the person that a chat or the chats under it made or handed in, longest waiting first. */
 export interface ReviewWaiting extends Schema.Schema.Type<typeof ReviewWaiting> {}
 export const ReviewWaiting = Schema.Struct({
@@ -478,9 +515,12 @@ export const ReviewWaiting = Schema.Struct({
       round: Schema.Finite.pipe(optional),
       /** When it started waiting. */
       since: Instant,
-      /** Its round's items, and how many of them wait for the person. */
+      /** Its round's items, and how many of them wait for the person: none where a note alone waits. */
       items: NonNegativeInt,
       waiting: NonNegativeInt,
+      /** A task's: how many of its steps have items waiting; and the step, when its items are all that waits. */
+      steps: NonNegativeInt.pipe(optional),
+      step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
     }),
   ),
 }).annotate({ identifier: "Pacer.ReviewWaiting" })
@@ -514,10 +554,11 @@ export const ReviewVerdict = Schema.Struct({
   unexplained: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewVerdict" })
 
-/** What a write did: a round its change opened was withdrawn; where a verdict left the task. */
+/** What a write did: a round its change opened was withdrawn; the round a verdict ended, and where it left the task. */
 export interface ReviewWritten extends Schema.Schema.Type<typeof ReviewWritten> {}
 export const ReviewWritten = Schema.Struct({
   withdrawn: Schema.Finite.pipe(optional),
+  round: Schema.Finite.pipe(optional),
   state: Schema.String.pipe(optional),
   moved: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewWritten" })
@@ -827,8 +868,9 @@ export const Requests = Schema.Struct({
   /** Pass it back for the next, older page; absent on the last one. */
   cursor: Schema.String.pipe(optional),
   /**
-   * openforge: the request asked for as `after`, when the read could start there: the items are then the requests
-   * CLIProxyPacer stored after it, newest first, a page at most. Absent, the items are a first page.
+   * openforge: the request asked for as `after`, when the read could start there: the items are then that request,
+   * those above it and those CLIProxyPacer stored since, newest first, a page at most. Absent, the items are a first
+   * page.
    */
   after: Schema.String.pipe(optional),
   /** When the page was read. */

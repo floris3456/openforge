@@ -1,5 +1,6 @@
 import type { SelectionBehavior } from "@opentui/core"
 import type { ClipboardSelections, ClipboardService } from "../context/clipboard"
+import { asWritten } from "../review/names"
 
 // Kept local to avoid pulling ../config (@opentui/keymap/extras) ahead of keymap types in app.tsx,
 // which triggers a module-order TS2345 in src/context/keymap.tsx under @opentui/keymap 0.9.18.
@@ -67,7 +68,7 @@ export function copy(
   if (!selection) return false
   if (selection.isStart && selection.behavior === "cell") return false
 
-  const text = selection.getSelectedText()
+  const text = asWritten(selection.getSelectedText())
   if (!text) return false
 
   const focus = renderer.currentFocusedRenderable

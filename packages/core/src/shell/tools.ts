@@ -8,6 +8,12 @@ import path from "node:path"
 // pgrep leave out their ancestors by themselves; Linux's (procps) does so with `--ignore-ancestors`. On Linux a command
 // therefore gets a folder first on its PATH whose pgrep, pkill and pidwait add that option when they match whole command
 // lines, and otherwise are the system's own. No script is read or changed, so one that only names them runs as it is.
+//
+// Its pkill also refuses, before it signals anything, what would end more than its caller's own (24 Dec 2026: a
+// `pkill -P 0` ended a container with two services and every window in it). Parent 0 is a container's first process and
+// all that came in from outside, a number in a variable is only known here, and so is what a pattern matches: the same
+// options are given to pgrep first, which can't signal, and the first process, what came in from outside, the command's own
+// runner and an installed openforge's service or runner may not be among what it lists. A test's openforge may.
 
 const NAMES = ["pgrep", "pkill", "pidwait"]
 
@@ -43,9 +49,108 @@ for arg; do
 done
 if [ -n "$full" ] && [ -z "$inverse" ]; then
   case $("$real" --help 2>&1) in
-    *--ignore-ancestors*) exec "$real" --ignore-ancestors "$@" ;;
+    *--ignore-ancestors*) set -- --ignore-ancestors "$@" ;;
   esac
 fi
+[ "$name" = pkill ] || exec "$real" "$@"
+unset IFS
+
+refuse() {
+  echo "pkill: refused by openforge, nothing was signalled: $1. Stop your own by its number: kill <pid>" >&2
+  exit 3
+}
+
+# The number of process $1's parent.
+parent() {
+  read -r stat 2>/dev/null <"/proc/$1/stat" || return
+  stat=\${stat##*) } stat=\${stat#* }
+  echo "\${stat%% *}"
+}
+
+# A number given as a parent: 0 is that of the first process and all that came in from outside, 1 of all whose own is gone.
+asked() {
+  case ,$1, in
+    *,,* | *,0,* | *,1,*) refuse "'$1' as a parent is not a process of yours" ;;
+  esac
+}
+
+# Whether process $1 is the runner of this command, or a service or runner of an openforge installed in a home of its own.
+# One whose HOME is another or in a temporary folder is a test's, and so is one that this command started.
+openforge() {
+  up=$1
+  while [ "\${up:-0}" -gt 1 ]; do
+    [ "$up" != "$below" ] || return 1
+    up=$(parent "$up")
+  done
+  [ "$1" != "$runner" ] || return 0
+  exe=$(readlink "/proc/$1/exe")
+  home=\${exe%/.local/share/openforge/releases/*}
+  case $home in "$exe" | /tmp/* | /var/tmp/* | "\${TMPDIR:-/tmp}"/*) return 1 ;; esac
+  tr '\\0' '\\n' <"/proc/$1/cmdline" | sed -n 2p | grep -qxE 'serve|runner' &&
+    tr '\\0' '\\n' <"/proc/$1/environ" | grep -qxF "HOME=$home"
+}
+
+# Asks pgrep, which can't signal, for what these options match: all but those that say which signal goes and how that is told.
+spare() {
+  left=$# before= drop= signal=
+  while [ "$left" -gt 0 ]; do
+    arg=$1 left=$((left - 1))
+    shift
+    case $before in -*P | --pa*) asked "$arg" ;; esac
+    before=
+    if [ -n "$drop" ]; then
+      [ "$drop" = queue ] || signal=$arg
+      drop=
+      continue
+    fi
+    # The first option that is a signal's number or name is that.
+    [ -n "$signal" ] || case $arg in
+      -[0-9]*) signal=\${arg#-} && continue ;;
+      -[A-Za-z][A-Za-z]*) case $(printf %s "\${arg#-}" | tr a-z A-Z | sed s/^SIG//) in
+        HUP | INT | QUIT | ILL | TRAP | ABRT | IOT | BUS | FPE | KILL | USR[12] | SEGV | PIPE | ALRM | TERM | STKFLT | CHLD | CLD | CONT | STOP | TSTP | TTIN | TTOU | URG | XCPU | XFSZ | VTALRM | PROF | WINCH | IO | POLL | PWR | SYS | RTM[IA]*)
+          signal=\${arg#-} && continue ;;
+      esac ;;
+    esac
+    case $arg in
+      --)
+        set -- "$@" --
+        while [ "$left" -gt 0 ]; do set -- "$@" "$1" && shift && left=$((left - 1)); done
+        break ;;
+      --h* | --v* | -h | -V) return ;;
+      --si*=*) signal=\${arg#*=} && continue ;;
+      --si*) drop=signal && continue ;;
+      -q | --q*) case $arg in *=*) ;; *) drop=queue ;; esac && continue ;;
+      --ec* | --cou* | --re*) continue ;;
+      --pa*=*) asked "\${arg#*=}" ;;
+      -[!-]*) case \${arg%[FGOPUgrstu]} in
+        *[!acefinoxAHL-]*) case $arg in -*P[0-9,]*) asked "\${arg#*P}" ;; esac ;;
+        *) arg=$(printf %s "$arg" | tr -d ceH) && [ "$arg" != - ] || continue ;;
+      esac ;;
+    esac
+    before=$arg
+    set -- "$@" "$arg"
+  done
+  # Signal 0 only asks whether there is one.
+  [ "$signal" != 0 ] && [ -x "\${real%/*}/pgrep" ] || return
+  found=$("\${real%/*}/pgrep" "$@")
+  case $? in
+    0) ;;
+    1) return ;;
+    *) exit 2 ;;
+  esac
+  runner= top=$$ below=$PPID up=$PPID
+  while [ "\${up:-0}" -gt 1 ]; do
+    if [ "$(tr '\\0' '\\n' <"/proc/$up/cmdline" 2>/dev/null | sed -n 2p)" = runner ]; then runner=$up below=$top && break; fi
+    top=$up up=$(parent "$up")
+  done
+  for pid in $found; do
+    read -r line 2>/dev/null <"/proc/$pid/stat" || continue
+    case $line in *") "?" 0 "*) refuse "it also matches $pid, the first process or one opened from outside" ;; esac
+    case $line in *" (openforge) "*) ! openforge "$pid" || refuse "it also matches $pid, an installed openforge's service or runner" ;; esac
+  done
+}
+
+spare "$@"
 exec "$real" "$@"
 `
 

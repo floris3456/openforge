@@ -52,13 +52,13 @@ const serve = (answer: (seen: Seen) => Response) =>
 
 const it = testEffect(Layer.empty)
 
-const setup = Effect.fnUntraced(function* (origin: string, offered: boolean) {
+const setup = Effect.fnUntraced(function* (origin: string, offered: boolean, refs = false) {
   const current = PacerEndpoint.resolve({ baseURL: `${origin}/v1`, apiKey: "review-test-key" }, undefined)
   const endpoints = Layer.succeed(
     PacerEndpoint.Service,
     PacerEndpoint.Service.of({ get: () => Effect.succeed(current), changes: () => Stream.make(current) }),
   )
-  const catalog = catalogOf(true, { personReview: offered })
+  const catalog = catalogOf(true, { personReview: offered, reviewRefs: refs })
   const models = Layer.succeed(
     PacerModels.Service,
     PacerModels.Service.of({
@@ -411,6 +411,131 @@ describe("PacerReview", () => {
     }),
   )
 
+  // The workspace's spec docs/specs/links-to-review-items.md; its evidence's CONTRACT.md has CPP's half.
+  const AWAY = "np9qsz1eh6j2"
+  const other = {
+    task: { id: AWAY, title: "Draw the kerb", state: "review", parent: null },
+    project: { id: "0f3a", name: "TheorySnap", identity: "p_away" },
+    opens: 1,
+    round: null,
+    item: null,
+  }
+  /** A CPP with this chat's task and one of another project, whose first round its lead judges. */
+  const two = (seen: Seen) => {
+    const body = seen.body as { ids?: string[]; refs?: { task: string; round?: number }[] }
+    if (seen.path === "/pacer/v1/memory/proj_1/tasks/known")
+      return Response.json({
+        tasks: body.ids!.flatMap((id) =>
+          id === TASK ? [{ id, title: "Draw the counter", state: "review", parent: null, round: 1, waiting: 1 }] : [],
+        ),
+      })
+    if (seen.path === "/pacer/v1/review/refs")
+      return Response.json({
+        refs: body.refs!.map((ref) => {
+          if (ref.task === TASK)
+            return {
+              ...other,
+              task: { ...other.task, id: TASK },
+              project: { id: "77c1", name: "QuettaForge", identity: "proj_1" },
+            }
+          return ref.task === AWAY ? { ...other, round: ref.round ? { round: ref.round, state: "lead" } : null } : null
+        }),
+      })
+    if (seen.path === `/pacer/v1/memory/p_away/tasks/${AWAY}/review`)
+      return Response.json({ ...wireReview, task: { ...wireReview.task, id: AWAY }, project: other.project })
+    if (seen.path === `/pacer/v1/memory/p_away/tasks/${AWAY}/review/items/1`) return Response.json({})
+    if (seen.path === `/pacer/v1/memory/proj_1/tasks/${TASK}/review`) return Response.json(wireReview)
+    if (seen.path === `/pacer/v1/memory/proj_1/tasks/${TASK}/review/items/1`) return Response.json({})
+    return Response.json({ error: { type: "not_found", message: `no ${seen.path}` } }, { status: 404 })
+  }
+
+  it.live("says what references name, of any project, and the project only where it isn't the chat's own", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(two)
+      const review = yield* setup(cpp.origin, true, true)
+      const own = { id: TASK, title: "Draw the counter", state: "review" }
+      const away = { id: AWAY, title: "Draw the kerb", state: "review", project: { id: "p_away", name: "TheorySnap" } }
+      expect(yield* review.refs(chat, [AWAY, TASK, "zzzzzzzzzzzz", AWAY])).toEqual({ items: [away, own] })
+      const asked = cpp.seen.filter((one) => one.path === "/pacer/v1/review/refs")
+      expect(asked.map((one) => one.body)).toEqual([{ refs: [{ task: AWAY }, { task: "zzzzzzzzzzzz" }] }])
+      // The key alone decides, not the chat, which may have been moved to another project.
+      expect(asked[0]).toMatchObject({ session: null, chat: null })
+      yield* review.refs(chat, [AWAY, TASK, "zzzzzzzzzzzz"])
+      expect(cpp.seen).toHaveLength(2)
+    }),
+  )
+
+  it.live("reads and answers another project's review there, without the chat's headers", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(two)
+      const review = yield* setup(cpp.origin, true, true)
+      const read = yield* review.read(chat, AWAY)
+      expect(read.project.name).toBe("TheorySnap")
+      expect(read.opens).toBe(1)
+      expect(read.rounds.map((round) => round.lead)).toEqual([true])
+      yield* review.mark(chat, AWAY, 1, { verdict: "pass" })
+      const there = cpp.seen.filter((one) => one.path.startsWith("/pacer/v1/memory/p_away/"))
+      expect(there.map((one) => [one.method, one.session, one.chat])).toEqual([
+        ["GET", null, null],
+        ["PUT", null, null],
+      ])
+      // The chat's own go on as they did.
+      yield* review.read(chat, TASK)
+      yield* review.mark(chat, TASK, 1, { verdict: "pass" })
+      const here = cpp.seen.filter((one) => one.path.startsWith(`/pacer/v1/memory/proj_1/tasks/${TASK}/`))
+      expect(here.map((one) => [one.method, one.session, one.chat])).toEqual([
+        ["GET", PacerSessionID.make(CHAT_ID), CHAT_ID],
+        ["PUT", PacerSessionID.make(CHAT_ID), CHAT_ID],
+      ])
+    }),
+  )
+
+  it.live(
+    "from a CPP that can't say, a reference names the chat's own project's tasks alone, and nothing new is asked",
+    () =>
+      Effect.gen(function* () {
+        const cpp = yield* serve(two)
+        const review = yield* setup(cpp.origin, true)
+        expect((yield* review.refs(chat, [AWAY, TASK])).items.map((one) => one.id)).toEqual([TASK])
+        expect((yield* review.read(chat, TASK)).opens).toBeUndefined()
+        expect(cpp.seen.map((one) => one.path)).toEqual([
+          "/pacer/v1/memory/proj_1/tasks/known",
+          `/pacer/v1/memory/proj_1/tasks/${TASK}/review`,
+        ])
+      }),
+  )
+
+  it.live(
+    "while CPP can't say where a task is, the chat's own project's reviews open and take answers all the same",
+    () =>
+      Effect.gen(function* () {
+        const busy = () => Response.json({ error: { type: "busy", message: "busy" } }, { status: 503 })
+        const cpp = yield* serve((seen) =>
+          seen.path.endsWith("/tasks/known") || seen.path === "/pacer/v1/review/refs" ? busy() : two(seen),
+        )
+        const review = yield* setup(cpp.origin, true, true)
+        expect((yield* review.read(chat, TASK)).rounds).toHaveLength(1)
+        expect(yield* review.mark(chat, TASK, 1, { verdict: "pass" })).toEqual({})
+        expect(cpp.seen.at(-1)).toMatchObject({ method: "PUT", chat: CHAT_ID })
+      }),
+  )
+
+  it.live("an item's number as people know it goes along where it isn't the one it is written by", () =>
+    Effect.gen(function* () {
+      const [round] = wireReview.rounds as [(typeof wireReview.rounds)[number]]
+      const items = [
+        { ...round.items[1], n: 1, place: 571 },
+        { ...round.items[1], n: 2, place: 2 },
+      ]
+      const cpp = yield* serve(() => Response.json({ ...wireReview, rounds: [{ ...round, items }] }))
+      const review = yield* setup(cpp.origin, true)
+      expect((yield* review.read(chat, TASK)).rounds[0]!.items.map((item) => [item.n, item.place])).toEqual([
+        [1, 571],
+        [2, undefined],
+      ])
+    }),
+  )
+
   it.live("sends the person's writes with the chat's headers, and gives CPP's refusal in its words", () =>
     Effect.gen(function* () {
       const cpp = yield* serve((seen) =>
@@ -480,7 +605,7 @@ describe("PacerReview", () => {
       )
       const review = yield* setup(cpp.origin, true)
       const waiting = yield* review.waiting(chat)
-      expect(cpp.seen[0]?.path).toBe("/pacer/v1/memory/proj_1/review/waiting")
+      expect(cpp.seen[0]?.path).toBe("/pacer/v1/memory/proj_1/review/waiting?include=unattached")
       expect(cpp.seen[0]?.session).toBe(PacerSessionID.make(CHAT_ID))
       expect(waiting.items).toHaveLength(1)
       expect(waiting.items[0]?.task).toEqual({ id: TASK, title: "Draw", parent: { id: "t0", title: "Badges" } })
@@ -506,6 +631,86 @@ describe("PacerReview", () => {
         [TASK, undefined, 4],
         ["t1", 3, 4],
       ])
+    }),
+  )
+
+  it.live("reads which step alone waits, how many do, and one with nothing attached", () =>
+    Effect.gen(function* () {
+      const entry = { since: 5_000, items: 2, waiting: 2, round: null }
+      const step = { id: "s1", title: "Front cap" }
+      const cpp = yield* serve(() =>
+        Response.json({
+          items: [
+            { ...entry, task: { id: TASK, title: "Caps" }, steps: 1, step },
+            { ...entry, task: { id: "t1", title: "Signs" }, steps: 2 },
+            { ...entry, task: { id: "s2", title: "Labels", parent: { id: "t2", title: "Tools" } }, steps: 0, items: 0, waiting: 0 },
+          ],
+        }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      const { items } = yield* review.waiting(chat)
+      expect(items.map((item) => [item.task.id, item.steps, item.step, item.waiting])).toEqual([
+        [TASK, 1, step, 2],
+        ["t1", 2, undefined, 2],
+        ["s2", undefined, undefined, 0],
+      ])
+    }),
+  )
+
+  it.live("a task in review with nothing attached has what its agents wrote, newest first", () =>
+    Effect.gen(function* () {
+      const lead = { person: "Main", role: "build", chat: "ses_lead" }
+      const owner = { person: "floris", role: "owner", chat: "dashboard" }
+      const bare = {
+        ...wireReview,
+        task: {
+          id: TASK,
+          title: "Labels for pictures",
+          state: "review",
+          parent: null,
+          description: "Draw a label on every picture.",
+          changes: [
+            { state: "active", note: null, by: lead, at: 1_000 },
+            { state: "blocked", note: "Waits for the font.", by: owner, at: 2_000 },
+            { state: "review", note: "A label can be drawn.", by: lead, at: 3_000 },
+          ],
+        },
+      }
+      const [open] = wireReview.rounds
+      const decided = { ...open, verdict: "pass", decided: 2_500 }
+      const read = (wire: unknown) =>
+        Effect.gen(function* () {
+          const cpp = yield* serve(() => Response.json(wire))
+          const review = yield* setup(cpp.origin, true)
+          const { unattached } = yield* review.read(chat, TASK)
+          // Its times are this clock's, by the date of the answer.
+          return unattached && { ...unattached, notes: unattached.notes.map(({ at: _, ...note }) => note) }
+        })
+      const written = {
+        description: "Draw a label on every picture.",
+        notes: [
+          { text: "A label can be drawn.", by: "Main as build" },
+          { text: "Waits for the font." },
+        ],
+      }
+      expect(yield* read({ ...bare, rounds: [] })).toEqual(written)
+      // Sent back to review after a round he judged, or with a comment of his on it so far.
+      expect(yield* read({ ...bare, rounds: [decided] })).toEqual(written)
+      expect(yield* read({ ...bare, rounds: [{ ...open, items: [], notes: [] }] })).toEqual(written)
+      // With something to look at, out of review, or its round replaced: not that.
+      expect(yield* read({ ...bare, rounds: [open] })).toBeUndefined()
+      expect(yield* read({ ...bare, rounds: [{ ...decided, items: [{ ...open!.items[0], handed: 2_000 }] }] })).toBeUndefined()
+      expect(yield* read({ ...bare, task: { ...bare.task, state: "done" }, rounds: [] })).toBeUndefined()
+      const replaced = { ...open, verdict: "closed", closed: { why: "replaced", task: "t1", round: 1 } }
+      expect(yield* read({ ...bare, rounds: [replaced] })).toBeUndefined()
+    }),
+  )
+
+  it.live("a verdict says which round it ended", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(() => Response.json({ round: 4, verdict: "pass", state: "done", moved: true }))
+      const review = yield* setup(cpp.origin, true)
+      expect(yield* review.verdict(chat, TASK, { verdict: "pass" })).toEqual({ round: 4, state: "done", moved: true })
     }),
   )
 

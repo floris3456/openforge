@@ -179,6 +179,11 @@ export interface Memory {
    */
   readonly personReview: boolean
   /**
+   * Whether the server says which project a review reference's task is in, among all the key's person can see (workspace
+   * spec `docs/specs/links-to-review-items.md`): without it only references to the chat's own project are links.
+   */
+  readonly reviewRefs: boolean
+  /**
    * Whether the server keeps blocker news for the chats to tell (workspace spec `docs/specs/blocker-tasks.md`): the
    * connection then claims the news of the chats this install holds and wakes them with it (`PacerNews`).
    */
@@ -401,6 +406,7 @@ const MemoryBlock = Schema.Struct({
   identities: Schema.optional(Schema.Unknown),
   badges: Schema.optional(Schema.Unknown),
   person_review: Schema.optional(Schema.Unknown),
+  review_refs: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
   news_held: Schema.optional(Schema.Unknown),
   news_steps: Schema.optional(Schema.Unknown),
@@ -613,6 +619,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           identities: memory.identities === true,
           badges: memory.badges === true,
           personReview: memory.person_review === true,
+          reviewRefs: memory.person_review === true && memory.review_refs === true,
           news: memory.news === true,
           newsHeld: memory.news === true && memory.news_held === true,
           newsSteps: memory.news === true && memory.news_steps === true,

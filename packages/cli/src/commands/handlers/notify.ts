@@ -12,6 +12,7 @@ import { Updater } from "../../upgrade/updater"
 import { ServiceConfig } from "../../services/service-config"
 import { errorMessage } from "../../util/error"
 import { Install } from "../../notify/install"
+import type { Follow } from "../../notify/follow"
 import { Global } from "@opencode/util/global"
 import { OomRank } from "@opencode/util/oom-rank"
 
@@ -76,7 +77,7 @@ export default Runtime.handler(
         const alive = setInterval(() => write({ type: "alive" }), Relay.ALIVE_MS)
         return clipboard
           .player()
-          .then((player) =>
+          .then(() =>
             Follow.local(
               {
                 desktop: input.desktop,
@@ -88,7 +89,7 @@ export default Runtime.handler(
                 following: (url, version) => write({ type: "following", url, version }),
                 occurrence: (occurrence, isTest) =>
                   void send({ occurrence, ...(isTest ? { test: true as const } : {}) }),
-                ...(player === undefined ? {} : { clipboard: player }),
+                clipboard: clipboard.control(),
               },
               AbortSignal.any([signal, gone.signal]),
             ),
@@ -150,21 +151,68 @@ export default Runtime.handler(
     // The one that shows notifications here is at the person's desktop. A stand-in reads it as well: a paste may
     // come while the player restarts.
     const config = yield* Config.Service
-    const { pastesFromElsewhere } = yield* Effect.promise(() => import("@opencode/tui/config"))
-    const pastes = input.desktop && !input.noClipboard && pastesFromElsewhere(yield* config.get())
-    const clipboard = pastes
-      ? yield* Effect.gen(function* () {
-          const { PlayerClipboard } = yield* Effect.promise(() => import("../../notify/clipboard"))
-          const { Keys } = yield* Effect.promise(() => import("../../notify/keys"))
-          const { DesktopSession } = yield* Effect.promise(() => import("../../notify/session"))
-          const keys = yield* Effect.promise(() => Keys.watch())
-          return PlayerClipboard.create({
-            route,
-            keys,
-            desktop: () => DesktopSession.refresh(input.installed || input.standIn),
-          })
-        })
+    const { pastesFromElsewhere, watchConfigFile } = yield* Effect.promise(() => import("@opencode/tui/config"))
+    const mayPaste = input.desktop && !input.noClipboard
+    const clipboardState = {
+      active: false,
+      keys: undefined as { readonly close: () => void } | undefined,
+      clipboard: undefined as (Follow.ClipboardOf & { readonly dispose: () => void }) | undefined,
+    }
+    const listeners = new Set<(next: Follow.ClipboardOf | undefined) => void>()
+    const notifyClipboard = (next: Follow.ClipboardOf | undefined) => {
+      for (const listener of listeners) listener(next)
+    }
+    const applyClipboard = async (next: boolean) => {
+      if (next === clipboardState.active) return
+      if (!next) {
+        clipboardState.active = false
+        clipboardState.clipboard?.dispose()
+        clipboardState.clipboard = undefined
+        clipboardState.keys?.close()
+        clipboardState.keys = undefined
+        notifyClipboard(undefined)
+        debug("Clipboard paste turned off in cli.json.")
+        return
+      }
+      clipboardState.active = true
+      const { PlayerClipboard } = await import("../../notify/clipboard")
+      const { Keys } = await import("../../notify/keys")
+      const { DesktopSession } = await import("../../notify/session")
+      const keys = await Keys.watch()
+      if (!clipboardState.active) {
+        keys?.close()
+        return
+      }
+      clipboardState.keys = keys
+      clipboardState.clipboard = PlayerClipboard.create({
+        route,
+        keys,
+        desktop: () => DesktopSession.refresh(input.installed || input.standIn),
+      })
+      notifyClipboard(clipboardState.clipboard)
+      debug("Clipboard paste turned on in cli.json.")
+    }
+    if (mayPaste && pastesFromElsewhere(yield* config.get()))
+      yield* Effect.promise(() => applyClipboard(true))
+    const clipboardControl: Follow.ClipboardControl | undefined = mayPaste
+      ? {
+          get: () => clipboardState.clipboard,
+          onChange(listener) {
+            listeners.add(listener)
+            return () => listeners.delete(listener)
+          },
+        }
       : undefined
+    const runConfig = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem | Config.Service>())
+    let configReload: Promise<void> = Promise.resolve()
+    const configWatchers = mayPaste
+      ? watchConfigFile(config.path, () => {
+          configReload = configReload
+            .then(() => runConfig(config.get()))
+            .then((info) => applyClipboard(pastesFromElsewhere(info)))
+            .catch(() => {})
+        })
+      : []
     const events = {
       say,
       debug,
@@ -177,7 +225,7 @@ export default Runtime.handler(
         )
       },
       occurrence: (occurrence: Attention.Occurrence, isTest: boolean) => player.receive(occurrence, isTest),
-      ...(clipboard === undefined ? {} : { clipboard }),
+      ...(clipboardControl === undefined ? {} : { clipboard: clipboardControl }),
     }
     if (route !== undefined) say(`Connecting to ${label}...`)
     const updater = yield* Updater.Service
@@ -242,7 +290,17 @@ export default Runtime.handler(
       return follow
         .finally(() => clearInterval(watch))
         .then(() => (restart.signal.aborted && !outer.aborted ? Bun.sleep(Handover.LINGER_MS) : undefined))
-    }).pipe(Effect.ensuring(Effect.sync(() => speaker.dispose())))
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          speaker.dispose()
+          configWatchers.forEach((watcher) => watcher?.close())
+          clipboardState.active = false
+          clipboardState.clipboard?.dispose()
+          clipboardState.keys?.close()
+        }),
+      ),
+    )
     const execve = process.execve?.bind(process)
     if (!input.installed || !restart.signal.aborted || execve === undefined) return
     // The same process to the service that keeps it running, so nothing waits before it is there again. Should it fail,

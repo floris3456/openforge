@@ -4,7 +4,7 @@ import type { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
 import { decodePasteBytes, TextareaRenderable, stripAnsiSequences } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
-import { createContext, createSignal, onCleanup, useContext, type JSX } from "solid-js"
+import { createContext, createEffect, createSignal, onCleanup, useContext, type JSX } from "solid-js"
 import { Keymap } from "./context/keymap"
 import { useClient } from "./context/client"
 import { useTuiApp } from "./context/runtime"
@@ -183,6 +183,9 @@ export function ElsewhereClipboardProvider(props: { children: JSX.Element }) {
     commands: [{ bind: "escape", title: "Stop waiting for the clipboard", group: "Prompt", run: () => stop()?.() }],
   }))
   const on = () => pastesFromElsewhere(config.data)
+  createEffect(() => {
+    if (!on()) stop()?.()
+  })
   const read = () => (on() ? elsewhere() : own.read())
   return (
     <OfferContext.Provider value={offer}>

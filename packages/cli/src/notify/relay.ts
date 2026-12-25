@@ -87,24 +87,59 @@ const FIRST_LINE_MS = 1_000
  */
 export function clipboard(write: (line: Encoded) => void) {
   const first = Promise.withResolvers<string | undefined>()
+  const state = { ready: false, computer: undefined as string | undefined }
   const waiting = new Map<string, (reply: Attention.ClipboardReply) => void>()
-  const asked = (ask: Extract<Attention.FollowEvent, { readonly type: "clipboard" }>) =>
-    new Promise<Attention.ClipboardReply>((resolve) => {
+  const listeners = new Set<(next: { readonly computer: string; readonly asked: typeof asked } | undefined) => void>()
+  const asked = (ask: Extract<Attention.FollowEvent, { readonly type: "clipboard" }>) => {
+    if (state.computer === undefined) return Promise.resolve({ type: "where" as const, here: false, terminals: 0 })
+    return new Promise<Attention.ClipboardReply>((resolve) => {
       waiting.set(ask.id, resolve)
       write(ask)
     })
+  }
+  const current = () => (state.computer === undefined ? undefined : { computer: state.computer, asked })
   return {
     said(line: Line) {
-      if (line.type === "alive") first.resolve(line.clipboard)
+      if (line.type === "alive") {
+        const next = line.clipboard
+        if (!state.ready) {
+          state.ready = true
+          state.computer = next
+          first.resolve(next)
+          return
+        }
+        if (next === state.computer) return
+        state.computer = next
+        if (next === undefined) {
+          for (const resolve of waiting.values()) resolve({ type: "where", here: false, terminals: 0 })
+          waiting.clear()
+        }
+        const value = current()
+        for (const listener of listeners) listener(value)
+        return
+      }
       if (line.type !== "clipboard_reply") return
       waiting.get(line.id)?.(line.reply)
       waiting.delete(line.id)
     },
     async player() {
-      const timer = setTimeout(() => first.resolve(undefined), FIRST_LINE_MS)
-      const computer = await first.promise
+      const timer = setTimeout(() => {
+        if (state.ready) return
+        state.ready = true
+        first.resolve(undefined)
+      }, FIRST_LINE_MS)
+      await first.promise
       clearTimeout(timer)
-      return computer === undefined ? undefined : { computer, asked }
+      return current()
+    },
+    control() {
+      return {
+        get: current,
+        onChange(listener: (next: ReturnType<typeof current>) => void) {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+      }
     },
   }
 }

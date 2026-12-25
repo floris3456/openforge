@@ -29,6 +29,7 @@ test.skipIf(process.platform !== "linux")("a key is seen when it is read, in a t
     expect(keys!("/dev/pts/none")).toBeUndefined()
   } finally {
     child.kill()
+    keys?.close()
   }
 })
 
@@ -61,7 +62,7 @@ test.skipIf(process.platform !== "linux")("closing the watch removes the /dev/pt
   const keys = await Keys.watch()
   expect(keys).toBeDefined()
   expect(await watchesPts()).toBe(true)
-  ;(keys as { close?: () => void }).close?.()
+  keys!.close()
   const deadline = Date.now() + 2_000
   while ((await watchesPts()) && Date.now() < deadline) await Bun.sleep(20)
   expect(await watchesPts()).toBe(false)

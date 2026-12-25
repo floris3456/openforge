@@ -28,6 +28,10 @@ export function programs(route: Relay.Route | undefined) {
   return ["target" in route ? "ssh" : path.basename(route.via[0] ?? "")]
 }
 
+export type Active = Follow.ClipboardOf & { readonly dispose: () => void }
+
+const REFUSED: Attention.ClipboardReply = { type: "where", here: false, terminals: 0 }
+
 export function create(input: {
   readonly route: Relay.Route | undefined
   readonly computer?: string
@@ -37,30 +41,48 @@ export function create(input: {
   readonly host?: () => Host
   /** Called before the clipboard is read: brings up to date where this computer's desktop is. */
   readonly desktop?: () => Promise<void>
-}): Follow.ClipboardOf {
+}): Active {
   const names = programs(input.route)
   const pressed = input.pressed ?? (() => Terminals.pressedHere(names, input.keys))
   const state = {
     /** When this computer last said yes, until its clipboard was read for it. */
     yes: undefined as number | undefined,
   }
+  const off = new AbortController()
+  const active = new Set<Host>()
   const host = input.host ?? (() => createHostClipboard({ maxReadBytes: LIMIT_BYTES, timeoutMs: READ_MS }))
   return {
     computer: input.computer ?? hostname(),
+    dispose() {
+      state.yes = undefined
+      if (off.signal.aborted) return
+      off.abort()
+      for (const clipboard of active) void clipboard.dispose?.()
+    },
     async asked({ ask }) {
+      if (off.signal.aborted) return REFUSED
       if (ask === "where") {
         const { here, terminals } = await pressed()
+        if (off.signal.aborted) return REFUSED
         state.yes = here ? performance.now() : undefined
         return { type: "where", here, terminals }
       }
       const yes = state.yes
       state.yes = undefined
-      if (yes === undefined || performance.now() - yes > ANSWERED_MS)
-        return { type: "where", here: false, terminals: 0 }
+      if (yes === undefined || performance.now() - yes > ANSWERED_MS) return REFUSED
       await input.desktop?.()
+      if (off.signal.aborted) return REFUSED
       // One for each paste: the desktop may be another than at the last.
       const clipboard = host()
-      return read(clipboard).finally(() => void clipboard.dispose?.())
+      active.add(clipboard)
+      const stopped = new Promise<Attention.ClipboardReply>((resolve) =>
+        off.signal.addEventListener("abort", () => resolve(REFUSED), { once: true }),
+      )
+      const reply = await Promise.race([read(clipboard), stopped]).finally(() => {
+        active.delete(clipboard)
+        void clipboard.dispose?.()
+      })
+      return off.signal.aborted ? REFUSED : reply
     },
   }
 }

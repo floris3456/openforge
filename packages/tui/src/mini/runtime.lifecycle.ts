@@ -9,6 +9,7 @@
 // Also wires SIGINT so Ctrl-c clears a live prompt draft first, then falls
 // back to the usual two-press exit sequence through RunFooter.requestExit().
 import type { AskClipboard } from "../clipboard-elsewhere"
+import type { Config } from "../config"
 import path from "path"
 import type { ReadPicture } from "../image/reply-read"
 import {
@@ -62,6 +63,7 @@ export type LifecycleInput = {
   findFiles: (query: string) => Promise<string[]>
   readFile?: ReadPicture
   askClipboard?: AskClipboard
+  config?: Partial<Pick<Config.Interface, "path" | "get">>
   agents: RunAgent[]
   references: RunReference[]
   sessionID: string
@@ -224,6 +226,7 @@ export async function createRuntimeLifecycle(input: LifecycleInput): Promise<Lif
     findFiles: input.findFiles,
     readFile: input.readFile,
     askClipboard: input.askClipboard,
+    config: input.config,
     agents: input.agents,
     references: input.references,
     agent: input.agent,

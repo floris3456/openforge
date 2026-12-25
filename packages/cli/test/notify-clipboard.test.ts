@@ -90,7 +90,7 @@ describe("the player's clipboard", () => {
     const pending = clipboard.asked({ type: "clipboard", id: "2", ask: "content" })
     await Bun.sleep(10)
     // Switch off while host.read() is still answering.
-    ;(clipboard as { dispose?: () => void }).dispose?.()
+    clipboard.dispose()
     deferred.resolve(text("secret"))
     expect(await pending).toEqual({ type: "where", here: false, terminals: 0 })
     expect(disposed.count).toBeGreaterThanOrEqual(1)
@@ -135,20 +135,14 @@ describe("a relay between its service and its player's clipboard", () => {
     relay.said({ type: "alive", clipboard: "desk" })
     const initial = await relay.player()
     expect(initial?.computer).toBe("desk")
-    const control = (relay as unknown as {
-      control?: () => {
-        get: () => typeof initial
-        onChange: (fn: (next: typeof initial) => void) => () => void
-      }
-    }).control?.()
-    expect(control).toBeDefined()
-    control!.onChange((next) => seen.push(next?.computer))
+    const control = relay.control()
+    control.onChange((next) => seen.push(next?.computer))
     const pending = initial!.asked({ type: "clipboard", id: "9", ask: "content" })
     relay.said({ type: "alive" })
     expect(await pending).toEqual({ type: "where", here: false, terminals: 0 })
-    expect(control!.get()).toBeUndefined()
+    expect(control.get()).toBeUndefined()
     relay.said({ type: "alive", clipboard: "desk" })
-    expect(control!.get()?.computer).toBe("desk")
+    expect(control.get()?.computer).toBe("desk")
     expect(seen).toEqual([undefined, "desk"])
   })
 })

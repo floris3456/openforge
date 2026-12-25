@@ -64,7 +64,7 @@ type RunRuntimeInput = {
   replayLimit?: number
   demo?: RunInput["demo"]
   tuiConfig?: RunTuiConfig | Promise<RunTuiConfig>
-  config?: Pick<Config.Interface, "update">
+  config?: Pick<Config.Interface, "update"> & Partial<Pick<Config.Interface, "path" | "get">>
 }
 
 export type RunDeferredInput = {
@@ -85,7 +85,7 @@ export type RunDeferredInput = {
   replayLimit?: number
   demo?: RunInput["demo"]
   tuiConfig?: RunTuiConfig | Promise<RunTuiConfig>
-  config?: Pick<Config.Interface, "update">
+  config?: Pick<Config.Interface, "update"> & Partial<Pick<Config.Interface, "path" | "get">>
 }
 
 type StreamTransportModule = Pick<
@@ -245,6 +245,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         .catch(() => []),
     readFile: (location) => state.sdk.file.read({ path: location.path, location: { directory: location.directory } }),
     askClipboard: (ask, signal) => state.sdk.experimental.attention.clipboard(ask, { signal }),
+    config,
     agents: [],
     references: [],
     sessionID: state.sessionID,

@@ -1,6 +1,6 @@
 export * as Keys from "./keys"
 
-import { read, readdirSync } from "node:fs"
+import { closeSync, read, readdirSync } from "node:fs"
 import path from "node:path"
 import type { Terminals } from "@opencode/tui/terminals"
 import { Libc } from "./libc"
@@ -17,12 +17,15 @@ const IN_DELETE_SELF = 0x400
 const IN_IGNORED = 0x8000
 const IN_CLOEXEC = 0o2000000
 
+export type Watch = Terminals.Keys & { readonly close: () => void }
+
 /** Starts to watch; undefined where the system can't, and then a terminal's own read time has to do. */
-export async function watch(): Promise<Terminals.Keys | undefined> {
+export async function watch(): Promise<Watch | undefined> {
   if (process.platform !== "linux") return undefined
   const inotify = await Libc.open({
     inotify_init1: { args: ["i32"], returns: "i32" },
     inotify_add_watch: { args: ["i32", "ptr", "u32"], returns: "i32" },
+    inotify_rm_watch: { args: ["i32", "i32"], returns: "i32" },
   })
   const fd = inotify?.inotify_init1(IN_CLOEXEC) ?? -1
   if (inotify === undefined || fd < 0) return undefined
@@ -36,12 +39,38 @@ export async function watch(): Promise<Terminals.Keys | undefined> {
     if (id >= 0) known.set(id, { tty, since: Date.now() })
   }
   const folder = add(FOLDER, IN_CREATE)
-  if (folder < 0) return undefined
+  if (folder < 0) {
+    try {
+      closeSync(fd)
+    } catch {}
+    return undefined
+  }
   readdirSync(FOLDER).forEach(terminal)
 
+  const state = { closed: false, reading: false }
+  const finish = () => {
+    known.clear()
+    try {
+      closeSync(fd)
+    } catch {}
+  }
+  const close = () => {
+    if (state.closed) return
+    state.closed = true
+    const watches = [folder, ...known.keys()]
+    known.clear()
+    // Removing a watch queues IN_IGNORED on fd, waking a pending read() so its callback closes fd without racing.
+    for (const wd of watches) inotify.inotify_rm_watch(fd, wd)
+    if (!state.reading) finish()
+  }
+
   const buffer = Buffer.alloc(64 * 1024)
-  const next = () =>
+  const next = () => {
+    if (state.closed) return finish()
+    state.reading = true
     read(fd, buffer, 0, buffer.length, null, (error, length) => {
+      state.reading = false
+      if (state.closed) return finish()
       // Without its events a time would only grow old and say no for good.
       if (error) return known.clear()
       const now = Date.now()
@@ -53,8 +82,10 @@ export async function watch(): Promise<Terminals.Keys | undefined> {
       }
       next()
     })
+  }
   next()
-  return (tty) => [...known.values()].find((one) => one.tty === tty)
+  const lookup: Terminals.Keys = (tty) => [...known.values()].find((one) => one.tty === tty)
+  return Object.assign(lookup, { close })
 }
 
 /** struct inotify_event: the watch, the mask, a cookie and the length of the name, padded with zeros, that follows. */

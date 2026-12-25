@@ -35,7 +35,7 @@ import { footerStatuslinePolicy } from "./footer.width"
 import { Keymap } from "../context/keymap"
 import { createTuiClipboard, type OwnedClipboardService } from "../clipboard"
 import { type AskClipboard, createElsewhere, outside } from "../clipboard-elsewhere"
-import { pastesFromElsewhere } from "../config"
+import { pastesFromElsewhere, watchConfigFile, type Config } from "../config"
 import type { ClipboardService } from "../context/clipboard"
 import { modelInfo } from "./variant.shared"
 import { monoShortcut } from "./mono"
@@ -106,6 +106,7 @@ type RunFooterViewProps = {
   history?: () => RunPrompt[]
   clipboard?: Pick<ClipboardService, "read">
   askClipboard?: AskClipboard
+  config?: Partial<Pick<Config.Interface, "path" | "get">>
   onSubmit: (input: RunPrompt) => boolean | Promise<boolean>
   onPermissionReply: (input: PermissionReply) => void | Promise<void>
   onFormReply: (input: FormReply) => void | Promise<void>
@@ -366,17 +367,36 @@ export function RunFooterView(props: RunFooterViewProps) {
   }
   const [promptRows, setPromptRows] = createSignal(1)
   const [stopPaste, setStopPaste] = createSignal<() => void>()
-  const elsewhere = pastesFromElsewhere(props.tuiConfig) ? props.askClipboard : undefined
+  const [elsewhereOn, setElsewhereOn] = createSignal(pastesFromElsewhere(props.tuiConfig))
+  if (props.config?.path && props.config.get) {
+    const readConfig = props.config.get
+    let pending: Promise<unknown> = Promise.resolve()
+    const watchers = watchConfigFile(props.config.path, () => {
+      pending = pending
+        .then(() => readConfig())
+        .then((info) => {
+          const next = pastesFromElsewhere(info)
+          setElsewhereOn(next)
+          if (!next) stopPaste()?.()
+        })
+        .catch(() => {})
+    })
+    onCleanup(() => watchers.forEach((watcher) => watcher?.close()))
+  }
   let host: OwnedClipboardService | undefined
   onCleanup(() => void host?.dispose().catch(() => {}))
-  const personClipboard = elsewhere && {
-    read: createElsewhere({
-      own: () => (host ??= createTuiClipboard(renderer)).read(),
-      ask: elsewhere,
+  const own = () => (host ??= createTuiClipboard(renderer)).read()
+  const elsewhere =
+    props.askClipboard &&
+    createElsewhere({
+      own,
+      ask: props.askClipboard,
       outside,
       say: props.onStatus,
       waiting: (stop) => setStopPaste(() => stop),
-    }),
+    })
+  const personClipboard = elsewhere && {
+    read: () => (elsewhereOn() ? elsewhere() : own()),
   }
   Keymap.createLayer(() => ({
     priority: 100,

@@ -25,6 +25,7 @@
 // two-press pattern where the first press shows a hint and the second press
 // within 5 seconds actually fires the action.
 import type { AskClipboard } from "../clipboard-elsewhere"
+import type { Config } from "../config"
 import { CliRenderEvents, type CliRenderer, type CliRendererExternalOutputEvent } from "@opentui/core"
 import { render } from "@opentui/solid"
 import { batch, createComponent, createSignal, type Accessor, type Setter } from "solid-js"
@@ -81,6 +82,7 @@ type RunFooterOptions = {
   readFile?: ReadPicture
   /** The clipboard of the computer the person sits at, through the service. */
   askClipboard?: AskClipboard
+  config?: Partial<Pick<Config.Interface, "path" | "get">>
   agents: RunAgent[]
   references: RunReference[]
   wrote?: boolean
@@ -344,6 +346,7 @@ export class RunFooter implements FooterApi {
               queuedPrompts: footer.queuedPrompts,
               findFiles: options.findFiles,
               askClipboard: options.askClipboard,
+              config: options.config,
               agents: footer.agents,
               references: footer.references,
               commands: footer.commands,

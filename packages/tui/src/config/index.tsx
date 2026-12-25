@@ -8,7 +8,7 @@ import { Effect, Option, Schema } from "effect"
 import { createContext, createMemo, onCleanup, type JSX, useContext } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { safeWatch } from "../util/watch"
-import { existsSync, lstatSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
 import path from "path"
 import { TuiKeybind } from "./keybind"
 
@@ -561,7 +561,7 @@ export function ConfigProvider(props: {
     return save
   }
   const watchers = host?.path
-    ? watchFile(host.path, () => {
+    ? watchConfigFile(host.path, () => {
         pending = pending
           .then(() => host.get())
           .then(apply)
@@ -575,7 +575,10 @@ export function ConfigProvider(props: {
 }
 
 // Editing a symlinked file's target changes nothing in the link's directory, so also watch the target's directory.
-function watchFile(file: string, reload: () => void) {
+export function watchConfigFile(file: string, reload: () => void) {
+  try {
+    mkdirSync(path.dirname(file), { recursive: true })
+  } catch {}
   const watcher = safeWatch(path.dirname(file), reload)
   if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || !existsSync(file)) return [watcher]
   const target = realpathSync(file)

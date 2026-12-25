@@ -3,6 +3,8 @@ import { describe, expect, test } from "bun:test"
 import { crc32, deflateSync } from "node:zlib"
 import type { PacerReview, PacerReviewWaiting } from "@opencode/client"
 import { useToast, type ToastContext } from "../../src/ui/toast"
+import { markBox } from "../../src/review/labels"
+import { viewOf } from "../../src/review/marks"
 import { openReview } from "../../src/review/open"
 import { ReviewKeys, SidebarReview } from "../../src/review/sidebar"
 import { AFTER_STEP_MS, AHEAD_AGAIN_MS, WAITING_MS } from "../../src/review/store"
@@ -2454,5 +2456,152 @@ describe("the sidebar's Review section", () => {
     await Bun.sleep(50)
     expect(fake.calls.filter((call) => call.path.includes("review"))).toEqual([])
     expect(await setup.frame(() => true)).not.toContain("Review")
+  })
+})
+
+// Workspace task nx3exdf85g10: labels of agents' notes covered each other (58.png at 191 × 48) and their own mark
+// (14.png at 80 × 24).
+describe("note labels on a picture", () => {
+  const WIDE = { sha256: "a".repeat(64), mime: "image/png", width: 1350, height: 900 }
+  const COMPARE = { sha256: "b".repeat(64), mime: "image/png", width: 1350, height: 900 }
+
+  /** Where `text` stands on the drawn frame, or undefined if missing or partly covered. */
+  const find = (frame: string, text: string) => {
+    const rows = frame.split("\n")
+    const row = rows.findIndex((line) => line.includes(text))
+    if (row === -1) return undefined
+    return { row, column: columnOf(rows[row]!, text) }
+  }
+
+  async function withNotes(
+    size: { width: number; height: number },
+    notes: PacerReview["rounds"][number]["notes"],
+  ) {
+    const made = await screen(size)
+    const first = review().rounds[0]!
+    made.fake.review.reviews[TASK] = review({
+      rounds: [
+        {
+          ...first,
+          items: [
+            {
+              n: 1,
+              kind: "picture",
+              name: "view-1.png",
+              comment: "The warning light now reads at a glance, and the car behind it stays quiet.",
+              file: WIDE,
+              compare: COMPARE,
+              compareName: "before-view-1.png",
+              compareComment: "As it was before this change.",
+            },
+          ],
+          notes,
+        },
+      ],
+    })
+    openReview(made.setup.dialog, { sessionID: CHAT, task: TASK })
+    return made
+  }
+
+  for (const [width, height] of [
+    [191, 48],
+    [127, 48],
+    [80, 24],
+  ] as const)
+    test(`two close notes side by side at ${width} × ${height}: both labels read whole, neither covers the other or its mark`, async () => {
+      const { setup } = await withNotes(
+        { width, height },
+        [
+          { id: "n1", item: 1, pane: "result", text: "Look here, 1.", by: "Harbour streets", x: 60, y: 60, w: 80, h: 60 },
+          { id: "n2", item: 1, pane: "result", text: "Look here, 2.", by: "Harbour streets", x: 150, y: 60, w: 80, h: 60 },
+        ],
+      )
+      await using _ = setup
+      const one = " 1 Harbour streets · Look here… "
+      const two = " 2 Harbour streets · Look here… "
+      const frame = await setup.frame((frame) => frame.includes("view-1.png") && frame.includes("2 Harbour streets"))
+      const first = find(frame, one)
+      const second = find(frame, two)
+      expect(first, `label 1 whole at ${width}×${height}`).toBeDefined()
+      expect(second, `label 2 whole at ${width}×${height}`).toBeDefined()
+      expect(first!.row !== second!.row || first!.column + one.length <= second!.column || second!.column + two.length <= first!.column).toBe(true)
+
+      // Cycling through notes with Tab and hovering must not shift any label's cell.
+      setup.app.mockInput.pressTab()
+      await setup.frame((frame) => frame.includes("Enter  edit"))
+      const afterTab1 = setup.app.captureCharFrame()
+      expect(find(afterTab1, one)).toEqual(first)
+      expect(find(afterTab1, two)).toEqual(second)
+      setup.app.mockInput.pressTab()
+      await setup.app.renderOnce()
+      const afterTab2 = setup.app.captureCharFrame()
+      expect(find(afterTab2, one)).toEqual(first)
+      expect(find(afterTab2, two)).toEqual(second)
+      await setup.app.mockMouse.moveTo(first!.column + 2, first!.row)
+      await setup.app.renderOnce()
+      const afterHover = setup.app.captureCharFrame()
+      expect(find(afterHover, one)).toEqual(first)
+      expect(find(afterHover, two)).toEqual(second)
+    })
+
+  test("at 80 × 24 a note near the picture's upper edge keeps its label off its own mark and below the words", async () => {
+    const { setup } = await withNotes(
+      { width: 80, height: 24 },
+      [{ id: "n1", item: 1, pane: "result", text: "Look here, 1.", by: "Harbour streets", x: 60, y: 60, w: 80, h: 60 }],
+    )
+    await using _ = setup
+    const text = " 1 Harbour streets · Look here… "
+    const frame = await setup.frame((frame) => frame.includes("view-1.png") && frame.includes(text))
+    const rows = frame.split("\n")
+    const paneTop = rows.findIndex((line) => line.includes("Result · view-1.png"))
+    const wordsEnd = paneTop + 2
+    const label = find(frame, text)!
+    expect(label.row).toBeGreaterThanOrEqual(wordsEnd)
+    // Mark's own cells in the pane (76 × 14, 2 rows of words): must not overlap the label row.
+    const cellSize = { width: 10, height: 21 }
+    const view = viewOf({ width: 1350, height: 900 }, { width: 76 * 10, height: 14 * 21 }, 1, { x: 0.5, y: 0.5 }, 2 * 21)
+    const box = markBox(view, cellSize, { x: 60, y: 60, w: 80, h: 60 })
+    const labelPaneRow = label.row - paneTop
+    const overlapsBoxRow = labelPaneRow >= box.top && labelPaneRow < box.top + box.height
+    const labelPaneCol = label.column - AT.x
+    const overlapsBoxCol = labelPaneCol < box.left + box.width && box.left < labelPaneCol + text.length
+    expect(overlapsBoxRow && overlapsBoxCol).toBe(false)
+  })
+
+  test("when many notes crowd 80 × 24 none disappears silently, and selecting or hovering one shows it whole on top without shifting others", async () => {
+    // 28 notes in a 76 × 14 pane (12 rows below words, at most 2 full 32-col labels per row = 24 slots): forces crowding.
+    const notes = Array.from({ length: 28 }, (_, i) => ({
+      id: `n${i + 1}`,
+      item: 1,
+      pane: "result",
+      text: `note number ${i + 1} has words`,
+      by: "Harbour streets",
+      x: 60 + (i % 7) * 160,
+      y: 60 + Math.floor(i / 7) * 200,
+      w: 80,
+      h: 60,
+    }))
+    const { setup } = await withNotes({ width: 80, height: 24 }, notes)
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("view-1.png") && frame.includes("1 Harbour streets"))
+    // Every note's number is visible on the screen (nothing disappears silently).
+    for (let i = 1; i <= 28; i++) expect(frame, `note ${i} visible`).toContain(` ${i}`)
+    // Snapshot the first label's position, then Tab -> Shift+Tab to select note 28: label 1 stays put, and note 28 shows whole.
+    const firstPos = find(frame, " 1 Harbour streets · note numb… ")
+    expect(firstPos).toBeDefined()
+    setup.app.mockInput.pressTab()
+    await setup.frame((frame) => frame.includes("Enter  edit"))
+    setup.app.mockInput.pressTab({ shift: true })
+    const lastFull = " 28 Harbour streets · note num… "
+    const afterSelect = await setup.frame((frame) => frame.includes(lastFull))
+    expect(find(afterSelect, " 1 Harbour streets · note numb… ")).toEqual(firstPos)
+    // Deselect (Esc), then hover note 28's badge: it shows whole on top again without shifting label 1.
+    setup.app.mockInput.pressEscape()
+    const unselected = await setup.frame((frame) => !frame.includes("Enter  edit"))
+    const badge28 = find(unselected, " 28")
+    expect(badge28).toBeDefined()
+    await setup.app.mockMouse.moveTo(badge28!.column + 1, badge28!.row)
+    const afterHover = await setup.frame((frame) => frame.includes(lastFull))
+    expect(find(afterHover, " 1 Harbour streets · note numb… ")).toEqual(firstPos)
   })
 })

@@ -11,6 +11,8 @@ import {
 import { createEffect, createMemo, For, Index, Show } from "solid-js"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
+import { stringWidth } from "../util/string-width"
+import { markBox, placeLabels, wholeLabel } from "./labels"
 import { cellOf, shapePoints, toRoom, viewOf, type Point, type Rgb, type Shape, type Stroke, type View } from "./marks"
 import { firstWords } from "./notes"
 import { MarkedPicture } from "./picture"
@@ -73,6 +75,7 @@ export function PicturePane(props: {
   /** Rows of the words over both of two pictures side by side: each starts under the longer ones. */
   readonly clear: number
   readonly editing?: string
+  readonly hovered?: string
   readonly menu?: { readonly id: string; readonly at: Point }
   readonly onTextarea: (textarea: TextareaRenderable) => void
   readonly onMouse: (kind: MouseKind, cell: Point, view: View) => void
@@ -138,26 +141,48 @@ export function PicturePane(props: {
   const local = (event: MouseEvent): Point => [event.x - (root?.screenX ?? 0), event.y - (root?.screenY ?? 0)]
   const mouse = (kind: MouseKind) => (event: MouseEvent) => props.onMouse(kind, local(event), view())
 
-  // Each label just above its mark's top left (an outline's top point), inside the pane.
+  // Each label placed near its mark (above, else below, else beside), avoiding neighbours, its own mark, and the words
+  // over the pane; places depend only on the marks, the picture and the pane, never on selection or hover.
   const labels = createMemo(() => {
-    if (!props.labels) return []
+    if (!props.labels || props.columns <= 0 || props.rows <= 0) return []
     const cell = terminal.cell()
-    return props.marks.flatMap((mark) => {
-      const top = mark.shape.points
+    const current = view()
+    const maxWidth = Math.min(32, props.columns < 4 ? props.columns : Math.max(3, props.columns - 1))
+    const byId = new Map<
+      string,
+      {
+        readonly mark: PaneMark & { readonly shape: Shape }
+        readonly words: string
+        readonly badge: string
+        readonly fullText: string
+        readonly fullWidth: number
+      }
+    >()
+    const inputs = props.marks.map((mark) => {
+      const box = markBox(current, cell, mark.shape)
+      const anchorPoint = mark.shape.points
         ? mark.shape.points.reduce((best, point) => (point[1] < best[1] ? point : best))
         : ([mark.shape.x, mark.shape.y] as const)
-      const [column, row] = cellOf(view(), cell, top)
-      // A mark zoomed out of the pane's view shows no label.
-      if (column < 0 || column >= props.columns || row < 0 || row > props.rows) return []
+      const [anchor] = cellOf(current, cell, anchorPoint)
       const words = `${mark.number}${mark.by ? ` ${mark.by}` : ""}${mark.text.trim() ? ` · ${mark.text}` : ""}`
-      const width = Math.min(32, Math.max(3, props.columns - 1))
-      const text = ` ${firstWords(words, width - 2)} `
-      const left = Math.max(0, Math.min(props.columns - text.length, column))
-      const above = Math.max(0, Math.min(props.rows - 1, row - 1))
-      // One that would fall under the words over the pane goes just below them.
-      const under = covered()
-      const hidden = under && above < under.height && left < under.width
-      return [{ mark, text, left, top: hidden ? Math.min(props.rows - 1, under.height) : above }]
+      const badge = ` ${mark.number} `
+      const fullText = ` ${firstWords(words, maxWidth - 2)} `
+      const fullWidth = Math.max(1, Math.min(props.columns, stringWidth(fullText)))
+      const minWidth = Math.min(fullWidth, stringWidth(badge))
+      byId.set(mark.id, { mark, words, badge, fullText, fullWidth })
+      return { id: mark.id, box, anchor, width: fullWidth, minWidth }
+    })
+    const under = covered()
+    const obstacle = under ? { left: 0, top: 0, width: under.width, height: under.height } : undefined
+    return placeLabels(inputs, { columns: props.columns, rows: props.rows }, obstacle).map((placed) => {
+      const info = byId.get(placed.id)!
+      const text =
+        placed.width >= info.fullWidth
+          ? info.fullText
+          : placed.width <= info.badge.length
+            ? info.badge.slice(0, placed.width)
+            : ` ${firstWords(info.words, placed.width - 2)} `
+      return { mark: info.mark, placed, text, fullText: info.fullText, fullWidth: info.fullWidth }
     })
   })
 
@@ -232,26 +257,31 @@ export function PicturePane(props: {
         />
       </Show>
       <For each={labels()}>
-        {(label) => (
-          <box
-            position="absolute"
-            left={label.left}
-            top={label.top}
-            height={1}
-            zIndex={2}
-            backgroundColor={colours.mark(label.mark)}
-            onMouseDown={(event: MouseEvent) => {
-              event.stopPropagation()
-              props.onLabel(label.mark.id, event.button === 2 ? "right" : "click")
-            }}
-            onMouseOver={() => props.onLabel(label.mark.id, "over")}
-            onMouseOut={() => props.onLabel(label.mark.id, "out")}
-          >
-            <text fg={theme.background.base} wrapMode="none" selectable={false}>
-              {label.text}
-            </text>
-          </box>
-        )}
+        {(label) => {
+          const hovered = () => props.hovered === label.mark.id
+          const active = () => label.mark.lit || hovered()
+          const place = () => (active() ? wholeLabel(label.placed, label.fullWidth, props.columns) : label.placed)
+          return (
+            <box
+              position="absolute"
+              left={place().left}
+              top={place().top}
+              height={1}
+              zIndex={hovered() ? 4 : label.mark.lit ? 3 : 2}
+              backgroundColor={colours.mark(label.mark)}
+              onMouseDown={(event: MouseEvent) => {
+                event.stopPropagation()
+                props.onLabel(label.mark.id, event.button === 2 ? "right" : "click")
+              }}
+              onMouseOver={() => props.onLabel(label.mark.id, "over")}
+              onMouseOut={() => props.onLabel(label.mark.id, "out")}
+            >
+              <text fg={theme.background.base} wrapMode="none" selectable={false}>
+                {active() ? label.fullText : label.text}
+              </text>
+            </box>
+          )
+        }}
       </For>
       <For each={digits()}>
         {(one) => (
@@ -275,7 +305,7 @@ export function PicturePane(props: {
             top={open().top}
             width={open().width}
             height={open().height}
-            zIndex={3}
+            zIndex={6}
             border
             borderColor={theme.text.formfield.focused}
             backgroundColor={theme.background.base}
@@ -300,7 +330,7 @@ export function PicturePane(props: {
             left={Math.max(0, Math.min(props.columns - 14, menu().at[0]))}
             top={Math.max(0, Math.min(props.rows - 1, menu().at[1]))}
             height={1}
-            zIndex={4}
+            zIndex={7}
             backgroundColor={theme.background.raised.high}
             onMouseDown={(event: MouseEvent) => {
               event.stopPropagation()
@@ -365,7 +395,7 @@ export function WordsOver(props: {
       left={0}
       top={0}
       width={longer() && props.opened.open ? props.width : undefined}
-      zIndex={3}
+      zIndex={5}
       backgroundColor={theme.background.base}
       paddingRight={1}
       {...(longer() ? onWords(props.opened) : {})}

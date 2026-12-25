@@ -184,7 +184,7 @@ const layer = Layer.effect(
 
     const emit = Effect.fn("PhoneAttention.emit")(function* (notice: Notice) {
       const now = yield* Clock.currentTimeMillis
-      if (!first(notice.key, now)) return
+      if (!first.take(notice.key, now)) return
       for (const listener of listeners) {
         yield* listener(notice).pipe(Effect.ignoreCause({ log: "Warn", message: "PhoneAttention listener failed" }))
       }
@@ -435,7 +435,13 @@ const layer = Layer.effect(
         })
       }),
     )
-    const unsubSettled = yield* pacerReviews.onSettled((keys, time) => clear({ ids: keys, time }))
+    // The same task may wait again right after it was answered: that is told anew.
+    const unsubSettled = yield* pacerReviews.onSettled((keys, time) =>
+      Effect.suspend(() => {
+        for (const key of keys) first.forget(key)
+        return clear({ ids: keys, time })
+      }),
+    )
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         unsubWaiting()
@@ -560,13 +566,16 @@ function normalizeText(input: string | undefined, fallback: string, limit: numbe
 
 function createFirsts() {
   const known = new Map<string, number>()
-  return (key: string, now: number) => {
-    for (const [id, until] of known) if (until <= now) known.delete(id)
-    if (known.has(key)) return false
-    const oldest = known.keys().next()
-    if (known.size >= REMEMBERED && !oldest.done) known.delete(oldest.value)
-    known.set(key, now + KEYED_MS)
-    return true
+  return {
+    take: (key: string, now: number) => {
+      for (const [id, until] of known) if (until <= now) known.delete(id)
+      if (known.has(key)) return false
+      const oldest = known.keys().next()
+      if (known.size >= REMEMBERED && !oldest.done) known.delete(oldest.value)
+      known.set(key, now + KEYED_MS)
+      return true
+    },
+    forget: (key: string) => void known.delete(key),
   }
 }
 

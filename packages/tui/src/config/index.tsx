@@ -12,10 +12,93 @@ import { existsSync, lstatSync, realpathSync } from "node:fs"
 import path from "path"
 import { TuiKeybind } from "./keybind"
 
+export type ConfigProblem =
+  | {
+      readonly kind: "parse"
+      readonly file: string
+      readonly line: number
+      readonly column: number
+      readonly reason: string
+      readonly key: string
+    }
+  | {
+      readonly kind: "value"
+      readonly file: string
+      readonly setting: string
+      readonly actual: string
+      readonly expected: string
+      readonly key: string
+    }
+
+export type ConfigProblemListener = (problems: readonly ConfigProblem[]) => void
+
 export interface Interface {
   readonly path?: string
   readonly get: () => Promise<Info>
   readonly update: (update: (draft: any) => void) => Promise<Info>
+  readonly onProblem?: (listener: ConfigProblemListener) => () => void
+}
+
+export function formatConfigProblemLine(problem: ConfigProblem) {
+  if (problem.kind === "parse") return `${problem.file}:${problem.line}: could not read JSON (${problem.reason}).`
+  if (!problem.setting) return `${problem.file}: invalid config (${problem.actual}); takes ${problem.expected}.`
+  return `${problem.file}: invalid setting ${problem.setting} (${problem.actual}); takes ${problem.expected}.`
+}
+
+export function formatConfigToast(problems: readonly ConfigProblem[]) {
+  if (!problems.length) return undefined
+  const parseProblem = problems.find((problem) => problem.kind === "parse")
+  if (parseProblem)
+    return {
+      variant: "error" as const,
+      title: "Could not read cli.json",
+      message: `Line ${parseProblem.line}: ${parseProblem.reason}. Previous settings kept.`,
+      duration: 8000,
+    }
+  const valueProblems = problems.filter((problem) => problem.kind === "value")
+  const shown = valueProblems
+    .slice(0, 3)
+    .map((problem) =>
+      problem.setting
+        ? `${problem.setting} is ${problem.actual}; takes ${problem.expected}.`
+        : `File is ${problem.actual}; takes ${problem.expected}.`,
+    )
+  if (valueProblems.length > 3) shown.push(`+${valueProblems.length - 3} more invalid setting(s).`)
+  return {
+    variant: "warning" as const,
+    title: valueProblems.length === 1 ? "Invalid setting in cli.json" : "Invalid settings in cli.json",
+    message: shown.join("\n"),
+    duration: 8000,
+  }
+}
+
+export function createProblemBuffer(subscribe?: Interface["onProblem"]) {
+  const pending: ConfigProblem[] = []
+  let listener: ConfigProblemListener | undefined
+  const unsubscribe = subscribe?.((problems) => {
+    if (!problems.length) return
+    if (listener) {
+      listener(problems)
+      return
+    }
+    pending.push(...problems)
+  })
+  return {
+    onProblem(next: ConfigProblemListener) {
+      listener = next
+      if (pending.length) {
+        const queued = pending.splice(0, pending.length)
+        next(queued)
+      }
+      return () => {
+        if (listener === next) listener = undefined
+      }
+    },
+    dispose() {
+      listener = undefined
+      unsubscribe?.()
+    },
+  }
 }
 
 export const AttentionSoundName = Schema.Literals([
@@ -538,6 +621,7 @@ const ConfigContext = createContext<{
   data: Resolved
   path?: string
   update: Interface["update"]
+  onProblem: (listener: ConfigProblemListener) => () => void
 }>()
 
 export function ConfigProvider(props: {
@@ -548,6 +632,7 @@ export function ConfigProvider(props: {
 }) {
   const [config, setConfig] = createStore(props.config)
   const host = props.service
+  const problems = createProblemBuffer(host?.onProblem)
   const apply = (info: Info) => setConfig(reconcile(resolve(info, props.options ?? { terminalSuspend: true })))
   let pending: Promise<unknown> = Promise.resolve()
   const update: Interface["update"] = async (update) => {
@@ -568,9 +653,14 @@ export function ConfigProvider(props: {
           .catch(() => {})
       })
     : []
-  onCleanup(() => watchers.forEach((watcher) => watcher?.close()))
+  onCleanup(() => {
+    problems.dispose()
+    watchers.forEach((watcher) => watcher?.close())
+  })
   return (
-    <ConfigContext.Provider value={{ data: config, path: host?.path, update }}>{props.children}</ConfigContext.Provider>
+    <ConfigContext.Provider value={{ data: config, path: host?.path, update, onProblem: problems.onProblem }}>
+      {props.children}
+    </ConfigContext.Provider>
   )
 }
 

@@ -81,3 +81,62 @@ test("ConfigProblemToast shows startup and live config problems via Toast withou
     app.renderer.destroy()
   }
 })
+
+test("createProblemBuffer delivers startup problems emitted before ConfigProblemToast mounts", async () => {
+  const { createProblemBuffer } = await import("../src/config")
+  const { ConfigProblemToast } = await import("../src/component/config-problem-toast")
+  let emit: ((problems: readonly any[]) => void) | undefined
+  const buffer = createProblemBuffer((cb) => {
+    emit = cb
+    return () => {
+      if (emit === cb) emit = undefined
+    }
+  })
+
+  // Emit before the TUI renders (as happens during Tui.run's initial input.config.get())
+  emit!([
+    {
+      kind: "value",
+      file: "/tmp/cli.json",
+      setting: "theme.mode",
+      actual: '"purple"',
+      expected: '"system", "dark", or "light"',
+      key: 'value:theme.mode:"purple"',
+    },
+  ])
+
+  let toast: ToastContext | undefined
+  function Capture() {
+    const t = useToast()
+    onMount(() => (toast = t))
+    return null
+  }
+
+  const app = await testRender(
+    () => (
+      <ConfigProvider
+        config={resolve({}, { terminalSuspend: true })}
+        service={{ get: async () => ({}), update: async () => ({}), onProblem: buffer.onProblem }}
+      >
+        <ToastProvider>
+          <ThemeProvider mode="dark" source={emptyThemeSource()}>
+            <Capture />
+            <ConfigProblemToast />
+            <Toast />
+          </ThemeProvider>
+        </ToastProvider>
+      </ConfigProvider>
+    ),
+    { width: 90, height: 15 },
+  )
+
+  try {
+    await app.waitFor(() => toast?.currentToast !== null && toast?.currentToast !== undefined)
+    expect(toast!.currentToast?.variant).toBe("warning")
+    expect(toast!.currentToast?.message).toContain("theme.mode")
+    expect(toast!.currentToast?.message).toContain('"purple"')
+  } finally {
+    buffer.dispose()
+    app.renderer.destroy()
+  }
+})

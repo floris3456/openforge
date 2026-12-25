@@ -20,6 +20,7 @@ test("mini RunFooterView forwards config problems to its notice channel instead 
     interrupt: 0,
     exit: 0,
     usage: undefined,
+    first: false,
   })
   const [view] = createSignal<FooterView>({ type: "prompt" })
   const [subagents] = createSignal<FooterSubagentState>({ tabs: [], details: {}, permissions: [], forms: [] })

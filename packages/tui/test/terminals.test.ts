@@ -56,26 +56,19 @@ test("a terminal counts by what runs in it, and not when it came in over ssh its
   expect(Terminals.running(processes, ["ssh"])).toEqual([])
 })
 
-test("a route with both ssh and docker counts each terminal once and leaves unrelated terminals unchanged", () => {
+test("a process that leads there by its command counts its terminal, once, and no other of its name", () => {
   const processes = [
-    { pid: 1, parent: 0, program: "systemd" },
     { pid: 10, parent: 1, program: "ghostty" },
     { pid: 11, parent: 10, program: "docker", tty: "/dev/pts/0" },
     { pid: 12, parent: 10, program: "ssh", tty: "/dev/pts/1" },
-    { pid: 13, parent: 10, program: "vim", tty: "/dev/pts/2" },
-    // docker --context spawning ssh on the same terminal: counted once.
-    { pid: 14, parent: 10, program: "docker", tty: "/dev/pts/3" },
-    { pid: 15, parent: 14, program: "ssh", tty: "/dev/pts/3" },
-    { pid: 16, parent: 10, program: "podman", tty: "/dev/pts/4" },
+    { pid: 13, parent: 10, program: "docker", tty: "/dev/pts/2" },
+    { pid: 14, parent: 13, program: "ssh", tty: "/dev/pts/2" },
+    { pid: 20, parent: 1, program: "sshd-session" },
+    { pid: 21, parent: 20, program: "docker", tty: "/dev/pts/3" },
   ]
-  expect(Terminals.running(processes, ["ssh", "docker"])).toEqual(["/dev/pts/0", "/dev/pts/1", "/dev/pts/3"])
-  // For `terminals` (and thus `unseen`), adding "docker" to an "ssh" route adds no extra count over WAYS.
-  const ways = ["ssh", "docker", "podman"]
-  expect(Terminals.running(processes, ["ssh", "docker", ...ways])).toEqual(
-    Terminals.running(processes, ["ssh", ...ways]),
-  )
-  // A local docker route still ignores an unrelated ssh terminal.
-  expect(Terminals.running(processes, ["docker"])).toEqual(["/dev/pts/0", "/dev/pts/3"])
+  expect(Terminals.running(processes, ["ssh"])).toEqual(["/dev/pts/1", "/dev/pts/2"])
+  expect(Terminals.running(processes, ["ssh"], [13, 21])).toEqual(["/dev/pts/1", "/dev/pts/2"])
+  expect(Terminals.running(processes, ["ssh"], [11])).toEqual(["/dev/pts/0", "/dev/pts/1", "/dev/pts/2"])
 })
 
 test("a terminal from outside is one ssh or the container's host opened, not one of tmux here", () => {

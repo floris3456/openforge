@@ -67,6 +67,34 @@ describe("the player's clipboard", () => {
     expect(PlayerClipboard.programs({ via: ["/usr/bin/docker", "exec", "-i", "box"] })).toEqual(["docker"])
     expect(PlayerClipboard.programs(undefined)).toEqual(["openforge", "tmux"])
   })
+
+  test("a paste being answered when the setting goes off hands over nothing", async () => {
+    const deferred = Promise.withResolvers<Read>()
+    const disposed = { count: 0 }
+    const clipboard = PlayerClipboard.create({
+      route: { target: "server" },
+      computer: "desk",
+      pressed: async () => ({ here: true, terminals: 1 }),
+      host: () => ({
+        read: () => deferred.promise,
+        dispose: async () => {
+          disposed.count++
+        },
+      }),
+    })
+    expect(await clipboard.asked({ type: "clipboard", id: "1", ask: "where" })).toEqual({
+      type: "where",
+      here: true,
+      terminals: 1,
+    })
+    const pending = clipboard.asked({ type: "clipboard", id: "2", ask: "content" })
+    await Bun.sleep(10)
+    // Switch off while host.read() is still answering.
+    ;(clipboard as { dispose?: () => void }).dispose?.()
+    deferred.resolve(text("secret"))
+    expect(await pending).toEqual({ type: "where", here: false, terminals: 0 })
+    expect(disposed.count).toBeGreaterThanOrEqual(1)
+  })
 })
 
 describe("a relay between its service and its player's clipboard", () => {
@@ -99,5 +127,28 @@ describe("a relay between its service and its player's clipboard", () => {
     older.said({ type: "alive" })
     expect(await older.player()).toBeUndefined()
     expect(await Relay.clipboard(() => {}).player()).toBeUndefined()
+  })
+
+  test("a relay whose player turns clipboard off while a paste waits answers nothing and reports the change", async () => {
+    const relay = Relay.clipboard(() => {})
+    const seen: (string | undefined)[] = []
+    relay.said({ type: "alive", clipboard: "desk" })
+    const initial = await relay.player()
+    expect(initial?.computer).toBe("desk")
+    const control = (relay as unknown as {
+      control?: () => {
+        get: () => typeof initial
+        onChange: (fn: (next: typeof initial) => void) => () => void
+      }
+    }).control?.()
+    expect(control).toBeDefined()
+    control!.onChange((next) => seen.push(next?.computer))
+    const pending = initial!.asked({ type: "clipboard", id: "9", ask: "content" })
+    relay.said({ type: "alive" })
+    expect(await pending).toEqual({ type: "where", here: false, terminals: 0 })
+    expect(control!.get()).toBeUndefined()
+    relay.said({ type: "alive", clipboard: "desk" })
+    expect(control!.get()?.computer).toBe("desk")
+    expect(seen).toEqual([undefined, "desk"])
   })
 })

@@ -978,4 +978,117 @@ describe("the command", () => {
         })
       }),
   )
+
+  it.live(
+    "the helper toggles key watch and clipboard offer live on cli.json rename (off -> on -> off), with notifications continuing without a gap",
+    () =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const server = yield* ServerProcess.start<never, never>({
+          hostname: "127.0.0.1",
+          port: 0,
+          password: "secret",
+          app: { version: "test-version" },
+          database: { path: ":memory:" },
+        })
+        const url = HttpServer.formatAddress(server.address)
+        const api = OpenCode.make({ baseUrl: url, headers: { authorization: `Basic ${btoa("opencode:secret")}` } })
+
+        yield* Effect.promise(async () => {
+          await using dir = await tmpdir()
+          const stateDir = path.join(dir.path, "state", "openforge")
+          const configDir = path.join(dir.path, "config")
+          const cliFile = path.join(configDir, "cli.json")
+          await mkdir(stateDir, { recursive: true })
+          await mkdir(configDir, { recursive: true })
+          await writeFile(
+            path.join(stateDir, ServiceConfig.filename()),
+            JSON.stringify({ url, pid: process.pid, version: "test-version", password: "secret" }),
+          )
+          const replaceConfig = async (on: boolean) => {
+            const temp = `${cliFile}.tmp`
+            await writeFile(temp, JSON.stringify({ experimental: { "clipboard-elsewhere": on } }))
+            await rename(temp, cliFile)
+          }
+          const played = path.join(dir.path, "played.log")
+          const sound = path.join(dir.path, "sound.sh")
+          await writeFile(sound, `#!/bin/sh\necho "$1" >> "${played}"\n`)
+          await chmod(sound, 0o755)
+          const playCount = async () =>
+            (await Bun.file(played).exists())
+              ? (await Bun.file(played).text()).trim().split("\n").filter(Boolean).length
+              : 0
+
+          const child = Bun.spawn([process.execPath, cli, "notify", "--desktop", "--sound-command", sound], {
+            env: isolatedEnv(dir.path, { OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_FILEWATCHER: undefined }),
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+          })
+          const output = { text: "" }
+          try {
+            await within("following line", async () => {
+              await readUntil(child.stdout.getReader(), output, (text) => text.includes("Following"))
+            })
+            const pid = child.pid
+            // 1. Starts off (no cli.json).
+            if (process.platform === "linux") expect(await watchesPts(pid)).toBe(false)
+            expect(await api.experimental.attention.clipboard({ terminals: 1 })).toEqual({
+              type: "unknown",
+              computers: [],
+              players: 0,
+            })
+
+            // 2. Off -> on via atomic rename: begins watching keys and offering clipboard, same process.
+            await replaceConfig(true)
+            await within("clipboard turned on", async () => {
+              for (;;) {
+                const pts = process.platform !== "linux" || (await watchesPts(pid))
+                const ask = await api.experimental.attention.clipboard({ terminals: 1 })
+                if (pts && (ask.type !== "unknown" || ask.players === 1)) return
+                await Bun.sleep(50)
+              }
+            })
+            expect(child.exitCode).toBeNull()
+            const rep1 = await api.experimental.attention.occurrence(
+              occurrence({ key: "ses_live/on", message: "while on" }),
+            )
+            expect(rep1.sound).toBe(true)
+            await within("first sound", async () => {
+              while ((await playCount()) < 1) await Bun.sleep(25)
+            })
+
+            // 3. On -> off via atomic rename: closes key watch, stops offering clipboard, notifications have no gap.
+            await replaceConfig(false)
+            const repDuring = await api.experimental.attention.occurrence(
+              occurrence({ key: "ses_live/during", message: "during switch off" }),
+            )
+            expect(repDuring.sound).toBe(true)
+            await within("clipboard turned off", async () => {
+              for (;;) {
+                const pts = process.platform === "linux" ? await watchesPts(pid) : false
+                const ask = await api.experimental.attention.clipboard({ terminals: 1 })
+                if (!pts && ask.type === "unknown" && ask.players === 0) return
+                await Bun.sleep(50)
+              }
+            })
+            expect(child.exitCode).toBeNull()
+            const rep2 = await api.experimental.attention.occurrence(
+              occurrence({ key: "ses_live/after", message: "after off" }),
+            )
+            expect(rep2.sound).toBe(true)
+            await within("all three sounds", async () => {
+              while ((await playCount()) < 3) await Bun.sleep(25)
+            })
+            expect(await playCount()).toBe(3)
+
+            child.kill("SIGINT")
+            await within("player exit", async () => void (await child.exited))
+          } finally {
+            child.kill("SIGKILL")
+            expect(stopLeftovers(dir.path)).toEqual([])
+          }
+        })
+      }),
+  )
 })

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import { statSync } from "node:fs"
+import { readdir, readFile } from "node:fs/promises"
 import { Keys } from "../src/notify/keys"
 
 test.skipIf(process.platform !== "linux")("a key is seen when it is read, in a terminal opened later too", async () => {
@@ -44,4 +46,23 @@ test("events are read one after another, with a name's padding taken off", () =>
     { watch: 1, mask: 0x100, name: "12" },
     { watch: 4, mask: 1, name: "" },
   ])
+})
+
+test.skipIf(process.platform !== "linux")("closing the watch removes the /dev/pts inotify watch", async () => {
+  const watchesPts = async () => {
+    const ino = statSync("/dev/pts").ino.toString(16)
+    const fds = await readdir("/proc/self/fd").catch(() => [])
+    for (const fd of fds) {
+      const info = await readFile(`/proc/self/fdinfo/${fd}`, "utf8").catch(() => "")
+      if (new RegExp(`^inotify\\b.*\\bino:${ino}\\b`, "m").test(info)) return true
+    }
+    return false
+  }
+  const keys = await Keys.watch()
+  expect(keys).toBeDefined()
+  expect(await watchesPts()).toBe(true)
+  ;(keys as { close?: () => void }).close?.()
+  const deadline = Date.now() + 2_000
+  while ((await watchesPts()) && Date.now() < deadline) await Bun.sleep(20)
+  expect(await watchesPts()).toBe(false)
 })

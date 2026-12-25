@@ -2,6 +2,8 @@
 import { type InputRenderable, type TextareaRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
+import { rename, writeFile } from "node:fs/promises"
+import path from "node:path"
 import { createSignal } from "solid-js"
 import { ElsewhereClipboardProvider, PasteIntoFocused, type AskClipboard } from "../src/clipboard-elsewhere"
 import { ConfigProvider, resolve } from "../src/config"
@@ -12,6 +14,7 @@ import { RunFooterView } from "../src/mini/footer.view"
 import { RUN_THEME_FALLBACK } from "../src/mini/theme"
 import type { FooterState, FooterSubagentState, FooterView } from "../src/mini/types"
 import { ToastProvider, useToast } from "../src/ui/toast"
+import { tmpdir } from "./fixture/fixture"
 import { createApi, createFetch, json } from "./fixture/tui-client"
 import { TestTuiContexts } from "./fixture/tui-environment"
 import { createTuiResolvedConfig } from "./fixture/tui-runtime"
@@ -260,3 +263,125 @@ test("with the switch off or missing, mini's Ctrl+V never asks the service", asy
     restore()
   }
 })
+
+test.skipIf(process.platform === "win32")(
+  "mini picks up changes to cli.json on the next paste, including atomic rename (off -> on -> off)",
+  async () => {
+    const restore = withoutDisplay()
+    await using dir = await tmpdir()
+    const file = path.join(dir.path, "cli.json")
+    const replace = async (value: boolean) => {
+      const temp = `${file}.tmp`
+      await writeFile(temp, JSON.stringify({ experimental: { "clipboard-elsewhere": value } }))
+      await rename(temp, file)
+    }
+    const asked = { count: 0 }
+    const ask: AskClipboard = async () => {
+      asked.count++
+      return {
+        type: "content",
+        computer: "desk",
+        mime: "text/plain",
+        data: Buffer.from(`from desk ${asked.count}`).toString("base64"),
+      }
+    }
+    const config = resolve({}, { terminalSuspend: true })
+    const [state] = createSignal<FooterState>({
+      phase: "idle",
+      status: "",
+      notice: "",
+      model: "gpt-5",
+      usage: undefined,
+      first: false,
+      interrupt: 0,
+      exit: 0,
+    })
+    const [view] = createSignal<FooterView>({ type: "prompt" })
+    const [subagents] = createSignal<FooterSubagentState>({ tabs: [], details: {}, permissions: [], forms: [] })
+    const app = await testRender(
+      () => (
+        <Keymap.Provider config={config}>
+          <RunFooterView
+            directory={() => "/tmp"}
+            findFiles={async () => []}
+            askClipboard={ask}
+            config={{ path: file, get: () => Bun.file(file).json().catch(() => ({})) }}
+            agents={() => []}
+            references={() => []}
+            commands={() => []}
+            providers={() => undefined}
+            currentAgent={() => "Build"}
+            currentAgentID={() => "build"}
+            currentModel={() => undefined}
+            variants={() => []}
+            currentVariant={() => undefined}
+            state={state}
+            view={view}
+            subagent={subagents}
+            theme={() => RUN_THEME_FALLBACK}
+            tuiConfig={config}
+            miniSettings={() => ({
+              thinking: "hide",
+              tools: "show",
+              shell_output: "hide",
+              turn_summary: "show",
+              footer: "show",
+              splash: "show",
+              work_spinner: "block-soft-slide",
+              mono: false,
+            })}
+            mono={false}
+            onSubmit={() => true}
+            onPermissionReply={() => {}}
+            onFormReply={() => {}}
+            onFormCancel={() => {}}
+            onCycle={() => {}}
+            onInterrupt={() => false}
+            onEditorOpen={async () => undefined}
+            onInputClear={() => {}}
+            onExit={() => {}}
+            onAgentSelect={() => {}}
+            onModelSelect={() => {}}
+            onVariantSelect={() => {}}
+            onRows={() => {}}
+            onLayout={() => {}}
+            onStatus={() => {}}
+            onMiniSettingChange={() => {}}
+          />
+        </Keymap.Provider>
+      ),
+      { width: 100, height: 8, kittyKeyboard: true },
+    )
+    const paste = async () => {
+      app.mockInput.pressKey("v", { ctrl: true })
+      await Bun.sleep(20)
+      await app.renderOnce()
+    }
+    try {
+      await app.renderOnce()
+      // Initially off: Ctrl+V does not ask the service.
+      await paste()
+      expect(asked.count).toBe(0)
+
+      // Off -> on via atomic rename: next paste asks the service.
+      await replace(true)
+      const onDeadline = Date.now() + 3_000
+      while (asked.count === 0 && Date.now() < onDeadline) {
+        await Bun.sleep(50)
+        await paste()
+      }
+      expect(asked.count).toBe(1)
+      expect(app.renderer.currentFocusedEditor?.plainText).toContain("from desk 1")
+
+      // On -> off via atomic rename: next paste no longer asks the service.
+      await replace(false)
+      await Bun.sleep(150)
+      const before = asked.count
+      await paste()
+      expect(asked.count).toBe(before)
+    } finally {
+      app.renderer.destroy()
+      restore()
+    }
+  },
+)

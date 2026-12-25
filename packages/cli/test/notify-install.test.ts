@@ -25,6 +25,7 @@ exit 1
 
 const SYSTEMCTL = `#!/bin/sh
 echo "systemctl $*" >> "$STANDIN_LOG"
+if [ -f "$STANDIN_STATE/refuse" ]; then echo "Failed to connect to user scope bus" >&2; exit 1; fi
 [ "$2" = is-active ] || exit 0
 if [ -f "$STANDIN_STATE/crash" ]; then echo activating; exit 3; fi
 echo active
@@ -264,6 +265,36 @@ WantedBy=default.target
 })
 
 describe("installing and removing", () => {
+  test("the installed players are read back as they were given, on both systems", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      await using root = await tmpdir()
+      const machine: Install.Machine = {
+        platform,
+        home: root.path,
+        data: path.join(root.path, "data"),
+        state: path.join(root.path, "state"),
+        config: path.join(root.path, "config"),
+        uid: 1,
+        env: { PATH: "/bin" },
+      }
+      expect(await Install.installed(machine)).toEqual([])
+      const players = [
+        { route: { type: "ssh", target: "me@desk" }, volume: 0.2 },
+        { route: { type: "via", command: ["docker", "exec", "-i", "Box", "env", 'A=$x%y"&<z'] }, volume: 1 },
+      ] satisfies { route: Install.Route; volume: number }[]
+      const local = { route: { type: "local" }, volume: 0.4 } as const
+      for (const player of [...players, local]) {
+        const { file } = Install.names(machine, player.route)
+        await mkdir(path.dirname(file), { recursive: true })
+        const full = { ...player, desktop: true, verbose: false }
+        await writeFile(file, platform === "darwin" ? Install.plist(machine, full) : Install.unit(machine, full))
+      }
+      await writeFile(path.join(path.dirname(Install.names(machine, local.route).file), "other.service"), "ExecStart=x")
+      const read = await Install.installed(machine)
+      expect(read.toSorted((a, b) => a.volume - b.volume)).toEqual(players)
+    }
+  })
+
   posix("on macOS: bootstrapped in the user's GUI domain, checked, replaced in place, removed", async () => {
     await using dir = await tmpdir()
     const at = await machineAt(dir.path, "darwin")
@@ -522,6 +553,17 @@ describe("the command", () => {
     expect(result.stderr).toEndWith(
       "  Remove  openforge notify --uninstall\nThe last lines of its log:\nError: no sound\n",
     )
+  })
+
+  test.skipIf(process.platform !== "linux")("--install says what the service manager refused", async () => {
+    await using dir = await tmpdir()
+    await layOut(dir.path, path.join(dir.path, "data", "openforge"), ["0.0.20"], "0.0.20")
+    await mkdir(path.join(dir.path, "standin-state"), { recursive: true })
+    await writeFile(path.join(dir.path, "standin-state", "refuse"), "")
+    const result = await run(dir.path, ["notify", "--install"])
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain("exited with 1: Failed to connect to user scope bus")
+    expect(result.stderr).not.toContain("An error occurred in Effect")
   })
 
   test.skipIf(process.platform === "win32")("--install refuses what it can't do, and installs nothing", async () => {

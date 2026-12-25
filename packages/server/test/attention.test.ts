@@ -213,3 +213,108 @@ it.live("a claim of a batch the service didn't tell is refused", () =>
     expect(yield* Effect.promise(() => api.experimental.attention.claim({ batch: "nobody-told-it" }))).toBe(false)
   }),
 )
+
+// A paste reads the clipboard of the computer the person sits at: every player that can read one is asked whether the
+// key was pressed there, and only the one computer that says so for what it holds.
+it.live("a paste asks one computer for its clipboard, and none when it isn't sure which", () =>
+  Effect.gen(function* () {
+    const server = yield* start
+    const api = OpenCode.make({ baseUrl: HttpServer.formatAddress(server.address), headers: { authorization } })
+    const stop = new AbortController()
+    yield* Effect.addFinalizer(() => Effect.sync(() => stop.abort()))
+    const paste = (terminals = 1) => Effect.promise(() => api.experimental.attention.clipboard({ terminals }))
+    const asked: string[] = []
+    /** A player on `computer`; `here`: the key was pressed there. */
+    const player = (name: string, computer: string | undefined, here: () => boolean, data = "") =>
+      Effect.promise(async () => {
+        const events = api.experimental.attention
+          .follow({ desktop: true, ...(computer && { clipboard: computer }) }, { signal: stop.signal })
+          [Symbol.asyncIterator]()
+        await events.next()
+        void (async () => {
+          for (;;) {
+            const next = await events.next()
+            if (next.done) return
+            const event = next.value
+            if (event.type !== "clipboard") continue
+            asked.push(`${name} ${event.ask}`)
+            const reply: Attention.ClipboardReply =
+              event.ask === "where"
+                ? { type: "where", here: here(), terminals: here() ? 1 : 0 }
+                : data === ""
+                  ? { type: "nothing", why: "empty" }
+                  : { type: "content", mime: "text/plain", data }
+            await api.experimental.attention.clipboardReply({ id: event.id, reply })
+          }
+        })().catch(() => {})
+      })
+
+    expect(yield* paste()).toEqual({ type: "unknown", computers: [], players: 0 })
+    // A player that reads no clipboard isn't asked.
+    yield* player("older", undefined, () => true)
+    expect(yield* paste()).toEqual({ type: "unknown", computers: [], players: 0 })
+
+    const sits = { at: "desk" }
+    // 3 MB, more than one chunk of a request.
+    const large = Buffer.alloc(3 * 1024 * 1024, "a").toString("base64")
+    yield* player("desk", "desk", () => sits.at !== "nowhere", large)
+    // The same computer's second player, as two services' players on one PC would be.
+    yield* player("desk again", "desk", () => sits.at !== "nowhere", large)
+    yield* player("laptop", "laptop", () => sits.at === "both")
+    const content = yield* paste()
+    expect(content).toMatchObject({ type: "content", computer: "desk", mime: "text/plain" })
+    expect(content.type === "content" && content.data === large).toBe(true)
+    expect(asked.filter((line) => line.endsWith("content"))).toHaveLength(1)
+    expect(asked).toContain("laptop where")
+
+    asked.length = 0
+    sits.at = "both"
+    const both = yield* paste()
+    expect(both).toMatchObject({ type: "unknown", players: 3 })
+    expect(both.type === "unknown" && both.computers.toSorted()).toEqual(["desk", "laptop"])
+    sits.at = "nowhere"
+    expect(yield* paste()).toEqual({ type: "unknown", computers: [], players: 3 })
+    // A second terminal here had a key, and no player's computer has it: the paste may come from there.
+    sits.at = "desk"
+    expect(yield* paste(2)).toEqual({ type: "unknown", computers: ["desk"], players: 3, unseen: true })
+    // No clipboard was read for any of these.
+    expect(asked.filter((line) => line.endsWith("content"))).toEqual([])
+
+    // An answer nobody waits for.
+    const late = { id: "gone", reply: { type: "where", here: true, terminals: 1 } } as const
+    expect(yield* Effect.promise(() => api.experimental.attention.clipboardReply(late))).toBe(false)
+  }),
+)
+
+it.live("with a helper that offers no clipboard connected, notifications reach it and a clipboard ask reads nothing", () =>
+  Effect.gen(function* () {
+    const server = yield* start
+    const api = OpenCode.make({ baseUrl: HttpServer.formatAddress(server.address), headers: { authorization } })
+    const stop = new AbortController()
+    yield* Effect.addFinalizer(() => Effect.sync(() => stop.abort()))
+
+    const events = api.experimental.attention.follow({ desktop: true }, { signal: stop.signal })[Symbol.asyncIterator]()
+    expect((yield* Effect.promise(() => events.next())).value).toEqual({ type: "following", version: "test-version" })
+
+    const first = { ...occurrence, key: "ses_attention/no_clip_1" }
+    expect(yield* Effect.promise(() => api.experimental.attention.occurrence(first))).toEqual({
+      sound: true,
+      desktop: true,
+    })
+    expect((yield* Effect.promise(() => events.next())).value).toEqual({ type: "occurrence", occurrence: first })
+
+    expect(yield* Effect.promise(() => api.experimental.attention.clipboard({ terminals: 1 }))).toEqual({
+      type: "unknown",
+      computers: [],
+      players: 0,
+    })
+
+    // The next event on the helper's stream is the next occurrence, never a clipboard question.
+    const second = { ...occurrence, key: "ses_attention/no_clip_2" }
+    expect(yield* Effect.promise(() => api.experimental.attention.occurrence(second))).toEqual({
+      sound: true,
+      desktop: true,
+    })
+    expect((yield* Effect.promise(() => events.next())).value).toEqual({ type: "occurrence", occurrence: second })
+  }),
+)

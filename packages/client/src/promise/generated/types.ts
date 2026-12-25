@@ -493,6 +493,8 @@ export type AttentionSoundID =
   | "yup-05"
   | "yup-06"
 
+export type AttentionClipboardFailure = "empty" | "too_large" | "timed_out" | "unsupported" | "failed"
+
 export type PacerKind = "step" | "ping" | "title" | "compaction" | "other" | "probe" | "search"
 
 export type PacerTokens = { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number }
@@ -1325,6 +1327,11 @@ export type ArtifactInfo = {
 }
 
 export type AttentionSound = { name: AttentionKind; id?: AttentionSoundID; file?: string }
+
+export type AttentionClipboard =
+  | { type: "content"; computer: string; mime: "text/plain" | "image/png"; data: string }
+  | { type: "nothing"; computer: string; why: AttentionClipboardFailure }
+  | { type: "unknown"; computers: Array<string>; players: number; unseen?: true }
 
 export type PacerRequest = {
   id: string
@@ -3575,6 +3582,7 @@ export type SpacePage = SpaceSnapshot | SpaceDelta
 export type AttentionFollowEvent =
   | { type: "following"; version: string }
   | { type: "occurrence"; occurrence: AttentionOccurrence; test?: true }
+  | { type: "clipboard"; id: string; ask: "where" | "content" }
 
 export type PacerReview = {
   task: PacerReviewTask
@@ -5899,13 +5907,30 @@ export type ExperimentalAttentionOccurrenceInput = {
 
 export type ExperimentalAttentionOccurrenceOutput = { data: AttentionPlayers }["data"]
 
-export type ExperimentalAttentionFollowInput = { readonly desktop?: boolean | undefined }
+export type ExperimentalAttentionFollowInput = {
+  readonly desktop?: boolean | undefined
+  readonly clipboard?: string | undefined
+}
 
 export type ExperimentalAttentionFollowOutput = AttentionFollowEvent
 
 export type ExperimentalAttentionClaimInput = { readonly batch: string }
 
 export type ExperimentalAttentionClaimOutput = { data: boolean }["data"]
+
+export type ExperimentalAttentionClipboardInput = { readonly terminals: number }
+
+export type ExperimentalAttentionClipboardOutput = { data: AttentionClipboard }["data"]
+
+export type ExperimentalAttentionClipboardReplyInput = {
+  readonly id: string
+  readonly reply:
+    | { readonly type: "where"; readonly here: boolean; readonly terminals: number }
+    | { readonly type: "content"; readonly mime: "text/plain" | "image/png"; readonly data: string }
+    | { readonly type: "nothing"; readonly why: "empty" | "too_large" | "timed_out" | "unsupported" | "failed" }
+}
+
+export type ExperimentalAttentionClipboardReplyOutput = { data: boolean }["data"]
 
 export type ExperimentalAttentionTestInput = {
   readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error"

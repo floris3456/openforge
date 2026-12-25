@@ -33,6 +33,9 @@ import { RunFormBody } from "./footer.form"
 import { createFormBodyState, type FormBodyState } from "./form.shared"
 import { footerStatuslinePolicy } from "./footer.width"
 import { Keymap } from "../context/keymap"
+import { createTuiClipboard, type OwnedClipboardService } from "../clipboard"
+import { type AskClipboard, createElsewhere, outside } from "../clipboard-elsewhere"
+import { pastesFromElsewhere, watchConfigFile, type Config } from "../config"
 import type { ClipboardService } from "../context/clipboard"
 import { modelInfo } from "./variant.shared"
 import { monoShortcut } from "./mono"
@@ -102,6 +105,8 @@ type RunFooterViewProps = {
   miniSettings: () => MiniSettings
   history?: () => RunPrompt[]
   clipboard?: Pick<ClipboardService, "read">
+  askClipboard?: AskClipboard
+  config?: Partial<Pick<Config.Interface, "path" | "get">>
   onSubmit: (input: RunPrompt) => boolean | Promise<boolean>
   onPermissionReply: (input: PermissionReply) => void | Promise<void>
   onFormReply: (input: FormReply) => void | Promise<void>
@@ -361,6 +366,45 @@ export function RunFooterView(props: RunFooterViewProps) {
     openTab(next.sessionID)
   }
   const [promptRows, setPromptRows] = createSignal(1)
+  const [stopPaste, setStopPaste] = createSignal<() => void>()
+  const [elsewhereOn, setElsewhereOn] = createSignal(pastesFromElsewhere(props.tuiConfig))
+  if (props.config?.path && props.config.get) {
+    const readConfig = props.config.get
+    let pending: Promise<unknown> = Promise.resolve()
+    const watchers = watchConfigFile(props.config.path, () => {
+      pending = pending
+        .then(() => readConfig())
+        .then((info) => {
+          const next = pastesFromElsewhere(info)
+          setElsewhereOn(next)
+          if (!next) stopPaste()?.()
+        })
+        .catch(() => {})
+    })
+    onCleanup(() => watchers.forEach((watcher) => watcher?.close()))
+  }
+  let host: OwnedClipboardService | undefined
+  onCleanup(() => void host?.dispose().catch(() => {}))
+  const own = () => (host ??= createTuiClipboard(renderer)).read()
+  const elsewhere =
+    props.askClipboard &&
+    createElsewhere({
+      own,
+      ask: props.askClipboard,
+      outside,
+      say: props.onStatus,
+      waiting: (stop) => setStopPaste(() => stop),
+    })
+  const personClipboard = elsewhere && {
+    read: () => (elsewhereOn() ? elsewhere() : own()),
+  }
+  Keymap.createLayer(() => ({
+    priority: 100,
+    enabled: stopPaste() !== undefined,
+    commands: [
+      { bind: "escape", title: "Stop waiting for the clipboard", group: "Prompt", run: () => stopPaste()?.() },
+    ],
+  }))
   const composer = createPromptState({
     directory: props.directory,
     findFiles: props.findFiles,
@@ -375,7 +419,7 @@ export function RunFooterView(props: RunFooterViewProps) {
     theme,
     mono: () => props.mono,
     imagePreview: props.tuiConfig.prompt?.image_preview,
-    clipboard: props.clipboard,
+    clipboard: props.clipboard ?? personClipboard,
     history: props.history,
     queuedPrompts: queue,
     onQueuedPromptSteer: (inboxID) => queuedPromptAction("steer", inboxID),

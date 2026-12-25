@@ -129,6 +129,7 @@ import { PacerProvider } from "./context/pacer"
 import { PacerNotices } from "./pacer/notices"
 import { ReviewKeys } from "./review/sidebar"
 import { SessionFrame } from "./component/session-frame"
+import { ClipboardHelperOffer, ElsewhereClipboardProvider } from "./clipboard-elsewhere"
 import { createTuiClipboard, type OwnedClipboardService } from "./clipboard"
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
@@ -482,59 +483,62 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                 service={service}
                                                 resender={resender}
                                               >
-                                                <PermissionProvider>
-                                                  <DataProvider directory={directory}>
-                                                    <LocationProvider>
-                                                      <SessionTabsProvider>
-                                                        <SessionTerminalsProvider>
-                                                          <ThemeProvider
-                                                            mode={mode}
-                                                            source={createThemeSource(global.config)}
-                                                          >
-                                                            <ThemeSubjectSync />
-                                                            <ThemeErrorToast />
-                                                            <ClientMcp />
-                                                            <LocalProvider>
-                                                              <PromptStashProvider>
-                                                                <PacerProvider>
-                                                                  <ThemeHueSync />
-                                                                  <AttentionProvider>
-                                                                    <DialogProvider>
-                                                                      <FrecencyProvider>
-                                                                        <PromptHistoryProvider>
-                                                                          <PromptRefProvider>
-                                                                            <EditorContextProvider>
-                                                                              <UpdateNotificationProvider
-                                                                                updater={input.updater}
-                                                                              >
-                                                                                <PanelProvider>
-                                                                                  <PluginProvider
-                                                                                    packages={input.packages}
-                                                                                    directories={pluginDirectories}
-                                                                                  >
-                                                                                    <App
-                                                                                      onPointerMove={() =>
-                                                                                        shift?.move()
-                                                                                      }
-                                                                                    />
-                                                                                  </PluginProvider>
-                                                                                </PanelProvider>
-                                                                              </UpdateNotificationProvider>
-                                                                            </EditorContextProvider>
-                                                                          </PromptRefProvider>
-                                                                        </PromptHistoryProvider>
-                                                                      </FrecencyProvider>
-                                                                    </DialogProvider>
-                                                                  </AttentionProvider>
-                                                                </PacerProvider>
-                                                              </PromptStashProvider>
-                                                            </LocalProvider>
-                                                          </ThemeProvider>
-                                                        </SessionTerminalsProvider>
-                                                      </SessionTabsProvider>
-                                                    </LocationProvider>
-                                                  </DataProvider>
-                                                </PermissionProvider>
+                                                <ElsewhereClipboardProvider>
+                                                  <PermissionProvider>
+                                                    <DataProvider directory={directory}>
+                                                      <LocationProvider>
+                                                        <SessionTabsProvider>
+                                                          <SessionTerminalsProvider>
+                                                            <ThemeProvider
+                                                              mode={mode}
+                                                              source={createThemeSource(global.config)}
+                                                            >
+                                                              <ThemeSubjectSync />
+                                                              <ThemeErrorToast />
+                                                              <ClientMcp />
+                                                              <LocalProvider>
+                                                                <PromptStashProvider>
+                                                                  <PacerProvider>
+                                                                    <ThemeHueSync />
+                                                                    <AttentionProvider>
+                                                                      <DialogProvider>
+                                                                        <ClipboardHelperOffer />
+                                                                        <FrecencyProvider>
+                                                                          <PromptHistoryProvider>
+                                                                            <PromptRefProvider>
+                                                                              <EditorContextProvider>
+                                                                                <UpdateNotificationProvider
+                                                                                  updater={input.updater}
+                                                                                >
+                                                                                  <PanelProvider>
+                                                                                    <PluginProvider
+                                                                                      packages={input.packages}
+                                                                                      directories={pluginDirectories}
+                                                                                    >
+                                                                                      <App
+                                                                                        onPointerMove={() =>
+                                                                                          shift?.move()
+                                                                                        }
+                                                                                      />
+                                                                                    </PluginProvider>
+                                                                                  </PanelProvider>
+                                                                                </UpdateNotificationProvider>
+                                                                              </EditorContextProvider>
+                                                                            </PromptRefProvider>
+                                                                          </PromptHistoryProvider>
+                                                                        </FrecencyProvider>
+                                                                      </DialogProvider>
+                                                                    </AttentionProvider>
+                                                                  </PacerProvider>
+                                                                </PromptStashProvider>
+                                                              </LocalProvider>
+                                                            </ThemeProvider>
+                                                          </SessionTerminalsProvider>
+                                                        </SessionTabsProvider>
+                                                      </LocationProvider>
+                                                    </DataProvider>
+                                                  </PermissionProvider>
+                                                </ElsewhereClipboardProvider>
                                               </ClientProvider>
                                             </RouteProvider>
                                           </ToastProvider>

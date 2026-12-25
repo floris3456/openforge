@@ -24,6 +24,8 @@
 // Ctrl-c clears a live prompt draft first; otherwise interrupt and exit use a
 // two-press pattern where the first press shows a hint and the second press
 // within 5 seconds actually fires the action.
+import type { AskClipboard } from "../clipboard-elsewhere"
+import type { Config } from "../config"
 import { CliRenderEvents, type CliRenderer, type CliRendererExternalOutputEvent } from "@opentui/core"
 import { render } from "@opentui/solid"
 import { batch, createComponent, createSignal, type Accessor, type Setter } from "solid-js"
@@ -78,6 +80,9 @@ type RunFooterOptions = {
   findFiles: (query: string) => Promise<string[]>
   /** Reads a reply's local picture through the server, for its line in the scrollback. */
   readFile?: ReadPicture
+  /** The clipboard of the computer the person sits at, through the service. */
+  askClipboard?: AskClipboard
+  config?: Partial<Pick<Config.Interface, "path" | "get">>
   agents: RunAgent[]
   references: RunReference[]
   wrote?: boolean
@@ -340,6 +345,8 @@ export class RunFooter implements FooterApi {
               subagent: footer.subagent,
               queuedPrompts: footer.queuedPrompts,
               findFiles: options.findFiles,
+              askClipboard: options.askClipboard,
+              config: options.config,
               agents: footer.agents,
               references: footer.references,
               commands: footer.commands,

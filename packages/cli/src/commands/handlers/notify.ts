@@ -1,16 +1,18 @@
-import { EOL } from "node:os"
+import { EOL, homedir, hostname } from "node:os"
 import path from "node:path"
 import { Service } from "@opencode/client/effect/service"
 import { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
 import { Effect, FileSystem, Option, Schema } from "effect"
 import { Commands } from "../commands"
+import { Config } from "../../config"
 import { Runtime } from "../../framework/runtime"
 import { ReleaseLayout } from "../../upgrade/layout"
 import { Updater } from "../../upgrade/updater"
 import { ServiceConfig } from "../../services/service-config"
 import { errorMessage } from "../../util/error"
 import { Install } from "../../notify/install"
+import type { Follow } from "../../notify/follow"
 import { Global } from "@opencode/util/global"
 import { OomRank } from "@opencode/util/oom-rank"
 
@@ -32,6 +34,11 @@ export default Runtime.handler(
       return yield* Effect.fail(new Error("Give an ssh target or --via, not both"))
     if (input.relay && (target !== undefined || via !== undefined))
       return yield* Effect.fail(new Error("--relay follows this machine's service; it takes no ssh target or --via"))
+    if (Option.isSome(input.find)) {
+      if (!input.install || target !== undefined || via !== undefined)
+        return yield* Effect.fail(new Error("--find goes with --install, in place of an ssh target or --via"))
+      return yield* found(input, input.find.value)
+    }
     if (input.install || input.uninstall) return yield* service(input, target, via)
     OomRank.takeBack()
 
@@ -55,30 +62,39 @@ export default Runtime.handler(
     if (input.relay) {
       const write = (line: typeof Relay.Line.Encoded) => process.stdout.write(Relay.encode(line))
       const send = Relay.createSender(write, (file) => Bun.file(file).bytes())
-      write({ type: "hello", version: Relay.VERSION })
+      write({ type: "hello", version: Relay.VERSION, at: `${hostname()}:${homedir()}` })
       return yield* Effect.promise((signal) => {
         // The player went away: ssh, or the --via command, closed this end's stdin, or the player stopped saying it
         // is there. OPENFORGE_RELAY_QUIET_MS shortens the wait for tests.
         const gone = new AbortController()
+        const clipboard = Relay.clipboard(write)
         void Relay.playerGone(
           Bun.stdin.stream(),
           Number(process.env.OPENFORGE_RELAY_QUIET_MS) || Relay.PLAYER_QUIET_MS,
+          clipboard.said,
         ).then(() => gone.abort())
         process.stdout.on("error", () => gone.abort())
         const alive = setInterval(() => write({ type: "alive" }), Relay.ALIVE_MS)
-        return Follow.local(
-          {
-            desktop: input.desktop,
-            test,
-            discover,
-            registration,
-            say: (text) => write({ type: "status", text }),
-            debug: input.verbose ? (text) => write({ type: "debug", text }) : () => {},
-            following: (url, version) => write({ type: "following", url, version }),
-            occurrence: (occurrence, isTest) => void send({ occurrence, ...(isTest ? { test: true as const } : {}) }),
-          },
-          AbortSignal.any([signal, gone.signal]),
-        ).finally(() => clearInterval(alive))
+        return clipboard
+          .player()
+          .then(() =>
+            Follow.local(
+              {
+                desktop: input.desktop,
+                test,
+                discover,
+                registration,
+                say: (text) => write({ type: "status", text }),
+                debug: input.verbose ? (text) => write({ type: "debug", text }) : () => {},
+                following: (url, version) => write({ type: "following", url, version }),
+                occurrence: (occurrence, isTest) =>
+                  void send({ occurrence, ...(isTest ? { test: true as const } : {}) }),
+                clipboard: clipboard.control(),
+              },
+              AbortSignal.any([signal, gone.signal]),
+            ),
+          )
+          .finally(() => clearInterval(alive))
       })
     }
 
@@ -132,6 +148,71 @@ export default Runtime.handler(
       log,
       debug,
     })
+    // The one that shows notifications here is at the person's desktop. A stand-in reads it as well: a paste may
+    // come while the player restarts.
+    const config = yield* Config.Service
+    const { pastesFromElsewhere, watchConfigFile } = yield* Effect.promise(() => import("@opencode/tui/config"))
+    const mayPaste = input.desktop && !input.noClipboard
+    const clipboardState = {
+      active: false,
+      keys: undefined as { readonly close: () => void } | undefined,
+      clipboard: undefined as (Follow.ClipboardOf & { readonly dispose: () => void }) | undefined,
+    }
+    const listeners = new Set<(next: Follow.ClipboardOf | undefined) => void>()
+    const notifyClipboard = (next: Follow.ClipboardOf | undefined) => {
+      for (const listener of listeners) listener(next)
+    }
+    const applyClipboard = async (next: boolean) => {
+      if (next === clipboardState.active) return
+      if (!next) {
+        clipboardState.active = false
+        clipboardState.clipboard?.dispose()
+        clipboardState.clipboard = undefined
+        clipboardState.keys?.close()
+        clipboardState.keys = undefined
+        notifyClipboard(undefined)
+        debug("Clipboard paste turned off in cli.json.")
+        return
+      }
+      clipboardState.active = true
+      const { PlayerClipboard } = await import("../../notify/clipboard")
+      const { Keys } = await import("../../notify/keys")
+      const { DesktopSession } = await import("../../notify/session")
+      const keys = await Keys.watch()
+      if (!clipboardState.active) {
+        keys?.close()
+        return
+      }
+      clipboardState.keys = keys
+      clipboardState.clipboard = PlayerClipboard.create({
+        route,
+        keys,
+        desktop: () => DesktopSession.refresh(input.installed || input.standIn),
+      })
+      notifyClipboard(clipboardState.clipboard)
+      debug("Clipboard paste turned on in cli.json.")
+    }
+    if (mayPaste && pastesFromElsewhere(yield* config.get()))
+      yield* Effect.promise(() => applyClipboard(true))
+    const clipboardControl: Follow.ClipboardControl | undefined = mayPaste
+      ? {
+          get: () => clipboardState.clipboard,
+          onChange(listener) {
+            listeners.add(listener)
+            return () => listeners.delete(listener)
+          },
+        }
+      : undefined
+    const runConfig = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem | Config.Service>())
+    let configReload: Promise<void> = Promise.resolve()
+    const configWatchers = mayPaste
+      ? watchConfigFile(config.path, () => {
+          configReload = configReload
+            .then(() => runConfig(config.get()))
+            .then((info) => applyClipboard(pastesFromElsewhere(info)))
+            .catch(() => {})
+        })
+      : []
     const events = {
       say,
       debug,
@@ -144,6 +225,7 @@ export default Runtime.handler(
         )
       },
       occurrence: (occurrence: Attention.Occurrence, isTest: boolean) => player.receive(occurrence, isTest),
+      ...(clipboardControl === undefined ? {} : { clipboard: clipboardControl }),
     }
     if (route !== undefined) say(`Connecting to ${label}...`)
     const updater = yield* Updater.Service
@@ -208,7 +290,17 @@ export default Runtime.handler(
       return follow
         .finally(() => clearInterval(watch))
         .then(() => (restart.signal.aborted && !outer.aborted ? Bun.sleep(Handover.LINGER_MS) : undefined))
-    }).pipe(Effect.ensuring(Effect.sync(() => speaker.dispose())))
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          speaker.dispose()
+          configWatchers.forEach((watcher) => watcher?.close())
+          clipboardState.active = false
+          clipboardState.clipboard?.dispose()
+          clipboardState.keys?.close()
+        }),
+      ),
+    )
     const execve = process.execve?.bind(process)
     if (!input.installed || !restart.signal.aborted || execve === undefined) return
     // The same process to the service that keeps it running, so nothing waits before it is there again. Should it fail,
@@ -221,6 +313,30 @@ export default Runtime.handler(
 )
 
 type Input = Runtime.Input<typeof Commands.commands.notify>
+
+// --install --find: the same for the route a terminal here shows that machine by.
+const found = Effect.fnUntraced(function* (input: Input, place: string) {
+  const { Find } = yield* Effect.promise(() => import("../../notify/find"))
+  const machine = Install.machine(yield* Global.Service)
+  // A player that leads there already is the one to renew: a second one would play every sound twice.
+  const installed = machine === undefined ? [] : yield* Effect.promise(() => Install.installed(machine))
+  const routes = Find.routes(yield* Effect.promise(() => Find.commands()))
+  const route = yield* Effect.promise(() => Find.to(place, [...installed.map((player) => player.route), ...routes]))
+  const before = installed.find((player) => player.route === route)
+  if (route !== undefined)
+    return yield* service(
+      before === undefined ? input : { ...input, volume: before.volume },
+      route.type === "ssh" ? route.target : undefined,
+      route.type === "via" ? route.command.join(" ") : undefined,
+    )
+  return yield* Effect.fail(
+    new Error(
+      routes.length === 0
+        ? `No terminal here shows ${place} over ssh or docker. Open one that does, or name the way there: ${Product.binary} notify <ssh-target> --install`
+        : `None of the ways the terminals here use leads to ${place} without a question (a password, say): ${routes.map(Install.label).join(", ")}`,
+    ),
+  )
+})
 
 // --install and --uninstall: the player of one route as a service of this machine.
 const service = Effect.fnUntraced(function* (input: Input, target: string | undefined, via: string | undefined) {
@@ -256,9 +372,18 @@ const service = Effect.fnUntraced(function* (input: Input, target: string | unde
   const refused = yield* Effect.promise(() => Install.notInstalled(machine))
   if (refused !== undefined) return yield* Effect.fail(new Error(refused))
   const kind = machine.platform === "darwin" ? "LaunchAgent" : "systemd user unit"
-  const result = yield* Effect.tryPromise(() =>
-    Install.install(machine, { route, desktop: input.desktop, volume: input.volume, verbose: input.verbose }),
-  )
+  const result = yield* Effect.tryPromise({
+    try: () =>
+      Install.install(machine, {
+        route,
+        desktop: input.desktop,
+        noClipboard: input.noClipboard,
+        volume: input.volume,
+        verbose: input.verbose,
+      }),
+    // What the service manager said.
+    catch: (cause) => cause,
+  })
   const details = [
     `  Name    ${result.name}`,
     `  File    ${result.file}`,

@@ -2,12 +2,15 @@ import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { useNewDesigns } from "../config"
 import { DialogButtons, DialogHeader, DialogLayout, useDialog } from "./dialog"
+import { For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Locale } from "../util/locale"
 
 export type DialogConfirmProps = {
   title: string
   message: string
+  /** A command below the message, on as many lines as it takes, which break only at its spaces. */
+  command?: string
   onConfirm?: () => void
   onCancel?: () => void
   label?: {
@@ -57,6 +60,19 @@ export function DialogConfirm(props: DialogConfirmProps) {
       }
     >
       <text fg={theme.text.muted}>{props.message}</text>
+      <Show when={props.command}>
+        {(command) => (
+          <box flexDirection="row" flexWrap="wrap" columnGap={1} paddingTop={1}>
+            <For each={command().split(" ")}>
+              {(word) => (
+                <text fg={theme.text.base} wrapMode="char">
+                  {word}
+                </text>
+              )}
+            </For>
+          </box>
+        )}
+      </Show>
     </DialogLayout>
   )
 }

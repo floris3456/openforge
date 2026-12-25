@@ -2200,6 +2200,43 @@ describe("a review with nothing attached", () => {
     expect(writes(fake)[1]).toEqual(["POST", `${NOTE}/undo`, { round: 4 }])
   })
 
+  test("on the review after one just ended, what Enter does and why it is denied are asked in sight", async () => {
+    const made = await screen()
+    const { setup, fake } = made
+    await using _ = setup
+    const NEXT = "s0te00000002"
+    fake.review.reviews[NOTE] = bare()
+    fake.review.reviews[NEXT] = bare({ task: { id: NEXT, title: "Viewers on the desk", state: "review" } })
+    fake.review.waiting[CHAT] = [NOTE, NEXT].map((id) => ({ task: { id, title: id }, since: NOW - 60_000, items: 0, waiting: 0 }))
+    openReview(setup.dialog, { sessionID: CHAT, task: NOTE, list: [NOTE, NEXT] })
+    await setup.frame((frame) => frame.includes("Review 1 of 2") && frame.includes("A label can be"))
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Enter passes it"))
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Viewers on the desk") && frame.includes("Passed: Labels for pictures. Ctrl+Z takes it back."))
+    setup.app.mockInput.pressKey("d")
+    const asked = await setup.frame((frame) => frame.includes("Comment on the whole review: Enter denies it"))
+    expect(asked).not.toContain("takes it back")
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Why is it denied? Enter sends it anyway."))
+    expect(writes(fake)).toHaveLength(1)
+  })
+
+  test("a refusal goes with the answer after it, so what Enter does is in sight", async () => {
+    const { setup, fake } = await noted()
+    await using _ = setup
+    fake.review.refuse = "CLIProxyPacer is restarting."
+    setup.app.mockInput.pressKey("c")
+    await setup.frame((frame) => frame.includes("Comment on the whole review"))
+    await setup.app.mockInput.typeText("Larger, please.")
+    setup.app.mockInput.pressEscape()
+    await setup.frame((frame) => frame.includes("Not saved: CLIProxyPacer is restarting."))
+    fake.review.refuse = undefined
+    setup.app.mockInput.pressKey("d")
+    const asked = await setup.frame((frame) => frame.includes("Comment on the whole review: Enter denies it"))
+    expect(asked).not.toContain("Not saved")
+  })
+
   test("its comment is the whole review's, kept as typed", async () => {
     const { setup, fake } = await noted()
     await using _ = setup

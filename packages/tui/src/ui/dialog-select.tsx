@@ -1,4 +1,4 @@
-import { CliRenderEvents, InputRenderable, RGBA, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
+import { InputRenderable, RGBA, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
 import { Keymap, type KeymapCommand } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { entries, filter, flatMap, groupBy, pipe } from "remeda"
@@ -166,17 +166,64 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   })
   let selection: { value: T; category?: string } | undefined
   let resetSelection = false
-  let pendingScroll: (() => void) | undefined
+  let scroll: ScrollBoxRenderable | undefined
+  let pendingScroll: { center: boolean; value: T; token: object; cleanup?: () => void } | undefined
+
+  function cancelPendingScroll() {
+    pendingScroll?.cleanup?.()
+    pendingScroll = undefined
+  }
+
+  function applyPendingScroll(token: object) {
+    const pending = pendingScroll
+    if (!pending || pending.token !== token) return
+    if (!isDeepEqual(selected()?.value, pending.value)) {
+      cancelPendingScroll()
+      return
+    }
+    if (scrollToSelection(pending.center)) {
+      cancelPendingScroll()
+      return
+    }
+    // Layout settled while the list or row still had no height (e.g. a tiny terminal): wait for a resize, then re-run afterLayout.
+    waitForResize(token)
+  }
+
+  function waitForResize(token: object) {
+    const pending = pendingScroll
+    const box = scroll
+    if (!pending || pending.token !== token || !box || box.isDestroyed) return
+    pending.cleanup?.()
+    const onResize = () => {
+      if (pendingScroll?.token !== token) return
+      pending.cleanup?.()
+      pending.cleanup = undefined
+      if (!box.isDestroyed) box.afterLayout(() => applyPendingScroll(token))
+    }
+    box.viewport.on("resize", onResize)
+    box.content.on("resize", onResize)
+    pending.cleanup = () => {
+      if (!box.isDestroyed) {
+        box.viewport.off("resize", onResize)
+        box.content.off("resize", onResize)
+      }
+    }
+  }
+
+  function armScroll() {
+    const pending = pendingScroll
+    const box = scroll
+    if (!pending || !box || box.isDestroyed) return
+    pending.cleanup?.()
+    pending.cleanup = undefined
+    const { token } = pending
+    box.afterLayout(() => applyPendingScroll(token))
+  }
 
   function scrollAfterLayout(center: boolean, value: T) {
-    if (pendingScroll) renderer.off(CliRenderEvents.FRAME, pendingScroll)
-    pendingScroll = () => {
-      pendingScroll = undefined
-      if (!isDeepEqual(selected()?.value, value)) return
-      scrollToSelection(center)
-    }
-    renderer.once(CliRenderEvents.FRAME, pendingScroll)
-    renderer.requestRender()
+    cancelPendingScroll()
+    pendingScroll = { center, value, token: {} }
+    armScroll()
   }
 
   createEffect(
@@ -400,9 +447,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     ),
   )
   onCleanup(() => {
-    if (!pendingScroll) return
-    renderer.off(CliRenderEvents.FRAME, pendingScroll)
-    pendingScroll = undefined
+    cancelPendingScroll()
+    scroll = undefined
   })
 
   createEffect(
@@ -440,6 +486,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   }
 
   function moveTo(next: number, center = false, preserve = true) {
+    cancelPendingScroll()
     setStore("selected", next)
     const option = selected()
     if (option) {
@@ -458,7 +505,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   }
 
   function scrollToSelection(center: boolean) {
-    if (!scroll) return
+    if (!scroll || scroll.isDestroyed || scroll.height <= 0) return false
     let remaining = store.selected
     let index = 0
     // Locate the row by position because a unique renderable ID cannot currently be ensured.
@@ -472,7 +519,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       remaining -= options.length
     }
     const target = scroll.getChildren()[index]
-    if (!target) return
+    if (!target || target.height <= 0) return false
     const y = target.y - scroll.y
     if (center) {
       const centerOffset = Math.floor(scroll.height / 2)
@@ -488,6 +535,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
         }
       }
     }
+    return true
   }
 
   function submit() {
@@ -625,7 +673,6 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     }
   })
 
-  let scroll: ScrollBoxRenderable | undefined
   const ref: DialogSelectRef<T> = {
     get filter() {
       return store.filter
@@ -637,6 +684,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       return selected()
     },
     setFilter(value) {
+      cancelPendingScroll()
       if (input) {
         input.value = value
         return
@@ -709,6 +757,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       flexGrow={1}
       onInput={(e) => {
         if (props.locked) return
+        cancelPendingScroll()
         batch(() => {
           setStore("filter", e)
           props.onFilter?.(e)
@@ -817,8 +866,14 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
             paddingRight={newDesigns() ? 0 : 1}
             scrollbarOptions={{ visible: false }}
             scrollAcceleration={scrollAcceleration()}
+            onMouseScroll={cancelPendingScroll}
+            onMouseDrag={cancelPendingScroll}
+            onMouseDown={(event) => {
+              if (event.target === scroll) cancelPendingScroll()
+            }}
             ref={(r: ScrollBoxRenderable) => {
               scroll = r
+              armScroll()
             }}
             maxHeight={height()}
           >

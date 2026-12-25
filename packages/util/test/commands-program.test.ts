@@ -62,7 +62,7 @@ describe("the commands' own file of a release's program", () => {
     fs.writeFileSync(elsewhere, "")
     expect(CommandsProgram.make(elsewhere, "linux")).toBeUndefined()
     expect(CommandsProgram.make(program, "darwin")).toBeUndefined()
-    expect(fs.readdirSync(path.join(root, "bin")).toSorted()).toEqual(["built", "openforge"])
+    expect(fs.readdirSync(path.join(root, "bin"))).toEqual(["built", "openforge"])
     expect(fs.readdirSync(path.dirname(program))).toEqual(["openforge"])
   })
 })

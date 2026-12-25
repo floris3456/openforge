@@ -15,12 +15,11 @@ describe("sandbox-exec", () => {
     expect(inputs.filter((input) => !input.startsWith("packages/sandbox/src/"))).toEqual([
       "packages/cli/src/sandbox-exec.ts",
     ])
-    // The binary's entry evaluates nothing else first: the program's name, the runner and the CLI come only after it.
+    // The binary's entry evaluates nothing else first: the runner and the CLI are imported only after it.
     const entry = (await Bun.file(path.join(cli, "src/index.ts")).text()).replace(/^#!.*\n/, "")
     const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(entry)
     expect(imports.filter((item) => item.kind !== "dynamic-import").map((item) => item.path)).toEqual([
       "./sandbox-exec",
-      "./stand-for",
     ])
     expect(imports.filter((item) => item.kind === "dynamic-import").map((item) => item.path)).toEqual([
       "./runner",

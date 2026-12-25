@@ -2,7 +2,6 @@ import { createMemo, For, Show } from "solid-js"
 import { useNavigate } from "@solidjs/router"
 import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
-import { Loader } from "@opencode/ui/loader"
 import { Menu } from "@opencode/ui/menu"
 import { SessionProgressIndicatorV2 } from "@opencode/session-ui/v2/session-progress-indicator-v2"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -21,17 +20,6 @@ const textSizeNames = {
   18: "session.app.textSize.large",
   20: "session.app.textSize.larger",
 } as const
-
-/** While a chat's messages are on their way; it shows itself only once that takes a moment. */
-export function AppChatWaiting() {
-  const language = useLanguage()
-
-  return (
-    <div data-slot="app-chat-waiting" role="status" aria-label={language.t("common.loading")}>
-      <Loader width={24} height={24} />
-    </div>
-  )
-}
 
 /** The chat's bar inside the app: back, whose chat it is, the way up from a helper, and the chat's other views. */
 export function AppChatHeader(props: {

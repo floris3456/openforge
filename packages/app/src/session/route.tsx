@@ -24,6 +24,8 @@ import { useTabs, type PendingSession } from "@/shell/tabs/tabs"
 import { requireServerKey } from "@/shell/routes/session"
 import { ErrorPage } from "@/shell/errors/error"
 import { useSessionModel } from "./model"
+import { inAppShell } from "@/app-shell/bridge"
+import { AppChatWaiting } from "@/app-shell/waiting"
 import { SessionPanelFrame } from "./session-frame"
 import { SessionIdentityHeader } from "./session-identity-header"
 import { ServerSignedOutPanel, ServerUnavailablePanel } from "./server-unavailable-panel"
@@ -47,6 +49,7 @@ export function TargetSessionRouteContent() {
     {
       children: true,
       connected: () => server.ctx.sdk.connection.status() === "connected",
+      patienceMs: inAppShell ? 1_500 : undefined,
       pending: (sessionID) => tabs.pendingSession(server.key, sessionID),
     },
   )
@@ -222,6 +225,9 @@ function PendingSessionState(props: { sessionID: string }) {
   return (
     <SessionStatePanel>
       <SessionIdentityHeader sessionID={props.sessionID} />
+      <Show when={inAppShell}>
+        <AppChatWaiting />
+      </Show>
     </SessionStatePanel>
   )
 }

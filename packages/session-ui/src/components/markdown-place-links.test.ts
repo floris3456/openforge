@@ -1,0 +1,71 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator"
+import { afterAll, beforeAll, expect, test } from "bun:test"
+import { markPlaceLinks, setupPlaceLinks, type PlaceLinks } from "./markdown-place-links"
+
+const names = new Map([
+  ["#one", "First place"],
+  ["#two", "Second place"],
+])
+
+function places(known = names) {
+  const opened: string[] = []
+
+  const links: PlaceLinks<{ start: number; end: number; id: string }> = {
+    find: (text) =>
+      [...text.matchAll(/#[a-z]+/g)].map((match) => ({
+        id: match[0],
+        start: match.index,
+        end: match.index + match[0].length,
+      })),
+    name: (mention) => known.get(mention.id),
+    open: (mention) => void opened.push(mention.id),
+  }
+
+  return { links, opened }
+}
+
+function draw(html: string, links: PlaceLinks) {
+  const root = document.createElement("div")
+  root.innerHTML = html
+  markPlaceLinks(root, links)
+
+  return root
+}
+
+beforeAll(() => GlobalRegistrator.register())
+
+afterAll(() => GlobalRegistrator.unregister())
+
+test("known places in prose and as inline code become links; code, links and unknown ones stay as written", () => {
+  const root = draw(
+    `<p>See #one, <code>#two</code>, <code>open #two</code>, #nine and <a href="/x">#one</a>.</p><pre><code>#one</code></pre>`,
+    places().links,
+  )
+
+  expect([...root.querySelectorAll("button")].map((one) => one.dataset.placeReference)).toEqual(["#one", "#two"])
+  expect(root.textContent).toBe("See First place, Second place, open #two, #nine and #one.#one")
+})
+
+test("a block that is drawn again keeps its links, takes a new name and gives up a place that is gone", () => {
+  const root = draw("<p>See #one and #two.</p>", places().links)
+  // As a reply that streams does it: made anew from the marks alone.
+  root.innerHTML = root.innerHTML
+  markPlaceLinks(root, places(new Map([["#one", "Renamed"]])).links)
+  expect(root.textContent).toBe("See Renamed and #two.")
+  expect(root.querySelectorAll("button")).toHaveLength(1)
+})
+
+test("a tap opens the place and nothing around it", () => {
+  const { links, opened } = places()
+  const root = draw("<p>See #two.</p>", links)
+  const outer = document.createElement("div")
+  let reached = 0
+  outer.append(root)
+  outer.addEventListener("click", () => void reached++)
+  const stop = setupPlaceLinks(root, () => links)
+  root.querySelector("button")?.click()
+  stop()
+  root.querySelector("button")?.click()
+  expect(opened).toEqual(["#two"])
+  expect(reached).toBe(1)
+})

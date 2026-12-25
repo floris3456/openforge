@@ -22,6 +22,23 @@
   outline-offset: 2px;
 }
 
+/* A word that leads to a place outside the chat. It wraps as text does, and the finger gets the line's full height. */
+.markdown-place-link {
+  display: inline;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--v2-text-text-accent);
+  cursor: pointer;
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
 .markdown-session-id {
   font-family: var(--font-family-mono);
 }

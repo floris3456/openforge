@@ -2280,6 +2280,32 @@ describe("the sidebar's Review section", () => {
     await setup.frame((frame) => frame.includes("Review 2 of 2  Caps"), 1500)
   })
 
+  test("the whole names are those of the line the pointer is on, also once another review has taken its place", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    const step = (id: string, title: string) =>
+      entry(id, "", { task: { id, title, parent: { id: "t1", title: "Tools for drawing" } }, items: 0, waiting: 0 })
+    const [first, second] = ["Reference viewers on the desk open every file", "Labels on pictures are kept beside each of them"]
+    fake.review.waiting[CHAT] = [step("s1", first), step("s2", second), entry("t2", "Caps")]
+    const frame = await setup.frame((frame) => frame.includes("Review 3 waiting"))
+    const y = frame.split("\n").findIndex((line) => line.includes("Reference"))
+    await setup.app.mockMouse.moveTo(3, y)
+    await setup.frame((frame) => frame.includes("in Tools for"))
+    // He passed the first elsewhere: the pointer is on the second now.
+    fake.review.waiting[CHAT] = [step("s2", second), entry("t2", "Caps")]
+    await until(
+      () => {
+        setup.clock.advance(WAITING_MS)
+        return setup.app.captureCharFrame().includes("Review 2 waiting")
+      },
+      5_000,
+      "the list read again",
+    )
+    const next = (await setup.frame((frame) => frame.includes("Review 2 waiting"))).replace(/\s+/g, " ")
+    expect(next).toContain(`${second} in Tools for drawing`)
+    expect(next).not.toContain("every file")
+  })
+
   test("a list that couldn't be read yet says so in one line, not as an empty list; one read before stays", async () => {
     const { setup, fake } = await screen()
     await using _ = setup

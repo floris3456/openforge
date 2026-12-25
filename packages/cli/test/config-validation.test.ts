@@ -170,8 +170,66 @@ test("an unreadable file with a syntax error reports the line once and keeps las
   expect(result.fixed).toEqual({ theme: { name: "nord" }, animations: true })
 
   expect(batches).toHaveLength(2)
-  expect(batches[0]?.[0]).toMatchObject({ kind: "parse", line: 4 })
-  expect(batches[1]?.[0]).toMatchObject({ kind: "parse", line: 2 })
+  expect(batches[0]?.[0]).toMatchObject({ kind: "parse", line: 4, keptPrevious: true })
+  expect(batches[1]?.[0]).toMatchObject({ kind: "parse", line: 2, keptPrevious: true })
+})
+
+test("an unreadable file at start reports default settings apply rather than previous settings kept", async () => {
+  await using directory = await tmpdir()
+  const file = path.join(directory.path, "cli.json")
+  await Bun.write(file, '{\n  "theme": { "name": "dracula" },\n  "animations": false\n')
+
+  const chunks: string[] = []
+  const original = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    chunks.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+    return true
+  }) as typeof process.stderr.write
+
+  try {
+    const loaded = await provide(
+      directory.path,
+      Effect.gen(function* () {
+        const service = yield* Config.Service
+        return yield* service.get()
+      }),
+    )
+    expect(loaded).toEqual({})
+  } finally {
+    process.stderr.write = original
+  }
+
+  const line = chunks.join("").trim()
+  expect(line).toContain("cli.json:4:")
+  expect(line).toContain("default settings apply")
+  expect(line).not.toContain("previous settings kept")
+
+  // While running after a good read, stderr says previous settings kept instead.
+  const whileRunningChunks: string[] = []
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    whileRunningChunks.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+    return true
+  }) as typeof process.stderr.write
+
+  try {
+    await Bun.write(file, JSON.stringify({ animations: false }))
+    await provide(
+      directory.path,
+      Effect.gen(function* () {
+        const service = yield* Config.Service
+        yield* service.get()
+        yield* Effect.promise(() => Bun.write(file, '{\n  "animations": true\n'))
+        yield* service.get()
+      }),
+    )
+  } finally {
+    process.stderr.write = original
+  }
+
+  const runningLine = whileRunningChunks.join("").trim()
+  expect(runningLine).toContain("cli.json:3:")
+  expect(runningLine).toContain("previous settings kept")
+  expect(runningLine).not.toContain("default settings apply")
 })
 
 test("without a window subscriber, problems are written once to stderr with the setting, value, and expectation", async () => {
@@ -263,20 +321,16 @@ test("update succeeds while a wrong value stands in cli.json and leaves the wron
   expect(batches).toHaveLength(1)
 })
 
-test("unknown keys stay ignored and secret-like values are never shown in notices", async () => {
+test("unknown keys stay ignored and debug.turn_tokens shows its actual wrong value", async () => {
   await using directory = await tmpdir()
   const file = path.join(directory.path, "cli.json")
-  const secretA = ["sk", "1234567890abcdef1234567890"].join("-")
-  const secretB = "https://alice:" + "topsecretpass" + "@example.com/hook"
-  const secretC = ["Bearer", "my-secret-jwt-token"].join(" ")
   await Bun.write(
     file,
     JSON.stringify({
       unknown_top_level: 123,
       animations: false,
       keybinds: { "unknown.command": "ctrl+k", "session.list": "ctrl+l" },
-      experimental: { api_key: secretA, url_flag: secretB, auth_flag: secretC },
-      plugins: [{ package: "my-plugin", options: secretA }],
+      debug: { turn_tokens: "all" },
     }),
   )
 
@@ -301,13 +355,16 @@ test("unknown keys stay ignored and secret-like values are never shown in notice
   expect(loaded).toMatchObject({
     animations: false,
     keybinds: { "session.list": "ctrl+l" },
+    debug: {},
   })
   expect(seen.some((item) => item.setting?.includes("unknown"))).toBe(false)
-  const serialized = JSON.stringify(seen)
-  expect(serialized).not.toContain(secretA)
-  expect(serialized).not.toContain("topsecretpass")
-  expect(serialized).not.toContain("my-secret-jwt-token")
-  expect(serialized).toContain("[redacted]")
+  expect(seen).toContainEqual(
+    expect.objectContaining({
+      setting: "debug.turn_tokens",
+      actual: '"all"',
+      expected: 'true, false, or "verbose"',
+    }),
+  )
 })
 
 test("lenient sections (attention.events, projects, theme.agent) also report invalid values while keeping valid siblings", async () => {

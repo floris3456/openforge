@@ -50,6 +50,42 @@ describe.skipIf(process.platform === "win32")("secret-scan.sh", () => {
     expect(result.code).toBe(0)
   })
 
+  test.skipIf(!gitleaks)("reads a merge though the repository's own merge driver talks meanwhile", async () => {
+    // Gitleaks stops at the first word on git's error output, reads 0 commits and says "no leaks found".
+    const repository = await create()
+    const driver = path.join(repository.directory, ".git/driver")
+    await Bun.write(driver, `#!/bin/sh\necho "rows: 1 joined" >&2\necho joined > "$1"\n`)
+    await chmod(driver, 0o755)
+    await repository.git(["config", "merge.rows.driver", `${driver} %A`])
+    await repository.commit({ ".gitattributes": "rows merge=rows\n", rows: "base\n" }, "rows")
+    await repository.git(["switch", "-q", "-c", "side"])
+    await repository.commit({ rows: "side\n" }, "side")
+    await repository.git(["switch", "-q", "main"])
+    await repository.commit({ rows: "main\n" }, "main")
+    await repository.git(["merge", "-q", "--no-commit", "side"])
+    const merge = await repository.commit({ "config.txt": `token = ${token()}\n` }, "merge side")
+
+    const result = await scan(repository.directory, "refs/heads/main")
+    expect(result.stdout).toContain(`Commit:      ${merge}`)
+    expect(result.stderr).toContain("push stopped")
+    expect(result.code).toBe(1)
+  })
+
+  test("stops a push of which gitleaks read fewer commits than change text, whatever it says", async () => {
+    const repository = await create()
+    await repository.commit({ "config.txt": "name = one\n" }, "one")
+    await repository.commit({ "config.txt": "name = two\n" }, "two")
+    await repository.git(["mv", "config.txt", "renamed.txt"])
+    await repository.commit({}, "a rename, which gitleaks doesn't count")
+
+    const none = await scan(repository.directory, "refs/heads/main", await standIn(0))
+    expect(none.stderr).toContain("gitleaks read 0 of 2 commits that change text, push stopped")
+    expect(none.code).toBe(1)
+    const all = await scan(repository.directory, "refs/heads/main", await standIn(2))
+    expect(all.stderr).toBe("")
+    expect(all.code).toBe(0)
+  })
+
   test("stops a push that adds a file over 5 MB, also when a later commit deletes it", async () => {
     const repository = await create()
     const added = await repository.commit({ "packages/cli/dist walk/bin/openforge": big(5_000_001) }, "a fix")
@@ -133,10 +169,13 @@ async function create() {
 const big = (bytes: number) => "0123456789abcde\n".repeat(Math.ceil(bytes / 16)).slice(0, bytes)
 
 /** A PATH whose gitleaks finds nothing: these tests are about the files' sizes, and CI has no gitleaks. */
-async function standIn() {
+async function standIn(read = 99) {
   const bin = await mkdtemp(path.join(tmpdir(), "opencode-secret-scan-bin-"))
   cleanup.push(bin)
-  await Bun.write(path.join(bin, "gitleaks"), "#!/bin/sh\necho 'no leaks found'\n")
+  await Bun.write(
+    path.join(bin, "gitleaks"),
+    `#!/bin/sh\necho '7:00PM INF ${read} commits scanned.'\necho 'no leaks found'\n`,
+  )
   await chmod(path.join(bin, "gitleaks"), 0o755)
   return { PATH: `${bin}:${process.env.PATH}` }
 }

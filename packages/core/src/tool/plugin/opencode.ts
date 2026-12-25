@@ -78,7 +78,8 @@ const ModelEntry = Schema.Struct({
   name: Schema.String,
   out: Schema.optionalKey(Schema.String).annotate({ description: "Only while requests are refused." }),
   usage: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
-    description: "What is left in each usage window, shared by everyone on the server.",
+    description:
+      "Each usage window: what is left of all accounts together, the pace now across the server, when it runs out at exactly that pace, and the next reset.",
   }),
   released: Model.Info.fields.time.fields.released.annotate({
     description: "Release date as a Unix timestamp in milliseconds, or 0 when unknown.",

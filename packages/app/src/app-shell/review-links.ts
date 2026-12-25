@@ -4,7 +4,7 @@ import { useServer } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { mentions, type Mention } from "../../../tui/src/review/ids"
 import { tellShell } from "./bridge"
-import { placeName, type NamedTask } from "./place-names"
+import { askTasks, placeName, type NamedTask, writtenTask } from "./place-names"
 
 // openforge: tasks and reviews named in a reply, as links in the app. Which words name one is the terminal's own finder;
 // whether there is such a task, and what it is called, CLIProxyPacer says through the chat's server. A tap goes over the
@@ -24,30 +24,20 @@ export function createReviewLinks(sessionID: () => string | undefined): PlaceLin
   const server = useServer()
   const [version, setVersion] = createSignal(0)
   // By how the word is asked and the word: a reference reaches every project, a plain id the chat's own.
-  const known = new Map<string, { readonly task?: NamedTask; readonly at: number }>()
+  const known = new Map<string, { readonly task?: NamedTask; readonly unsure?: true; readonly at: number }>()
   const wanted = new Map<string, Mention>()
+  const writtenProject = new Map<string, string>()
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const keyOf = (mention: Mention) => `${mention.named ? "ref" : "word"} ${mention.id}`
 
   const ask = async (chat: string, asked: readonly Mention[]) => {
-    const words = asked.flatMap((one) => (one.named ? [] : [one.id]))
-    const refs = asked.flatMap((one) => (one.named ? [one.id] : []))
-    const review = sdk.api.experimental.pacer.review
-
-    // A server or a CLIProxyPacer that can't say leaves the words as they were written.
-    const none = { items: [] }
-
-    const [tasks, elsewhere] = await Promise.all([
-      words.length > 0 ? review.known({ sessionID: chat, ids: words }).catch(() => none) : none,
-      refs.length > 0 ? review.refs({ sessionID: chat, ids: refs }).catch(() => none) : none,
-    ])
-
+    const answers = await askTasks(sdk.api.experimental.pacer.review, chat, asked)
     const at = Date.now()
-    words.forEach((id) => known.set(`word ${id}`, { at, task: tasks.items.find((one) => one.id === id) }))
-    refs.forEach((id) => known.set(`ref ${id}`, { at, task: elsewhere.items.find((one) => one.id === id) }))
 
-    if (tasks.items.length > 0 || elsewhere.items.length > 0) setVersion((value) => value + 1)
+    asked.forEach((one, index) => known.set(keyOf(one), { ...answers[index], at }))
+
+    if (answers.some((one) => one.task || one.unsure)) setVersion((value) => value + 1)
   }
 
   const flush = () => {
@@ -65,7 +55,7 @@ export function createReviewLinks(sessionID: () => string | undefined): PlaceLin
 
   return {
     find: (text) => mentions(text),
-    name(mention) {
+    name(mention, source) {
       version()
       const held = known.get(keyOf(mention))
 
@@ -76,7 +66,12 @@ export function createReviewLinks(sessionID: () => string | undefined): PlaceLin
         timer ??= setTimeout(flush, GATHER_MS)
       }
 
-      return
+      const written = held?.unsure && writtenTask(source)
+
+      if (!written) return
+      writtenProject.set(mention.id, written.project.name)
+
+      return placeName(written, mention)
     },
     open(mention) {
       const task = known.get(keyOf(mention))?.task
@@ -84,7 +79,7 @@ export function createReviewLinks(sessionID: () => string | undefined): PlaceLin
       const session = chat ? server.ctx.data.session.get(chat) : undefined
       const own = session && server.ctx.projects.forSession(session)?.name
       // The id decides; the name is there for a reader.
-      const project = (task?.project?.name ?? own ?? "project").trim().replace(/[\s/]+/g, "-")
+      const project = (task?.project?.name ?? (task ? undefined : writtenProject.get(mention.id)) ?? own ?? "project").trim().replace(/[\s/]+/g, "-")
 
       const place = [
         ...(mention.round === undefined ? [] : [`/round-${mention.round}`]),

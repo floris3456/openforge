@@ -95,7 +95,14 @@ export interface Prompted {
   /** `text`'s two parts, the entries' message and the board's news; absent from an older CPP, which gives only `text`. */
   readonly parts?: { readonly memory: string | null; readonly news: string | null }
 }
-const ChatAnswer = Schema.Struct({ place: Schema.optional(Place), check: maybe(Schema.String) })
+/** What sends a chat back to its next open order, and the mark of its open orders: the same while they are. */
+const Next = Schema.Struct({ text: Schema.String, mark: Schema.String })
+export type Next = typeof Next.Type
+const ChatAnswer = Schema.Struct({
+  place: Schema.optional(Place),
+  check: maybe(Schema.String),
+  next: maybe(Next),
+})
 const Failure = Schema.Struct({ code: Schema.String, message: maybe(Schema.String) })
 const StepAnswer = Schema.Struct({
   text: maybe(Schema.String),
@@ -260,11 +267,14 @@ export interface Interface {
     input: PromptInput,
     options?: { readonly timeout?: Duration.Input },
   ) => Effect.Effect<Prompted, Error>
-  /** The chat's place, and the task check's line while its task or subtask is active, else null. */
+  /**
+   * The chat's place, and the task check's line while its task or subtask is active, else null; asked for `next`, also
+   * what sends it back to its next open order, null when none can go on.
+   */
   readonly chat: (
     project: string,
-    options?: { readonly timeout?: Duration.Input },
-  ) => Effect.Effect<{ readonly place?: Place; readonly check: string | null }, Error>
+    options?: { readonly timeout?: Duration.Input; readonly next?: boolean },
+  ) => Effect.Effect<{ readonly place?: Place; readonly check: string | null; readonly next: Next | null }, Error>
   /** With the lead's headers, before a subagent is started on task `id`: the child's place to be, or a refusal. */
   readonly assign: (project: string, id: string) => Effect.Effect<Step, Error>
   /** With the child's headers, before its first step: sets task `id` active in its name, or a refusal. */
@@ -355,13 +365,20 @@ export const layer = Layer.effect(
           Effect.mapError(failure()),
         ),
       chat: (project, options) =>
-        http.get(`${base(project)}/chat`, ChatAnswer, { ...options, ...read, headers }).pipe(
-          Effect.map((answer) => ({
-            ...(answer.body.place === undefined ? {} : { place: placeOf(answer.body.place) }),
-            check: answer.body.check ?? null,
-          })),
-          Effect.mapError(failure()),
-        ),
+        http
+          .get(`${base(project)}/chat${options?.next ? "?next=true" : ""}`, ChatAnswer, {
+            ...options,
+            ...read,
+            headers,
+          })
+          .pipe(
+            Effect.map((answer) => ({
+              ...(answer.body.place === undefined ? {} : { place: placeOf(answer.body.place) }),
+              check: answer.body.check ?? null,
+              next: answer.body.next ?? null,
+            })),
+            Effect.mapError(failure()),
+          ),
       assign: (project, id) =>
         http.post(`${task(project, id)}/assign`, {}, StepAnswer, { headers }).pipe(
           Effect.map((answer) => step(answer.body)),

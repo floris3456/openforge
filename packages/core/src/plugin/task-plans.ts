@@ -9,6 +9,8 @@ import { Cause, Clock, Effect, Option, Schema } from "effect"
 import { CodeModeTool } from "../codemode/tool.js"
 import { MemoryPlans } from "../memory/plans.js"
 import { MemoryTask } from "../memory/task.js"
+import { PacerNewsWaking } from "../pacer/news-waking.js"
+import { SessionArrivals } from "../session/arrivals.js"
 import type { SessionMessage } from "../session/message.js"
 import { EditTool } from "../tool/plugin/edit.js"
 import { PatchTool } from "../tool/plugin/patch.js"
@@ -20,6 +22,10 @@ import { ToolRefusal } from "../tool/refusal.js"
 // works under them (`MemoryPlans.planned`): an edit, write or patch in no task is refused before it runs, and a turn
 // inside a task that changed something without a task call ends with one check, both in CPP's words. A shell command cannot be told apart
 // as reading or changing, so it is never refused; it counts for the check.
+//
+// While CPP says that chats keep going (the workspace's spec `docs/specs/keep-going.md`), a top-level chat's turn is
+// checked against all its open orders instead: it is sent back while one can go on, once for the same orders until
+// something changes.
 
 /** The tools that change files, refused in a chat in no task. */
 const changing: ReadonlySet<string> = new Set([EditTool.name, WriteTool.name, PatchTool.name])
@@ -35,6 +41,28 @@ function innerCalls(part: { readonly name: string; readonly state: SessionMessag
   const state = part.state
   if (part.name !== CodeModeTool.name || (state.status !== "completed" && state.status !== "error")) return []
   return Option.getOrElse(decodeInnerCalls(state.metadata?.toolCalls), () => [])
+}
+
+/**
+ * Whether something changed for the chat with this message, so that the same orders may send it back once more: the
+ * person's words, a subagent's report, an answer, board news or a background command's result came, or it changed a
+ * file. Its own shell commands don't count, as they can't be told from reading.
+ */
+function moved(message: SessionMessage.Info) {
+  if (message.type === "user") return true
+  if (message.type === "synthetic")
+    return (
+      SessionArrivals.counts(message.type, message.metadata) ||
+      message.metadata?.source === PacerNewsWaking.SOURCE ||
+      message.metadata?.jobID !== undefined
+    )
+  if (message.type !== "assistant") return false
+  return message.content.some(
+    (part) =>
+      part.type === "tool" &&
+      ((part.state.status === "completed" && changing.has(part.name)) ||
+        innerCalls(part).some((row) => changing.has(row.tool))),
+  )
 }
 
 export const Plugin = {
@@ -75,6 +103,29 @@ export const Plugin = {
       }),
     )
 
+    const say = (sessionID: Session.ID, text: string, metadata: Readonly<Record<string, string>> = {}) =>
+      ctx.session.synthetic({
+        sessionID,
+        text,
+        description: "Task check",
+        metadata: { source: SOURCE, [SessionSnooze.MARK]: true, ...metadata },
+      })
+
+    /** Sends a top-level chat back to its next open order, unless the same orders did since something changed. */
+    const goOn = Effect.fn("TaskPlansPlugin.goOn")(function* (session: Session.Info) {
+      if (SessionSnooze.until(session.metadata, SOURCE, yield* Clock.currentTimeMillis) !== undefined) return
+      if (!(yield* plans.planned(session))) return
+      const next = yield* plans.next(session)
+      if (next === null) return
+      const messages = yield* ctx.session.context({ sessionID: session.id })
+      const since = messages.slice(messages.findLastIndex(moved) + 1)
+      const told = since.some(
+        (message) =>
+          message.type === "synthetic" && message.metadata?.source === SOURCE && message.metadata.orders === next.mark,
+      )
+      if (!told) yield* say(session.id, next.text, { orders: next.mark })
+    })
+
     // Claude Code's `Stop` hook with exit code 2, built in: the runner fires this once the chat would go idle with
     // nothing pending, and the message admitted here gives the model one more step instead. It goes at the end of the
     // chat, where the prompt cache is not touched.
@@ -84,6 +135,10 @@ export const Plugin = {
     ) {
       // The chat's own subagent, shell or image job wakes it with its notice, and the hook runs again then.
       if (background.some((work) => work.sessionID === sessionID)) return
+      if (yield* plans.keepGoing()) {
+        const top = yield* ctx.session.get({ sessionID })
+        if (top.parentID === undefined) return yield* goOn(top)
+      }
       if (changed.get(sessionID) === false) return
       changed.set(sessionID, false)
       const session = yield* ctx.session.get({ sessionID })
@@ -106,12 +161,7 @@ export const Plugin = {
       // Which task it names, and whether one, is CPP's to say.
       const text = yield* plans.check(session)
       if (text === null) return
-      yield* ctx.session.synthetic({
-        sessionID,
-        text,
-        description: "Task check",
-        metadata: { source: SOURCE, [SessionSnooze.MARK]: true },
-      })
+      yield* say(sessionID, text)
     })
 
     yield* ctx.session.hook("experimental.idle", (event) =>

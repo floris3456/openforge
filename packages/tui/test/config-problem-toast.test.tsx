@@ -32,7 +32,7 @@ test("ConfigProblemToast shows startup and live config problems via Toast withou
     () => (
       <ConfigProvider config={resolve({}, { terminalSuspend: true })} service={service}>
         <ToastProvider>
-          <ThemeProvider mode="dark" source={emptyThemeSource()}>
+          <ThemeProvider mode="dark" source={emptyThemeSource}>
             <Capture />
             <ConfigProblemToast />
             <Toast />
@@ -119,7 +119,7 @@ test("createProblemBuffer delivers startup problems emitted before ConfigProblem
         service={{ get: async () => ({}), update: async () => ({}), onProblem: buffer.onProblem }}
       >
         <ToastProvider>
-          <ThemeProvider mode="dark" source={emptyThemeSource()}>
+          <ThemeProvider mode="dark" source={emptyThemeSource}>
             <Capture />
             <ConfigProblemToast />
             <Toast />

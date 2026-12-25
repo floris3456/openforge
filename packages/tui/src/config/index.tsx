@@ -53,7 +53,6 @@ export function formatConfigToast(problems: readonly ConfigProblem[]) {
       variant: "error" as const,
       title: "Could not read cli.json",
       message: `Line ${parseProblem.line}: ${parseProblem.reason}. Previous settings kept.`,
-      duration: 8000,
     }
   const valueProblems = problems.filter((problem) => problem.kind === "value")
   const shown = valueProblems
@@ -68,7 +67,6 @@ export function formatConfigToast(problems: readonly ConfigProblem[]) {
     variant: "warning" as const,
     title: valueProblems.length === 1 ? "Invalid setting in cli.json" : "Invalid settings in cli.json",
     message: shown.join("\n"),
-    duration: 8000,
   }
 }
 

@@ -18,8 +18,11 @@ test("a build for Linux takes our own watch library, each target its own", async
   for (const arch of ["arm64", "x64"] as const) {
     expect(await watcherLibrary({ arch })).toBe(path.join(native, `linux-${arch}-glibc`, "watcher.node"))
     expect(await watcherLibrary({ arch, abi: "musl" })).toBe(path.join(native, `linux-${arch}-musl`, "watcher.node"))
-    const target = nodeTarget("linux", arch)
-    expect(await watcherLibrary({ arch })).toBe(
+  }
+  // `collectNodeAssets` resolves every native package of the target, which only the host's own architecture has installed.
+  if (process.platform === "linux" && (process.arch === "arm64" || process.arch === "x64")) {
+    const target = nodeTarget("linux", process.arch)
+    expect(await watcherLibrary({ arch: process.arch })).toBe(
       (await collectNodeAssets(target)).find((asset) => asset.key === target.parcelWatcherAsset)!.source,
     )
   }

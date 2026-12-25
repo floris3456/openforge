@@ -119,11 +119,11 @@ export const layer = Layer.effect(
       if (!raw.ok) {
         const reason = raw.error instanceof Error ? raw.error.message : String(raw.error)
         emitProblems([
-          { kind: "parse", file, line: 1, column: 1, reason, key: `read:${reason}` },
+          { kind: "parse", file, line: 1, column: 1, reason, keptPrevious: lastGood !== undefined, key: `read:${reason}` },
         ])
         return merge(lastGood, content)
       }
-      const parsed = parseCliConfigText(raw.text, file)
+      const parsed = parseCliConfigText(raw.text, file, lastGood !== undefined)
       if (!parsed.ok) {
         emitProblems([parsed.problem])
         return merge(lastGood, content)
@@ -163,7 +163,7 @@ export const layer = Layer.effect(
           const existing = yield* readText()
           if (existing !== undefined) {
             if (!existing.ok) return yield* Effect.fail(new Error("Cannot read CLI config"))
-            const parsedExisting = parseCliConfigText(existing.text, file)
+            const parsedExisting = parseCliConfigText(existing.text, file, lastGood !== undefined)
             if (!parsedExisting.ok)
               return yield* Effect.fail(new Error(formatConfigProblemLine(parsedExisting.problem)))
           }

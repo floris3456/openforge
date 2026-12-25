@@ -19,6 +19,7 @@ export type ConfigProblem =
       readonly line: number
       readonly column: number
       readonly reason: string
+      readonly keptPrevious: boolean
       readonly key: string
     }
   | {
@@ -40,7 +41,10 @@ export interface Interface {
 }
 
 export function formatConfigProblemLine(problem: ConfigProblem) {
-  if (problem.kind === "parse") return `${problem.file}:${problem.line}: could not read JSON (${problem.reason}).`
+  if (problem.kind === "parse") {
+    const effect = problem.keptPrevious ? "previous settings kept" : "default settings apply"
+    return `${problem.file}:${problem.line}: could not read JSON (${problem.reason}); ${effect}.`
+  }
   if (!problem.setting) return `${problem.file}: invalid config (${problem.actual}); takes ${problem.expected}.`
   return `${problem.file}: invalid setting ${problem.setting} (${problem.actual}); takes ${problem.expected}.`
 }
@@ -52,17 +56,14 @@ export function formatConfigToast(problems: readonly ConfigProblem[]) {
     return {
       variant: "error" as const,
       title: "Could not read cli.json",
-      message: `Line ${parseProblem.line}: ${parseProblem.reason}. Previous settings kept.`,
+      message: `Line ${parseProblem.line}: ${parseProblem.reason}. ${parseProblem.keptPrevious ? "Previous settings kept." : "Default settings apply."}`,
     }
   const valueProblems = problems.filter((problem) => problem.kind === "value")
-  const shown = valueProblems
-    .slice(0, 3)
-    .map((problem) =>
-      problem.setting
-        ? `${problem.setting} is ${problem.actual}; takes ${problem.expected}.`
-        : `File is ${problem.actual}; takes ${problem.expected}.`,
-    )
-  if (valueProblems.length > 3) shown.push(`+${valueProblems.length - 3} more invalid setting(s).`)
+  const shown = valueProblems.map((problem) =>
+    problem.setting
+      ? `${problem.setting} is ${problem.actual}; takes ${problem.expected}.`
+      : `File is ${problem.actual}; takes ${problem.expected}.`,
+  )
   return {
     variant: "warning" as const,
     title: valueProblems.length === 1 ? "Invalid setting in cli.json" : "Invalid settings in cli.json",

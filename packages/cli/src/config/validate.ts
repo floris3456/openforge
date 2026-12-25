@@ -5,8 +5,6 @@ import type { ConfigProblem } from "@opencode/tui/config"
 import { Info } from "./schema"
 
 const STRICT_ROOT = SchemaAST.toType(Info.ast)
-const SECRET_KEY = /(?:api.?key|secret|password|token|authorization|cookie|credential|private.?key|headers)/i
-const SECRET_PREFIX = /^(?:Bearer\s+|Basic\s+|sk-|ghp_|gho_|github_pat_|glpat-|xox[a-z]-|AKIA|AIza|eyJ|-----BEGIN\s)/i
 
 const PARSE_REASONS: Record<string, string> = {
   InvalidSymbol: "invalid syntax",
@@ -32,6 +30,7 @@ const decoders = new WeakMap<SchemaAST.AST, (input: unknown) => Option.Option<un
 export function parseCliConfigText(
   text: string,
   file: string,
+  keptPrevious = false,
 ): { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly problem: ConfigProblem } {
   const errors: ParseError[] = []
   const value: unknown = parse(text, errors, { allowTrailingComma: true })
@@ -50,6 +49,7 @@ export function parseCliConfigText(
       line,
       column,
       reason,
+      keptPrevious,
       key: `parse:${line}:${code}`,
     },
   }
@@ -204,7 +204,7 @@ function unwrapOptional(ast: SchemaAST.AST): SchemaAST.AST {
 
 function valueProblem(file: string, path: readonly (string | number)[], raw: unknown, expected: string): ConfigProblem {
   const setting = formatPath(path)
-  const actual = describeActual(path, raw)
+  const actual = describeActual(raw)
   return {
     kind: "value",
     file,
@@ -223,36 +223,15 @@ export function formatPath(path: readonly (string | number)[]) {
   )
 }
 
-function describeActual(path: readonly (string | number)[], raw: unknown) {
-  if (isSecretPath(path)) return "[redacted]"
+function describeActual(raw: unknown) {
   if (raw === null) return "null"
   if (typeof raw === "boolean" || typeof raw === "number") return String(raw)
   if (Array.isArray(raw)) return "a list"
   if (typeof raw === "object") return "an object"
   if (typeof raw === "string") {
-    if (looksSecret(raw)) return "[redacted]"
     return raw.length > 40 ? JSON.stringify(raw.slice(0, 37) + "…") : JSON.stringify(raw)
   }
   return String(raw)
-}
-
-function isSecretPath(path: readonly (string | number)[]) {
-  const inPlugins = path[0] === "plugins"
-  return path.some((segment) => {
-    if (typeof segment !== "string") return false
-    if (SECRET_KEY.test(segment)) return true
-    return inPlugins && segment === "options"
-  })
-}
-
-function looksSecret(value: string) {
-  if (SECRET_PREFIX.test(value)) return true
-  if (/^https?:\/\//i.test(value)) {
-    if (!URL.canParse(value)) return true
-    const url = new URL(value)
-    if (url.username || url.password || [...url.searchParams.keys()].some((name) => SECRET_KEY.test(name))) return true
-  }
-  return false
 }
 
 function fingerprint(value: unknown) {

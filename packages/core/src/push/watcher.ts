@@ -1,25 +1,17 @@
 export * as PushWatcher from "./watcher.js"
 
-import { absurd, Effect, Layer, Option, Schema, Stream } from "effect"
-import { Form } from "@opencode/schema/form"
-import { Permission } from "@opencode/schema/permission"
+import { Effect, Layer, Option, Schema } from "effect"
 import { Product } from "@opencode/schema/product"
-import { SessionEvent } from "@opencode/schema/session-event"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { PhoneAttention } from "../attention/phone.js"
-import { Bus } from "../bus.js"
 import { Session } from "../session.js"
 import { PushSender } from "./sender.js"
 
-// A client with the session already open reports the view the moment the turn ends, whether or not anyone is
-// looking. Only a later view counts as the user having seen it.
-const viewedAfter = 5_000
-
+// The tool call a question form was asked from, as the question tool records it.
 const Tool = Schema.Struct({ messageID: Schema.String, id: Schema.String })
 
 const layer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const bus = yield* Bus.Service
     const sessions = yield* Session.Service
     const sender = yield* PushSender.Service
     const phone = yield* PhoneAttention.Service
@@ -193,8 +185,10 @@ const layer = Layer.effectDiscard(
     const unsubscribe = yield* phone.onNotice((notice) =>
       deliver(notice).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to notify phones" })),
     )
-    const unsubscribeClear = yield* phone.onClear((ids, time) =>
-      sender.clear(ids, time).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to clear phone reviews" })),
+    const unsubscribeClear = yield* phone.onClear((stale) =>
+      ("chat" in stale ? sender.clearSession(stale.chat, stale.time) : sender.clear(stale.ids, stale.time)).pipe(
+        Effect.ignoreCause({ log: "Warn", message: "Failed to clear phone notifications" }),
+      ),
     )
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -202,50 +196,11 @@ const layer = Layer.effectDiscard(
         unsubscribeClear()
       }),
     )
-
-    // Clears stale phone notifications when answered, cancelled, prompted, viewed, archived or deleted.
-    yield* bus
-      .subscribe([
-        Form.Event.Replied,
-        Form.Event.Cancelled,
-        Permission.Event.Replied,
-        Permission.Event.Cancelled,
-        SessionEvent.InboxEnqueued,
-        SessionEvent.Viewed,
-        SessionEvent.Deleted,
-        SessionEvent.Archived,
-      ])
-      .pipe(
-        Stream.runForEach((event) =>
-          Effect.suspend(() => {
-            switch (event.type) {
-              case "form.replied":
-              case "form.cancelled":
-                return sender.clear([event.data.id], event.created)
-              case "permission.replied":
-              case "permission.cancelled":
-                return sender.clear([event.data.requestID], event.created)
-              case "session.inbox.enqueued":
-                if (event.data.item.type !== "user") return Effect.void
-                return sender.clear([event.data.sessionID], event.created)
-              case "session.viewed":
-                if (event.created - event.data.idle < viewedAfter) return Effect.void
-                return sender.clear([event.data.sessionID], event.created)
-              case "session.deleted":
-              case "session.archived":
-                return sender.clearSession(event.data.sessionID, event.created)
-              default:
-                return absurd<Effect.Effect<void>>(event)
-            }
-          }).pipe(Effect.ignoreCause({ log: "Warn", message: "Failed to clear phone notifications" })),
-        ),
-        Effect.forkScoped({ startImmediately: true }),
-      )
   }),
 )
 
 export const node = makeGlobalNode({
   name: "push-watcher",
   layer,
-  deps: [Bus.node, PhoneAttention.node, PushSender.node, Session.node],
+  deps: [PhoneAttention.node, PushSender.node, Session.node],
 })

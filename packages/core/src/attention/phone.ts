@@ -31,6 +31,9 @@ const KEYED_MS = 10 * 60_000
 const REMEMBERED = 1_000
 const TITLE_LIMIT = 80
 const MESSAGE_LIMIT = 240
+// A client with the session already open reports the view the moment the turn ends, whether or not anyone is
+// looking. Only a later view counts as the user having seen it.
+const VIEWED_AFTER = 5_000
 const WATCH_PREFIX = "attention:watch:"
 
 const StoredSessions = Schema.Array(Session.ID)
@@ -85,16 +88,22 @@ export interface Notice {
 }
 
 export type NoticeListener = (notice: Notice) => Effect.Effect<void>
-export type ClearListener = (ids: ReadonlyArray<string>, time: number) => Effect.Effect<void>
+/** What a phone no longer needs to show: the notifications with these ids, or everything of a top-level chat. */
+export type Clear =
+  | { readonly ids: ReadonlyArray<string>; readonly time: number }
+  | { readonly chat: Session.ID; readonly time: number }
+export type ClearListener = (clear: Clear) => Effect.Effect<void>
 
 export interface Interface {
   /** Sets the watched chats for a TUI `stream` (ephemeral) or a phone `client` (replaces its list, persisted). */
   readonly watch: (input: Attention.Watch) => Effect.Effect<void>
+  /** Lets an `/api/event` stream that just opened name the chats it shows; `watch` ignores any other stream. */
+  readonly openStream: (stream: string) => Effect.Effect<void>
   /** Drops an ephemeral TUI stream's watched chats when its `/api/event` stream closes. */
   readonly unwatchStream: (stream: string) => Effect.Effect<void>
   /** Subscribes a push consumer (`PushWatcher`) to the evaluated notices. */
   readonly onNotice: (listener: NoticeListener) => Effect.Effect<() => void>
-  /** Subscribes a push consumer (`PushWatcher`) to cross-server clear notices (such as settled reviews). */
+  /** Subscribes a push consumer (`PushWatcher`) to what makes a notice stale, told after the notice itself. */
   readonly onClear: (listener: ClearListener) => Effect.Effect<() => void>
 }
 
@@ -139,8 +148,7 @@ const layer = Layer.effect(
       after = page.next
     }
 
-    const sessionLookup = (id: Session.ID) =>
-      sessions.get(id).pipe(Effect.option, Effect.map(Option.getOrUndefined))
+    const sessionLookup = (id: Session.ID) => sessions.get(id).pipe(Effect.option, Effect.map(Option.getOrUndefined))
 
     const resolveSession = Effect.fn("PhoneAttention.resolveSession")(function* (sessionID: Session.ID) {
       const target = yield* sessionLookup(sessionID)
@@ -182,12 +190,20 @@ const layer = Layer.effect(
       }
     })
 
+    const clear = Effect.fn("PhoneAttention.clear")(function* (stale: Clear) {
+      for (const listener of clearListeners) {
+        yield* listener(stale).pipe(
+          Effect.ignoreCause({ log: "Warn", message: "PhoneAttention clear listener failed" }),
+        )
+      }
+    })
+
     const watch = Effect.fn("PhoneAttention.watch")(function* (input: Attention.Watch) {
       const roots = new Set<Session.ID>()
       for (const id of input.sessionIDs) roots.add(yield* rootIDOf(id))
       if (input.stream !== undefined) {
-        if (roots.size === 0) streams.delete(input.stream)
-        else streams.set(input.stream, roots)
+        // A write resent after a release switch names a stream of the service before: nothing would ever drop it.
+        if (streams.has(input.stream)) streams.set(input.stream, roots)
         return
       }
       if (input.client === undefined) return
@@ -201,6 +217,8 @@ const layer = Layer.effect(
       yield* kv.set(key, Array.from(roots))
     })
 
+    const openStream = (stream: string) => Effect.sync(() => void streams.set(stream, new Set()))
+
     const unwatchStream = (stream: string) => Effect.sync(() => void streams.delete(stream))
 
     const prune = Effect.fn("PhoneAttention.prune")(function* (sessionID: Session.ID) {
@@ -208,8 +226,7 @@ const layer = Layer.effect(
         if (!set.has(sessionID)) continue
         const next = new Set(set)
         next.delete(sessionID)
-        if (next.size === 0) streams.delete(stream)
-        else streams.set(stream, next)
+        streams.set(stream, next)
       }
       for (const [client, set] of clients) {
         if (!set.has(sessionID)) continue
@@ -225,6 +242,10 @@ const layer = Layer.effect(
         }
       }
     })
+
+    // A deleted session has nothing left to open, and an archived one has been dealt with.
+    const gone = (sessionID: Session.ID, time: number) =>
+      clear({ chat: sessionID, time }).pipe(Effect.andThen(prune(sessionID)))
 
     const permissionEnded = Effect.fn("PhoneAttention.permissionEnded")(function* (id: string) {
       permissions.delete(id)
@@ -358,8 +379,6 @@ const layer = Layer.effect(
       const fiber = yield* Effect.sleep(PERMISSION_GRACE).pipe(
         Effect.andThen(
           Effect.gen(function* () {
-            waiting.delete(request.id)
-            if (!permissions.has(request.id)) return
             if (!(yield* hasReceivers())) return
             const resolved = yield* resolveSession(request.sessionID)
             if (!resolved || !isWatched(resolved.root.id)) return
@@ -377,6 +396,7 @@ const layer = Layer.effect(
           }),
         ),
         Effect.ignoreCause({ log: "Warn", message: "PhoneAttention permission timer failed" }),
+        Effect.ensuring(Effect.sync(() => void waiting.delete(request.id))),
         Effect.forkIn(scope, { startImmediately: true }),
       )
       waiting.set(request.id, fiber)
@@ -415,14 +435,7 @@ const layer = Layer.effect(
         })
       }),
     )
-    const unsubSettled = yield* pacerReviews.onSettled((keys, time) =>
-      Effect.gen(function* () {
-        if (clearListeners.size === 0 || !(yield* pushList.hasDevices())) return
-        for (const listener of clearListeners) {
-          yield* listener(keys, time).pipe(Effect.ignoreCause({ log: "Warn", message: "PhoneAttention clear listener failed" }))
-        }
-      }),
-    )
+    const unsubSettled = yield* pacerReviews.onSettled((keys, time) => clear({ ids: keys, time }))
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         unsubWaiting()
@@ -430,6 +443,7 @@ const layer = Layer.effect(
       }),
     )
 
+    // One subscription, handled one event after the other: a notification is asked for before what clears it.
     yield* bus
       .subscribe([
         Form.Event.Created,
@@ -438,6 +452,8 @@ const layer = Layer.effect(
         Permission.Event.Asked,
         Permission.Event.Replied,
         Permission.Event.Cancelled,
+        SessionEvent.InboxEnqueued,
+        SessionEvent.Viewed,
         SessionEvent.Deleted,
         SessionEvent.Archived,
         SessionEvent.Step.Started,
@@ -455,12 +471,21 @@ const layer = Layer.effect(
                 return question(event.data.form, event.created)
               case "form.replied":
               case "form.cancelled":
-                return Effect.sync(() => void forms.delete(event.data.id))
+                forms.delete(event.data.id)
+                return clear({ ids: [event.data.id], time: event.created })
               case "permission.asked":
                 return permission(event.data, event.created)
               case "permission.replied":
               case "permission.cancelled":
-                return permissionEnded(event.data.requestID)
+                return permissionEnded(event.data.requestID).pipe(
+                  Effect.andThen(clear({ ids: [event.data.requestID], time: event.created })),
+                )
+              case "session.inbox.enqueued":
+                if (event.data.item.type !== "user") return Effect.void
+                return clear({ ids: [event.data.sessionID], time: event.created })
+              case "session.viewed":
+                if (event.created - event.data.idle < VIEWED_AFTER) return Effect.void
+                return clear({ ids: [event.data.sessionID], time: event.created })
               case "session.step.started":
                 return Effect.sync(() => void stepped.add(event.data.sessionID))
               case "session.execution.started":
@@ -489,9 +514,11 @@ const layer = Layer.effect(
               }
               case "session.deleted":
                 stepped.delete(event.data.sessionID)
-                return prune(event.data.sessionID)
+                ended.delete(event.data.sessionID)
+                turns.delete(event.data.sessionID)
+                return gone(event.data.sessionID, event.created)
               case "session.archived":
-                return prune(event.data.sessionID)
+                return gone(event.data.sessionID, event.created)
               case "pacer.attention.raised":
                 return pacerRaised(event.data, event.created)
             }
@@ -514,6 +541,7 @@ const layer = Layer.effect(
 
     return Service.of({
       watch,
+      openStream,
       unwatchStream,
       onNotice,
       onClear,

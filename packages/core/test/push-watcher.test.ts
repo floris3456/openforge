@@ -72,7 +72,15 @@ const sessions = new Map([
 
 const it = testEffect(
   LayerNode.compile(
-    LayerNode.group([PushWatcher.node, PhoneAttention.node, PacerReviews.node, PushSender.node, PushList.node, KV.node, Bus.node]),
+    LayerNode.group([
+      PushWatcher.node,
+      PhoneAttention.node,
+      PacerReviews.node,
+      PushSender.node,
+      PushList.node,
+      KV.node,
+      Bus.node,
+    ]),
     {
       replacements: [
         LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(relay)),
@@ -127,6 +135,7 @@ const phone = Effect.fn(function* () {
     platform: "android",
     name: "Pixel",
   })
+  yield* watch.openStream("tui-1")
   yield* watch.watch({ stream: "tui-1", sessionIDs: [parentID] })
   const shared = keys.computeSecret(Buffer.from(registered.publicKey, "base64"))
   return Buffer.from(hkdfSync("sha256", shared, Buffer.from(id, "utf8"), PushCrypto.context, 32))
@@ -458,6 +467,110 @@ describe("PushWatcher", () => {
         { v: 1, type: "clear", ids: ["frm_1"], time: cancelled.created },
         { v: 1, type: "clear", ids: [parentID], time: prompted.created },
       ])
+    }),
+  )
+
+  it.live("clears a permission once it is answered, and asks for none that is answered at once", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const key = yield* phone()
+      const ask = (id: string) =>
+        bus.publish(Permission.Event.Asked, {
+          id: Permission.ID.make(id),
+          sessionID: childID,
+          action: "bash",
+          resources: ["git push"],
+        })
+
+      yield* ask("per_1")
+      yield* bus.publish(Permission.Event.Replied, {
+        sessionID: childID,
+        requestID: Permission.ID.make("per_1"),
+        reply: "once",
+      })
+      yield* ask("per_2")
+      yield* waitUntil(Effect.sync(() => boxes.length === 1))
+      const replied = yield* bus.publish(Permission.Event.Replied, {
+        sessionID: childID,
+        requestID: Permission.ID.make("per_2"),
+        reply: "once",
+      })
+      yield* waitUntil(Effect.sync(() => boxes.length === 2))
+      expect(boxes.map((box) => open(key, box))).toMatchObject([
+        // Nothing to save, so "always" isn't offered.
+        { type: "permission", id: "per_2", data: { decisions: ["once", "reject"] } },
+        { type: "clear", ids: ["per_2"], time: replied.created },
+      ])
+    }),
+  )
+
+  it.live("deleting a chat clears all that was sent for it, its subagents' requests too", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const key = yield* phone()
+      yield* bus.publish(Permission.Event.Asked, {
+        id: Permission.ID.make("per_1"),
+        sessionID: childID,
+        action: "bash",
+        resources: ["git push"],
+      })
+      yield* step(parentID)
+      yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID })
+      yield* waitUntil(Effect.sync(() => boxes.length === 2))
+      yield* bus.publish(SessionEvent.Deleted, { sessionID: parentID })
+      yield* waitUntil(Effect.sync(() => boxes.length === 4))
+      expect(
+        boxes
+          .slice(2)
+          .map((box) => open(key, box).ids[0])
+          .sort(),
+      ).toEqual([parentID, "per_1"].sort())
+    }),
+  )
+
+  it.live("a request the stopping service keeps stays on the phone, and so does one its turn's end leaves open", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const key = yield* phone()
+      yield* bus.publish(Permission.Event.Asked, {
+        id: Permission.ID.make("per_1"),
+        sessionID: parentID,
+        action: "bash",
+        resources: ["git push"],
+      })
+      yield* waitUntil(Effect.sync(() => boxes.length === 1))
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: parentID, reason: "shutdown" })
+      // The turn after it: whatever the stop had cleared would have come before this.
+      yield* step(parentID)
+      yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID })
+      yield* waitUntil(Effect.sync(() => boxes.length >= 2))
+      expect(boxes.map((box) => open(key, box).type)).toEqual(["permission", "turn"])
+    }),
+  )
+
+  it.live("a prompt right after a finished turn clears its notification, as does a question's end right after it", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const key = yield* phone()
+      yield* step(parentID)
+      yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID })
+      yield* bus.publish(SessionEvent.InboxEnqueued, {
+        sessionID: parentID,
+        inboxID: SessionMessage.ID.create(),
+        item: { type: "user", payload: { text: "Next" }, delivery: "steer" },
+      })
+      yield* waitUntil(Effect.sync(() => boxes.length === 2))
+      yield* bus.publish(Form.Event.Created, {
+        form: {
+          id: Form.ID.make("frm_1"),
+          sessionID: childID,
+          title: "Questions",
+          fields: [{ key: "q0", title: "Database", type: "string", custom: true }],
+        },
+      })
+      yield* bus.publish(Form.Event.Cancelled, { id: Form.ID.make("frm_1"), sessionID: childID })
+      yield* waitUntil(Effect.sync(() => boxes.length === 4))
+      expect(boxes.map((box) => open(key, box).type)).toEqual(["turn", "clear", "form", "clear"])
     }),
   )
 

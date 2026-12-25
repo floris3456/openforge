@@ -136,6 +136,8 @@ describe("PhoneAttention", () => {
       expect(got).toEqual([])
 
       // Watch via two streams: still emits once per event.
+      yield* phone.openStream("s1")
+      yield* phone.openStream("s2")
       yield* phone.watch({ stream: "s1", sessionIDs: [parentID] })
       yield* phone.watch({ stream: "s2", sessionIDs: [parentID] })
 
@@ -273,7 +275,8 @@ describe("PhoneAttention", () => {
         ref: "review:QuettaForge/revtask12345/round-1/item-2",
       })
 
-      // Unwatched after both streams closed: no longer notifies.
+      // Unwatched after both streams closed: no longer notifies, nor by a write resent for a stream that is gone.
+      yield* phone.watch({ stream: "s1", sessionIDs: [parentID] })
       yield* step(bus, parentID)
       yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID })
       yield* flush
@@ -284,7 +287,10 @@ describe("PhoneAttention", () => {
   it.effect("a client watch replaces that client's whole list and persists across restarts", () =>
     Effect.gen(function* () {
       const base = yield* Layer.build(
-        AppNodeBuilder.build(LayerNode.group([Database.node, KV.node, Bus.node, PacerReviews.node, PushList.node]), baseReplacements()),
+        AppNodeBuilder.build(
+          LayerNode.group([Database.node, KV.node, Bus.node, PacerReviews.node, PushList.node]),
+          baseReplacements(),
+        ),
       )
       const bus = Context.get(base, Bus.Service)
       const list = Context.get(base, PushList.Service)

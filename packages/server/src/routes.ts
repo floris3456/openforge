@@ -259,9 +259,7 @@ function makeRoutes(
     PacerEndpoint.node.replace(
       PacerEndpoint.configured({ file: options.config?.file, content: options.config?.content }),
     ),
-    PushRelays.node.replace(
-      PushRelays.configured({ file: options.config?.file, content: options.config?.content }),
-    ),
+    PushRelays.node.replace(PushRelays.configured({ file: options.config?.file, content: options.config?.content })),
     // openforge: a chat's commands reach the service at its first address, the loopback one when it listens on all.
     PacerInspect.node.replace(PacerInspect.configured({ url: () => serviceURLs()[0] })),
     InstructionDiscovery.node.replace(

@@ -43,8 +43,12 @@ export interface WaitingRound {
 export interface Interface {
   /** Updates seen waiting rounds for `endpoint`: notifies new rounds once and settles departed ones. */
   readonly read: (endpoint: PacerEndpoint.Endpoint, items: ReadonlyArray<Item>) => Effect.Effect<void>
+  /** Forgets what was seen from `endpoint`: its next list tells nothing. */
+  readonly forget: (endpoint: PacerEndpoint.Endpoint) => Effect.Effect<void>
   readonly onWaiting: (deliver: (round: WaitingRound) => Effect.Effect<void>) => Effect.Effect<() => void>
-  readonly onSettled: (deliver: (keys: ReadonlyArray<string>, time: number) => Effect.Effect<void>) => Effect.Effect<() => void>
+  readonly onSettled: (
+    deliver: (keys: ReadonlyArray<string>, time: number) => Effect.Effect<void>,
+  ) => Effect.Effect<() => void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerReviews") {}
@@ -79,7 +83,7 @@ export const make = Effect.gen(function* () {
     read: (endpoint, items) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
-        const storeKey = `pacer.reviews:${endpoint.origin}:${fingerprint(endpoint.key)}`
+        const storeKey = seenKey(endpoint)
         const keptRaw = yield* kv.get(storeKey)
         const kept = Schema.is(SeenSchema)(keptRaw) ? new Set(keptRaw) : undefined
 
@@ -105,7 +109,9 @@ export const make = Effect.gen(function* () {
             time: item.since ?? now,
           }
           for (const deliver of waitingListeners) {
-            yield* deliver(round).pipe(Effect.ignoreCause({ log: "Warn", message: "PacerReviews waiting listener failed" }))
+            yield* deliver(round).pipe(
+              Effect.ignoreCause({ log: "Warn", message: "PacerReviews waiting listener failed" }),
+            )
           }
         }
 
@@ -118,6 +124,7 @@ export const make = Effect.gen(function* () {
           }
         }
       }),
+    forget: (endpoint) => kv.remove(seenKey(endpoint)),
     onWaiting: (deliver) =>
       Effect.sync(() => {
         waitingListeners.add(deliver)
@@ -131,8 +138,9 @@ export const make = Effect.gen(function* () {
   })
 })
 
-function fingerprint(key: string) {
-  return new Bun.CryptoHasher("sha256").update(key).digest("hex").slice(0, 16)
+// The key's fingerprint, so the kept list is the key's without the key in it.
+function seenKey(endpoint: PacerEndpoint.Endpoint) {
+  return `pacer.reviews:${endpoint.origin}:${new Bun.CryptoHasher("sha256").update(endpoint.key).digest("hex").slice(0, 16)}`
 }
 
 export const layer = Layer.effect(Service, make)

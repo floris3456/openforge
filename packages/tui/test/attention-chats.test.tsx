@@ -49,7 +49,10 @@ async function setup(permissions: "prompt" | "autoaccept", options: { tabs?: Cha
     await Bun.write(
       `${state.path}/test/tui/tabs.json`,
       JSON.stringify({
-        global: { tabs: options.tabs.map((sessionID) => ({ sessionID, title: sessions[sessionID].title })), unread: {} },
+        global: {
+          tabs: options.tabs.map((sessionID) => ({ sessionID, title: sessions[sessionID].title })),
+          unread: {},
+        },
         cwd: {},
       }),
     )
@@ -249,7 +252,11 @@ test("a TUI registers the chat it shows for phone notifications once server.conn
   })
   await using _ = app
   await app.ready
-  app.events.emit({ id: "evt_connected_stream", type: "server.connected", data: { stream: "stream-tui-1" } } as OpenCodeEvent)
+  app.events.emit({
+    id: "evt_connected_stream",
+    type: "server.connected",
+    data: { stream: "stream-tui-1" },
+  } as OpenCodeEvent)
   await Promise.race([wake.promise, Bun.sleep(5_000)])
   expect(watched).toEqual([{ stream: "stream-tui-1", sessionIDs: ["ses_open"] }])
 })

@@ -230,12 +230,12 @@ export const makeAttention = Effect.gen(function* () {
   }
 })
 
-/** Drops a TUI's ephemeral watched chat when its `/api/event` stream closes. */
+/** Lets a TUI name the chat it shows for as long as its `/api/event` stream is open. */
 export const phoneWatchExtension: Effect.Effect<EventFeed.Extension, never, PhoneAttention.Service> = Effect.gen(
   function* () {
     const phone = yield* PhoneAttention.Service
     return {
-      open: (stream) => Effect.addFinalizer(() => phone.unwatchStream(stream)),
+      open: (stream) => Effect.acquireRelease(phone.openStream(stream), () => phone.unwatchStream(stream)),
     } satisfies EventFeed.Extension
   },
 )

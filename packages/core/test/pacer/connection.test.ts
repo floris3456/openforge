@@ -8,6 +8,7 @@ import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
 import { Pacer } from "@opencode/schema/pacer"
 import { Provider } from "@opencode/schema/provider"
+import { Push } from "@opencode/schema/push"
 import type { SessionID } from "@opencode/schema/session-id"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Bus } from "@opencode/core/bus"
@@ -25,8 +26,10 @@ import { PacerNewsWaking } from "@opencode/core/pacer/news-waking"
 import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { PacerNotices } from "@opencode/core/pacer/notices"
 import { PacerAttention } from "@opencode/core/pacer/attention"
+import { PacerReviews } from "@opencode/core/pacer/reviews"
 import { PacerBadges } from "@opencode/core/pacer/badges"
 import { KV } from "@opencode/core/kv"
+import { PushList } from "@opencode/core/push/list"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { PacerStatus } from "@opencode/core/pacer/status"
 import { PacerWarmth } from "@opencode/core/pacer/warmth"
@@ -84,6 +87,8 @@ interface Cpp {
   registry: string[]
   /** What needs attention (`GET /pacer/v1/attention`); undefined: the key isn't allowed (403 `not_allowed`). */
   attention: Json[] | undefined
+  /** The reviews that wait (`GET /pacer/v1/reviews`); undefined: a CPP before that route. */
+  reviews: Json[] | undefined
   /**
    * The session events CPP knows, when it is a CPP before the activity events (2026-11-21), which refuses any other
    * type with 400 `invalid_request`; undefined: every type, as CPP 0502c7b3.
@@ -232,6 +237,7 @@ const fakeCpp = (now: () => number) =>
           return cpp.attention
             ? answer({ items: cpp.attention })
             : answer({ error: { type: "not_allowed", message: "not allowed" } }, 403)
+        if (path === "/pacer/v1/reviews" && cpp.reviews) return answer({ items: cpp.reviews })
         if (path === "/pacer/v1/sessions") return answer({ items: cpp.listed })
         const untold = (items: Json[]) => items.filter((item) => !cpp.told.has(String(item.id)))
         if (path === "/pacer/v1/news")
@@ -383,6 +389,7 @@ const fakeCpp = (now: () => number) =>
         key: {},
         registry: ["pings.enabled", "warming.compact_before_cold", "warming.compact_cold_first"],
         attention: undefined,
+        reviews: undefined,
         events: undefined,
         stated: [],
         news: new Map(),
@@ -583,6 +590,10 @@ interface Harness {
   /** The cache notices the connection gives its rows to. */
   readonly notices: PacerNotices.Interface
   readonly bus: Bus.Interface
+  /** Whether a phone is registered for notifications. */
+  readonly phones: { registered: boolean }
+  /** The reviews told as waiting, by their keys. */
+  readonly reviews: string[]
   readonly sessions: Session.Interface
   /** Queues input for the chat without running it. */
   readonly enqueue: (sessionID: SessionID) => Effect.Effect<unknown>
@@ -708,6 +719,10 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     Effect.provideService(Bus.Service, bus),
     Effect.provideService(KV.Service, Context.get(context, KV.Service)),
   )
+  const waiting = yield* PacerReviews.make.pipe(Effect.provideService(KV.Service, Context.get(context, KV.Service)))
+  const reviews: string[] = []
+  yield* waiting.onWaiting((round) => Effect.sync(() => void reviews.push(round.key)))
+  const phones = { registered: false }
   const shared = Context.get(yield* Layer.build(PacerStatus.layer), PacerStatus.Service)
   const warmth = Context.get(yield* Layer.build(PacerWarmth.layer), PacerWarmth.Service)
   const catalogs = Layer.succeed(
@@ -775,6 +790,8 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
           Layer.succeed(Session.Service, counted),
           Layer.succeed(PacerNotices.Service, notices),
           Layer.succeed(PacerAttention.Service, attention),
+          Layer.succeed(PacerReviews.Service, waiting),
+          Layer.mock(PushList.Service, { hasDevices: () => Effect.sync(() => phones.registered) }),
           Layer.succeed(PacerNews.Service, news),
           Layer.succeed(PacerWakes.Service, wakes),
           caps ? Layer.succeed(SubagentCaps.Service, caps) : Layer.empty,
@@ -789,6 +806,8 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     badges,
     notices,
     bus,
+    phones,
+    reviews,
     sessions,
     jobs: Context.get(context, Job.Service),
     database,
@@ -1955,6 +1974,55 @@ describe("PacerConnection notices", () => {
           items: [{ id: "store", tone: "bad", what: "The store fails to write" }],
         })
       }),
+  )
+
+  it.effect("reads the reviews that wait only while a phone is registered, and tells each new round once", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const asked = () => seen(h, "/pacer/v1/reviews").length
+      const review = (task: string) => ({
+        project: { id: "proj_1", name: "Project" },
+        task: { id: task, title: task },
+        round: 1,
+        items: 2,
+        waiting: 2,
+        first_item: 1,
+        since: 1,
+      })
+      h.cpp.reviews = [review("one")]
+      yield* online(h)
+      h.cpp.notice("reviews", { at: 1 })
+      yield* taken(h)
+      expect(asked()).toBe(0)
+      // The first list after a phone registers tells nothing: what waits is no news.
+      h.phones.registered = true
+      yield* h.bus.publish(Push.Event.Updated, {}, { global: true })
+      yield* until("asked for the phone", () => asked() === 1)
+      yield* taken(h)
+      expect(h.reviews).toEqual([])
+      h.cpp.reviews = [review("one"), review("two")]
+      h.cpp.notice("reviews", { at: 2 })
+      yield* until("told", () => h.reviews.length === 1)
+      h.cpp.notice("reviews", { at: 3 })
+      yield* until("asked again", () => asked() === 3)
+      yield* taken(h)
+      expect(h.reviews).toEqual(["review/two/round-1"])
+    }),
+  )
+
+  it.effect("a CPP without the reviews' route is asked once and changes nothing", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      h.phones.registered = true
+      yield* online(h)
+      yield* until("asked at connect", () => seen(h, "/pacer/v1/reviews").length === 1)
+      yield* taken(h)
+      h.cpp.notice("reviews", { at: 1 })
+      yield* taken(h)
+      expect(seen(h, "/pacer/v1/reviews")).toHaveLength(1)
+      expect(h.reviews).toEqual([])
+      expect(status(h).state).toBe("on")
+    }),
   )
 
   it.effect(

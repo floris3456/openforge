@@ -29,6 +29,7 @@
     "component-tests",
     "playwright.components.config.ts",
     "../stories/playwright/*.ts",
+    "../tui/src/review/ids.ts",
     "package.json"
   ],
   "exclude": ["dist", "ts-dist"]

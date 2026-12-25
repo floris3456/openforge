@@ -18,6 +18,8 @@ import { SessionExportProvider } from "@/session/commands/export-session"
 import { createTurnDiffCache } from "@/session/timeline/turn-diffs"
 import { SessionReferenceMenu, type SessionReferenceMenuTarget } from "@/session/session-reference-menu"
 import { useSettings } from "@/settings/model"
+import { inAppShell } from "@/app-shell/bridge"
+import { createReviewLinks } from "@/app-shell/review-links"
 import {
   INITIAL_SESSION_UI_NAVIGATE_STATE,
   transitionSessionUINavigate,
@@ -216,6 +218,8 @@ export function SessionUIProvider(
     return session && !session.time.archived ? session.title || language.t("command.session.new") : undefined
   }
 
+  const reviewLinks = inAppShell ? createReviewLinks(() => params.id) : undefined
+
   const [referenceMenu, setReferenceMenu] = createSignal<SessionReferenceMenuTarget>()
 
   const providers = useProviders(directory)
@@ -284,6 +288,7 @@ export function SessionUIProvider(
           openSession={openReferencedSession}
           sessionTitle={sessionTitle}
           sessionMenu={(target) => setReferenceMenu({ ...target })}
+          placeLinks={reviewLinks}
           codeWrap={settings.general.wrapCodeBlocks()}
         >
           <SessionExportProvider>{props.children}</SessionExportProvider>

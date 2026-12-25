@@ -2,12 +2,11 @@ import { NodeHttpServerRequest } from "@effect/platform-node"
 import { type WebSocket, WebSocketServer } from "@effect/platform-node-shared/NodeWS"
 import { App } from "@opencode/core/app"
 import { Config } from "@opencode/core/config"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { Environment } from "@opencode/core/environment/index"
 import { EnvironmentPath } from "@opencode/core/environment/path"
 import { Environments } from "@opencode/core/environments"
 import { Flag } from "@opencode/core/flag"
-import { Location } from "@opencode/core/location"
-import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { describeRefusal, NotSent } from "@opencode/core/machine/driver"
 import { Frames } from "@opencode/core/machine/frames"
 import { Identity } from "@opencode/core/machine/identity"
@@ -16,7 +15,6 @@ import { Join } from "@opencode/core/machine/join"
 import { Link } from "@opencode/core/machine/link"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
-import { AbsolutePath } from "@opencode/core/schema"
 import { Workspace } from "@opencode/core/workspace"
 import { WorkspaceDriver } from "@opencode/core/workspace/driver"
 import {
@@ -36,7 +34,6 @@ import {
 import type { Machine } from "@opencode/schema/machine"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
-import { Global } from "@opencode/util/global"
 import { Clock, Context, Effect, Latch, Layer, Option, Schedule, Schema, Scope, Semaphore, Stream } from "effect"
 import { HttpMiddleware, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiSchema } from "effect/http-api"
@@ -87,40 +84,33 @@ export const Watch = Context.Reference<(sockets: WebSocketServer) => void>("@ope
   defaultValue: () => () => {},
 })
 
+/** Whether the `machines` flag is on in the server's base configuration, without booting a Location at `global.config`. */
 const baseConfigMachinesEnabled = Effect.gen(function* () {
-  const global = yield* Global.Service
-  const locations = yield* LocationServiceMap.Service
-  return Flag.enabled("machines").pipe(
-    Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))),
-    Effect.orElseSucceed(() => false),
+  const app = yield* App.Service
+  const globalConfig = yield* ConfigGlobal.Service
+  const overrides = yield* Flag.Overrides
+  return Effect.map(
+    globalConfig.entries(),
+    (entries) => Flag.resolve({ entries, channel: app.channel, overrides }).machines.enabled,
   )
 })
 
 const baseConfigMachineRelays = Effect.gen(function* () {
-  const global = yield* Global.Service
-  const locations = yield* LocationServiceMap.Service
-  return Config.Service.use((config) =>
-    Effect.map(
-      config.entries(),
-      (entries) =>
-        entries.findLast(
-          (entry): entry is Extract<typeof entry, { readonly type: "document" }> =>
-            entry.type === "document" && entry.info.experimental?.machine_relays !== undefined,
-        )?.info.experimental?.machine_relays,
-    ),
-  ).pipe(
-    Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))),
-    Effect.tapError((error) =>
-      Effect.logWarning("Failed to read experimental.machine_relays config; using default relays", error),
-    ),
-    Effect.orElseSucceed(() => undefined),
+  const globalConfig = yield* ConfigGlobal.Service
+  return Effect.map(
+    globalConfig.entries(),
+    (entries) =>
+      entries.findLast(
+        (entry): entry is Extract<typeof entry, { readonly type: "document" }> =>
+          entry.type === "document" && entry.info.experimental?.machine_relays !== undefined,
+      )?.info.experimental?.machine_relays,
   )
 })
 
 /**
- * Server-level `machines` flag provider. Defaults to reading `Flag.enabled("machines")` from the server's base
- * configuration Location; workerd replaces it with `MachinesFlag.inline` so waking a Durable Object with hibernated
- * machine sockets never boots a Location or arms `LocationActivity`'s sweep timer.
+ * Server-level `machines` flag provider. Defaults to reading the `machines` flag and `experimental.machine_relays`
+ * from `ConfigGlobal` (without booting a Location at `global.config`); workerd replaces it with `MachinesFlag.inline`
+ * so waking a Durable Object with hibernated machine sockets never reads config files.
  */
 export namespace MachinesFlag {
   export interface Interface {
@@ -138,7 +128,7 @@ export namespace MachinesFlag {
         Effect.map(([enabled, relays]) => Service.of({ enabled, relays })),
       ),
     ),
-    deps: [Global.node, LocationServiceMap.node],
+    deps: [App.node, ConfigGlobal.node],
   })
 
   export const inline = (content?: string) =>

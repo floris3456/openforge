@@ -68,6 +68,27 @@ describe("the player's clipboard", () => {
     expect(PlayerClipboard.programs(undefined)).toEqual(["openforge", "tmux"])
   })
 
+  test("a container reached over ssh may also be entered by its own program, no other container", () => {
+    const leads = PlayerClipboard.container({
+      via: "ssh middle docker --context far exec -i -u me box /opt/iso /home/other".split(" "),
+    })
+    const command = (text: string) => leads?.(text.split(" "))
+    expect(command("docker --context far exec -it -u me -w /home/me -e TERM box sh -c tmux")).toBe(true)
+    expect(command("/usr/bin/docker exec -it box bash")).toBe(true)
+    expect(command("docker exec -it another bash")).toBe(false)
+    expect(command("docker exec -it another echo box")).toBe(false)
+    expect(command("docker logs -f box")).toBe(false)
+    // What ssh leads to is counted by its name already.
+    expect(command("ssh elsewhere docker exec -it box bash")).toBe(false)
+  })
+
+  test("a route without ssh before a container counts what it did", () => {
+    expect(PlayerClipboard.container(undefined)).toBeUndefined()
+    expect(PlayerClipboard.container({ target: "server" })).toBeUndefined()
+    expect(PlayerClipboard.container({ via: ["ssh", "server", "env", "HOME=/home/me"] })).toBeUndefined()
+    expect(PlayerClipboard.container({ via: ["docker", "--context", "far", "exec", "-i", "box"] })).toBeUndefined()
+  })
+
   test("a paste being answered when the setting goes off hands over nothing", async () => {
     const deferred = Promise.withResolvers<Read>()
     const disposed = { count: 0 }

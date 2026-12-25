@@ -16,7 +16,6 @@ import {
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { Event } from "@opencode/schema/config"
 import { Integration } from "@opencode/schema/integration"
-import { ProjectID } from "@opencode/schema/project-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -24,15 +23,14 @@ import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { App } from "../app.js"
 import { Bus } from "../bus.js"
-import { Config } from "../config.js"
+import type { Config } from "../config.js"
+import { ConfigGlobal } from "../config/global.js"
 import { Credential } from "../credential.js"
 import { EnvironmentHost } from "../environment/host.js"
 import { Watcher } from "../filesystem/watcher.js"
 import { KV } from "../kv.js"
-import { Location } from "../location.js"
 import { foldSettings } from "../plugin/provider/configured.js"
 import type { Provider } from "../provider.js"
-import { AbsolutePath } from "../schema.js"
 import { WellKnown } from "../wellknown.js"
 
 /** The provider and integration CPP is set up under. */
@@ -234,28 +232,13 @@ function text(value: unknown) {
  * watches that folder (the same watch every location's Config holds, shared by Watcher) and `$HOME`'s `.agents`
  * entry, and reads the global config files once at start, once when its watches are ready, and after each change.
  */
-export function layer(options?: Config.Options) {
+export function layer() {
   return Layer.effect(
     Service,
     Effect.gen(function* () {
-      const global = yield* Global.Service
+      const config = yield* ConfigGlobal.Service
       const credentials = yield* Credential.Service
       const bus = yield* Bus.Service
-      const directory = AbsolutePath.make(global.config)
-      // Config needs a Location; at the global config folder no project walk runs.
-      const config = yield* Layer.build(
-        Config.layer({ ...options, project: false, claude: false }).pipe(
-          Layer.provide(
-            Layer.succeed(
-              Location.Service,
-              Location.Service.of({
-                directory,
-                project: { id: ProjectID.global, directory, canonical: directory },
-              }),
-            ),
-          ),
-        ),
-      ).pipe(Effect.map((context) => Context.get(context, Config.Service)))
 
       const load = Effect.fn("PacerEndpoint.load")(function* () {
         const settings = foldSettings(yield* config.entries(), id, undefined)
@@ -406,9 +389,15 @@ export function layer(options?: Config.Options) {
 }
 
 export function configured(options?: Config.Options) {
+  if (options === undefined)
+    return makeGlobalNode({
+      service: Service,
+      layer: layer(),
+      deps: [ConfigGlobal.node, Bus.node, Credential.node, KV.node, httpClient],
+    })
   return makeGlobalNode({
     service: Service,
-    layer: layer(options),
+    layer: layer().pipe(Layer.provide(ConfigGlobal.layer(options))),
     deps: [
       Bus.node,
       Credential.node,

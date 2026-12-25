@@ -16,6 +16,7 @@ import { EventLogger } from "@opencode/core/event-logger"
 import { FileSystemSearch } from "@opencode/core/filesystem/search"
 import { Credential } from "@opencode/core/credential"
 import { Config } from "@opencode/core/config"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { PermissionSaved } from "@opencode/core/permission/saved"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
 import { PtyTicket } from "@opencode/core/pty/ticket"
@@ -166,6 +167,7 @@ const applicationServiceNodes = [
   // The home's key, which the link's handshake signs with.
   Identity.node,
   FileWatch.node,
+  ConfigGlobal.node,
   PacerEndpoint.node,
   PacerHttp.node,
   PacerModels.node,
@@ -270,8 +272,8 @@ function makeRoutes(
         content: options.config?.content,
       }),
     ),
-    PacerEndpoint.node.replace(
-      PacerEndpoint.configured({ file: options.config?.file, content: options.config?.content }),
+    ConfigGlobal.node.replace(
+      ConfigGlobal.configured({ file: options.config?.file, content: options.config?.content }),
     ),
     PushRelays.node.replace(PushRelays.configured({ file: options.config?.file, content: options.config?.content })),
     // openforge: a chat's commands reach the service at its first address, the loopback one when it listens on all.

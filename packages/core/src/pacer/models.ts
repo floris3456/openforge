@@ -295,6 +295,11 @@ export interface Model {
    * of them do, CPP doesn't say. Undefined when none.
    */
   readonly partial?: ReadonlyArray<string>
+  /**
+   * `/v1/models`' `closed_to_agents`: the owner keeps it to the chats a person starts, by its own switch or because
+   * every provider that serves it is closed. CPP refuses it to every other request; the pickers show it.
+   */
+  readonly closed?: true
 }
 
 /** CPP's models as last read. */
@@ -317,6 +322,24 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerModels") {}
 
+/**
+ * The CLIProxyPacer model `ref` names when it is closed to agents, else undefined. One the last read says is closed is
+ * read again first, so that a model just opened is never refused by a list whose notice (`capabilities`) is on its way.
+ */
+export const closedToAgents = Effect.fn("PacerModels.closedToAgents")(function* (
+  models: Interface,
+  ref: { readonly providerID: string; readonly id: string } | undefined,
+) {
+  const PACER: string = PacerEndpoint.id
+  if (ref?.providerID !== PACER) return undefined
+  const closed = models
+    .get()
+    .pipe(Effect.map((catalog) => catalog?.models.find((model) => model.id === ref.id && model.closed)))
+  if ((yield* closed) === undefined) return undefined
+  yield* models.refresh()
+  return yield* closed
+})
+
 // CPP leaves out or nulls what it does not know. Each list entry is decoded on its own, so one this version does not
 // understand drops only itself.
 const maybe = <S extends Schema.Top>(schema: S) => Schema.optional(Schema.NullOr(schema))
@@ -329,6 +352,7 @@ const Listed = Schema.Struct({
   display_name: maybe(Schema.String),
   context_length: maybe(Schema.Number),
   max_completion_tokens: maybe(Schema.Number),
+  closed_to_agents: maybe(Schema.Boolean),
 })
 const ListAnswer = Schema.Struct({ data: Schema.Array(Schema.Unknown) })
 
@@ -735,6 +759,7 @@ function model(
     ...(summaries ? { summaries } : {}),
     ...(providers.length > 0 ? { providers } : {}),
     ...(partial.length > 0 ? { partial } : {}),
+    ...(listed.closed_to_agents ? { closed: true as const } : {}),
   }
 }
 

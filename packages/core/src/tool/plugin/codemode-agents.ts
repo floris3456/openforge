@@ -19,6 +19,7 @@ import { Flag } from "../../flag.js"
 import { Generate } from "../../generate.js"
 import { Job } from "../../job.js"
 import { Model } from "../../model.js"
+import { PacerModels } from "../../pacer/models.js"
 import { Permission } from "../../permission.js"
 import { AbsolutePath } from "../../schema.js"
 import { Session } from "../../session.js"
@@ -36,7 +37,7 @@ import { SessionUsage } from "../../session/usage.js"
 import { toSessionError } from "../../session/to-session-error.js"
 import { Skill } from "../../skill.js"
 import { CodeModeWorker } from "./codemode-worker.js"
-import { offered, refused, resolveModelRef, startable } from "./subagent.js"
+import { closedText, offered, refused, resolveModelRef, startable } from "./subagent.js"
 import skillContent from "./codemode-agents.md" with { type: "text" }
 
 /** The tool an agent() child with a schema returns its result through. Only those children see it. */
@@ -81,6 +82,7 @@ export const Plugin = {
     const config = yield* Config.Service
     const permission = yield* Permission.Service
     const models = yield* Model.Service
+    const catalogs = yield* PacerModels.Service
     const registry = yield* CodeModeAgents.Service
     const skills = yield* Skill.Service
     const jobs = yield* Job.Service
@@ -427,6 +429,8 @@ export const Plugin = {
           )
         const model =
           input.model === undefined ? (info.model ?? parent.model) : yield* resolveModelRef(models, input.model)
+        const shut = yield* PacerModels.closedToAgents(catalogs, model)
+        if (shut !== undefined) return yield* fail(`Not started: ${closedText(shut, input.model !== undefined)}`)
         return { parent, info, model }
       })
 

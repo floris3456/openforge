@@ -6,6 +6,7 @@ import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
 import { Location } from "@opencode/core/location"
+import { PacerModels } from "@opencode/core/pacer/models"
 import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -27,6 +28,7 @@ import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
 import { codeModeListings, executeTool, toolIdentity } from "./lib/tool"
+import { closedCatalog } from "./memory/fixture"
 import { makePluginTestLayer, PluginTestLayer } from "./plugin/fixture"
 
 const it = testEffect(PluginTestLayer)
@@ -289,6 +291,87 @@ worktreeIt.live("creates, lists, and removes worktrees for the plugin's project"
     yield* Effect.promise(() => $`git worktree remove ${external}`.cwd(location.directory).quiet())
     yield* Effect.promise(() => $`git worktree prune`.cwd(location.directory).quiet())
     expect((yield* run("worktree_list", {})).worktrees).toEqual([{ directory: location.directory }])
+  }),
+)
+
+const closedIt = testEffect(
+  makePluginTestLayer(undefined, undefined, [PacerModels.node.replace(closedCatalog("shut-1").layer)]),
+)
+
+closedIt.effect("leaves out the models closed to agents, and names one a search meets", () =>
+  Effect.gen(function* () {
+    const catalog = yield* Provider.Service
+    const plugins = yield* Plugin.Service
+    const sessions = yield* Session.Service
+    const location = yield* Location.Service
+    const pacer = Provider.ID.make("cliproxypacer")
+    // The catalog calls one model of CLIProxyPacer's closed; another provider's of the same name isn't.
+    yield* catalog.transform((editor) => {
+      editor.models.update(pacer, Model.ID.make("shut-1"), (model) => {
+        model.name = "Shut 1"
+      })
+      editor.models.update(pacer, Model.ID.make("open-1"), () => {})
+      editor.models.update(Provider.ID.make("other"), Model.ID.make("shut-1"), () => {})
+    })
+    yield* OpenCodeTools.Plugin.effect(yield* PluginHost.make(plugins, "test"))
+    const registry = yield* Tool.Service
+    const top = yield* sessions.create({ location: Location.Ref.make({ directory: location.directory }) })
+    const child = yield* sessions.create({ parentID: top.id })
+    const run = (sessionID: Session.ID, input: Record<string, unknown>) =>
+      executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: `call-${sessionID}-${JSON.stringify(input)}`,
+          name: "execute",
+          input: { code: `return await tools.openforge.models(${JSON.stringify(input)})` },
+        },
+      }).pipe(
+        Effect.map((result) => JSON.parse(result.content?.[0]?.type === "text" ? result.content[0].text : "")),
+        Effect.map(
+          (answer: { providers: { models: { id: string }[] }[]; total: number; next: number | null; closed?: string[] }) => ({
+            ids: answer.providers.flatMap((provider) => provider.models.map((model) => model.id)),
+            total: answer.total,
+            next: answer.next,
+            closed: answer.closed,
+          }),
+        ),
+      )
+
+    expect(yield* run(top.id, {})).toEqual({
+      ids: ["cliproxypacer/open-1", "other/shut-1"],
+      total: 2,
+      next: null,
+      closed: undefined,
+    })
+    expect(yield* run(top.id, { limit: 1 })).toEqual({
+      ids: ["cliproxypacer/open-1"],
+      total: 2,
+      next: 1,
+      closed: undefined,
+    })
+    expect(yield* run(top.id, { limit: 1, offset: 1 })).toEqual({
+      ids: ["other/shut-1"],
+      total: 2,
+      next: null,
+      closed: undefined,
+    })
+    expect(yield* run(top.id, { query: "shut" })).toEqual({
+      ids: ["other/shut-1"],
+      total: 1,
+      next: null,
+      closed: ["Shut 1"],
+    })
+
+    // An image model is for the chat itself: a person's may use a closed one, a subagent may not.
+    yield* catalog.transform((editor) =>
+      editor.models.update(pacer, Model.ID.make("shut-1"), (model) => {
+        model.type = "image"
+      }),
+    )
+    expect((yield* run(top.id, { type: "image" })).ids).toEqual(["cliproxypacer/shut-1"])
+    expect((yield* run(child.id, { type: "image" })).ids).toEqual([])
   }),
 )
 

@@ -56,6 +56,21 @@ test("a terminal counts by what runs in it, and not when it came in over ssh its
   expect(Terminals.running(processes, ["ssh"])).toEqual([])
 })
 
+test("a process that leads there by its command counts its terminal, once, and no other of its name", () => {
+  const processes = [
+    { pid: 10, parent: 1, program: "ghostty" },
+    { pid: 11, parent: 10, program: "docker", tty: "/dev/pts/0" },
+    { pid: 12, parent: 10, program: "ssh", tty: "/dev/pts/1" },
+    { pid: 13, parent: 10, program: "docker", tty: "/dev/pts/2" },
+    { pid: 14, parent: 13, program: "ssh", tty: "/dev/pts/2" },
+    { pid: 20, parent: 1, program: "sshd-session" },
+    { pid: 21, parent: 20, program: "docker", tty: "/dev/pts/3" },
+  ]
+  expect(Terminals.running(processes, ["ssh"])).toEqual(["/dev/pts/1", "/dev/pts/2"])
+  expect(Terminals.running(processes, ["ssh"], [13, 21])).toEqual(["/dev/pts/1", "/dev/pts/2"])
+  expect(Terminals.running(processes, ["ssh"], [11])).toEqual(["/dev/pts/0", "/dev/pts/1", "/dev/pts/2"])
+})
+
 test("a terminal from outside is one ssh or the container's host opened, not one of tmux here", () => {
   const processes = [
     { pid: 1, parent: 0, program: "tini" },

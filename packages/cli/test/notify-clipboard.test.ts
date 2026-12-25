@@ -65,6 +65,21 @@ describe("the player's clipboard", () => {
   test("the programs that lead to the other machine", () => {
     expect(PlayerClipboard.programs({ target: "server" })).toEqual(["ssh"])
     expect(PlayerClipboard.programs({ via: ["/usr/bin/docker", "exec", "-i", "box"] })).toEqual(["docker"])
+    expect(PlayerClipboard.programs({ via: ["/usr/bin/docker", "exec", "-i", "ssh"] })).toEqual(["docker"])
+    expect(
+      PlayerClipboard.programs({
+        via: ["ssh", "cachyos", "docker", "--context", "bliss-2080ti", "exec", "-i", "-u", "bliss", "QuettaForge"],
+      }),
+    ).toEqual(["ssh", "docker"])
+    expect(
+      PlayerClipboard.programs({
+        via: ["docker", "--context", "bliss-2080ti", "exec", "-i", "-u", "bliss", "QuettaForge"],
+      }),
+    ).toEqual(["docker", "ssh"])
+    expect(PlayerClipboard.programs({ via: ["ssh", "host", "/usr/bin/podman", "exec", "-i", "box"] })).toEqual([
+      "ssh",
+      "podman",
+    ])
     expect(PlayerClipboard.programs(undefined)).toEqual(["openforge", "tmux"])
   })
 

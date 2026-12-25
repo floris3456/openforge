@@ -1,14 +1,20 @@
 import { describe, expect, test } from "bun:test"
-import { writeSync } from "node:fs"
-import { chmod, mkdir, readdir, rename, symlink, writeFile } from "node:fs/promises"
+import { statSync, writeSync } from "node:fs"
+import { chmod, mkdir, readdir, readFile, rename, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { OpenCode } from "@opencode/client"
 import type { Attention } from "@opencode/schema/attention"
 import { SessionID } from "@opencode/schema/session-id"
+import { ServerProcess } from "@opencode/server/process"
+import { Effect } from "effect"
+import { HttpServer } from "effect/http"
+import { it } from "../../core/test/lib/effect"
 import { Desktop } from "../src/notify/desktop"
 import { Follow } from "../src/notify/follow"
 import { Player } from "../src/notify/player"
 import { Relay } from "../src/notify/relay"
 import { Speaker } from "../src/notify/speaker"
+import { ServiceConfig } from "../src/services/service-config"
 import { isolatedEnv, stopLeftovers } from "./fixture/environment"
 import { tmpdir } from "./fixture/tmpdir"
 
@@ -804,7 +810,7 @@ describe("the command", () => {
         .split("\n")
         .map((line) => Relay.decode(line)),
     ).toEqual([
-      { type: "hello", version: Relay.VERSION },
+      { type: "hello", version: Relay.VERSION, at: expect.stringMatching(/^[^:]+:\//) },
       { type: "status", text: "No openforge service runs here; waiting for one to start." },
     ])
     expect(await registrations(dir.path)).toEqual([])
@@ -883,4 +889,206 @@ describe("the command", () => {
     ])
     expect(await registrations(dir.path)).toEqual([])
   })
+
+  const watchesPts = async (pid: number) => {
+    const ino = statSync("/dev/pts").ino.toString(16)
+    const fds = await readdir(`/proc/${pid}/fd`).catch(() => [])
+    for (const fd of fds) {
+      const info = await readFile(`/proc/${pid}/fdinfo/${fd}`, "utf8").catch(() => "")
+      if (new RegExp(`^inotify\\b.*\\bino:${ino}\\b`, "m").test(info)) return true
+    }
+    return false
+  }
+
+  it.live(
+    "the helper watches no keys and offers no clipboard unless cli.json turns it on, while notifications still arrive",
+    () =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const server = yield* ServerProcess.start<never, never>({
+          hostname: "127.0.0.1",
+          port: 0,
+          password: "secret",
+          app: { version: "test-version" },
+          database: { path: ":memory:" },
+        })
+        const url = HttpServer.formatAddress(server.address)
+        const api = OpenCode.make({ baseUrl: url, headers: { authorization: `Basic ${btoa("opencode:secret")}` } })
+
+        yield* Effect.promise(async () => {
+          for (const setting of [undefined, false, true] as const) {
+            await using dir = await tmpdir()
+            const stateDir = path.join(dir.path, "state", "openforge")
+            await mkdir(stateDir, { recursive: true })
+            await writeFile(
+              path.join(stateDir, ServiceConfig.filename()),
+              JSON.stringify({ url, pid: process.pid, version: "test-version", password: "secret" }),
+            )
+            if (setting !== undefined) {
+              const configDir = path.join(dir.path, "config")
+              await mkdir(configDir, { recursive: true })
+              await writeFile(
+                path.join(configDir, "cli.json"),
+                JSON.stringify({ experimental: { "clipboard-elsewhere": setting } }),
+              )
+            }
+            const played = path.join(dir.path, "played.log")
+            const sound = path.join(dir.path, "sound.sh")
+            await writeFile(sound, `#!/bin/sh\necho played >> "${played}"\n`)
+            await chmod(sound, 0o755)
+
+            const child = Bun.spawn(
+              [process.execPath, cli, "notify", "--desktop", "--sound-command", sound],
+              {
+                env: isolatedEnv(dir.path, { OPENCODE_DISABLE_AUTOUPDATE: "1" }),
+                stdin: "ignore",
+                stdout: "pipe",
+                stderr: "pipe",
+              },
+            )
+            const output = { text: "" }
+            try {
+              await within("following line", async () => {
+                await readUntil(child.stdout.getReader(), output, (text) => text.includes("Following"))
+              })
+              const on = setting === true
+              if (process.platform === "linux") expect(await watchesPts(child.pid)).toBe(on)
+              const ask = await api.experimental.attention.clipboard({ terminals: 1 })
+              if (on) {
+                expect(ask.type === "unknown" ? ask.players : 1).toBe(1)
+              } else {
+                expect(ask).toEqual({ type: "unknown", computers: [], players: 0 })
+                // Notifications still arrive as before.
+                const report = await api.experimental.attention.occurrence(
+                  occurrence({ key: `ses_notify/off_${String(setting)}` }),
+                )
+                expect(report.sound).toBe(true)
+                await within("sound played", async () => {
+                  while (!(await Bun.file(played).exists())) await Bun.sleep(25)
+                })
+                expect((await Bun.file(played).text()).trim()).toBe("played")
+              }
+              child.kill("SIGINT")
+              await within("player exit", async () => void (await child.exited))
+            } finally {
+              child.kill("SIGKILL")
+              expect(stopLeftovers(dir.path)).toEqual([])
+            }
+          }
+        })
+      }),
+  )
+
+  it.live(
+    "the helper toggles key watch and clipboard offer live on cli.json rename (off -> on -> off), with notifications continuing without a gap",
+    () =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const server = yield* ServerProcess.start<never, never>({
+          hostname: "127.0.0.1",
+          port: 0,
+          password: "secret",
+          app: { version: "test-version" },
+          database: { path: ":memory:" },
+        })
+        const url = HttpServer.formatAddress(server.address)
+        const api = OpenCode.make({ baseUrl: url, headers: { authorization: `Basic ${btoa("opencode:secret")}` } })
+
+        yield* Effect.promise(async () => {
+          await using dir = await tmpdir()
+          const stateDir = path.join(dir.path, "state", "openforge")
+          const configDir = path.join(dir.path, "config")
+          const cliFile = path.join(configDir, "cli.json")
+          await mkdir(stateDir, { recursive: true })
+          await mkdir(configDir, { recursive: true })
+          await writeFile(
+            path.join(stateDir, ServiceConfig.filename()),
+            JSON.stringify({ url, pid: process.pid, version: "test-version", password: "secret" }),
+          )
+          const replaceConfig = async (on: boolean) => {
+            const temp = `${cliFile}.tmp`
+            await writeFile(temp, JSON.stringify({ experimental: { "clipboard-elsewhere": on } }))
+            await rename(temp, cliFile)
+          }
+          const played = path.join(dir.path, "played.log")
+          const sound = path.join(dir.path, "sound.sh")
+          await writeFile(sound, `#!/bin/sh\necho "$1" >> "${played}"\n`)
+          await chmod(sound, 0o755)
+          const playCount = async () =>
+            (await Bun.file(played).exists())
+              ? (await Bun.file(played).text()).trim().split("\n").filter(Boolean).length
+              : 0
+
+          const child = Bun.spawn([process.execPath, cli, "notify", "--desktop", "--sound-command", sound], {
+            env: isolatedEnv(dir.path, { OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_FILEWATCHER: undefined }),
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+          })
+          const output = { text: "" }
+          try {
+            await within("following line", async () => {
+              await readUntil(child.stdout.getReader(), output, (text) => text.includes("Following"))
+            })
+            const pid = child.pid
+            // 1. Starts off (no cli.json).
+            if (process.platform === "linux") expect(await watchesPts(pid)).toBe(false)
+            expect(await api.experimental.attention.clipboard({ terminals: 1 })).toEqual({
+              type: "unknown",
+              computers: [],
+              players: 0,
+            })
+
+            // 2. Off -> on via atomic rename: begins watching keys and offering clipboard, same process.
+            await replaceConfig(true)
+            await within("clipboard turned on", async () => {
+              for (;;) {
+                const pts = process.platform !== "linux" || (await watchesPts(pid))
+                const ask = await api.experimental.attention.clipboard({ terminals: 1 })
+                if (pts && (ask.type !== "unknown" || ask.players === 1)) return
+                await Bun.sleep(50)
+              }
+            })
+            expect(child.exitCode).toBeNull()
+            const rep1 = await api.experimental.attention.occurrence(
+              occurrence({ key: "ses_live/on", message: "while on" }),
+            )
+            expect(rep1.sound).toBe(true)
+            await within("first sound", async () => {
+              while ((await playCount()) < 1) await Bun.sleep(25)
+            })
+
+            // 3. On -> off via atomic rename: closes key watch, stops offering clipboard, notifications have no gap.
+            await replaceConfig(false)
+            const repDuring = await api.experimental.attention.occurrence(
+              occurrence({ key: "ses_live/during", message: "during switch off" }),
+            )
+            expect(repDuring.sound).toBe(true)
+            await within("clipboard turned off", async () => {
+              for (;;) {
+                const pts = process.platform === "linux" ? await watchesPts(pid) : false
+                const ask = await api.experimental.attention.clipboard({ terminals: 1 })
+                if (!pts && ask.type === "unknown" && ask.players === 0) return
+                await Bun.sleep(50)
+              }
+            })
+            expect(child.exitCode).toBeNull()
+            const rep2 = await api.experimental.attention.occurrence(
+              occurrence({ key: "ses_live/after", message: "after off" }),
+            )
+            expect(rep2.sound).toBe(true)
+            await within("all three sounds", async () => {
+              while ((await playCount()) < 3) await Bun.sleep(25)
+            })
+            expect(await playCount()).toBe(3)
+
+            child.kill("SIGINT")
+            await within("player exit", async () => void (await child.exited))
+          } finally {
+            child.kill("SIGKILL")
+            expect(stopLeftovers(dir.path)).toEqual([])
+          }
+        })
+      }),
+  )
 })

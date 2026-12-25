@@ -2844,7 +2844,10 @@ export type ExperimentalAttentionOccurrenceOperation<E = never> = (
   input: ExperimentalAttentionOccurrenceInput,
 ) => Effect.Effect<ExperimentalAttentionOccurrenceOutput, E>
 
-export type ExperimentalAttentionFollowInput = { readonly desktop?: boolean | undefined }
+export type ExperimentalAttentionFollowInput = {
+  readonly desktop?: boolean | undefined
+  readonly clipboard?: string | undefined
+}
 export type ExperimentalAttentionFollowOutput =
   | { readonly type: "following"; readonly version: string }
   | {
@@ -2916,6 +2919,7 @@ export type ExperimentalAttentionFollowOutput =
       }
       readonly test?: true | undefined
     }
+  | { readonly type: "clipboard"; readonly id: string; readonly ask: "where" | "content" }
 export type ExperimentalAttentionFollowOperation<E = never> = (
   input?: ExperimentalAttentionFollowInput,
 ) => Stream.Stream<ExperimentalAttentionFollowOutput, E>
@@ -2925,6 +2929,41 @@ export type ExperimentalAttentionClaimOutput = boolean
 export type ExperimentalAttentionClaimOperation<E = never> = (
   input: ExperimentalAttentionClaimInput,
 ) => Effect.Effect<ExperimentalAttentionClaimOutput, E>
+
+export type ExperimentalAttentionClipboardInput = { readonly terminals: number }
+export type ExperimentalAttentionClipboardOutput =
+  | {
+      readonly type: "content"
+      readonly computer: string
+      readonly mime: "text/plain" | "image/png"
+      readonly data: string
+    }
+  | {
+      readonly type: "nothing"
+      readonly computer: string
+      readonly why: "empty" | "too_large" | "timed_out" | "unsupported" | "failed"
+    }
+  | {
+      readonly type: "unknown"
+      readonly computers: ReadonlyArray<string>
+      readonly players: number
+      readonly unseen?: true | undefined
+    }
+export type ExperimentalAttentionClipboardOperation<E = never> = (
+  input: ExperimentalAttentionClipboardInput,
+) => Effect.Effect<ExperimentalAttentionClipboardOutput, E>
+
+export type ExperimentalAttentionClipboardReplyInput = {
+  readonly id: string
+  readonly reply:
+    | { readonly type: "where"; readonly here: boolean; readonly terminals: number }
+    | { readonly type: "content"; readonly mime: "text/plain" | "image/png"; readonly data: string }
+    | { readonly type: "nothing"; readonly why: "empty" | "too_large" | "timed_out" | "unsupported" | "failed" }
+}
+export type ExperimentalAttentionClipboardReplyOutput = boolean
+export type ExperimentalAttentionClipboardReplyOperation<E = never> = (
+  input: ExperimentalAttentionClipboardReplyInput,
+) => Effect.Effect<ExperimentalAttentionClipboardReplyOutput, E>
 
 export type ExperimentalAttentionTestInput = {
   readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error"
@@ -3427,6 +3466,8 @@ export interface ExperimentalApi<E = never> {
     readonly occurrence: ExperimentalAttentionOccurrenceOperation<E>
     readonly follow: ExperimentalAttentionFollowOperation<E>
     readonly claim: ExperimentalAttentionClaimOperation<E>
+    readonly clipboard: ExperimentalAttentionClipboardOperation<E>
+    readonly clipboardReply: ExperimentalAttentionClipboardReplyOperation<E>
     readonly test: ExperimentalAttentionTestOperation<E>
   }
   readonly pacer: {

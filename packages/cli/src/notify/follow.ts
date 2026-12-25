@@ -34,10 +34,27 @@ export interface Events {
   readonly debug: (line: string) => void
   readonly following: (url: string, version: string) => void
   readonly occurrence: (occurrence: Attention.Occurrence, test: boolean) => void
+  /** The clipboard of the player's computer, when the player reads it: the computer's name, and its answers. */
+  readonly clipboard?: ClipboardOf | ClipboardControl
   /** How long a connection may stay quiet before it counts as dead; IDLE_MS unless a test shortens it. */
   readonly idleMs?: number
   /** How often a player tells its relay it is there; Relay.ALIVE_MS unless a test shortens it. */
   readonly aliveMs?: number
+}
+
+export interface ClipboardOf {
+  readonly computer: string
+  readonly asked: (ask: ClipboardAsk) => Promise<Attention.ClipboardReply>
+}
+export interface ClipboardControl {
+  readonly get: () => ClipboardOf | undefined
+  readonly onChange: (listener: (next: ClipboardOf | undefined) => void) => () => void
+}
+export type ClipboardAsk = Extract<Attention.FollowEvent, { readonly type: "clipboard" }>
+
+function controlOf(clipboard: ClipboardOf | ClipboardControl | undefined): ClipboardControl {
+  if (clipboard !== undefined && "onChange" in clipboard) return clipboard
+  return { get: () => clipboard, onChange: () => () => {} }
 }
 
 /** Reconnect wait after `failures` failed connections in a row (the first is 1). */
@@ -113,6 +130,7 @@ async function follow(
   outer: AbortSignal,
 ) {
   const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
+  const clip = controlOf(input.clipboard)
   const idleMs = input.idleMs ?? IDLE_MS
   const quiet = new AbortController()
   const signal = AbortSignal.any([outer, quiet.signal])
@@ -122,38 +140,95 @@ async function follow(
     idle.timer = setTimeout(() => quiet.abort(), idleMs)
   }
   const result = { following: false }
-  const reason = await (async () => {
-    for await (const event of client.experimental.attention.follow(
-      { desktop: input.desktop },
-      { signal, onActivity: active },
-    )) {
-      const decoded = Option.getOrUndefined(decodeEvent(event))
-      if (decoded === undefined) {
-        input.debug(`Ignored an event this version cannot read: ${JSON.stringify(event)}`)
-        continue
+  const done = Promise.withResolvers<string>()
+
+  type StreamHandle = {
+    readonly computer: string | undefined
+    readonly stop: AbortController
+    readonly ready: Promise<boolean>
+    replaced: boolean
+  }
+
+  const startStream = (initial: ClipboardOf | undefined): StreamHandle => {
+    const stop = new AbortController()
+    const ready = Promise.withResolvers<boolean>()
+    const handle: StreamHandle = { computer: initial?.computer, stop, ready: ready.promise, replaced: false }
+    const streamSignal = AbortSignal.any([signal, stop.signal])
+    void (async () => {
+      for await (const event of client.experimental.attention.follow(
+        { desktop: input.desktop, ...(initial === undefined ? {} : { clipboard: initial.computer }) },
+        { signal: streamSignal, onActivity: active },
+      )) {
+        const decoded = Option.getOrUndefined(decodeEvent(event))
+        if (decoded === undefined) {
+          input.debug(`Ignored an event this version cannot read: ${JSON.stringify(event)}`)
+          continue
+        }
+        if (decoded.type === "occurrence") {
+          input.occurrence(decoded.occurrence, decoded.test === true)
+          continue
+        }
+        if (decoded.type === "clipboard") {
+          const now = clip.get()
+          const answer =
+            now === undefined
+              ? Promise.resolve({ type: "where" as const, here: false, terminals: 0 })
+              : now.asked(decoded)
+          void answer
+            .then((reply) => client.experimental.attention.clipboardReply({ id: decoded.id, reply }, { signal }))
+            .catch((error: unknown) => input.debug(`Answering about the clipboard failed: ${errorMessage(error)}`))
+          continue
+        }
+        ready.resolve(true)
+        if (result.following) continue
+        result.following = true
+        input.following(endpoint.url, decoded.version)
+        if (state.tested || input.test === undefined) continue
+        state.tested = true
+        const kind = input.test
+        void client.experimental.attention.test({ kind }, { signal }).then(
+          () => input.debug(`Asked the service for a test ${kind}.`),
+          (error: unknown) => input.say(`The test failed: ${errorMessage(error)}.`),
+        )
       }
-      if (decoded.type === "occurrence") {
-        input.occurrence(decoded.occurrence, decoded.test === true)
-        continue
-      }
-      result.following = true
-      input.following(endpoint.url, decoded.version)
-      if (state.tested || input.test === undefined) continue
-      state.tested = true
-      const kind = input.test
-      void client.experimental.attention.test({ kind }, { signal }).then(
-        () => input.debug(`Asked the service for a test ${kind}.`),
-        (error: unknown) => input.say(`The test failed: ${errorMessage(error)}.`),
-      )
-    }
-    return "it closed the stream"
-  })().catch((error: unknown) => {
-    if (quiet.signal.aborted) return `no data from it for ${idleMs / 1_000} s`
-    if (error instanceof ClientError && error.reason === "UnexpectedStatus" && statusOf(error) === 404)
-      return "it has no notification stream (an older release)"
-    if (error instanceof ClientError && error.reason === "Transport") return "the connection broke"
-    return errorMessage(error)
+      ready.resolve(false)
+      if (!handle.replaced) done.resolve("it closed the stream")
+    })().catch((error: unknown) => {
+      ready.resolve(false)
+      if (handle.replaced) return
+      if (quiet.signal.aborted) return done.resolve(`no data from it for ${idleMs / 1_000} s`)
+      if (error instanceof ClientError && error.reason === "UnexpectedStatus" && statusOf(error) === 404)
+        return done.resolve("it has no notification stream (an older release)")
+      if (error instanceof ClientError && error.reason === "Transport") return done.resolve("the connection broke")
+      done.resolve(errorMessage(error))
+    })
+    return handle
+  }
+
+  let current = startStream(clip.get())
+  let swapping: Promise<void> = Promise.resolve()
+  const unwatch = clip.onChange((next) => {
+    swapping = swapping
+      .then(async () => {
+        if (signal.aborted || next?.computer === current.computer) return
+        const replacement = startStream(next)
+        const ok = await replacement.ready
+        if (!ok || signal.aborted) {
+          replacement.replaced = true
+          replacement.stop.abort()
+          return
+        }
+        const previous = current
+        current = replacement
+        previous.replaced = true
+        previous.stop.abort()
+      })
+      .catch(() => {})
   })
+  const reason = await done.promise
+  unwatch()
+  current.replaced = true
+  current.stop.abort()
   clearTimeout(idle.timer)
   return { reason, following: result.following }
 }
@@ -237,14 +312,17 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
   // Its stdin stays open: the relay there stops when it closes, or when this stops saying it is there on it. ssh asks
   // for passwords on the terminal itself.
   const child = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "pipe" })
-  const beat = () => {
+  const tell = (line: string) => {
     try {
-      child.stdin.write(Relay.PLAYER_ALIVE)
+      child.stdin.write(line)
       void Promise.resolve(child.stdin.flush()).catch(() => {})
     } catch {}
   }
+  const clip = controlOf(input.clipboard)
+  const beat = () => tell(Relay.playerAlive(clip.get()?.computer))
   beat()
   const beats = setInterval(beat, input.aliveMs ?? Relay.ALIVE_MS)
+  const unwatch = clip.onChange(() => beat())
   const stop = () => child.kill()
   signal.addEventListener("abort", stop, { once: true })
   const state = { hello: false, following: false, at: 0, last: "", quiet: false, mismatch: "" }
@@ -285,6 +363,16 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
       state.following = true
       input.following(line.url, line.version)
     }
+    if (line.type === "clipboard") {
+      const now = clip.get()
+      const answer =
+        now === undefined
+          ? Promise.resolve({ type: "where" as const, here: false, terminals: 0 })
+          : now.asked(line)
+      void answer
+        .then((reply) => tell(Relay.encode({ type: "clipboard_reply", id: line.id, reply })))
+        .catch((error: unknown) => input.debug(`Answering about the clipboard failed: ${errorMessage(error)}`))
+    }
     if (line.type !== "occurrence") continue
     if (line.sound !== undefined)
       input.soundFile(
@@ -295,6 +383,7 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
   }
   const code = await child.exited
   await stderr
+  unwatch()
   clearTimeout(idle.timer)
   clearInterval(beats)
   signal.removeEventListener("abort", stop)

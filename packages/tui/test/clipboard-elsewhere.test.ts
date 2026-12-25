@@ -111,7 +111,7 @@ describe("a paste where openforge runs on another machine", () => {
 
   test("the setup is one line for a release, and none for what no installer has", () => {
     expect(setupCommand("1.2.3", "box:/home/me")).toMatch(
-      /^curl \S+ \S+install\.sh \| sh -s -- 1\.2\.3 && \S+ notify --install --desktop --find box:\/home\/me$/,
+      /^curl \S+ \S+install\.sh \| sh -s -- 1\.2\.3 && \S+ notify --install --desktop --clipboard --find box:\/home\/me$/,
     )
     expect(setupCommand("local", "box:/home/me")).toBeUndefined()
     expect(setupCommand("1.2.3", "box:/home/me; rm x")).toBeUndefined()

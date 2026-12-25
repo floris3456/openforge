@@ -555,6 +555,54 @@ describe("the command", () => {
     )
   })
 
+  test.skipIf(process.platform !== "linux")(
+    "--install --clipboard enables experimental.clipboard-elsewhere in cli.json while keeping other settings; plain --install leaves cli.json untouched",
+    async () => {
+      await using dir = await tmpdir()
+      await layOut(dir.path, path.join(dir.path, "data", "openforge"), ["0.0.20"], "0.0.20")
+      const configDir = path.join(dir.path, "config")
+      const cliFile = path.join(configDir, "cli.json")
+      await mkdir(configDir, { recursive: true })
+      await writeFile(cliFile, JSON.stringify({ animations: false, experimental: { other: true } }, null, 2) + "\n")
+
+      // Plain --install does not enable clipboard-elsewhere.
+      const plain = await run(dir.path, ["notify", "--desktop", "--install"])
+      expect(plain.code).toBe(0)
+      expect(await Bun.file(cliFile).json()).toEqual({ animations: false, experimental: { other: true } })
+
+      // --install --clipboard enables it while preserving other settings and renewing an existing player.
+      const on = await run(dir.path, ["notify", "--desktop", "--clipboard", "--install"])
+      expect(on.stderr).toBe("")
+      expect(on.code).toBe(0)
+      expect(await Bun.file(cliFile).json()).toEqual({
+        animations: false,
+        experimental: { other: true, "clipboard-elsewhere": true },
+      })
+
+      // When an existing player has the switch explicitly off, --install --clipboard flips it on.
+      await writeFile(
+        cliFile,
+        JSON.stringify({ animations: false, experimental: { other: true, "clipboard-elsewhere": false } }, null, 2) +
+          "\n",
+      )
+      const renewed = await run(dir.path, ["notify", "--desktop", "--clipboard", "--install"])
+      expect(renewed.stderr).toBe("")
+      expect(renewed.code).toBe(0)
+      expect(await Bun.file(cliFile).json()).toEqual({
+        animations: false,
+        experimental: { other: true, "clipboard-elsewhere": true },
+      })
+
+      // Invalid combinations fail and leave cli.json untouched.
+      await writeFile(cliFile, JSON.stringify({ experimental: { "clipboard-elsewhere": false } }) + "\n")
+      const withoutInstall = await run(dir.path, ["notify", "--desktop", "--clipboard"])
+      expect(withoutInstall.code).not.toBe(0)
+      const both = await run(dir.path, ["notify", "--desktop", "--clipboard", "--no-clipboard", "--install"])
+      expect(both.code).not.toBe(0)
+      expect(await Bun.file(cliFile).json()).toEqual({ experimental: { "clipboard-elsewhere": false } })
+    },
+  )
+
   test.skipIf(process.platform !== "linux")("--install says what the service manager refused", async () => {
     await using dir = await tmpdir()
     await layOut(dir.path, path.join(dir.path, "data", "openforge"), ["0.0.20"], "0.0.20")

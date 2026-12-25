@@ -3,6 +3,7 @@ import type { Mention } from "../../../tui/src/review/ids"
 export type NamedTask = { readonly title: string; readonly project?: { readonly name: string } }
 
 type Asked = Pick<Mention, "id" | "named">
+
 type Ask = (input: { readonly sessionID: string; readonly ids: readonly string[] }) => Promise<{
   readonly items: readonly (NamedTask & { readonly id: string })[]
 }>
@@ -16,9 +17,15 @@ export async function askTasks(
   sessionID: string,
   asked: readonly Asked[],
 ): Promise<{ readonly task?: NamedTask; readonly unsure?: true }[]> {
-  const ids = (named: boolean) => asked.filter((one) => Boolean(one.named) === named).map((one) => one.id)
+  const ids = (named: boolean) => asked.flatMap((one) => (Boolean(one.named) === named ? [one.id] : []))
+
   const of = async (ask: Ask, ids: readonly string[]) =>
-    ids.length === 0 ? [] : ask({ sessionID, ids }).then((answer) => answer.items, () => undefined)
+    ids.length === 0
+      ? []
+      : ask({ sessionID, ids }).then(
+          (answer) => answer.items,
+          () => undefined,
+        )
 
   const references = await of(review.refs, ids(true))
   const words = await of(review.known, references ? ids(false) : [...new Set([...ids(false), ...ids(true)])])

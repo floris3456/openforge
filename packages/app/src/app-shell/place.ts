@@ -168,6 +168,9 @@ export function keepPlace(input: {
     scroller.addEventListener("touchstart", touched, { passive: true })
     limit = setTimeout(() => dispatch({ type: "timeout" }), LIMIT_MS)
     dispatch({ type: "opened", place: places[id] })
+    createEffect(() => {
+      if (input.follow.state().type === "returning") touched()
+    })
 
     return () => {
       dispatch({ type: "left" })

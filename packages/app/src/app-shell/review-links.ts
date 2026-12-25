@@ -79,7 +79,9 @@ export function createReviewLinks(sessionID: () => string | undefined): PlaceLin
       const session = chat ? server.ctx.data.session.get(chat) : undefined
       const own = session && server.ctx.projects.forSession(session)?.name
       // The id decides; the name is there for a reader.
-      const project = (task?.project?.name ?? (task ? undefined : writtenProject.get(mention.id)) ?? own ?? "project").trim().replace(/[\s/]+/g, "-")
+      const project = (task?.project?.name ?? (task ? undefined : writtenProject.get(mention.id)) ?? own ?? "project")
+        .trim()
+        .replace(/[\s/]+/g, "-")
 
       const place = [
         ...(mention.round === undefined ? [] : [`/round-${mention.round}`]),

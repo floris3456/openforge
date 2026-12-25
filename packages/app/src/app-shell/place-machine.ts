@@ -32,7 +32,7 @@ export type PlaceSample =
 export type PlaceEvent =
   | { readonly type: "opened"; readonly place: Place | undefined }
   | { readonly type: "sampled"; readonly sample: PlaceSample }
-  /** The person's finger on the chat: from here on it is theirs. */
+  /** The person's finger on the chat, or their way to its end, as after sending: from here on it is theirs. */
   | { readonly type: "touched" }
   | { readonly type: "timeout" }
   | { readonly type: "left" }

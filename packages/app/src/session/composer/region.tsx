@@ -7,6 +7,7 @@ import { makeEventListener } from "@solid-primitives/event-listener"
 import { useNavigate } from "@solidjs/router"
 import { Match } from "effect"
 import { createEffect, createMemo, on, onCleanup, onMount, Show, type Accessor } from "solid-js"
+import { inAppShell } from "@/app-shell/bridge"
 import { Composer } from "@/composer/composer"
 import { VoiceComposer } from "@/voice/composer"
 import { useComposerState } from "@/composer/persistence"
@@ -342,10 +343,12 @@ export function createActiveSessionRegion(input: {
     parentID: input.session.data.parentID,
     centered: input.screen.centered,
     // A reader far enough up to see the jump-to-latest button stays put; anyone closer is taken to the new prompt.
+    // openforge: in the phone app everyone is, whose screen would show nothing of what was just sent.
     onResponseSubmit: () => {
       const scroll = input.timeline.scroll
 
-      if (input.timeline.follow.following() || !(scroll.overflow && scroll.jump)) input.timeline.actions.resume()
+      if (inAppShell || input.timeline.follow.following() || !(scroll.overflow && scroll.jump))
+        input.timeline.actions.resume()
     },
     openParent,
     focusPrompt: () => focusPrompt(),

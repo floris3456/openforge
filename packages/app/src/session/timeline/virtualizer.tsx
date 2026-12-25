@@ -57,6 +57,7 @@ import {
   MIN_OVERFLOW,
   needsEndProbe,
   ZOOM_SLACK,
+  isFollowing,
 } from "./machine"
 
 const fallbackItemSize = 60
@@ -312,7 +313,13 @@ export function createTimelineVirtualizer(input: Input) {
       }
 
       return observeElementRect(instance, (rect) => {
-        if (active()) reportRect?.(rect)
+        if (!active()) return
+        reportRect?.(rect)
+        const root = listRoot()
+
+        // A view that gets shorter, as when a phone's keyboard opens, keeps its top: one at the end goes to the new end.
+        if (root && !untrack(coldHidden) && isFollowing(input.follow.peek()) && !atReachableEnd(root))
+          virtualizer.scrollToEnd()
       })
     },
     // Route navigation detaches and reattaches the scroll element, which drops its offset.

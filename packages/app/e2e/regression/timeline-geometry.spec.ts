@@ -560,6 +560,38 @@ for (const failed of [false, true]) {
   })
 }
 
+test("a view that gets shorter keeps a reader at the end there, and one scrolled up in place", async ({ page }) => {
+  await setupTimeline(page, {
+    reducedMotion: true,
+    sessionMessages: [
+      ...validateTimelineMessages([...historyMessages(18), userMessage()]),
+      { id: "msg_1002_timeline_idle", type: "idle", outcome: "succeeded", time: { created: 1700000003000 } },
+    ],
+  })
+  const scroller = page.locator('[data-slot="session-timeline-scroll"] > [data-scrollable]')
+  const fromEnd = () => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+  const height = () => scroller.evaluate((element) => element.clientHeight)
+  const size = page.viewportSize()!
+  await expect(page.locator("[data-timeline-virtual-content]")).toHaveCSS("visibility", "visible")
+  await expect.poll(fromEnd).toBeLessThanOrEqual(1)
+  const full = await height()
+
+  // As a phone's keyboard does when it opens.
+  await page.setViewportSize({ width: size.width, height: size.height - 300 })
+  await expect.poll(height).toBeLessThan(full - 200)
+  await expect.poll(fromEnd).toBeLessThanOrEqual(1)
+
+  await page.setViewportSize(size)
+  await expect.poll(height).toBe(full)
+  await scroller.hover()
+  await page.mouse.wheel(0, -1200)
+  await expect.poll(fromEnd).toBeGreaterThan(600)
+  const top = await scroller.evaluate((element) => element.scrollTop)
+  await page.setViewportSize({ width: size.width, height: size.height - 300 })
+  await expect.poll(height).toBeLessThan(full - 200)
+  expect(Math.abs((await scroller.evaluate((element) => element.scrollTop)) - top)).toBeLessThanOrEqual(1)
+})
+
 test("keeps a reader scrolled up in place when they submit a prompt", async ({ page }) => {
   await setupTimeline(page, {
     reducedMotion: true,

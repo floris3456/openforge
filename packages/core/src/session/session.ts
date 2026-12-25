@@ -205,13 +205,13 @@ export const make = Effect.fn("Session.make")(function* () {
               if (session.revert) yield* SessionRevert.commit(bus, session)
               // openforge (task e6satmz6yr7f): at rest, the prompt is stored in one commit with its turn's start and its
               // delivery. A subagent's turn starts bound to its job, which is read as that start is stored.
-              const rests = !session.parentID && !(yield* execution.isActive(sessionID))
+              const rests = input.resume !== false && !session.parentID && !(yield* execution.isActive(sessionID))
               return yield* admission.admit({
                 id: messageID,
                 sessionID: session.id,
                 item,
                 wake: input.resume === false ? undefined : true,
-                ...(rests && input.resume !== false
+                ...(rests
                   ? {
                       begin: Effect.suspend(() => {
                         poked.already = true

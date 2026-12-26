@@ -15,6 +15,7 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import type { SessionSchema } from "@opencode/core/session/schema"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { testEffect } from "./lib/effect"
+import { endpointAt } from "./memory/fixture"
 
 // A chat with a model of its own that resumes as the service starts (a restart's rested chats): CLIProxyPacer's
 // catalog is read after the service starts, so its model may not be listed yet.
@@ -28,7 +29,7 @@ const it = testEffect(
       Layer.succeed(
         PacerEndpoint.Service,
         PacerEndpoint.Service.of({
-          get: () => Effect.succeed({} as PacerEndpoint.Endpoint),
+          get: () => Effect.succeed(endpointAt("http://127.0.0.1:9")),
           changes: () => Stream.never,
         }),
       ),

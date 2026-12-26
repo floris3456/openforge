@@ -47,8 +47,11 @@ export interface Texts {
 }
 
 /** Each model's texts by its id; none from a server without the route, or one that fails or doesn't answer in time. */
-export const read = Effect.fn("PacerUsage.read")(function* (http: PacerHttp.Interface) {
-  const answer = yield* http.get("/pacer/v1/models/usage", Answer, { timeout: TIMEOUT }).pipe(
+export const read = Effect.fn("PacerUsage.read")(function* (
+  http: PacerHttp.Interface,
+  headers?: Readonly<Record<string, string>>,
+) {
+  const answer = yield* http.get("/pacer/v1/models/usage", Answer, { timeout: TIMEOUT, headers }).pipe(
     Effect.map((answer) => answer.body.models),
     Effect.catch((error) =>
       Effect.logDebug("could not read the models' usage", { reason: error.message }).pipe(Effect.as({})),

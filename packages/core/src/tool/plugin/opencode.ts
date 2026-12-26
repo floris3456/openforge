@@ -12,6 +12,7 @@ import { FileAccess } from "../../file-access.js"
 import { Git } from "../../git.js"
 import { PacerHttp } from "../../pacer/http.js"
 import { PacerModels } from "../../pacer/models.js"
+import { PacerProject } from "../../pacer/project.js"
 import { PacerUsage } from "../../pacer/usage.js"
 import { Permission } from "../../permission.js"
 import { providerID as pacerID } from "../../plugin/provider/cliproxypacer.js"
@@ -112,6 +113,7 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const http = yield* PacerHttp.Service
     const catalogs = yield* PacerModels.Service
+    const projects = yield* PacerProject.Service
     yield* ctx.tool
       .transform((draft) => {
         draft.namespace({
@@ -297,7 +299,7 @@ export const Plugin = {
                 })
               const page = matching.slice(offset, offset + limit)
               const usage = page.some((model) => model.providerID === pacerID)
-                ? yield* PacerUsage.read(http)
+                ? yield* PacerUsage.read(http, (yield* projects.session(session)).headers)
                 : undefined
               const providers = Array.from(new Set(page.map((model) => model.providerID))).map((id) => ({
                 id,

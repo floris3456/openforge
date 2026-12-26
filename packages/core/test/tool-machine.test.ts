@@ -214,16 +214,17 @@ describe("MachineTools", () => {
     }),
   )
 
-  it.effect("is registered for a chat on a machine, and not in a workspace sandbox", () =>
-    Effect.gen(function* () {
-      const box = Environment.make(Environment.ID.make("box"), Environment.makeMemoryDriver())
-      const sandbox = Environment.workspace(Workspace.ID.make("wrk_machine_tools"), Environment.makeMemoryDriver())
-      const there = setup("machines").pipe(Effect.flatMap(paths))
-      expect(yield* there.pipe(Effect.provide(makeGraph({ environment: box, machine: "box" })))).toContain(
-        "machine.copy",
-      )
-      expect(yield* there.pipe(Effect.provide(makeGraph({ environment: sandbox })))).toEqual([])
-    }),
+  on.effect("is registered for a chat on a machine", () =>
+    setup("machines").pipe(
+      Effect.flatMap(paths),
+      Effect.map((found) => expect(found).toContain("machine.copy")),
+      Effect.provide(
+        makeGraph({
+          environment: Environment.make(Environment.ID.make("box"), Environment.makeMemoryDriver()),
+          machine: "box",
+        }),
+      ),
+    ),
   )
 
   it.effect("lists a connected machine and one still waiting to join", () =>

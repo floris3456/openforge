@@ -502,7 +502,7 @@ describe("AutomationTools", () => {
         Effect.provide(Config.testLayer()),
         Effect.provide(Layer.succeed(Automation.Service, memory().service)),
         Effect.provide(sessions),
-        Effect.provide(Layer.succeed(Environment.Service, Environment.bare())),
+        Effect.provide(place(Environment.bare())),
       )
       expect(yield* paths(yield* Tool.Service)).toContain("automation.create")
       expect(commands.map((command) => command.name)).toContain("automation")

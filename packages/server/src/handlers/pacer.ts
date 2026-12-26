@@ -9,14 +9,18 @@ import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { MachinePlacePath } from "@opencode/core/machine/place-path"
 import { PacerBadges } from "@opencode/core/pacer/badges"
 import { PacerConnection } from "@opencode/core/pacer/connection"
+import { PacerFile } from "@opencode/core/pacer/file"
 import { PacerHeaders } from "@opencode/core/pacer/headers"
+import type { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerIdentity } from "@opencode/core/pacer/identity"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
 import { PacerReview } from "@opencode/core/pacer/review"
+import { PacerTools } from "@opencode/core/pacer/tools"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionBlob } from "@opencode/core/session/blob"
 import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
 import type { RequestsQuery } from "@opencode/protocol/groups/pacer"
 import type { Pacer } from "@opencode/schema/pacer"
@@ -46,6 +50,7 @@ export const makePacer = Effect.gen(function* () {
   const pacer = yield* PacerConnection.Service
   const models = yield* PacerModels.Service
   const inspect = yield* PacerInspect.Service
+  const files = yield* PacerTools.Service
   const identity = yield* PacerIdentity.Service
   const badges = yield* PacerBadges.Service
   const reviews = yield* PacerReview.Service
@@ -131,13 +136,15 @@ export const makePacer = Effect.gen(function* () {
     }).pipe(
       Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),
       Effect.catchCause((cause) => {
-        const missing = Cause.hasFails(cause) && Cause.squash(cause) instanceof FileSystem.DirectoryNotFoundError
+        const failure = Cause.hasFails(cause) ? Cause.squash(cause) : undefined
+        const missing = failure instanceof FileSystem.DirectoryNotFoundError
         return Effect.logWarning("an openforge cpp call's folder can't be opened", {
           directory,
           cause: Cause.pretty(cause),
         }).pipe(
           Effect.as<Place>({
             refused: unopened(directory, missing ? "it doesn't exist" : "it can't be read or reached from here"),
+            unreached: failure instanceof Location.UnavailableError && failure.machine !== undefined,
           }),
         )
       }),
@@ -284,6 +291,36 @@ export const makePacer = Effect.gen(function* () {
         )
       }),
     /**
+     * `pacer.inspect.file`: a file of a program's hand-in, checked and kept as the task tool's files are, in its words;
+     * CPP takes it by its hash, once.
+     */
+    file: (name: string, request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const invalid = (why: string) => relayed(refusal({ type: "invalid_request", message: `Not sent: ${why}` }, 400))
+        const body = yield* request.arrayBuffer.pipe(Effect.option)
+        if (body._tag === "None") return invalid(`the upload of ${name} ended before it was complete`)
+        const bytes = new Uint8Array(body.value)
+        const tooBig = PacerFile.tooBig(name, bytes.byteLength)
+        if (tooBig !== undefined) return invalid(tooBig)
+        const typed = PacerFile.typed(name, bytes)
+        if ("refused" in typed) return invalid(typed.refused)
+        const sha256 = SessionBlob.hashBytes(bytes)
+        return yield* files.upload(bytes, typed.mime, sha256).pipe(
+          Effect.as(HttpServerResponse.jsonUnsafe({ sha256 }, { headers: { "cache-control": "no-store" } })),
+          Effect.catch((error) => Effect.succeed(relayed(notUploaded(name, error)))),
+        )
+      }),
+    /**
+     * `pacer.inspect.handIn`: CPP's hand-in of a program's finished items, with the headers of where it comes from. A
+     * folder on a machine that can't be reached now is answered as unavailable, not refused: the call holds later.
+     */
+    handIn: (path: string, write: Write) =>
+      Effect.gen(function* () {
+        const from = yield* asking(write.payload)
+        if (from.refused) return relayed(from.unreached ? { ...from.refused, status: 503 } : from.refused)
+        return relayed(yield* inspect.handIn(path, { method: write.method, body: sent(write) }, from.headers))
+      }),
+    /**
      * `pacer.inspect.dataset*` (workspace spec cpp-cli.md, the Jobs family): CPP's `/pacer/v1/datasets…`, a read or a
      * write sent once (`body` when it is not the payload's fields, as an item added is its `item`), each with the
      * headers of where it comes from ({@link asking}), which CPP judges a write by and names as its writer.
@@ -333,6 +370,8 @@ interface From {
 interface Place {
   readonly headers?: Readonly<Record<string, string>>
   readonly refused?: PacerInspect.Answer
+  /** Refused only as the folder's machine can't be reached now. */
+  readonly unreached?: boolean
 }
 
 /** Why a call is refused for the chat it comes from, or says it does. */
@@ -361,8 +400,18 @@ function unopened(directory: string, why: string) {
 }
 
 /** The service's own refusal, in CPP's shape. */
-function refusal(error: { readonly type: string; readonly message: string }): PacerInspect.Answer {
-  return { status: 403, contentType: "application/json", body: JSON.stringify({ error }) }
+function refusal(error: { readonly type: string; readonly message: string }, status = 403): PacerInspect.Answer {
+  return { status, contentType: "application/json", body: JSON.stringify({ error }) }
+}
+
+/** The answer when CPP did not take a file: its own status, a refused key's as 403, and 502 when it can't be reached. */
+function notUploaded(name: string, error: PacerHttp.Error) {
+  if (error._tag === "PacerHttp.NotSetUp") return refusal({ type: "not_set_up", message: PacerInspect.NO_CPP }, 503)
+  const message = `Not sent: ${PacerFile.notUploaded(name, error)}`
+  if (error._tag === "PacerHttp.Unreachable") return refusal({ type: "unreachable", message }, 502)
+  if (error._tag === "PacerHttp.Refused") return refusal({ type: "refused", message })
+  if (error._tag !== "PacerHttp.Unexpected") return refusal({ type: "not_uploaded", message }, 404)
+  return refusal({ type: "not_uploaded", message }, error.status !== undefined && error.status >= 400 ? error.status : 502)
 }
 
 /** A route's query fields, with where the call comes from. */

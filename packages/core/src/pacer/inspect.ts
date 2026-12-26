@@ -21,6 +21,8 @@ import { SessionSchema } from "../session/schema.js"
  *
  * Their writes are a standing rule posted into another project (workspace
  * spec `docs/specs/standing-rules.md`, section 6), and tasks and goals filed there (the spec's change of 2026-12-12).
+ * `openforge cpp hand-in` hands a program's finished items in for review on a step of its own project (the workspace's
+ * task 0g51tn4xqndv).
  * Every call carries the headers of the project it comes from, which CPP judges it by: what that project may read of
  * other projects and post into them, as the owner sets it in its settings (the spec's second change of 2026-12-12).
  * `openforge cpp dataset` (workspace spec cpp-cli.md, the Jobs family) reads and adds to CPP's datasets under
@@ -99,6 +101,16 @@ export interface Interface {
     headers?: Readonly<Record<string, string>>,
   ) => Effect.Effect<Answer>
   /**
+   * A program's hand-in under CPP's `/pacer/v1/inspect/` (`openforge cpp hand-in`): finished items on a step of the
+   * project `headers` name, their files held by CPP already. Sent once; sent again, it hands nothing in twice. CPP's
+   * answer unchanged.
+   */
+  readonly handIn: (
+    path: string,
+    write: PacerHttp.Write,
+    headers?: Readonly<Record<string, string>>,
+  ) => Effect.Effect<Answer>
+  /**
    * One call of CPP's datasets under `/pacer/v1/datasets` (`openforge cpp dataset`; `path` after it, with its query): a
    * read, or with `write` an item added or an import, sent once, with `headers` naming the project the call comes from,
    * which CPP judges a write by and names as its writer. CPP's answer unchanged.
@@ -141,6 +153,7 @@ export const NO_CPP = "openforge has no CLIProxyPacer set up: openforge auth log
 export const NO_INSPECTION = "This CLIProxyPacer has no inspection yet."
 export const NO_RULES = "This CLIProxyPacer has no standing rules yet."
 export const NO_POSTS = "This CLIProxyPacer takes no tasks or goals from other projects yet."
+export const NO_HAND_IN = "This CLIProxyPacer takes no finished items from programs yet."
 export const NO_DATASETS = "This CLIProxyPacer has no datasets for agents yet."
 /** The CLIProxyPacer release that brings cloud sessions. */
 export const CLOUD_SINCE = "next-14"
@@ -152,6 +165,7 @@ const NEEDS = {
   inspect: { type: "no_inspection", message: NO_INSPECTION },
   rules: { type: "no_rules", message: NO_RULES },
   posts: { type: "no_posts", message: NO_POSTS },
+  handIn: { type: "no_hand_in", message: NO_HAND_IN },
   datasets: { type: "no_datasets", message: NO_DATASETS },
   cloud: { type: "no_cloud", message: NO_CLOUD },
   admin: { type: "no_admin", message: NO_ADMIN },
@@ -162,6 +176,7 @@ const BASE: Record<keyof typeof NEEDS, string> = {
   inspect: "/pacer/v1/inspect/",
   rules: "/pacer/v1/inspect/",
   posts: "/pacer/v1/inspect/",
+  handIn: "/pacer/v1/inspect/",
   datasets: "/pacer/v1/",
   cloud: "/pacer/v1/cloud/",
   admin: "/pacer/v1/",
@@ -248,6 +263,7 @@ export const layer = (options: Options = {}) =>
         relay: (path, headers) => relay(path, "inspect", undefined, headers),
         rules: (path, write, headers) => relay(path, "rules", write, headers),
         posts: (path, write, headers) => relay(path, "posts", write, headers),
+        handIn: (path, write, headers) => relay(path, "handIn", write, headers),
         datasets: (path, write, headers) => relay(path, "datasets", write, headers),
         cloud: (path, write, headers) => relay(path, "cloud", write, headers),
         admin: (path, write, headers) => relay(path, "admin", write, headers),

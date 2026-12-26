@@ -583,6 +583,7 @@ describe("PacerModels", () => {
             rules: false,
             posts: false,
             datasets: false,
+            handIn: false,
           },
         })
         expect((yield* told({ ...block, embedding: null, tasks: true }))?.pacer?.memory).toMatchObject({
@@ -724,6 +725,12 @@ describe("PacerModels", () => {
         expect((yield* told({ ...block, embedding: null, datasets: true }))?.pacer?.memory).toMatchObject({
           posts: false,
           datasets: true,
+          handIn: false,
+        })
+        // One that takes finished items a program hands in says so (the workspace's task 0g51tn4xqndv).
+        expect((yield* told({ ...block, embedding: null, hand_in: true }))?.pacer?.memory).toMatchObject({
+          posts: false,
+          handIn: true,
         })
         // A server whose start takes a compaction's summary says so.
         expect((yield* told({ ...block, embedding: null, prompt: true, summary: true }))?.pacer?.memory).toMatchObject({

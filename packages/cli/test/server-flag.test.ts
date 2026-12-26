@@ -59,6 +59,7 @@ const COMMANDS: Record<string, string[]> = {
   "cpp task edit": ["t1", "--title", "Task"],
   "cpp task note": ["t1", "note"],
   "cpp task drop": ["t1", "why"],
+  "cpp hand-in": ["t1", "--program", "renders", "--picture", "gone.png"],
   "cpp goal add": ["theorysnap", "--title", "Goal", "--category", "Checks"],
   "cpp goal edit": ["g1", "--title", "Goal"],
   "cpp cloud accounts": [],

@@ -588,6 +588,7 @@ const memoryCatalog = (
       rules: false,
       posts: false,
       datasets: false,
+      handIn: false,
     },
   },
   models: [],

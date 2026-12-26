@@ -1,10 +1,10 @@
 export * as PacerToolsPlugin from "./pacer-tools.js"
 
-import { isUtf8 } from "node:buffer"
 import path from "path"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { PictureRemoved } from "@opencode/util/picture-removed"
+import { withItemFiles } from "@opencode/util/item-files"
 import { isRecord } from "@opencode/util/record"
 import { Effect, Option, Schema, Stream } from "effect"
 import { Environment } from "../../environment/index.js"
@@ -12,8 +12,7 @@ import { FileAccess } from "../../file-access.js"
 import { ImageBank } from "../../image/bank.js"
 import { MemoryHandIn } from "../../memory/hand-in.js"
 import { MemoryTask } from "../../memory/task.js"
-import { Mime } from "../../mime.js"
-import { PacerHttp } from "../../pacer/http.js"
+import { PacerFile } from "../../pacer/file.js"
 import { PacerProject } from "../../pacer/project.js"
 import { PacerTools } from "../../pacer/tools.js"
 import { Permission } from "../../permission.js"
@@ -56,7 +55,7 @@ export const Plugin = {
       if (!found.original) return yield* notSent(PictureRemoved.shown(written))
       yield* calls
         .upload(found.original.data, found.original.mime, found.image.hash)
-        .pipe(Effect.mapError((error) => notSent(`${written} could not be uploaded (${uploadReason(error)})`)))
+        .pipe(Effect.mapError((error) => notSent(PacerFile.notUploaded(written, error))))
       return { sha256: found.image.hash, name: `image ${number}` }
     })
 
@@ -73,27 +72,22 @@ export const Plugin = {
       // A file that cannot be described or read is answered as one that is not there: the model wrote a wrong path.
       const unreadable = () => notSent(`${written} does not exist`)
       const info = yield* environment.files.stat(target.absolute).pipe(Effect.catch(unreadable))
-      const text = TEXT_TYPES[path.extname(written).toLowerCase()]
-      if (text !== undefined && info.size > MAX_TEXT_BYTES)
-        return yield* notSent(`${written} is ${Math.ceil(info.size / 1024)} KB, over 256 KB`)
-      if (info.size > MAX_PICTURE_BYTES)
-        return yield* notSent(`${written} is ${Math.ceil(info.size / MEGABYTE)} MB, over 20 MB`)
+      const tooBig = PacerFile.tooBig(written, info.size)
+      if (tooBig !== undefined) return yield* notSent(tooBig)
       const bytes = (yield* environment.files.read(target.absolute).pipe(Effect.catch(unreadable))).bytes
-      if (text !== undefined && !isUtf8(bytes)) return yield* notSent(`${written} is not UTF-8 text`)
-      const mime = text ?? pictureMime(bytes, written)
-      if (mime === undefined) return yield* notSent(`${written} is not a picture or a text (.md, .txt)`)
+      const typed = PacerFile.typed(written, bytes)
+      if ("refused" in typed) return yield* notSent(typed.refused)
       const sha256 = SessionBlob.hashBytes(bytes)
       yield* calls
-        .upload(bytes, mime, sha256)
-        .pipe(Effect.mapError((error) => notSent(`${written} could not be uploaded (${uploadReason(error)})`)))
+        .upload(bytes, typed.mime, sha256)
+        .pipe(Effect.mapError((error) => notSent(PacerFile.notUploaded(written, error))))
       return { sha256, name: path.basename(written) }
     })
 
     /**
      * A call's arguments that hold local files (CPP's `meta.files`): each string of those is a file, replaced by its
-     * hash and name once CPP holds its bytes, so the model writes only the paths; so are the first two of an array
-     * (`[picture, comparison, comment]`) and an entry's named parts `picture`, `compare` and `text`. Anything else
-     * (a decision, a comment) keeps its shape. Each holds at most as many items as the tool's schema allows it.
+     * hash and name once CPP holds its bytes, so the model writes only the paths; so are the files an entry names
+     * ({@link withItemFiles}). Each holds at most as many items as the tool's schema allows it.
      */
     const withFiles = Effect.fn("PacerToolsPlugin.withFiles")(function* (
       input: Readonly<Record<string, unknown>>,
@@ -109,23 +103,7 @@ export const Plugin = {
         if (!Array.isArray(value)) continue
         const limit = itemLimit(schema, name)
         if (value.length > limit) return yield* notSent(`${name} has more than ${limit} items`)
-        sent[name] = yield* Effect.forEach(value, (item) => {
-          if (typeof item === "string") return file(item, context)
-          // `[picture, comparison, caption]`: the first two are files, and the caption is text.
-          if (Array.isArray(item))
-            return Effect.forEach(item, (part, index) =>
-              index < 2 && typeof part === "string" ? file(part, context) : Effect.succeed(part),
-            )
-          if (!isRecord(item)) return Effect.succeed(item)
-          return Effect.gen(function* () {
-            const named = { ...item }
-            for (const part of FILE_PARTS) {
-              const written = item[part]
-              if (typeof written === "string") named[part] = yield* file(written, context)
-            }
-            return named
-          })
-        })
+        sent[name] = yield* Effect.forEach(value, (item) => withItemFiles(item, (written) => file(written, context)))
       }
       return sent
     })
@@ -301,31 +279,5 @@ function itemLimit(schema: unknown, name: string) {
   return limits.length > 0 ? Math.max(...limits) : PICTURE_LIMIT
 }
 
-/** The most items a file-bearing argument may hold when the tool's schema says none, and the most one picture may weigh. */
+/** The most items a file-bearing argument may hold when the tool's schema says none. */
 const PICTURE_LIMIT = 20
-const MAX_PICTURE_BYTES = 20 * 1024 * 1024
-const MEGABYTE = 1024 * 1024
-/** A text file's types by its name, and the most it may weigh. */
-const TEXT_TYPES: Readonly<Record<string, string>> = { ".md": "text/markdown", ".txt": "text/plain" }
-const MAX_TEXT_BYTES = 256 * 1024
-/** An entry's parts that name a file, in an entry written as an object (`{picture, compare, comment}`, `{text}`). */
-const FILE_PARTS = ["picture", "compare", "text"]
-const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"]
-const SVG = "image/svg+xml"
-/** `<svg` at the start, after an optional byte-order mark, XML declaration, comments and whitespace. */
-const SVG_START = /^(?:\uFEFF|\s|<\?xml[^>]*\?>|<!--[\s\S]*?-->)*<svg[\s>]/i
-
-/** A picture's type by its bytes: PNG, JPEG, WebP or GIF, or SVG by its markup (or a `.svg` name holding text). */
-function pictureMime(bytes: Uint8Array, written: string) {
-  const mime = Mime.detect(bytes)
-  if (PICTURE_TYPES.includes(mime)) return mime
-  // `near the start`: an SVG's markup comes first, however many declarations and comments precede it.
-  const start = new TextDecoder().decode(bytes.subarray(0, 4096))
-  if (SVG_START.test(start) || (written.toLowerCase().endsWith(".svg") && mime === "text/plain")) return SVG
-  return undefined
-}
-
-/** Why CPP did not take a file, as the model is told: its answer's status, or what went wrong without one. */
-function uploadReason(error: PacerHttp.Error) {
-  return "status" in error && typeof error.status === "number" ? String(error.status) : error.message
-}

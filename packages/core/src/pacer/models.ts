@@ -218,6 +218,11 @@ export interface Memory {
    */
   readonly datasets: boolean
   /**
+   * Whether the server takes finished items a program hands in for review without a chat (the workspace's task
+   * 0g51tn4xqndv): `PacerInspect` relays `openforge cpp hand-in` only then.
+   */
+  readonly handIn: boolean
+  /**
    * Whether a top-level chat goes on while an order of its own can (workspace spec `docs/specs/keep-going.md`), there
    * only while the server's switch is on: its question then holds no chat (`QuestionTool`), and the end of its turn is
    * checked against all its open orders (`TaskPlansPlugin`).
@@ -470,6 +475,7 @@ const MemoryBlock = Schema.Struct({
   rules: Schema.optional(Schema.Unknown),
   posts: Schema.optional(Schema.Unknown),
   datasets: Schema.optional(Schema.Unknown),
+  hand_in: Schema.optional(Schema.Unknown),
   keep_going: Schema.optional(Schema.Unknown),
 })
 const decodeMemory = Schema.decodeUnknownOption(MemoryBlock)
@@ -685,6 +691,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           rules: memory.rules === true,
           posts: memory.posts === true,
           datasets: memory.datasets === true,
+          handIn: memory.hand_in === true,
           ...(memory.keep_going === true ? { keepGoing: true as const } : {}),
         },
       }),

@@ -21795,6 +21795,178 @@
         }
       }
     },
+    "/api/experimental/pacer/inspect/files": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.file",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The file as the caller names it: its ending says a text, and a refusal names it."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "A picture (PNG, JPEG, WebP, GIF or SVG, at most 20 MB) or a text (`.md`, `.txt`, at most 256 KB), kept by CLIProxyPacer for the hand-in that names it; answers `{sha256}`. Relayed to CLIProxyPacer with the install's client key, for a step of the project the call comes from alone. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Hold a file for a hand-in",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/inspect/tasks/{id}/hand-in": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.handIn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The task or step's id."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Puts the items on the step and sets it to review as its maker's own hand-in, by the task tool's checks: its reviewer starts as always, and a deny goes to the maker. Sent again it changes nothing. Relayed to CLIProxyPacer with the install's client key, for a step of the project the call comes from alone. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Hand finished items in for review",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "program": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "The program's name, which the board shows as whose hand it was. Needed."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "maker": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "The id of the chat that made the items, which a deny reaches; the step's last worker when omitted."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "items": {
+                    "type": "array",
+                    "description": "The items as the task tool takes them, each file as `{sha256, name}`: `{picture, compare, comment, compareComment, key, tags}`, `{text, comment, key, tags}`, …"
+                  },
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["items"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/pacer/inspect/goals/{id}": {
       "patch": {
         "tags": ["experimental"],

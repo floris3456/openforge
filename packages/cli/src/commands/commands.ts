@@ -696,7 +696,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
     }),
     Spec.make("cpp", {
       description:
-        "Read other projects' tasks, reviews and memory on CLIProxyPacer, and post standing rules, tasks and goals into them, as far as the owner lets the project it runs in (its settings on CLIProxyPacer's Projects page), or outside any project this install's key",
+        "Read other projects' tasks, reviews and memory on CLIProxyPacer, and post standing rules, tasks and goals into them, as far as the owner lets the project it runs in (its settings on CLIProxyPacer's Projects page), or outside any project this install's key; and hand a program's finished items in for review in its own project",
       commands: [
         Spec.make("projects", {
           description:
@@ -960,6 +960,51 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
               },
             }),
           ],
+        }),
+        Spec.make("hand-in", {
+          description:
+            "For a program: hand finished pictures and texts in for review on a step of the project it runs in, as their maker's own hand-in, whom a deny goes back to. Always prints one line of JSON. Exits 0 when they are in or were there already, 1 when refused, 2 for a wrong command line, 3 when there was no answer: send the same call again, nothing goes in twice",
+          globalFlags: ServerFlags,
+          params: {
+            id: CppItem("task or step"),
+            program: Flag.String("program").pipe(
+              Flag.withDescription("The program's name, shown as whose hand it was"),
+            ),
+            maker: Flag.String("maker").pipe(
+              Flag.withDescription(
+                "The chat that made them (ses_…), whom a deny goes to; without it, the chat that worked on the step last",
+              ),
+              Flag.optional,
+            ),
+            picture: Flag.String("picture").pipe(Flag.withDescription("A finished picture's file"), Flag.optional),
+            compare: Flag.String("compare").pipe(
+              Flag.withDescription("What the picture is compared with: a picture's or a text's file (.md, .txt)"),
+              Flag.optional,
+            ),
+            text: Flag.String("text").pipe(
+              Flag.withDescription("A finished text's file (.md, .txt), instead of --picture"),
+              Flag.optional,
+            ),
+            comment: Flag.String("comment").pipe(
+              Flag.withDescription("What it shows and what to judge, in plain words"),
+              Flag.optional,
+            ),
+            compareComment: Flag.String("compare-comment").pipe(
+              Flag.withDescription("What in the comparison it is checked against"),
+              Flag.optional,
+            ),
+            key: Flag.String("key").pipe(
+              Flag.withDescription("What it shows, the same in every round and task"),
+              Flag.optional,
+            ),
+            tag: Flag.String("tag").pipe(Flag.withDescription("A tag beside its key; repeatable"), Flag.atLeast(0)),
+            items: Flag.String("items").pipe(
+              Flag.withDescription(
+                "Several at once, instead of --picture or --text: a JSON file (or - for stdin) with the task tool's list of items, their files named from the folder the command runs in",
+              ),
+              Flag.optional,
+            ),
+          },
         }),
         Spec.make("goal", {
           description:

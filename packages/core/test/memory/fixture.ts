@@ -56,7 +56,7 @@ export const catalogOf = (
    * clients (workspace spec review-in-openforge), and `reviewRefs`: names any project's tasks in it; `rules`: whether it keeps
    * standing rules and takes them posted from another project (`openforge cpp rule`); `posts`: whether it takes tasks
    * and goals filed into another project (`openforge cpp task` and `goal`); `datasets`: whether it serves its datasets
-   * (`openforge cpp dataset`); `keepGoing`: whether its switch for chats that keep going is on; `codemode`: the
+   * (`openforge cpp dataset`); `handIn`: whether it takes a program's hand-in (`openforge cpp hand-in`); `keepGoing`: whether its switch for chats that keep going is on; `codemode`: the
    * tools its capabilities say run in Code Mode (`tools.task_codemode`), whose list keeps them direct otherwise.
    */
   options: {
@@ -81,6 +81,7 @@ export const catalogOf = (
     readonly rules?: boolean
     readonly posts?: boolean
     readonly datasets?: boolean
+    readonly handIn?: boolean
     readonly keepGoing?: boolean
     readonly codemode?: ReadonlyArray<string>
   } = {},
@@ -137,6 +138,7 @@ export const catalogOf = (
                   rules: options.rules ?? false,
                   posts: options.posts ?? false,
                   datasets: options.datasets ?? false,
+                  handIn: options.handIn ?? false,
                   ...(options.keepGoing ? { keepGoing: true as const } : {}),
                 },
               }

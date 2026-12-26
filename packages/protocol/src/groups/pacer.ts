@@ -107,6 +107,12 @@ const categorized = Schema.optional(
   Schema.NullOr(Schema.String).annotate({ description: "A category of the project, at most 3 words; null clears it." }),
 )
 
+// Finished items a program hands in for review without a chat (the workspace's task 0g51tn4xqndv).
+const HAND_IN =
+  "Relayed to CLIProxyPacer with the install's client key, for a step of the project the call comes from alone. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
+const handIn = (name: string, summary: string, description: string) =>
+  annotations(`inspect.${name}`, summary, `${description} ${HAND_IN}`)
+
 // CLIProxyPacer's datasets for agents (workspace spec docs/specs/cpp-cli.md, the Jobs family).
 const DATASETS =
   "Relayed to CLIProxyPacer's `/pacer/v1/datasets` with the install's client key and the project and role the call comes from. Every set is read, without the items of a project that place may not read; an item is added only from a project, by a chat whose role the owner gives the job tool (CLIProxyPacer's Tools settings) or a terminal in the project's folder, each item of that project and labelled by the agent, never by the person. Making a set and removing an item are the owner's. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
@@ -381,6 +387,43 @@ const InspectEndpoints = [
       "taskDrop",
       "Drop a task filed into another project",
       "Drops a task or step this project filed that nobody works on yet, with its open steps.",
+    ),
+  ),
+  // Raw, so that the file's bytes arrive as they are.
+  HttpApiEndpoint.post("pacer.inspect.file", "/api/experimental/pacer/inspect/files", {
+    query: Schema.Struct({
+      name: Schema.String.annotate({
+        description: "The file as the caller names it: its ending says a text, and a refusal names it.",
+      }),
+    }),
+    payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
+    success: InspectAnswer,
+  }).annotateMerge(
+    handIn(
+      "file",
+      "Hold a file for a hand-in",
+      "A picture (PNG, JPEG, WebP, GIF or SVG, at most 20 MB) or a text (`.md`, `.txt`, at most 256 KB), kept by CLIProxyPacer for the hand-in that names it; answers `{sha256}`.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.handIn", "/api/experimental/pacer/inspect/tasks/:id/hand-in", {
+    params: ItemParams("task or step"),
+    payload: Schema.Struct({
+      program: field("The program's name, which the board shows as whose hand it was. Needed."),
+      maker: field(
+        "The id of the chat that made the items, which a deny reaches; the step's last worker when omitted.",
+      ),
+      items: Schema.Array(Schema.Unknown).annotate({
+        description:
+          "The items as the task tool takes them, each file as `{sha256, name}`: `{picture, compare, comment, compareComment, key, tags}`, `{text, comment, key, tags}`, …",
+      }),
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    handIn(
+      "handIn",
+      "Hand finished items in for review",
+      "Puts the items on the step and sets it to review as its maker's own hand-in, by the task tool's checks: its reviewer starts as always, and a deny goes to the maker. Sent again it changes nothing.",
     ),
   ),
   HttpApiEndpoint.post("pacer.inspect.goalAdd", "/api/experimental/pacer/inspect/projects/:project/goals", {

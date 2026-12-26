@@ -64,6 +64,7 @@ import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerNotices } from "@opencode/core/pacer/notices"
 import { PacerAttention } from "@opencode/core/pacer/attention"
 import { PacerReviews } from "@opencode/core/pacer/reviews"
+import { PacerTools } from "@opencode/core/pacer/tools"
 import { AutoUpdate } from "./auto-update"
 import { ServiceEnvironment } from "./service-environment"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
@@ -177,6 +178,7 @@ const applicationServiceNodes = [
   PacerReviews.node,
   PacerCalls.node,
   PacerIdle.node,
+  PacerTools.node,
   PacerInspect.node,
   PacerIdentity.node,
   PacerBadges.node,

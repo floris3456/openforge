@@ -265,6 +265,13 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
             payload: ctx.payload,
           }),
         )
+        .handleRaw("pacer.inspect.file", (ctx) => pacer.file(ctx.query.name, ctx.request))
+        .handle("pacer.inspect.handIn", (ctx) =>
+          pacer.handIn(`tasks/${encodeURIComponent(ctx.params.id)}/hand-in`, {
+            method: "POST",
+            payload: ctx.payload,
+          }),
+        )
         .handle("pacer.inspect.goalAdd", (ctx) =>
           pacer.posts(`projects/${encodeURIComponent(ctx.params.project)}/goals`, ctx.query, {
             method: "POST",

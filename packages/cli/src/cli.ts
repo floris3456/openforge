@@ -150,6 +150,7 @@ const Handlers = Runtime.handlers(Commands, {
       note: () => import("./commands/handlers/cpp/task/note"),
       drop: () => import("./commands/handlers/cpp/task/drop"),
     },
+    "hand-in": () => import("./commands/handlers/cpp/hand-in"),
     goal: {
       add: () => import("./commands/handlers/cpp/goal/add"),
       edit: () => import("./commands/handlers/cpp/goal/edit"),

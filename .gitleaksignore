@@ -6,3 +6,12 @@ afa57acfda894e0ebf3c637dd710310b705c0a2f:packages/http-recorder/test/record-repl
 # A made-up PEM key in the .env redaction tests (workspace task 1rshm3yhyn76), committed before its header was split.
 1ade6f8341eedbe55f49ce70f1eb03391c8a2649:packages/core/test/pacer/env.test.ts:forge-private-key-block:118
 f8c98a125ba8800b7d7d965ac36dec5a7d72492c:packages/core/test/pacer/env.test.ts:forge-private-key-block:118
+# Names of types and of key bindings in upstream's own app code, as the merge of v2.6.7 brings it (task pnqybddjqmfn).
+d66124fb74dc5a55bc282aa26c0d0f54bffbd066:packages/app/src/runtime/i18n/language.tsx:generic-api-key:58
+d66124fb74dc5a55bc282aa26c0d0f54bffbd066:packages/app/src/shell/titlebar/tab-strip.tsx:generic-api-key:426
+d66124fb74dc5a55bc282aa26c0d0f54bffbd066:packages/app/src/shell/titlebar/tab-strip.tsx:generic-api-key:433
+d66124fb74dc5a55bc282aa26c0d0f54bffbd066:packages/session-ui/src/components/tool-count-summary.tsx:generic-api-key:6
+# A made-up value in upstream's test of its stored secrets (v2.5.1), which v2.6.7 removed again.
+44e8e658ea3edc37aac25e6558a1816f6636430b:packages/core/test/env-secret.test.ts:generic-api-key:206
+# A counter's name in upstream's desktop code.
+08199151beba0ca7f064720e4fc94ecede61e52a:packages/desktop/apps/desktop/src/shell/memory_reclaim/keep.rs:generic-api-key:101

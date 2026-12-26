@@ -23505,6 +23505,359 @@
         }
       }
     },
+    "/api/experimental/pacer/inspect/guard": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.guard",
+        "parameters": [
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Each with when, what, its cost, his words and who asked, the newest first. Relayed to CLIProxyPacer's `/pacer/v1/guard` with the install's client key and the project, role and chat the call comes from: only the planner of the project named for CLIProxyPacer's own jobs may, and is asked first whether the owner has explicitly allowed what costs him money. Only the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, while that command runs, and the service takes the chat from it; the server's password alone doesn't. Experimental: may change without compatibility guarantees.",
+        "summary": "What the owner allowed"
+      }
+    },
+    "/api/experimental/pacer/inspect/guard/ask": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.guardAsk",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "`answer` is `warning` at first, and `allowed` for the same ask with the owner's words. Relayed to CLIProxyPacer's `/pacer/v1/guard` with the install's client key and the project, role and chat the call comes from: only the planner of the project named for CLIProxyPacer's own jobs may, and is asked first whether the owner has explicitly allowed what costs him money. Only the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, while that command runs, and the service takes the chat from it; the server's password alone doesn't. Experimental: may change without compatibility guarantees.",
+        "summary": "Ask whether something that costs money may be done",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "description": "The action's name, as `start-g4`."
+                  },
+                  "what": {
+                    "type": "string",
+                    "description": "What is asked, in a sentence."
+                  },
+                  "cost": {
+                    "type": "string",
+                    "description": "What it costs, in a sentence."
+                  },
+                  "words": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "The owner's own words that allow it; they count once the same ask got its warning."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["action", "what", "cost"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/inspect/guard/set": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.guardSet",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "A raise is an ask; anything else is done at once. Relayed to CLIProxyPacer's `/pacer/v1/guard` with the install's client key and the project, role and chat the call comes from: only the planner of the project named for CLIProxyPacer's own jobs may, and is asked first whether the owner has explicitly allowed what costs him money. Only the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, while that command runs, and the service takes the chat from it; the server's password alone doesn't. Experimental: may change without compatibility guarantees.",
+        "summary": "Change a limit on what costs money",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "setting": {
+                    "type": "string",
+                    "description": "The limit's name, as `file_store.hold_gb`."
+                  },
+                  "value": {},
+                  "words": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "The owner's own words that allow it; they count once the same ask got its warning."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["setting", "value"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/inspect/guard/call": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.guardCall",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "`status` and `body` as the service answered, without the key; new secrets in it read `[hidden]`, and `hidden` names them. Relayed to CLIProxyPacer's `/pacer/v1/guard` with the install's client key and the project, role and chat the call comes from: only the planner of the project named for CLIProxyPacer's own jobs may, and is asked first whether the owner has explicitly allowed what costs him money. Only the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, while that command runs, and the service takes the chat from it; the server's password alone doesn't. Experimental: may change without compatibility guarantees.",
+        "summary": "Call a service with a key CLIProxyPacer holds",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "The name of a key CLIProxyPacer holds."
+                  },
+                  "method": {
+                    "type": "string",
+                    "description": "The call's method, as GET."
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "The path under the key's own address, with its query."
+                  },
+                  "body": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "secrets": {
+                    "anyOf": [
+                      {
+                        "type": "boolean",
+                        "description": "Give the new secrets of the answer too, by their place."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["key", "method", "path"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/pacer/notices": {
       "get": {
         "tags": ["experimental"],

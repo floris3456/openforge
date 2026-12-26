@@ -36,7 +36,7 @@ const cpp = Effect.acquireRelease(
       hostname: "127.0.0.1",
       fetch: (request) => {
         const url = new URL(request.url)
-        if (!/^\/pacer\/v1\/(admin|inspect|datasets|cloud)/.test(url.pathname))
+        if (!/^\/pacer\/v1\/(admin|guard|inspect|datasets|cloud)/.test(url.pathname))
           return Response.json({ error: { type: "not_found" } }, { status: 404 })
         seen.push({ method: request.method, path: url.pathname, headers: Object.fromEntries(request.headers) })
         return Response.json({ on: true })
@@ -130,6 +130,7 @@ const service = Effect.fnUntraced(function* (origin: string) {
 
 const change = { why: "who calls", changes: { "access.add_to_jobs": true } }
 const task = { title: "Rig the arm" }
+const ask = { action: "start-one", what: "Start one", cost: "$1 an hour", words: "yes" }
 
 it.live("a worker's command that names its lead's chat is refused, and nothing reaches CLIProxyPacer", () =>
   Effect.gen(function* () {
@@ -140,6 +141,7 @@ it.live("a worker's command that names its lead's chat is refused, and nothing r
     for (const answer of [
       yield* svc.call("PATCH", `${BASE}/admin/settings`, { ...change, ...named }, token),
       yield* svc.call("GET", `${BASE}/admin?session=${svc.lead}`, undefined, token),
+      yield* svc.call("POST", `${BASE}/guard/ask`, { ...ask, ...named }, token),
       yield* svc.call("POST", `${BASE}/projects/theorysnap/tasks`, { ...task, ...named }, token),
       yield* svc.call("GET", `${BASE}/projects?session=${svc.lead}`, undefined, token),
       yield* svc.call("GET", `${BASE}/datasets?session=${svc.lead}`, undefined, token),
@@ -166,6 +168,8 @@ it.live("a command's calls go as its own chat, in the role the chat has now, whe
     expect(last()).toEqual([lead, "build"])
     expect((yield* svc.call("GET", `${BASE}/admin?directory=/elsewhere`, undefined, token)).status).toBe(200)
     expect(last()).toEqual([lead, "build"])
+    expect((yield* svc.call("POST", `${BASE}/guard/ask`, { ...ask, session: svc.lead }, token)).status).toBe(200)
+    expect([last(), stand.seen.at(-1)!.path]).toEqual([[lead, "build"], "/pacer/v1/guard/ask"])
     // The same command, the chat's role changed meanwhile: what the role held, the chat no longer has.
     expect((yield* svc.call("POST", `/api/session/${svc.lead}/agent`, { agent: "general" })).status).toBeLessThan(300)
     expect((yield* svc.call("GET", `${BASE}/admin`, undefined, token)).status).toBe(200)
@@ -173,21 +177,24 @@ it.live("a command's calls go as its own chat, in the role the chat has now, whe
   }).pipe(Effect.scoped),
 )
 
-it.live("once its command has ended, a token opens all but the admin switch", () =>
+it.live("once its command has ended, a token opens all but the admin switch and the guard", () =>
   Effect.gen(function* () {
     const stand = yield* cpp
     const svc = yield* service(stand.origin)
     const { token, ended } = svc.command(svc.lead)
     ended()
-    const refused = yield* svc.call("PATCH", `${BASE}/admin/settings`, change, token)
-    expect([refused.status, refused.type]).toEqual([403, "command_ended"])
+    for (const refused of [
+      yield* svc.call("PATCH", `${BASE}/admin/settings`, change, token),
+      yield* svc.call("POST", `${BASE}/guard/ask`, ask, token),
+    ])
+      expect([refused.status, refused.type]).toEqual([403, "command_ended"])
     expect(stand.seen).toEqual([])
     expect((yield* svc.call("POST", `${BASE}/projects/theorysnap/tasks`, task, token)).status).toBe(200)
     expect(stand.seen.map((one) => one.headers["x-pacer-session"])).toEqual([PacerSessionID.make(svc.lead)])
   }).pipe(Effect.scoped),
 )
 
-it.live("without a command's token everything but the admin switch works as before", () =>
+it.live("without a command's token everything but the admin switch and the guard works as before", () =>
   Effect.gen(function* () {
     const stand = yield* cpp
     const svc = yield* service(stand.origin)
@@ -195,6 +202,8 @@ it.live("without a command's token everything but the admin switch works as befo
       yield* svc.call("PATCH", `${BASE}/admin/settings`, { ...change, session: svc.lead }),
       yield* svc.call("GET", `${BASE}/admin?session=${svc.lead}`),
       yield* svc.call("GET", `${BASE}/admin`),
+      yield* svc.call("POST", `${BASE}/guard/ask`, { ...ask, session: svc.lead }),
+      yield* svc.call("GET", `${BASE}/guard`),
     ])
       expect([answer.status, answer.type]).toEqual([403, "no_chat"])
     expect(stand.seen).toEqual([])

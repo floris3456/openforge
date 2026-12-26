@@ -143,6 +143,19 @@ export const makePacer = Effect.gen(function* () {
       }),
     )
   }
+  /**
+   * The routes a chat holds by who it is: only its running command may call them, by its token, since the server's password
+   * says nothing of who calls.
+   */
+  const proven = (send: PacerInspect.Interface["admin"]) => (path: string, query: Query, write?: Write) =>
+    Effect.gen(function* () {
+      const caller = yield* calling
+      if (!caller?.running) return relayed(refusal(caller ? ENDED_COMMAND : NO_CHAT))
+      const from = yield* asking(write?.payload ?? query)
+      if (from.refused) return relayed(from.refused)
+      const body = write ? { method: write.method, body: sent(write) } : undefined
+      return relayed(yield* send(withFields(path, query), body, from.headers))
+    })
   /** A review call with the chat as CPP names it ({@link identityChat}); its errors as the routes give them. */
   const reviewed = <A>(
     sessionID: Session.ID,
@@ -309,17 +322,14 @@ export const makePacer = Effect.gen(function* () {
     /**
      * `pacer.inspect.admin*` (workspace spec admin-switch.md): CPP's `/pacer/v1/admin…`, a read or a write sent once,
      * each with the headers of where it comes from ({@link asking}): CPP holds admin for a chat by its project, role and
-     * id. Only a chat's running command may call it, by its token: the server's password says nothing of who calls.
+     * id. Only a chat's running command may call it ({@link proven}).
      */
-    admin: (path: string, query: Query, write?: Write) =>
-      Effect.gen(function* () {
-        const caller = yield* calling
-        if (!caller?.running) return relayed(refusal(caller ? ENDED_COMMAND : NO_CHAT))
-        const from = yield* asking(write?.payload ?? query)
-        if (from.refused) return relayed(from.refused)
-        const send = write ? { method: write.method, body: sent(write) } : undefined
-        return relayed(yield* inspect.admin(withFields(path, query), send, from.headers))
-      }),
+    admin: proven(inspect.admin),
+    /**
+     * `pacer.inspect.guard*` (CPP's docs/pacer/GUARD.md): CPP's `/pacer/v1/guard…`, as the admin switch's: CPP takes the
+     * planner's calls alone.
+     */
+    guard: proven(inspect.guard),
   }
 })
 
@@ -344,12 +354,12 @@ const ANOTHER_CHAT = {
 const NO_CHAT = {
   type: "no_chat",
   message:
-    "The admin switch is a chat's: only a command that the chat itself runs may use it, on openforge's own computer.",
+    "Only a command that a chat itself runs may do this, on openforge's own computer.",
 }
 const ENDED_COMMAND = {
   type: "command_ended",
   message:
-    "The chat's command that this call belongs to has ended, and only a running one may use the admin switch: run it again as a command of the chat.",
+    "The chat's command that this call belongs to has ended, and only a running one may do this: run it again as a command of the chat.",
 }
 
 /** The refusal of a call from a folder the service can't open. */

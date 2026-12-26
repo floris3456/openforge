@@ -365,6 +365,33 @@ describe("PacerInspect", () => {
       }),
   )
 
+  // `openforge cpp guard` (CLIProxyPacer's docs/pacer/GUARD.md): its refusals pass on, an older CPP says it has none.
+  it.live("sends the guard's calls under /pacer/v1/guard, and says when CPP has none", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve((url) =>
+        url.pathname === "/pacer/v1/guard/ask"
+          ? Response.json({ answer: "warning" })
+          : url.pathname === "/pacer/v1/guard/call"
+            ? Response.json({ error: { type: "unknown_key", message: "no such key" } }, { status: 404 })
+            : new Response("404 page not found", { status: 404 }),
+      )
+      const [asked, unknown, older] = yield* withInspect(inspector(cpp.origin, inspecting), (inspect) =>
+        Effect.all([
+          inspect.guard("guard/ask", { method: "POST", body: { action: "a" } }, { "X-Pacer-Session": "ses_1" }),
+          inspect.guard("guard/call", { method: "POST", body: { key: "one" } }),
+          inspect.guard("guard"),
+        ]),
+      )
+      expect(asked.body).toBe('{"answer":"warning"}')
+      expect(cpp.writes[0]).toEqual({ method: "POST", body: '{"action":"a"}', session: "ses_1" })
+      expect([unknown.status, JSON.parse(unknown.body).error.type]).toEqual([404, "unknown_key"])
+      expect([older.status, JSON.parse(older.body).error]).toEqual([
+        404,
+        { type: "no_guard", message: PacerInspect.NO_GUARD },
+      ])
+    }),
+  )
+
   it.live("says when no CPP is set up, and when CPP can't be reached", () =>
     Effect.gen(function* () {
       const none = yield* withInspect(inspector(undefined, inspecting), (inspect) => inspect.relay("projects"))

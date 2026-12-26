@@ -151,6 +151,10 @@ export const promiseOmitEndpoints = new Set([
   "pacer.inspect.cloudUnarchive",
   "pacer.inspect.admin",
   "pacer.inspect.adminSettings",
+  "pacer.inspect.guard",
+  "pacer.inspect.guardAsk",
+  "pacer.inspect.guardSet",
+  "pacer.inspect.guardCall",
 ])
 export const effectOmitEndpoints = new Set([
   "fs.read",
@@ -200,4 +204,8 @@ export const effectOmitEndpoints = new Set([
   "pacer.inspect.cloudUnarchive",
   "pacer.inspect.admin",
   "pacer.inspect.adminSettings",
+  "pacer.inspect.guard",
+  "pacer.inspect.guardAsk",
+  "pacer.inspect.guardSet",
+  "pacer.inspect.guardCall",
 ])

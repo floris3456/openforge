@@ -149,6 +149,12 @@ const AdminPlace = {
   role: Flag.String("role").pipe(Flag.withDescription("A role of the key or the project"), Flag.optional),
 }
 
+// openforge: `openforge cpp guard` (CLIProxyPacer's docs/pacer/GUARD.md).
+const GuardWords = Flag.String("words").pipe(
+  Flag.withDescription("The owner's own words that allow it, once the same command got its warning"),
+  Flag.optional,
+)
+
 const LoginParams = {
   target: Argument.String("target").pipe(
     Argument.withDescription("Integration ID, name, or well-known provider URL"),
@@ -1015,6 +1021,62 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
                 ...AdminPlace,
                 json: CppJson,
               },
+            }),
+          ],
+        }),
+        Spec.make("guard", {
+          description:
+            "What costs the owner money or uses a key of his, for the planner of the project named for CLIProxyPacer's own jobs alone: the first call does nothing and asks whether he has explicitly allowed it, the same with --words goes through, once",
+          commands: [
+            Spec.make("ask", {
+              description:
+                "Whether something that costs money may be done, for a program that then does it: ends with 0 when allowed, 3 with the warning, 1 when refused",
+              globalFlags: ServerFlags,
+              params: {
+                action: Argument.String("action").pipe(Argument.withDescription("Its name, as start-g4")),
+                what: Flag.String("what").pipe(Flag.withDescription("What is asked, in a sentence")),
+                cost: Flag.String("cost").pipe(Flag.withDescription("What it costs, in a sentence")),
+                words: GuardWords,
+                json: CppJson,
+              },
+            }),
+            Spec.make("set", {
+              description:
+                "Change a limit on what costs money, as file_store.hold_gb: a raise needs the owner's words after the warning, lowering is done at once",
+              globalFlags: ServerFlags,
+              params: {
+                setting: Argument.String("setting").pipe(Argument.withDescription("The limit's name")),
+                value: Argument.String("value").pipe(
+                  Argument.withDescription("Its new value, or null for the usual one"),
+                ),
+                words: GuardWords,
+                json: CppJson,
+              },
+            }),
+            Spec.make("call", {
+              description:
+                "Call a service with a key CLIProxyPacer holds, which adds it: the status, then the answer without the key",
+              globalFlags: ServerFlags,
+              params: {
+                key: Argument.String("key").pipe(Argument.withDescription("The key's name, as cloudflare")),
+                method: Argument.String("method").pipe(Argument.withDescription("GET, POST, PUT, PATCH or DELETE")),
+                path: Argument.String("path").pipe(
+                  Argument.withDescription("The path under the key's address, as /zones?per_page=5"),
+                ),
+                body: Flag.String("body").pipe(Flag.withDescription("What to send, as JSON"), Flag.optional),
+                "secrets-to": Flag.String("secrets-to").pipe(
+                  Flag.withDescription(
+                    "A new file for the secrets in the answer, as a key made anew, which are shown nowhere else",
+                  ),
+                  Flag.optional,
+                ),
+                json: CppJson,
+              },
+            }),
+            Spec.make("list", {
+              description: "What the owner allowed, newest first: when, what, its cost, his words and who asked",
+              globalFlags: ServerFlags,
+              params: { json: CppJson },
             }),
           ],
         }),

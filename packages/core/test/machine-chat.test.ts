@@ -130,7 +130,11 @@ const services = (serverAccess = false) =>
       offlineModels,
       Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
       SessionExecution.node.replace(
-        Layer.mock(SessionExecution.Service, { wake: () => Effect.void, isActive: () => Effect.succeed(false) }),
+        Layer.mock(SessionExecution.Service, {
+          wake: () => Effect.void,
+          poke: () => Effect.void,
+          isActive: () => Effect.succeed(false),
+        }),
       ),
       ...TestMachine.service(scratch!.path, { wait: "40 seconds" }),
     ],
@@ -264,6 +268,7 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
 
           const sessions = yield* Session.Service
           const session = yield* legacyMachineChat(BOX, { agent: Agent.ID.make("build") })
+          expect(JSON.parse(yield* codeTool("automation.list", {}, session.id))).toMatchObject({ automations: [] })
           // It moves itself back to this computer as the person moves it (workspace task 82y444n9y5p4).
           const back = yield* codeTool("openforge.session.move", { directory: `local:${scratch!.path}` }, session.id)
           expect(JSON.parse(back)).toEqual({ sessionID: session.id, directory: scratch!.path })

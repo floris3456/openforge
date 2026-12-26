@@ -8,6 +8,7 @@ import { Automation } from "../../automation.js"
 import { Config } from "../../config.js"
 import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
 import { Environment } from "../../environment/index.js"
+import { Location } from "../../location.js"
 import { Permission } from "../../permission.js"
 import PROMPT_AUTOMATION from "../../plugin/command/automation.txt"
 import { Session } from "../../session.js"
@@ -52,8 +53,9 @@ export const Plugin = {
     const environment = yield* Environment.Service
     // Automations target the server Location (not a workspace sandbox), so none of their tools or
     // the command that creates them belong in a confined workspace environment. Bare server
-    // Locations (id === localID, local === false) keep prompt automations.
-    if (environment.id !== Environment.localID) return
+    // Locations (id === localID, local === false) keep prompt automations. openforge: so does a chat on a machine.
+    const location = yield* Location.Service
+    if (environment.id !== Environment.localID && location.machine === undefined) return
     const config = yield* Config.Service
     const automations = yield* Automation.Service
     const sessions = yield* Session.Service

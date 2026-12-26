@@ -177,10 +177,10 @@ const layer = Layer.effect(
     const create = Effect.fn("Pty.create")(function* (input: CreateInput) {
       if (!host.available)
         return yield* new UnavailableError({ message: "PTY sessions are not available in this runtime" })
-      if (!environment.local)
+      // openforge: a terminal of a Location on a machine runs there, under the machine's shell (`MachineTerminal`).
+      if (!environment.local && location.machine === undefined)
         return yield* new UnavailableError({ message: "PTY sessions are not available for this location" })
       const id = ID.ascending()
-      // openforge: a terminal of a Location on a machine runs there, under the machine's shell (`MachineTerminal`).
       const machine = location.machine ? Environment.ID.make(location.machine) : undefined
       const command =
         input.command ||

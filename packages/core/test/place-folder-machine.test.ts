@@ -111,7 +111,11 @@ const services = () =>
       offlineModels,
       Permission.node.replace(permissionLayer({ assert: () => Effect.void, allows: () => Effect.succeed(true) })),
       SessionExecution.node.replace(
-        Layer.mock(SessionExecution.Service, { wake: () => Effect.void, isActive: () => Effect.succeed(false) }),
+        Layer.mock(SessionExecution.Service, {
+          wake: () => Effect.void,
+          poke: () => Effect.void,
+          isActive: () => Effect.succeed(false),
+        }),
       ),
       ...TestMachine.service(scratch!.path, { wait: "40 seconds" }),
     ],

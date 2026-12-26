@@ -106,6 +106,9 @@ const layer = Layer.effect(
           .get()
           .pipe(Effect.orDie)
         if (recorded) return yield* new ImportConflictError({ sessionID })
+        // openforge: a chat's place is a home (`Session.create`).
+        if (MachinePlacePath.isMachinePath(input.location.directory))
+          return yield* new Session.HomeRequiredError({ directory: input.location.directory })
         const settled = input.data.messages.filter(isSettled)
         const messageIDs = settled.map((message) => message.id)
         if (new Set(messageIDs).size !== messageIDs.length) return yield* new MessageConflictError({ sessionID })
@@ -119,9 +122,6 @@ const layer = Layer.effect(
           if (taken) return yield* new MessageConflictError({ sessionID, messageID: taken.id })
         }
         if (input.data.info.parentID) yield* sessions.get(input.data.info.parentID)
-        // openforge: a chat's place is a home (`Session.create`).
-        if (MachinePlacePath.isMachinePath(input.location.directory))
-          return yield* new Session.HomeRequiredError({ directory: input.location.directory })
         const placed = yield* SessionPlacement.resolve({ projects, places }, input.location)
         const importedAt = yield* Clock.currentTimeMillis
         const messages = settled.map((message, index) => {

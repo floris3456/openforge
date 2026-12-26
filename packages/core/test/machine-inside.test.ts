@@ -388,6 +388,13 @@ describe.skipIf(!TestMachine.available)("a chat inside a folder on a machine", (
         const terminal = yield* pty.create(session.id, { args: [], cwd: "box:/tmp/chat", title: "Terminal", env: {} })
         expect(terminal.id).toMatch(/^pty_persistent_box_\d+$/)
         expect(terminal.cwd).toBe("box:/tmp/chat")
+        yield* pty.attach(terminal.id, {
+          cursor: 0,
+          attachmentID: "test",
+          role: "controller",
+          onEvent: () => {},
+          onEnd: () => {},
+        })
         yield* pty.input(terminal.id, "test", 80, 24, Buffer.from("echo in-$(pwd)\n"))
         yield* eventually(
           pty.snapshot(terminal.id).pipe(Effect.map((snapshot) => snapshot.text.includes("in-/tmp/chat"))),

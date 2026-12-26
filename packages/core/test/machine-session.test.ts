@@ -280,6 +280,13 @@ describe.skipIf(!TestMachine.available)("a terminal of a chat on a machine", () 
         const listed = yield* next.list(session.id)
         expect(listed.map((found) => [found.id, found.status])).toEqual([[terminal.id, "running"]])
         expect((yield* next.snapshot(terminal.id)).text).toContain(`on-${machine!.name} in /tmp/chat`)
+        yield* next.attach(terminal.id, {
+          cursor: 0,
+          attachmentID: "test",
+          role: "controller",
+          onEvent: () => {},
+          onEnd: () => {},
+        })
         yield* next.input(terminal.id, "test", 80, 24, Buffer.from("echo again-$((40+2))\n"))
         yield* eventually(
           next.snapshot(terminal.id).pipe(Effect.map((snapshot) => snapshot.text.includes("again-42"))),

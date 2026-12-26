@@ -8,6 +8,7 @@ import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { FileWrite } from "../../file-write.js"
 import { Flag } from "../../flag.js"
+import { Location } from "../../location.js"
 import { MachineCommand } from "../../machine/command.js"
 import { Machines } from "../../machine/machines.js"
 import { Permission } from "../../permission.js"
@@ -50,7 +51,10 @@ export const Plugin = {
     const access = yield* FileAccess.Service
     const fileWrite = yield* FileWrite.Service
     const permission = yield* Permission.Service
-    if (!(yield* Flag.enabled("machines")) || environment.id !== Environment.localID) return
+    const location = yield* Location.Service
+    if (!(yield* Flag.enabled("machines"))) return
+    // openforge: a chat on a machine has them too; a workspace sandbox doesn't.
+    if (environment.id !== Environment.localID && location.machine === undefined) return
 
     // openforge: two paired machines send the file over a peer link between their workers. This server, a workspace
     // sandbox and a machine reached by a command have no peer link, so a copy with such an end streams through this

@@ -36,6 +36,7 @@ import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionPlaceInstructions } from "@opencode/core/session/place-instructions"
 import { SessionMessage } from "@opencode/core/session/message"
+import { SessionNamedModel } from "@opencode/core/session/runner/named-model"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
@@ -171,6 +172,7 @@ const subagentPluginSupervisor = makeLocationNode({
     MemoryHeld.node,
     MemoryOrders.node,
     PacerModels.node,
+    SessionNamedModel.node,
     SubagentEnded.node,
     SubagentCaps.node,
     Tool.node,
@@ -2456,6 +2458,59 @@ describe("SubagentTool with a model closed to agents", () => {
       catalog.state.opened = true
       expect(yield* call("call-opened", { model: "cliproxypacer/shut-1" })).toMatchObject({ status: "completed" })
       expect(catalog.state.reads).toBe(1)
+    }),
+  )
+})
+
+describe("SubagentTool with a model by another name, and one that is out", () => {
+  const namedIt = testEffect(
+    AppNodeBuilder.build(nodes, [
+      ...replacements,
+      PluginSupervisor.node.replace(subagentPluginSupervisor),
+      SessionNamedModel.node.replace(
+        Layer.succeed(
+          SessionNamedModel.Service,
+          SessionNamedModel.Service.of({
+            wait: () => Effect.succeed(undefined),
+            own: (asked) => Effect.succeed(asked.id === "old" ? overrideModel : undefined),
+            why: (_, asked) => Effect.succeed(asked.id === "gone" ? "OUT, no end known: a reason" : undefined),
+          }),
+        ),
+      ),
+    ]),
+  )
+  namedIt.live("starts the chat on the model the name stands for, and says why one isn't there", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const sessions = yield* Session.Service
+      const parent = yield* sessions.create({
+        location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+        model: parentModel,
+      })
+      yield* withSubagent(parent.location)
+      const locations = yield* LocationServiceMap.Service
+      const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+      const call = (id: string, model: string) =>
+        executeTool(registry, {
+          sessionID: parent.id,
+          ...toolIdentity,
+          call: {
+            type: "tool-call" as const,
+            id,
+            name: SubagentTool.name,
+            input: { background: true, agent: "reviewer", description: "review", prompt: "review this", model },
+          },
+        })
+      const spawned = yield* call("call-old", "test/old")
+      expect(yield* sessions.get(outputSessionID(spawned.metadata))).toMatchObject({ model: overrideModel })
+      expect(yield* call("call-gone", "test/gone")).toEqual({
+        status: "error",
+        error: {
+          type: "tool.execution",
+          message:
+            'Model "test/gone" is not available. OUT, no end known: a reason. Use the models tool to see what is available.',
+        },
+      })
     }),
   )
 })

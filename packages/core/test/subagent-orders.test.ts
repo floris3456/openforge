@@ -40,6 +40,7 @@ import { SessionStore } from "@opencode/core/session/store"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
 import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { SessionNamedModel } from "@opencode/core/session/runner/named-model"
 import { Tool } from "@opencode/core/tool"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
 import { catalogOf, endpointAt } from "./memory/fixture"
@@ -176,6 +177,7 @@ const supervisor = makeLocationNode({
     MemoryHeld.node,
     MemoryOrders.node,
     PacerModels.node,
+    SessionNamedModel.node,
     SubagentEnded.node,
     SubagentCaps.node,
     Tool.node,

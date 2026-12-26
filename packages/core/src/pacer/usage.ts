@@ -4,7 +4,8 @@ import { Clock, Effect, Option, Schema } from "effect"
 import type { PacerHttp } from "./http.js"
 
 // What is left of each model on CLIProxyPacer (`GET /pacer/v1/models/usage`), as the models tool shows it to an agent:
-// the server works out every number, this writes them as short lines in this computer's time zone.
+// the server works out every number, this writes them as short lines in this computer's time zone. A model whose logins
+// are all refused or switched off left the server's list, and is still named here with the reason.
 
 /** The list waits this long for the server at most; without its answer it comes without usage. */
 const TIMEOUT = "2 seconds"
@@ -33,6 +34,9 @@ export type Window = typeof Window.Type
 export const Usage = Schema.Struct({
   /** When a request is taken again: none while one is now, 0 when nobody knows. */
   out_until: Known,
+  /** Why it is out and since when, where the server knows; a reason this version doesn't know is left out. */
+  why: Schema.optional(Schema.NullOr(Schema.String)),
+  since: Known,
   windows: Schema.optional(Schema.NullOr(Schema.Array(Window))),
 })
 export type Usage = typeof Usage.Type
@@ -46,9 +50,19 @@ export interface Texts {
   readonly usage?: ReadonlyArray<string>
 }
 
+const REASONS: Readonly<Record<string, string>> = {
+  used_up: "its accounts are used up",
+  blocked: "the provider has blocked its account for its terms of service",
+  refused: "the provider refuses its login",
+  switched_off: "its login is switched off on CLIProxyPacer",
+}
+
 /** Each model's texts by its id; none from a server without the route, or one that fails or doesn't answer in time. */
-export const read = Effect.fn("PacerUsage.read")(function* (http: PacerHttp.Interface) {
-  const answer = yield* http.get("/pacer/v1/models/usage", Answer, { timeout: TIMEOUT }).pipe(
+export const read = Effect.fn("PacerUsage.read")(function* (
+  http: PacerHttp.Interface,
+  headers?: Readonly<Record<string, string>>,
+) {
+  const answer = yield* http.get("/pacer/v1/models/usage", Answer, { timeout: TIMEOUT, headers }).pipe(
     Effect.map((answer) => answer.body.models),
     Effect.catch((error) =>
       Effect.logDebug("could not read the models' usage", { reason: error.message }).pipe(Effect.as({})),
@@ -64,11 +78,19 @@ export const read = Effect.fn("PacerUsage.read")(function* (http: PacerHttp.Inte
 
 export function texts(usage: Usage, now: number): Texts {
   return {
-    ...(usage.out_until == null
-      ? {}
-      : { out: usage.out_until === 0 ? "OUT" : `OUT until ${time(usage.out_until, now)}` }),
+    ...(usage.out_until == null ? {} : { out: out(usage, usage.out_until, now) }),
     ...(usage.windows?.length ? { usage: usage.windows.map((window) => line(window, now)) } : {}),
   }
+}
+
+function out(usage: Usage, until: number, now: number) {
+  const reason = usage.why ? REASONS[usage.why] : undefined
+  if (reason === undefined) return until === 0 ? "OUT" : `OUT until ${time(until, now)}`
+  const since = usage.since == null ? "OUT" : `OUT since ${time(usage.since, now)}`
+  if (until === 0) return `${since}, no end known: ${reason}`
+  // A login the provider doesn't take is only tried again then: nobody knows whether it is taken.
+  if (usage.why === "blocked" || usage.why === "refused") return `${since}, tried again at ${time(until, now)}: ${reason}`
+  return `${since}${usage.since == null ? "" : ","} until ${time(until, now)}: ${reason}`
 }
 
 function line(window: Window, now: number) {

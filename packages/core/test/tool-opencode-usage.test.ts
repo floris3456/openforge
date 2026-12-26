@@ -1,6 +1,8 @@
 import { expect } from "bun:test"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
+import { PacerHeaders } from "@opencode/core/pacer/headers"
 import { PacerModels } from "@opencode/core/pacer/models"
+import { PacerProject } from "@opencode/core/pacer/project"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Provider } from "@opencode/core/provider"
@@ -18,6 +20,7 @@ import { makePluginTestLayer } from "./plugin/fixture"
 const ROUTE = "/pacer/v1/models/usage"
 const fixture = {
   asked: 0,
+  headers: [] as Headers[],
   answer: (): Response | Promise<Response> => new Response(null, { status: 404 }),
 }
 const server = Bun.serve({
@@ -26,6 +29,7 @@ const server = Bun.serve({
   fetch: (request) => {
     if (new URL(request.url).pathname !== ROUTE) return new Response(null, { status: 404 })
     fixture.asked++
+    fixture.headers.push(request.headers)
     return fixture.answer()
   },
 })
@@ -175,5 +179,86 @@ closedUsageIt.live("offered models still carry usage while closed ones are omitt
     const found = yield* models({ query: "empty" })
     expect([...found.keys()]).toEqual([])
     expect(fixture.asked).toBe(1)
+  }),
+)
+
+const outIt = testEffect(
+  makePluginTestLayer(undefined, undefined, [
+    PacerEndpoint.node.replace(
+      Layer.succeed(
+        PacerEndpoint.Service,
+        PacerEndpoint.Service.of({ get: () => Effect.succeed(endpoint), changes: () => Stream.make(endpoint) }),
+      ),
+    ),
+    PacerModels.node.replace(
+      Layer.succeed(
+        PacerModels.Service,
+        PacerModels.Service.of({
+          get: () => Effect.succeed({ at: 0, pacer: null, models: [{ id: "used" }, { id: "empty" }] }),
+          changes: () => Stream.empty,
+          refresh: () => Effect.void,
+        }),
+      ),
+    ),
+  ]),
+)
+
+outIt.live("a model the server lists no more is named as out with the reason", () =>
+  Effect.gen(function* () {
+    const models = yield* setup
+    fixture.answer = () =>
+      Response.json({
+        at: Date.now(),
+        models: {
+          used: { out_until: null, windows: [window] },
+          "gone-1": { out_until: 0, why: "blocked", windows: [] },
+          "gone-2": { out_until: null, windows: [window] },
+        },
+      })
+    const out = "OUT, no end known: the provider has blocked its account for its terms of service"
+    const list = yield* models()
+    expect(list.get("cliproxypacer/gone-1")).toMatchObject({ out })
+    expect(list.has("cliproxypacer/gone-2")).toBe(false)
+    expect((yield* models({ query: "gone" })).get("cliproxypacer/gone-1")).toMatchObject({ out })
+    expect((yield* models({ offset: 1 })).has("cliproxypacer/gone-1")).toBe(false)
+    expect((yield* models({ provider: "other" })).has("cliproxypacer/gone-1")).toBe(false)
+    expect((yield* models({ query: "used" })).has("cliproxypacer/gone-1")).toBe(false)
+  }),
+)
+
+const projectHeaders = PacerHeaders.project("proj-low", { name: "Alpha" })
+const projectUsageIt = testEffect(
+  makePluginTestLayer(undefined, undefined, [
+    PacerEndpoint.node.replace(
+      Layer.succeed(
+        PacerEndpoint.Service,
+        PacerEndpoint.Service.of({ get: () => Effect.succeed(endpoint), changes: () => Stream.make(endpoint) }),
+      ),
+    ),
+    PacerProject.node.replace(
+      Layer.succeed(
+        PacerProject.Service,
+        PacerProject.Service.of({
+          chat: () => Effect.succeed({ project: "proj-low", headers: projectHeaders }),
+          session: () => Effect.succeed({ project: "proj-low", headers: projectHeaders }),
+          headers: () => projectHeaders,
+        }),
+      ),
+    ),
+  ]),
+)
+
+projectUsageIt.live("sends the chat's project headers on /pacer/v1/models/usage", () =>
+  Effect.gen(function* () {
+    const models = yield* setup
+    fixture.asked = 0
+    fixture.headers = []
+    fixture.answer = () =>
+      Response.json({ at: Date.now(), models: { used: { out_until: null, windows: [window] } } })
+    const list = yield* models()
+    expect(list.get("cliproxypacer/used")).toMatchObject({ usage: ["5h: 37% left"] })
+    expect(fixture.headers).toHaveLength(1)
+    expect(fixture.headers[0]?.get("x-pacer-project")).toBe("proj-low")
+    expect(fixture.headers[0]?.get("x-pacer-project-vcs")).toBe("git")
   }),
 )

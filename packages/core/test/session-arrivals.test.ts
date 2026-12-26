@@ -52,6 +52,7 @@ import { SubagentCompletion } from "@opencode/core/session/subagent-completion"
 import { SubagentEnded } from "@opencode/core/session/subagent-ended"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
+import { SessionNamedModel } from "@opencode/core/session/runner/named-model"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Tool } from "@opencode/core/tool"
@@ -134,6 +135,7 @@ const plugins = makeLocationNode({
     MemoryTask.node,
     Model.node,
     PacerModels.node,
+    SessionNamedModel.node,
     Permission.node,
     PluginHooks.node,
     Session.node,

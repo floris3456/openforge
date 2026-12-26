@@ -46,6 +46,7 @@ import { SubagentCaps } from "@opencode/core/session/subagent-caps"
 import { MemoryHeld } from "@opencode/core/memory/held"
 import { MemoryOrders } from "@opencode/core/memory/orders"
 import { MemoryTask } from "@opencode/core/memory/task"
+import { SessionNamedModel } from "@opencode/core/session/runner/named-model"
 import { Skill } from "@opencode/core/skill"
 import { Tool } from "@opencode/core/tool"
 import { CodeModeAgentsPlugin } from "@opencode/core/tool/plugin/codemode-agents"
@@ -110,6 +111,7 @@ const pluginSupervisor = (captured: Ref.Ref<CodeModeAgents.Implementation | unde
       MemoryOrders.node,
       MemoryTask.node,
       PacerModels.node,
+      SessionNamedModel.node,
       Tool.node,
     ],
   })

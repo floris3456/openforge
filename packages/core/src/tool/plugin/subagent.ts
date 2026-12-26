@@ -18,6 +18,7 @@ import { Permission } from "../../permission.js"
 import { PermissionRefusal } from "../../permission/refusal.js"
 import { Session } from "../../session.js"
 import { SessionMessage } from "../../session/message.js"
+import { SessionNamedModel } from "../../session/runner/named-model.js"
 import { SessionPlaceInstructions } from "../../session/place-instructions.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentCaps } from "../../session/subagent-caps.js"
@@ -129,6 +130,7 @@ export const Plugin = {
     const held = yield* MemoryHeld.Service
     const orders = yield* MemoryOrders.Service
     const catalogs = yield* PacerModels.Service
+    const named = yield* SessionNamedModel.Service
     const caps = yield* SubagentCaps.Service
     // openforge: the follow-ups refused for naming another agent than the chat's, by caller: `<chat> <agent>` and the
     // caller's message it was refused in. The same call in a later message switches the chat; any other message sent to
@@ -187,7 +189,7 @@ export const Plugin = {
       return { sessionID: child, status: "completed" as const, output }
     })
 
-    const resolveModel = (input: string) => resolveModelRef(models, input)
+    const resolveModel = (input: string, session: SessionSchema.Info) => resolveModelRef(models, input, named, session)
 
     yield* ctx.tool
       .transform((editor) =>
@@ -326,7 +328,7 @@ export const Plugin = {
                   })
                 }
               }
-              const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
+              const override = input.model === undefined ? undefined : yield* resolveModel(input.model, parent)
               // openforge: a model the owner keeps from agents is refused here, before a chat is made or written to
               // for nothing (the workspace's task 9fycf86rnkvv).
               const shut = yield* PacerModels.closedToAgents(
@@ -665,12 +667,18 @@ export const refused = (error: Permission.BlockedError, instead: string) =>
 export const closedText = (model: PacerModels.Model, named: boolean) =>
   `${model.name ?? model.id} is closed to agents: only a chat the person starts can use it. ${named ? "Leave out model, or name one the models tool lists." : "Name another model, one the models tool lists, or do this work yourself."}`
 
-/** A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model. */
+/**
+ * A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model.
+ * openforge: one named by another name CPP takes for it is the model it lists, and one that is out says why.
+ */
 export const resolveModelRef = Effect.fn("SubagentTool.resolveModel")(function* (
   models: Model.Interface,
   input: string,
+  named: SessionNamedModel.Interface,
+  session: SessionSchema.Info,
 ) {
-  return yield* Model.resolveRef(models, input).pipe(
-    Effect.mapError((error) => new ToolFailure({ message: error.reason })),
-  )
+  return yield* Model.resolveRef(models, input, {
+    own: named.own,
+    why: (ref) => named.why(session, ref),
+  }).pipe(Effect.mapError((error) => new ToolFailure({ message: error.reason })))
 })

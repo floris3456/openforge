@@ -46,6 +46,7 @@ import { MemoryClient } from "@opencode/core/memory/client"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
+import { SessionNamedModel } from "@opencode/core/session/runner/named-model"
 import { PacerProject } from "@opencode/core/pacer/project"
 import { Tool } from "@opencode/core/tool"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
@@ -139,6 +140,7 @@ const plugins = makeLocationNode({
     MemoryHeld.node,
     MemoryOrders.node,
     PacerModels.node,
+    SessionNamedModel.node,
     SubagentEnded.node,
     SubagentCaps.node,
     Tool.node,

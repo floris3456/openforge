@@ -48,6 +48,7 @@ import { Snapshot } from "@opencode/core/snapshot"
 import { Tool } from "@opencode/core/tool"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
+import { SessionNamedModel } from "@opencode/core/session/runner/named-model"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
 import { Global } from "@opencode/util/global"
 import { tempGlobalLayer } from "./fixture/global"
@@ -213,6 +214,7 @@ const plugins = makeLocationNode({
     MemoryHeld.node,
     MemoryOrders.node,
     PacerModels.node,
+    SessionNamedModel.node,
     SubagentEnded.node,
     SubagentCaps.node,
     Tool.node,

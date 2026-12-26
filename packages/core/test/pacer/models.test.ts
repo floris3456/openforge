@@ -247,6 +247,30 @@ describe("PacerModels", () => {
     }),
   )
 
+  it.live("takes the other names CPP has for its models, each read on its own", () =>
+    Effect.gen(function* () {
+      const server = yield* serve({
+        ...cpp(),
+        "/pacer/v1/capabilities": () =>
+          Response.json({
+            ...capabilities,
+            names: { "Old-1": { model: "custom-1", reasoning: "high" }, "old-2": { model: "custom-1" }, "old-3": 7 },
+          }),
+      })
+      const { models } = yield* start(endpoint(server.origin))
+      const catalog = yield* until(models, loaded)
+      const own = (id: string, variant?: string) =>
+        PacerModels.own(catalog, { providerID: PacerEndpoint.id, id, ...(variant ? { variant } : {}) })
+      expect(own("old-1")).toEqual({ id: "custom-1", variant: "high" })
+      expect(own("old-1", "low")).toEqual({ id: "custom-1", variant: "low" })
+      expect(own("old-1", "default")).toEqual({ id: "custom-1", variant: "high" })
+      expect(own("old-2")).toEqual({ id: "custom-1", variant: undefined })
+      expect(own("old-3")).toBeUndefined()
+      expect(own("custom-1")).toBeUndefined()
+      expect(PacerModels.own(catalog, { providerID: "other", id: "old-1" })).toBeUndefined()
+    }),
+  )
+
   it.live("lists the providers whose accounts serve each model, API keys too, and those only some of whose do", () =>
     Effect.gen(function* () {
       // As the owner's CLIProxyPacer answered on 2026-11-08: Claude's commandcode route is its API key only (1 of its 9

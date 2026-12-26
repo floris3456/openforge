@@ -26,6 +26,27 @@ describe("what an agent reads of a model's usage", () => {
     expect(out(null)).toBeUndefined()
   })
 
+  test("a model that is out says why, since when and until when, as far as the server knows", () => {
+    const out = (given: Partial<PacerUsage.Usage>) => PacerUsage.texts({ out_until: 0, ...given }, now).out
+    expect(out({ why: "blocked", since: at(24, 23, 34) })).toBe(
+      "OUT since 24 Dec 23:34, no end known: the provider has blocked its account for its terms of service",
+    )
+    expect(out({ why: "refused", since: at(25, 15, 8), out_until: at(25, 15, 38) })).toBe(
+      "OUT since 15:08, tried again at 15:38: the provider refuses its login",
+    )
+    expect(out({ why: "switched_off", since: at(25, 9, 5) })).toBe(
+      "OUT since 09:05, no end known: its login is switched off on CLIProxyPacer",
+    )
+    expect(out({ why: "switched_off" })).toBe("OUT, no end known: its login is switched off on CLIProxyPacer")
+    expect(out({ why: "used_up", since: at(25, 14, 2), out_until: at(25, 19, 5) })).toBe(
+      "OUT since 14:02, until 19:05: its accounts are used up",
+    )
+    expect(out({ why: "used_up", out_until: at(25, 19, 5) })).toBe("OUT until 19:05: its accounts are used up")
+    // A reason of a later server.
+    expect(out({ why: "other", since: at(25, 9, 5) })).toBe("OUT")
+    expect(PacerUsage.texts({ out_until: null, why: "blocked" }, now)).toEqual({})
+  })
+
   test("a window at a pace says when it runs out, before or after its next reset", () => {
     expect(usage({ pace: 12, runs_out: at(25, 18, 20) })).toBe(
       "5h: 37% left, 12%/h, runs out 18:20, before the reset at 19:05",

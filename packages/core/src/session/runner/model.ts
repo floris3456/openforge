@@ -26,14 +26,19 @@ export class ModelNotSelectedError extends Schema.TaggedError<ModelNotSelectedEr
 
 export class ModelUnavailableError extends Schema.TaggedError<ModelUnavailableError>()(
   "SessionRunnerModel.ModelUnavailableError",
-  { providerID: Provider.ID, modelID: Model.ID },
+  {
+    providerID: Provider.ID,
+    modelID: Model.ID,
+    /** Why, since when and until when, where its provider says. */
+    reason: Schema.optional(Schema.String),
+  },
 ) {
   override get message() {
     if (this.providerID === "azure-cognitive-services")
       return `Model unavailable: ${this.providerID}/${this.modelID}. This provider has been deprecated; use azure/${this.modelID} instead.`
     if (this.providerID === "google-vertex-anthropic")
       return `Model unavailable: ${this.providerID}/${this.modelID}. This provider has been deprecated; use google-vertex/${this.modelID} instead.`
-    return `Model unavailable: ${this.providerID}/${this.modelID}`
+    return `Model unavailable: ${this.providerID}/${this.modelID}${this.reason === undefined ? "" : `. ${this.reason}`}`
   }
 }
 export type Error = ModelNotSelectedError | ModelUnavailableError | ModelResolver.Error
@@ -142,15 +147,27 @@ const layer = Layer.effect(
       }
       // A named model may still come, as a CLIProxyPacer model does once CPP's catalog is read after the service starts
       // (`SessionNamedModel`); only one still missing then fails.
-      const info = (yield* find(ref)) ?? (yield* late.wait(session.id, ref, () => find(ref)))
+      const listed = yield* find(ref)
+      if (listed) return { info: listed, variant: ref.variant }
+      // A name CPP lists no more, or never did, may be another one of a model it lists (`PacerModels.own`).
+      const known = yield* late.own(ref)
+      const info = known ? undefined : yield* late.wait(session.id, ref, () => find(ref))
       if (info) return { info, variant: ref.variant }
+      const own = known ?? (yield* late.own(ref))
+      const other = own && (yield* find(own))
+      if (other) return { info: other, variant: own.variant }
       // A provider that uses an identity has no models while it is signed out, so it asks for the sign-in, as chat does.
       const identity = (yield* providers.get(ref.providerID))?.experimental?.identity
       if (identity !== undefined)
         yield* identities
           .token(identity)
           .pipe(Effect.mapError((cause) => new Integration.AuthorizationError({ cause })))
-      return yield* new ModelUnavailableError({ providerID: ref.providerID, modelID: ref.id })
+      const reason = yield* late.why(session, own ?? ref)
+      return yield* new ModelUnavailableError({
+        providerID: ref.providerID,
+        modelID: ref.id,
+        ...(reason === undefined ? {} : { reason }),
+      })
     })
     return Service.of({
       select,

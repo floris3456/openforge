@@ -27,6 +27,7 @@ import { SessionBackground } from "../../session/background.js"
 import { SessionContext } from "../../session/context.js"
 import { SessionEvent } from "../../session/event.js"
 import type { SessionMessage } from "../../session/message.js"
+import { SessionNamedModel } from "../../session/runner/named-model.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SessionMessageTable } from "../../session/sql.js"
 import { SubagentCompletion } from "../../session/subagent-completion.js"
@@ -83,6 +84,7 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const models = yield* Model.Service
     const catalogs = yield* PacerModels.Service
+    const named = yield* SessionNamedModel.Service
     const registry = yield* CodeModeAgents.Service
     const skills = yield* Skill.Service
     const jobs = yield* Job.Service
@@ -428,7 +430,7 @@ export const Plugin = {
             ),
           )
         const model =
-          input.model === undefined ? (info.model ?? parent.model) : yield* resolveModelRef(models, input.model)
+          input.model === undefined ? (info.model ?? parent.model) : yield* resolveModelRef(models, input.model, named, parent)
         const shut = yield* PacerModels.closedToAgents(catalogs, model)
         if (shut !== undefined) return yield* fail(`Not started: ${closedText(shut, input.model !== undefined)}`)
         return { parent, info, model }
@@ -861,7 +863,7 @@ export const Plugin = {
       const parent = yield* sessions.get(execution.sessionID)
       const model = yield* lowVariant(
         models,
-        input.model === undefined ? parent.model : yield* resolveModelRef(models, input.model),
+        input.model === undefined ? parent.model : yield* resolveModelRef(models, input.model, named, parent),
       )
       const agent = parent.agent ?? Agent.defaultID
       const selected = yield* context.resolveModel(model === undefined ? parent : { ...parent, model }, {

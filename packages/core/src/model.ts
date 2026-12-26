@@ -109,24 +109,36 @@ export class ResolveRefError extends Schema.TaggedError<ResolveRefError>()("Mode
   }
 }
 
-/** A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model. */
-export const resolveRef = Effect.fn("Model.resolveRef")(function* (models: Interface, input: string) {
-  const ref = yield* Effect.try({
+/**
+ * A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model.
+ * openforge: with `named`, another name its provider takes for a model is that model, and one that is out says why.
+ */
+export const resolveRef = Effect.fn("Model.resolveRef")(function* (
+  models: Interface,
+  input: string,
+  named?: {
+    readonly own: (asked: Ref) => Effect.Effect<Ref | undefined>
+    readonly why: (asked: Ref) => Effect.Effect<string | undefined>
+  },
+) {
+  const asked = yield* Effect.try({
     try: () => Ref.parse(input),
     catch: () =>
       new ResolveRefError({
         reason: `Invalid model "${input}". Use "providerID/modelID" or "providerID/modelID#variant".`,
       }),
   })
+  const ref = (named && (yield* named.own(asked))) ?? asked
   const model = (yield* models.available()).find((model) => model.providerID === ref.providerID && model.id === ref.id)
   if (model === undefined) {
     const other = (yield* models.available(["image", "video", "decision"])).find(
       (model) => model.providerID === ref.providerID && model.id === ref.id,
     )
+    const out = other || !named ? undefined : yield* named.why(ref)
     return yield* new ResolveRefError({
       reason: other
         ? `Model "${ref.providerID}/${ref.id}" is ${other.type === "image" ? "an image" : other.type === "video" ? "a video" : "a decision"} model; subagents need a chat model. Use the models tool to find one.`
-        : `Model "${ref.providerID}/${ref.id}" is not available. Use the models tool to see what is available.`,
+        : `Model "${ref.providerID}/${ref.id}" is not available${out === undefined ? "" : `. ${out}`}. Use the models tool to see what is available.`,
     })
   }
   if (ref.variant !== undefined && !model.variants.some((variant) => variant.id === ref.variant))

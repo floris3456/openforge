@@ -328,13 +328,15 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pa
 
 /**
  * The CLIProxyPacer model `ref` names by another name than the one CPP lists it by, with its level where `ref` has no
- * variant; undefined for any other model.
+ * variant or `default`, as a stored chat's model reads that names none (`session/info.ts`); undefined for any other
+ * model.
  */
 export function own(catalog: Catalog | undefined, ref: { readonly providerID: string; readonly id: string; readonly variant?: string }) {
   const PACER: string = PacerEndpoint.id
   if (!catalog || ref.providerID !== PACER || catalog.models.some((model) => model.id === ref.id)) return undefined
   const named = catalog.names?.get(ref.id.toLowerCase())
-  return named && { id: named.model, variant: ref.variant ?? named.reasoning }
+  const variant = ref.variant === "default" ? undefined : ref.variant
+  return named && { id: named.model, variant: variant ?? named.reasoning }
 }
 
 /**

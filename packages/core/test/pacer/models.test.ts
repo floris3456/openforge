@@ -263,6 +263,7 @@ describe("PacerModels", () => {
         PacerModels.own(catalog, { providerID: PacerEndpoint.id, id, ...(variant ? { variant } : {}) })
       expect(own("old-1")).toEqual({ id: "custom-1", variant: "high" })
       expect(own("old-1", "low")).toEqual({ id: "custom-1", variant: "low" })
+      expect(own("old-1", "default")).toEqual({ id: "custom-1", variant: "high" })
       expect(own("old-2")).toEqual({ id: "custom-1", variant: undefined })
       expect(own("old-3")).toBeUndefined()
       expect(own("custom-1")).toBeUndefined()

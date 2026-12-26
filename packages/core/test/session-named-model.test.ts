@@ -196,6 +196,8 @@ it.effect("another name CPP takes for a model is that model, with the chat's var
     expect(yield* Fiber.join(run)).toBe(`cliproxypacer/${late}#high`)
     expect(yield* chat.resolve("ses_named_old", old())).toBe(`cliproxypacer/${late}#high`)
     expect(yield* chat.resolve("ses_named_old", old("low"))).toBe(`cliproxypacer/${late}#low`)
+    // A stored chat that names no variant.
+    expect(yield* chat.resolve("ses_named_old", old("default"))).toBe(`cliproxypacer/${late}#high`)
   }).pipe(Effect.provide(layer)),
 )
 

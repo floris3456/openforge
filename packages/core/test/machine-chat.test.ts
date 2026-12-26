@@ -272,9 +272,9 @@ describe.skipIf(!TestMachine.available)("a chat in a folder on a machine names o
           // It moves itself back to this computer as the person moves it (workspace task 82y444n9y5p4).
           const back = yield* codeTool("openforge.session.move", { directory: `local:${scratch!.path}` }, session.id)
           expect(JSON.parse(back)).toEqual({ sessionID: session.id, directory: scratch!.path })
-          expect(yield* sessions.inbox(session.id)).toMatchObject([
-            { type: "move", payload: { location: { directory: scratch!.path } } },
-          ])
+          // An idle chat moves at once.
+          expect((yield* sessions.get(session.id)).location.directory).toBe(AbsolutePath.make(scratch!.path))
+          expect(yield* sessions.inbox(session.id)).toEqual([])
         }),
       ).pipe(Effect.provide(services(true))),
     180_000,
@@ -688,7 +688,7 @@ describe.skipIf(!TestMachine.available)("a background command of a chat on a mac
             background: true,
           })
           expect(started).toMatchObject({ status: "completed" })
-          const file = (started.output as { readonly outputPath?: string }).outputPath ?? ""
+          const file = (started.output as { readonly fullOutputPath?: string }).fullOutputPath ?? ""
           expect(file).toMatch(/^\/root\/\.local\/share\/openforge-worker\/shell\/sh_[0-9a-zA-Z]+\.out$/)
           expect(text(started)).toContain(`Output is streaming to: ${file}`)
 
@@ -718,7 +718,7 @@ describe.skipIf(!TestMachine.available)("a background command of a chat on a mac
           expect(ran).toMatchObject({ status: "completed" })
           const file = /full output saved to (\S+)\]/.exec(text(ran))?.[1] ?? ""
           expect(file).toMatch(/^\/root\/\.local\/share\/openforge-worker\/shell\/sh_[0-9a-zA-Z]+\.out$/)
-          expect((ran.output as { readonly outputPath?: string }).outputPath).toBe(file)
+          expect((ran.output as { readonly fullOutputPath?: string }).fullOutputPath).toBe(file)
           expect((yield* Effect.promise(() => box!.sh(`wc -l < ${file}`))).trim()).toBe("5000")
         }),
       ).pipe(Effect.provide(services())),

@@ -182,6 +182,50 @@ closedUsageIt.live("offered models still carry usage while closed ones are omitt
   }),
 )
 
+const outIt = testEffect(
+  makePluginTestLayer(undefined, undefined, [
+    PacerEndpoint.node.replace(
+      Layer.succeed(
+        PacerEndpoint.Service,
+        PacerEndpoint.Service.of({ get: () => Effect.succeed(endpoint), changes: () => Stream.make(endpoint) }),
+      ),
+    ),
+    PacerModels.node.replace(
+      Layer.succeed(
+        PacerModels.Service,
+        PacerModels.Service.of({
+          get: () => Effect.succeed({ at: 0, pacer: null, models: [{ id: "used" }, { id: "empty" }] }),
+          changes: () => Stream.empty,
+          refresh: () => Effect.void,
+        }),
+      ),
+    ),
+  ]),
+)
+
+outIt.live("a model the server lists no more is named as out with the reason", () =>
+  Effect.gen(function* () {
+    const models = yield* setup
+    fixture.answer = () =>
+      Response.json({
+        at: Date.now(),
+        models: {
+          used: { out_until: null, windows: [window] },
+          "gone-1": { out_until: 0, why: "blocked", windows: [] },
+          "gone-2": { out_until: null, windows: [window] },
+        },
+      })
+    const out = "OUT, no end known: the provider has blocked its account for its terms of service"
+    const list = yield* models()
+    expect(list.get("cliproxypacer/gone-1")).toMatchObject({ out })
+    expect(list.has("cliproxypacer/gone-2")).toBe(false)
+    expect((yield* models({ query: "gone" })).get("cliproxypacer/gone-1")).toMatchObject({ out })
+    expect((yield* models({ offset: 1 })).has("cliproxypacer/gone-1")).toBe(false)
+    expect((yield* models({ provider: "other" })).has("cliproxypacer/gone-1")).toBe(false)
+    expect((yield* models({ query: "used" })).has("cliproxypacer/gone-1")).toBe(false)
+  }),
+)
+
 const projectHeaders = PacerHeaders.project("proj-low", { name: "Alpha" })
 const projectUsageIt = testEffect(
   makePluginTestLayer(undefined, undefined, [

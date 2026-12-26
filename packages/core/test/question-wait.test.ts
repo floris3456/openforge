@@ -40,6 +40,7 @@ import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { SessionNamedModel } from "@opencode/core/session/runner/named-model"
 import { MemoryHeld } from "@opencode/core/memory/held"
 import { MemoryOrders } from "@opencode/core/memory/orders"
 import { MemoryTask } from "@opencode/core/memory/task"
@@ -98,6 +99,7 @@ const plugins = makeLocationNode({
     MemoryHeld.node,
     MemoryOrders.node,
     PacerModels.node,
+    SessionNamedModel.node,
     SubagentEnded.node,
     SubagentCaps.node,
     Tool.node,

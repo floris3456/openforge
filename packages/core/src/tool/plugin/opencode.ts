@@ -244,7 +244,7 @@ export const Plugin = {
         draft.add({
           name: "models",
           description:
-            "Search the models available to use. Use this to turn a model name the user mentions into an exact reference for a tool that takes a model. Check your own provider first. Prefer the standard offering unless the user explicitly requests another tier. Use the listed pricing to compare costs when available; missing pricing does not mean free. `out` on a model means its requests are refused until that time: take another model or wait for it.",
+            "Search the models available to use. Use this to turn a model name the user mentions into an exact reference for a tool that takes a model. Check your own provider first. Prefer the standard offering unless the user explicitly requests another tier. Use the listed pricing to compare costs when available; missing pricing does not mean free. `out` on a model says that its requests are refused, and why, since when and until when where that is known: take another model or wait for it.",
           input: ModelsInput,
           output: ModelsOutput,
           options: { namespace: "openforge", codemode: true },
@@ -298,28 +298,59 @@ export const Plugin = {
                   return newest?.time.released === model.time.released
                 })
               const page = matching.slice(offset, offset + limit)
-              const usage = page.some((model) => model.providerID === pacerID)
-                ? yield* PacerUsage.read(http, (yield* projects.session(session)).headers)
-                : undefined
-              const providers = Array.from(new Set(page.map((model) => model.providerID))).map((id) => ({
+              const chat = (input.type ?? "chat") === "chat"
+              const reaches = provider === undefined || [pacerID, names.get(pacerID)?.toLowerCase()].includes(provider)
+              const usage =
+                page.some((model) => model.providerID === pacerID) ||
+                (chat && reaches && !found.some((model) => model.providerID === pacerID))
+                  ? yield* PacerUsage.read(http, (yield* projects.session(session)).headers)
+                  : undefined
+              // openforge: a model whose logins are all refused or switched off is in no list of the server's: named on
+              // the first page with the reason, or an agent would take it for one that doesn't exist.
+              const listed = (yield* catalogs.get())?.models.map((model) => model.id)
+              const gone = Array.from(usage ?? []).filter(
+                ([id, texts]) =>
+                  chat &&
+                  texts.out !== undefined &&
+                  listed !== undefined &&
+                  !listed.includes(id) &&
+                  terms.every((term) => `${pacerID}/${id}`.toLowerCase().includes(term)),
+              )
+              const missing = offset > 0 ? [] : gone
+              const listing = new Set([
+                ...page.map((model) => model.providerID),
+                ...(missing.length > 0 ? [pacerID] : []),
+              ])
+              const providers = Array.from(listing).map((id) => ({
                 id,
                 name: names.get(id) ?? id,
-                models: page
-                  .filter((model) => model.providerID === id)
-                  .map((model) => ({
-                    id: `${model.providerID}/${model.id}`,
-                    name: model.name,
-                    ...(id === pacerID ? usage?.get(model.modelID) : undefined),
-                    released: model.time.released,
-                    variants: model.variants.map((variant) => variant.id),
-                    cost: model.cost,
-                    status: model.status,
+                models: [
+                  ...page
+                    .filter((model) => model.providerID === id)
+                    .map((model) => ({
+                      id: `${model.providerID}/${model.id}`,
+                      name: model.name,
+                      ...(id === pacerID ? usage?.get(model.modelID) : undefined),
+                      released: model.time.released,
+                      variants: model.variants.map((variant) => variant.id),
+                      cost: model.cost,
+                      status: model.status,
+                    })),
+                  ...(id === pacerID ? missing : []).map(([model, texts]) => ({
+                    id: `${id}/${model}`,
+                    name: model,
+                    ...texts,
+                    released: 0,
+                    variants: [],
+                    cost: [],
+                    status: "active" as const,
                   })),
+                ],
               }))
               return {
                 output: {
                   providers,
-                  total: matching.length,
+                  total: matching.length + gone.length,
                   next: offset + limit < matching.length ? offset + limit : null,
                   ...(closed.length > 0 ? { closed } : {}),
                 },

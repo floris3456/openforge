@@ -16,6 +16,7 @@ import { Permission } from "../../permission.js"
 import { AbsolutePath } from "../../schema.js"
 import { Session } from "../../session.js"
 import type { SessionMessage } from "../../session/message.js"
+import { SessionNamedModel } from "../../session/runner/named-model.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentCompletion } from "../../session/subagent-completion.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
@@ -45,6 +46,7 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const models = yield* Model.Service
     const catalogs = yield* PacerModels.Service
+    const named = yield* SessionNamedModel.Service
     const registry = yield* CodeModeAgents.Service
     const skills = yield* Skill.Service
 
@@ -171,7 +173,7 @@ export const Plugin = {
           ),
         )
       const baseModel =
-        input.model === undefined ? (info.model ?? parent.model) : yield* resolveModelRef(models, input.model)
+        input.model === undefined ? (info.model ?? parent.model) : yield* resolveModelRef(models, input.model, named, parent)
       const shut = yield* PacerModels.closedToAgents(catalogs, baseModel)
       if (shut !== undefined) return yield* fail(`Not started: ${closedText(shut, input.model !== undefined)}`)
       const model = yield* applyEffort(models, baseModel, input.effort, false)
@@ -216,7 +218,7 @@ export const Plugin = {
       execution: Parameters<CodeModeAgents.Implementation["llm"]>[1],
     ): Effect.fn.Return<unknown, unknown> {
       const parent = yield* sessions.get(execution.sessionID)
-      const baseModel = input.model === undefined ? parent.model : yield* resolveModelRef(models, input.model)
+      const baseModel = input.model === undefined ? parent.model : yield* resolveModelRef(models, input.model, named, parent)
       // llm() defaults to lower reasoning effort unless the caller asked for a specific effort or #variant.
       const model = yield* applyEffort(
         models,

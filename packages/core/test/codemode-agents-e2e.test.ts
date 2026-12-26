@@ -32,6 +32,7 @@ import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { SessionNamedModel } from "@opencode/core/session/runner/named-model"
 import { Skill } from "@opencode/core/skill"
 import { Tool } from "@opencode/core/tool"
 import { CodeModeAgentsPlugin } from "@opencode/core/tool/plugin/codemode-agents"
@@ -69,6 +70,7 @@ const pluginSupervisor = makeLocationNode({
     Location.node,
     Model.node,
     PacerModels.node,
+    SessionNamedModel.node,
     Permission.node,
     PluginHooks.node,
     Session.node,

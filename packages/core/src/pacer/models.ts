@@ -297,6 +297,13 @@ export interface Model {
   readonly closed?: true
 }
 
+/** What another name of a model stands for (capabilities' `names`). */
+export interface Named {
+  readonly model: string
+  /** The effort level it takes where a request names none. */
+  readonly reasoning?: string
+}
+
 /** CPP's models as last read. */
 export interface Catalog {
   /** When it was read, on the local clock (Unix ms). */
@@ -304,6 +311,8 @@ export interface Catalog {
   /** Null when the proxy has no pacer: capabilities answered 404, was refused, or said `pacer: null`. */
   readonly pacer: Pacer | null
   readonly models: ReadonlyArray<Model>
+  /** Names CPP takes beside those it lists, in lower case. Undefined without any, and from an older server. */
+  readonly names?: ReadonlyMap<string, Named>
 }
 
 export interface Interface {
@@ -318,6 +327,17 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerModels") {}
 
 /**
+ * The CLIProxyPacer model `ref` names by another name than the one CPP lists it by, with its level where `ref` has no
+ * variant; undefined for any other model.
+ */
+export function own(catalog: Catalog | undefined, ref: { readonly providerID: string; readonly id: string; readonly variant?: string }) {
+  const PACER: string = PacerEndpoint.id
+  if (!catalog || ref.providerID !== PACER || catalog.models.some((model) => model.id === ref.id)) return undefined
+  const named = catalog.names?.get(ref.id.toLowerCase())
+  return named && { id: named.model, variant: ref.variant ?? named.reasoning }
+}
+
+/**
  * The CLIProxyPacer model `ref` names when it is closed to agents, else undefined. One the last read says is closed is
  * read again first, so that a model just opened is never refused by a list whose notice (`capabilities`) is on its way.
  */
@@ -327,9 +347,12 @@ export const closedToAgents = Effect.fn("PacerModels.closedToAgents")(function* 
 ) {
   const PACER: string = PacerEndpoint.id
   if (ref?.providerID !== PACER) return undefined
-  const closed = models
-    .get()
-    .pipe(Effect.map((catalog) => catalog?.models.find((model) => model.id === ref.id && model.closed)))
+  const closed = models.get().pipe(
+    Effect.map((catalog) => {
+      const id = own(catalog, ref)?.id ?? ref.id
+      return catalog?.models.find((model) => model.id === id && model.closed)
+    }),
+  )
   if ((yield* closed) === undefined) return undefined
   yield* models.refresh()
   return yield* closed
@@ -401,7 +424,9 @@ export const CapabilitiesAnswer = Schema.Struct({
   ),
   providers: Items,
   models: Items,
+  names: Schema.optional(Schema.Unknown),
 })
+const decodeNamed = Schema.decodeUnknownOption(Schema.Struct({ model: Schema.String, reasoning: maybe(Schema.String) }))
 const WebTools = Schema.Struct({ tools: Schema.String })
 const decodeWebTools = Schema.decodeUnknownOption(WebTools)
 const Limit = Schema.Int.check(Schema.isGreaterThan(0))
@@ -555,6 +580,7 @@ export const layer = Layer.effect(
         pacer ? each(capabilities?.providers, decodeLogin) : [],
         pacer && pacerOf(pacer),
         prices,
+        namesOf(capabilities?.names),
       )
     })
 
@@ -692,6 +718,7 @@ function build(
   logins: ReadonlyArray<Login>,
   pacer: Pacer | null,
   prices: Prices | undefined,
+  names: ReadonlyMap<string, Named>,
 ): Catalog {
   const seen = new Set<string>()
   const models = listed.flatMap((item) => {
@@ -699,7 +726,17 @@ function build(
     seen.add(item.id)
     return [model(item, capabilities, logins, prices)]
   })
-  return { at, pacer, models }
+  return { at, pacer, models, ...(names.size > 0 ? { names } : {}) }
+}
+
+function namesOf(names: unknown): ReadonlyMap<string, Named> {
+  return new Map(
+    Object.entries(isRecord(names) ? names : {}).flatMap(([name, value]) =>
+      Option.toArray(decodeNamed(value)).map(
+        ({ model, reasoning }) => [name.toLowerCase(), { model, ...(reasoning ? { reasoning } : {}) }] as const,
+      ),
+    ),
+  )
 }
 
 function model(

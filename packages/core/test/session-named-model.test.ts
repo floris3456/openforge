@@ -26,6 +26,9 @@ import { it } from "./lib/effect"
 // yet, it first waits up to a minute for it.
 
 const ref = location({ directory: AbsolutePath.make("test") })
+const usage = { answer: (): Response => new Response(null, { status: 404 }) }
+const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => usage.answer() })
+server.unref()
 const state: { endpoint: PacerEndpoint.Endpoint | undefined; catalog: PacerModels.Catalog | undefined } = {
   endpoint: undefined,
   catalog: undefined,
@@ -90,21 +93,31 @@ const setup = (asked: { providerID: Provider.ID; modelID: Model.ID }) =>
       editor.models.update(other, local, () => {})
     })
     yield* models.transform((editor) => editor.default.set(asked.providerID, asked.modelID))
-    const resolve = (id: string) =>
-      runner.resolve(session(id), models.available, { kind: "primary", agent: Agent.ID.make("build") }).pipe(
-        Effect.map((resolved) => `${resolved.ref.providerID}/${resolved.ref.id}`),
+    const resolve = (id: string, model?: Model.Ref) =>
+      runner
+        .resolve({ ...session(id), ...(model ? { model } : {}) }, models.available, {
+          kind: "primary",
+          agent: Agent.ID.make("build"),
+        })
+        .pipe(
+        Effect.map(
+          (resolved) =>
+            `${resolved.ref.providerID}/${resolved.ref.id}${resolved.ref.variant ? `#${resolved.ref.variant}` : ""}`,
+        ),
         Effect.catch((error) => Effect.succeed(error.message)),
       )
     /** What CLIProxyPacer's provider does once CPP's catalog is read: it lists the model. */
-    const arrive = () =>
+    const arrive = (names?: PacerModels.Catalog["names"]) =>
       Effect.gen(function* () {
-        state.catalog = { at: 0, pacer: null, models: [{ id: late }] }
+        state.catalog = { at: 0, pacer: null, models: [{ id: late }], ...(names ? { names } : {}) }
         yield* providers.transform((editor) => {
           editor.update(cpp, (provider) => {
             provider.package = PACKAGE
             provider.settings = { ...provider.settings, baseURL: "http://127.0.0.1:9/v1" }
           })
-          editor.models.update(cpp, late, () => {})
+          editor.models.update(cpp, late, (model) => {
+            model.variants = ["low", "high"].map((id) => ({ id: Model.VariantID.make(id) }))
+          })
         })
       })
     const warnings = () => toasts.filter((toast) => toast.variant === "warning").map((toast) => toast.message)
@@ -159,5 +172,43 @@ it.effect("a CLIProxyPacer model CPP's read catalog lacks is not waited for", ()
     yield* reset({ endpoint: true, catalog: { at: 0, pacer: null, models: [{ id: "other-model" }] } })
     const chat = yield* setup({ providerID: cpp, modelID: late })
     expect(yield* chat.resolve("ses_named_absent")).toBe(`Model unavailable: cliproxypacer/${late}`)
+  }).pipe(Effect.provide(layer)),
+)
+
+const names = new Map([["old-haiku", { model: late, reasoning: "high" }]])
+const old = (variant?: string) =>
+  Model.Ref.make({
+    providerID: cpp,
+    id: Model.ID.make("old-haiku"),
+    ...(variant ? { variant: Model.VariantID.make(variant) } : {}),
+  })
+
+it.effect("another name CPP takes for a model is that model, with the chat's variant, else the name's level", () =>
+  Effect.gen(function* () {
+    yield* reset({ endpoint: true })
+    const chat = yield* setup({ providerID: cpp, modelID: late })
+    // Before CPP's catalog is read it is waited for, as any other.
+    const run = yield* chat.resolve("ses_named_old", old()).pipe(Effect.forkChild({ startImmediately: true }))
+    yield* TestClock.adjust("30 seconds")
+    expect(run.pollUnsafe()).toBeUndefined()
+    yield* chat.arrive(names)
+    yield* TestClock.adjust("1 second")
+    expect(yield* Fiber.join(run)).toBe(`cliproxypacer/${late}#high`)
+    expect(yield* chat.resolve("ses_named_old", old())).toBe(`cliproxypacer/${late}#high`)
+    expect(yield* chat.resolve("ses_named_old", old("low"))).toBe(`cliproxypacer/${late}#low`)
+  }).pipe(Effect.provide(layer)),
+)
+
+it.live("a CLIProxyPacer model that isn't there says why, by either name, and an older server leaves it as it was", () =>
+  Effect.gen(function* () {
+    yield* reset({ endpoint: true, catalog: { at: 0, pacer: null, models: [], names } })
+    state.endpoint = endpointAt(`http://127.0.0.1:${server.port}`)
+    const chat = yield* setup({ providerID: cpp, modelID: late })
+    usage.answer = () => Response.json({ models: { [late]: { out_until: 0, why: "blocked", windows: [] } } })
+    const reason = "OUT, no end known: the provider has blocked its account for its terms of service"
+    expect(yield* chat.resolve("ses_named_out")).toBe(`Model unavailable: cliproxypacer/${late}. ${reason}`)
+    expect(yield* chat.resolve("ses_named_out", old())).toBe(`Model unavailable: cliproxypacer/old-haiku. ${reason}`)
+    usage.answer = () => new Response(null, { status: 404 })
+    expect(yield* chat.resolve("ses_named_out")).toBe(`Model unavailable: cliproxypacer/${late}`)
   }).pipe(Effect.provide(layer)),
 )

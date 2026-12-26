@@ -91,6 +91,7 @@ import { SessionHomeRefresh } from "../session/home-refresh.js"
 import { SessionArrivals } from "../session/arrivals.js"
 import { SessionPlaceInstructions } from "../session/place-instructions.js"
 import { SessionInstructions } from "../session/instructions.js"
+import { SessionNamedModel } from "../session/runner/named-model.js"
 import { SessionOpenQuestions } from "../session/open-questions.js"
 import { SessionSearch } from "../session/search.js"
 import { SessionSearchBuild } from "../session/search-build.js"
@@ -230,6 +231,7 @@ const nodes = [
   SessionCompaction.node,
   SessionHomeRefresh.node,
   SessionInstructions.node,
+  SessionNamedModel.node,
   SessionPlaceInstructions.node,
   SessionContinuity.node,
   SessionArrivals.node,

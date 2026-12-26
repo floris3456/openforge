@@ -212,12 +212,14 @@ outIt.live("a model the server lists no more is named as out with the reason", (
         models: {
           used: { out_until: null, windows: [window] },
           "gone-1": { out_until: 0, why: "blocked", windows: [] },
+          "gone-3": { name: "Gone 3 - Flash", out_until: 0, why: "blocked", windows: [] },
           "gone-2": { out_until: null, windows: [window] },
         },
       })
     const out = "OUT, no end known: the provider has blocked its account for its terms of service"
     const list = yield* models()
-    expect(list.get("cliproxypacer/gone-1")).toMatchObject({ out })
+    expect(list.get("cliproxypacer/gone-1")).toMatchObject({ name: "gone-1", out })
+    expect(list.get("cliproxypacer/gone-3")).toMatchObject({ name: "Gone 3 - Flash", out })
     expect(list.has("cliproxypacer/gone-2")).toBe(false)
     expect((yield* models({ query: "gone" })).get("cliproxypacer/gone-1")).toMatchObject({ out })
     expect((yield* models({ offset: 1 })).has("cliproxypacer/gone-1")).toBe(false)

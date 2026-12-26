@@ -32,6 +32,8 @@ export const Window = Schema.Struct({
 export type Window = typeof Window.Type
 
 export const Usage = Schema.Struct({
+  /** Its readable name, where the server's list no longer has it. */
+  name: Schema.optional(Schema.NullOr(Schema.String)),
   /** When a request is taken again: none while one is now, 0 when nobody knows. */
   out_until: Known,
   /** Why it is out and since when, where the server knows; a reason this version doesn't know is left out. */
@@ -46,6 +48,7 @@ const Answer = Schema.Struct({ models: Schema.Record(Schema.String, Schema.Unkno
 const decodeUsage = Schema.decodeUnknownOption(Usage)
 
 export interface Texts {
+  readonly name?: string
   readonly out?: string
   readonly usage?: ReadonlyArray<string>
 }
@@ -78,6 +81,7 @@ export const read = Effect.fn("PacerUsage.read")(function* (
 
 export function texts(usage: Usage, now: number): Texts {
   return {
+    ...(usage.name ? { name: usage.name } : {}),
     ...(usage.out_until == null ? {} : { out: out(usage, usage.out_until, now) }),
     ...(usage.windows?.length ? { usage: usage.windows.map((window) => line(window, now)) } : {}),
   }

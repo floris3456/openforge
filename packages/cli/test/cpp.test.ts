@@ -74,6 +74,7 @@ async function answer(request: Request) {
     return Response.json({ error: { type: "invalid_request", message: STATES } }, { status: 400 })
   if (route.startsWith("cloud/")) return cloud(route, at, request.method)
   if (route === "admin" || route === "admin/settings") return admin(route, at)
+  if (route === "guard" || route.startsWith("guard/")) return guard(route, writes.at(-1)?.body)
   if (route.endsWith("/feed")) return feed(at)
   if (route.endsWith("/export"))
     return new Response('{"n":1,"key":"a"}\n{"n":2,"key":"b"}\n', {
@@ -155,6 +156,35 @@ function admin(route: string, at: URL) {
       { status: 403 },
     )
   return Response.json({ changes: [CHANGE], until: null })
+}
+
+const WARNING = "Nothing is done yet. You ask to: Start one.\nAre you sure the owner has explicitly allowed this?"
+const ALLOWED = {
+  id: 3,
+  at: Date.UTC(2026, 11, 26, 17, 20),
+  by: "Home's planner",
+  action: "start-one",
+  what: "Start one",
+  cost: "$1 an hour",
+  words: "yes, start it",
+}
+
+/** A stand-in for CPP's guard: a yes with words, a warning without; the call's new key stands apart from its answer. */
+function guard(route: string, body: unknown) {
+  if (route === "guard") return Response.json({ allowed: [ALLOWED] })
+  const given = body as { action?: string; words?: string; path?: string; secrets?: boolean }
+  if (given.action === "other")
+    return Response.json({ error: { type: "not_the_planner", message: "Only Home's planner may." } }, { status: 403 })
+  if (route === "guard/call")
+    return Response.json({
+      status: given.path === "/none" ? 404 : 200,
+      body: { result: { value: "[hidden]" } },
+      hidden: ["result.value"],
+      ...(given.secrets ? { secrets: { "result.value": "made-new" } } : {}),
+    })
+  return Response.json(
+    given.words ? { answer: "allowed", ...ALLOWED, text: "Allowed." } : { answer: "warning", text: WARNING },
+  )
 }
 
 /** A stand-in for CPP's cloud routes, as the service relays them. */
@@ -1019,6 +1049,71 @@ describe("openforge cpp", () => {
           ],
         ].toSorted(),
       )
+    },
+    { timeout: 60_000 },
+  )
+
+  // `openforge cpp guard` (CLIProxyPacer's docs/pacer/GUARD.md): a program goes by the exit status, and a warning's is
+  // neither a yes nor a failure.
+  test(
+    "asks the guard: 3 with the warning, 0 with the owner's words, 1 when refused",
+    async () => {
+      const ask = ["guard", "ask", "start-one", "--what", "Start one", "--cost", "$1 an hour"]
+      const words = ["--words", "yes, start it"]
+      const other = ["guard", "ask", "other", "--what", "x", "--cost", "y", "--json"]
+      const before = writes.length
+      const [warned, json, allowed, refused, set, list] = [
+        await cpp(ask, chat()),
+        await cpp([...ask, "--json"], chat()),
+        await cpp([...ask, ...words, "--json"], chat()),
+        await cpp(other, chat()),
+        await cpp(["guard", "set", "file_store.hold_gb", "540", ...words], chat()),
+        await cpp(["guard", "list"], { ...chat(), TZ: "Europe/Amsterdam" }),
+      ]
+      expect(warned).toEqual({ stdout: "", stderr: WARNING + "\n", exitCode: 3 })
+      expect([JSON.parse(json.stdout), json.exitCode]).toEqual([{ answer: "warning", text: WARNING }, 3])
+      expect([JSON.parse(allowed.stdout).answer, allowed.exitCode]).toEqual(["allowed", 0])
+      expect([JSON.parse(refused.stdout).error.type, refused.exitCode]).toEqual(["not_the_planner", 1])
+      expect(set).toEqual({ stdout: "Allowed.\n", stderr: "", exitCode: 0 })
+      expect(list.stdout).toBe(
+        "#3  Sat 26 Dec 18:20 CET  Start one\n    $1 an hour\n    “yes, start it” (not found in what he wrote), by Home's planner\n",
+      )
+      const session = "ses_cpp_test"
+      const sent = writes.slice(before).map((one) => one.body)
+      expect(sent[0]).toEqual({ action: "start-one", what: "Start one", cost: "$1 an hour", session })
+      expect(sent[2]).toMatchObject({ words: "yes, start it" })
+      expect(sent[4]).toEqual({ setting: "file_store.hold_gb", value: 540, words: "yes, start it", session })
+    },
+    { timeout: 60_000 },
+  )
+
+  test(
+    "calls with a held key: a new key goes to a new file of the caller's alone, and is never printed",
+    async () => {
+      const file = path.join(root, "new-key.json")
+      const call = ["guard", "call", "one", "POST", "/tokens", "--body", '{"name":"daily"}']
+      const plain = await cpp(call, chat())
+      expect(plain).toEqual({
+        stdout: '200\n{"result":{"value":"[hidden]"}}\n',
+        stderr: "1 secret value hidden: result.value. With --secrets-to <new file> such a call writes them there.\n",
+        exitCode: 0,
+      })
+      expect(writes.at(-1)!.body).toMatchObject({ key: "one", method: "POST", body: { name: "daily" }, secrets: false })
+      const kept = await cpp([...call, "--secrets-to", file, "--json"], chat())
+      expect(JSON.parse(kept.stdout)).toEqual({
+        status: 200,
+        body: { result: { value: "[hidden]" } },
+        hidden: ["result.value"],
+        secrets_in: file,
+      })
+      expect(kept.stdout + kept.stderr).not.toContain("made-new")
+      expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({ "result.value": "made-new" })
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
+      const before = writes.length
+      const again = await cpp([...call, "--secrets-to", file], chat())
+      expect([again.exitCode, writes.length]).toEqual([1, before])
+      expect(again.stderr).toContain("--secrets-to needs a new file")
+      expect((await cpp(["guard", "call", "one", "GET", "/none"], chat())).exitCode).toBe(1)
     },
     { timeout: 60_000 },
   )

@@ -342,6 +342,17 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("pacer.inspect.adminSettings", (ctx) =>
           pacer.admin("admin/settings", ctx.query, { method: "PATCH", payload: ctx.payload }),
         )
+        // What costs the owner money, asked by the planner alone (CPP's docs/pacer/GUARD.md): its answers as they came.
+        .handleRaw("pacer.inspect.guard", (ctx) => pacer.guard("guard", ctx.query))
+        .handle("pacer.inspect.guardAsk", (ctx) =>
+          pacer.guard("guard/ask", {}, { method: "POST", payload: ctx.payload }),
+        )
+        .handle("pacer.inspect.guardSet", (ctx) =>
+          pacer.guard("guard/set", {}, { method: "POST", payload: ctx.payload }),
+        )
+        .handle("pacer.inspect.guardCall", (ctx) =>
+          pacer.guard("guard/call", {}, { method: "POST", payload: ctx.payload }),
+        )
         .handle("pacer.inspect.cloudUnarchive", (ctx) =>
           pacer.cloud(`sessions/${encodeURIComponent(ctx.params.id)}/unarchive`, ctx.query, {
             method: "POST",

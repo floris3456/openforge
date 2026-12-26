@@ -142,6 +142,13 @@ const ADMIN =
 const admin = (name: string, summary: string, description: string) =>
   annotations(`inspect.${name}`, summary, `${description} ${ADMIN}`)
 
+// What costs the owner money, or uses a key of his (CLIProxyPacer's docs/pacer/GUARD.md).
+const GUARD =
+  "Relayed to CLIProxyPacer's `/pacer/v1/guard` with the install's client key and the project, role and chat the call comes from: only the planner of the project named for CLIProxyPacer's own jobs may, and is asked first whether the owner has explicitly allowed what costs him money. Only the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes, while that command runs, and the service takes the chat from it; the server's password alone doesn't."
+const guard = (name: string, summary: string, description: string) =>
+  annotations(`inspect.${name}`, summary, `${description} ${GUARD}`)
+const words = field("The owner's own words that allow it; they count once the same ask got its warning.")
+
 const InspectEndpoints = [
   HttpApiEndpoint.get("pacer.inspect.projects", "/api/experimental/pacer/inspect/projects", {
     query: Schema.Struct({
@@ -674,6 +681,58 @@ const InspectEndpoints = [
       "adminSettings",
       "Change the owner's settings as admin",
       "Owner-only settings changed, the server's without `key` or `project`; every name is checked before anything is written.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.guard", "/api/experimental/pacer/inspect/guard", {
+    query: Schema.Struct({ ...from }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    guard("guard", "What the owner allowed", "Each with when, what, its cost, his words and who asked, the newest first."),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.guardAsk", "/api/experimental/pacer/inspect/guard/ask", {
+    payload: Schema.Struct({
+      action: Schema.String.annotate({ description: "The action's name, as `start-g4`." }),
+      what: Schema.String.annotate({ description: "What is asked, in a sentence." }),
+      cost: Schema.String.annotate({ description: "What it costs, in a sentence." }),
+      words,
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    guard(
+      "guardAsk",
+      "Ask whether something that costs money may be done",
+      "`answer` is `warning` at first, and `allowed` for the same ask with the owner's words.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.guardSet", "/api/experimental/pacer/inspect/guard/set", {
+    payload: Schema.Struct({
+      setting: Schema.String.annotate({ description: "The limit's name, as `file_store.hold_gb`." }),
+      value: Schema.Unknown.annotate({ description: "Its new value, or null for the usual one." }),
+      words,
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    guard("guardSet", "Change a limit on what costs money", "A raise is an ask; anything else is done at once."),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.guardCall", "/api/experimental/pacer/inspect/guard/call", {
+    payload: Schema.Struct({
+      key: Schema.String.annotate({ description: "The name of a key CLIProxyPacer holds." }),
+      method: Schema.String.annotate({ description: "The call's method, as GET." }),
+      path: Schema.String.annotate({ description: "The path under the key's own address, with its query." }),
+      body: Schema.optional(Schema.Unknown.annotate({ description: "What to send, as JSON." })),
+      secrets: Schema.optional(
+        Schema.Boolean.annotate({ description: "Give the new secrets of the answer too, by their place." }),
+      ),
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    guard(
+      "guardCall",
+      "Call a service with a key CLIProxyPacer holds",
+      "`status` and `body` as the service answered, without the key; new secrets in it read `[hidden]`, and `hidden` names them.",
     ),
   ),
 ] as const

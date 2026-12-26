@@ -5,6 +5,7 @@ import fs from "fs/promises"
 import path from "path"
 import { Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, References, Schedule, Stream } from "effect"
 import { Config } from "@opencode/core/config"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -959,6 +960,10 @@ function provide(
     LayerNode.group([PluginSupervisor.node, LocationWatcher.node, LocationWatcherPolicy.node, Bus.node, Config.node]),
     [
       Config.node.replace(config),
+      // The base settings have watches of their own, which the plugins bring along.
+      ConfigGlobal.node.replace(
+        Layer.effect(ConfigGlobal.Service, Config.Service).pipe(Layer.provide(configLayer)),
+      ),
       Location.node.replace(locationLayer),
       plugins ?? PluginSupervisor.node.replace(Layer.empty),
       ...(watcher ? ([Watcher.node.replace(watcher)] as const) : []),

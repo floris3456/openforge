@@ -5,7 +5,6 @@ import fs from "fs/promises"
 import path from "path"
 import { Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, References, Schedule, Stream } from "effect"
 import { Config } from "@opencode/core/config"
-import { ConfigGlobal } from "@opencode/core/config/global"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -19,6 +18,7 @@ import { Document, Event, Info, type Entry } from "@opencode/schema/config"
 import { Location } from "@opencode/core/location"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
+import { PushRelays } from "@opencode/core/push/relays"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ConfigObservers } from "@opencode/core/config/plugin/observers"
 import { initRepo } from "../fixture/git"
@@ -960,10 +960,8 @@ function provide(
     LayerNode.group([PluginSupervisor.node, LocationWatcher.node, LocationWatcherPolicy.node, Bus.node, Config.node]),
     [
       Config.node.replace(config),
-      // The base settings have watches of their own, which the plugins bring along.
-      ConfigGlobal.node.replace(
-        Layer.effect(ConfigGlobal.Service, Config.Service).pipe(Layer.provide(configLayer)),
-      ),
+      // Its own reads the base settings, with watches of their own.
+      PushRelays.node.replace(PushRelays.fixed(PushRelays.defaults)),
       Location.node.replace(locationLayer),
       plugins ?? PluginSupervisor.node.replace(Layer.empty),
       ...(watcher ? ([Watcher.node.replace(watcher)] as const) : []),

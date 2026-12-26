@@ -94,6 +94,20 @@ test("fails on a warning in a line the branch wrote, not on an older one in the 
   expect((await repository.lint()).code).toBe(0)
 })
 
+test("with --committed, as the pre-push hook asks, judges the commits alone", async () => {
+  const repository = await create({ "packages/core/src/edited.ts": "export const edited = 1\n" })
+  await repository.write({ "packages/core/src/edited.ts": restricted, "packages/core/src/untracked.ts": restricted })
+  const beside = await repository.lint("--committed")
+  expect(beside.output).toContain("no changed files")
+  expect(beside.code).toBe(0)
+
+  await repository.git("commit", "-q", "-m", "work", "packages/core/src/edited.ts")
+  const committed = await repository.lint("--committed")
+  expect(committed.output).toContain("packages/core/src/edited.ts:1")
+  expect(committed.output).not.toContain("untracked.ts")
+  expect(committed.code).toBe(1)
+})
+
 test("says that a changed rule needs the whole lint, and names a part it doesn't know", async () => {
   const repository = await create({})
   const manifest = await Bun.file(path.join(repository.directory, "package.json")).json()

@@ -3,7 +3,8 @@
 // package.json and gives each that can judge a file by itself only the changed files. A part that reads more than that,
 // as sdk-docs.ts compares the guide with its sources, is named at the end, and so is any part added later.
 // Warnings, which `lint` lets pass, fail here on the lines the branch wrote.
-// Usage: bun run lint:changed [base]   (default: the merge base with main, else origin/main)
+// Usage: bun run lint:changed [base] [--committed]   (default: the merge base with main, else origin/main)
+// --committed (the pre-push hook): only what the commits changed, not work in progress beside them.
 import path from "node:path"
 
 type Result = { problems: string[]; older?: number }
@@ -26,9 +27,11 @@ type Grey = { file: string; line: number; hex: string; text: string; outcome: st
 const root = (await git("rev-parse", "--show-toplevel")).trim()
 // Git names files from the folder it runs in.
 process.chdir(root)
-const base = await resolveBase(process.argv[2])
-const untracked = list(await git("ls-files", "-z", "--others", "--exclude-standard"))
-const files = [...list(await git("diff", "-z", "--name-only", "-M", "--diff-filter=d", base)), ...untracked]
+const committed = process.argv.includes("--committed")
+const base = await resolveBase(process.argv.slice(2).find((arg) => !arg.startsWith("--")))
+const changes = committed ? [base, "HEAD"] : [base]
+const untracked = committed ? [] : list(await git("ls-files", "-z", "--others", "--exclude-standard"))
+const files = [...list(await git("diff", "-z", "--name-only", "-M", "--diff-filter=d", ...changes)), ...untracked]
 const since = base.slice(0, 10)
 
 if (files.length === 0) {
@@ -118,7 +121,7 @@ async function writtenLines() {
     "--no-color",
     "--no-ext-diff",
     "--dst-prefix=b/",
-    base,
+    ...changes,
   )
   let ranges: [number, number][] = []
   for (const line of diff.split("\n")) {

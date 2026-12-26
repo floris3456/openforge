@@ -15,6 +15,7 @@ import { useLocation } from "../context/location"
 import { useNewDesigns } from "../config"
 import { DialogFreeModels } from "./dialog-model-free"
 import { FavoriteMarker, ModelDetail, isFreeModel, prioritizeFavorites, sortModelOptions } from "./model-options"
+import { foundByID, sharedNameIDs } from "./model-id"
 import { Spinner } from "./spinner"
 
 const signInDefaults = new Map([["google-ai-plan", { modelID: "gemini-helium", variant: "high" }]])
@@ -106,6 +107,21 @@ function DialogConnectedModels(props: {
     () => new Map((data.location.provider.list(location.ref) ?? []).map((item) => [item.id, item])),
   )
   const models = createMemo(() => data.location.model.list(location.ref) ?? [])
+  // openforge: the ID line of models whose names look the same; without a connection no provider is shown beside them. A
+  // deprecated model is listed as a favorite or recent only.
+  const sharedIDs = createMemo(() => {
+    const kept = new Set(
+      [...favoritesAtOpen, ...local.model.favorite(), ...local.model.recent()].map(modelPreferenceKey),
+    )
+    return sharedNameIDs(
+      models().filter(
+        (model) =>
+          model.status !== "deprecated" ||
+          kept.has(modelPreferenceKey({ providerID: model.providerID, modelID: model.id })),
+      ),
+      (id) => (connected() ? (providers().get(id)?.name ?? id) : ""),
+    )
+  })
 
   // Right after a sign-in, some providers are still discovering their models, such as a LiteLLM proxy's deployments,
   // so an empty list says it is loading for a while before saying it is empty. A gateway such as LiteLLM adds its
@@ -147,6 +163,7 @@ function DialogConnectedModels(props: {
             providerID: model.providerID,
             providerName: provider?.name ?? model.providerID,
             title: model.name,
+            details: sharedIDs().get(modelPreferenceKey(value)), // openforge
             releaseDate: model.time.released,
             description: newDesigns() ? undefined : favorite ? "(Favorite)" : undefined,
             category: connected() ? (freeGroup(model) ? "Free" : (provider?.name ?? model.providerID)) : undefined,
@@ -169,14 +186,13 @@ function DialogConnectedModels(props: {
 
   const options = createMemo(() => {
     const needle = query().trim()
-    if (needle)
-      return prioritizeFavorites(
-        sortModelOptions(
-          fuzzysort.go(needle, modelOptions(), { keys: ["title", "category"] }).map((item) => item.obj),
-          false,
-        ),
-        favoritePriority,
+    if (needle) {
+      const named = fuzzysort.go(needle, modelOptions(), { keys: ["title", "category"] }).map((item) => item.obj)
+      // openforge: what only the ID finds comes after every match by name, favorites and free models too.
+      return [named, foundByID(modelOptions(), needle, named)].flatMap((found) =>
+        prioritizeFavorites(sortModelOptions(found, false), favoritePriority),
       )
+    }
 
     const showSections = showExtra()
     const favorites = connected() ? (newDesigns() ? favoritesAtOpen : local.model.favorite()) : []
@@ -193,6 +209,7 @@ function DialogConnectedModels(props: {
             key: item,
             value: { providerID: model.providerID, modelID: model.id },
             title: model.name,
+            details: sharedIDs().get(modelPreferenceKey(item)), // openforge
             releaseDate: model.time.released,
             description: provider?.name ?? model.providerID,
             category,

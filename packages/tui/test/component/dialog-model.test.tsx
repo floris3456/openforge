@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { TextareaRenderable } from "@opentui/core"
+import { InputRenderable, TextareaRenderable } from "@opentui/core"
 import { ManualClock } from "@opentui/core/testing"
 import { DialogIntegration } from "../../src/component/dialog-integration"
 import { DialogModel, openAfterSignIn } from "../../src/component/dialog-model"
@@ -389,3 +389,135 @@ test("selects Gemini Helium at high right after a Google AI plan sign-in", async
   expect(setup.local.model.variant.current()).toBe("high")
   expect(setup.dialog.stack).toHaveLength(0)
 })
+
+const gateway = (models: ReturnType<typeof model>[], newDesigns: boolean, preferences = {}) =>
+  renderLocal({
+    config: { experimental: { "new-designs": newDesigns } },
+    models,
+    preferences,
+    fetch: (url) => {
+      if (url.pathname === "/api/provider")
+        return json({
+          location: { directory },
+          data: [
+            { id: "gate-1", name: "Gateway", activation: "enabled", package: "openai-compatible" },
+            { id: "gate-2", name: "Gateway", activation: "enabled", package: "openai-compatible" },
+            { id: "other", name: "Other", activation: "enabled", package: "openai-compatible" },
+          ],
+        })
+    },
+  })
+
+async function search(setup: Awaited<ReturnType<typeof renderLocal>>, needle: string) {
+  setup.dialog.replace(() => <DialogModel />)
+  await renderUntil(setup, () => setup.renderer.currentFocusedRenderable instanceof InputRenderable)
+  await setup.mockInput.typeText(needle)
+  await renderUntil(setup, () => setup.captureCharFrame().includes(needle))
+  return setup.captureCharFrame()
+}
+
+// The frame's lines without their marks and blanks.
+const rows = (frame: string) =>
+  frame
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/[┃●▪*]/g, " ")
+        .trim()
+        .replace(/ {2,}/g, " | "),
+    )
+    .filter(Boolean)
+
+test.each([true, false])("finds a model by its ID, after every match by name (new designs: %p)", async (newDesigns) => {
+  await using setup = await gateway(
+    [
+      { ...model("maker/comet-7-swift"), providerID: "gate-1", name: "Comet", cost: [freeCost] },
+      { ...model("m-1"), providerID: "gate-1", name: "Swift Large" },
+      { ...model("m-2"), providerID: "other", name: "Swift Small" },
+    ],
+    newDesigns,
+    { favorite: [{ providerID: "gate-1", modelID: "maker/comet-7-swift" }] },
+  )
+  for (const needle of ["maker/comet-7-swift", "comet-7", "gate-1/maker/comet-7-swift", "MAKER/Comet-7"]) {
+    const frame = await search(setup, needle)
+    expect(rows(frame).filter((row) => row.startsWith("Comet"))).toHaveLength(1)
+    expect(frame).not.toContain("Swift Large")
+    expect(frame).not.toContain("Swift Small")
+  }
+  // A favorite and free model that only its ID finds stays behind the names.
+  const found = rows(await search(setup, "swift")).filter((row) => /^(Comet|Swift )/.test(row))
+  expect(found.map((row) => row.match(/^(Comet|Swift Large|Swift Small)/)?.[0])).toEqual([
+    "Swift Small",
+    "Swift Large",
+    "Comet",
+  ])
+})
+
+test.each([true, false])(
+  "shows the ID of models that share a name, wherever listed (new designs: %p)",
+  async (newDesigns) => {
+    await using setup = await gateway(
+      [
+        { ...model("twin-a"), providerID: "gate-1", name: "Twin" },
+        { ...model("twin-b"), providerID: "gate-1", name: "Twin" },
+        { ...model("twin-c"), providerID: "gate-1", name: "Twin" },
+        { ...model("twin-c"), providerID: "gate-2", name: "Twin" },
+        { ...model("twin-other"), providerID: "other", name: "Twin" },
+        { ...model("lone-id"), providerID: "gate-1", name: "Lone" },
+        { ...model("lone-old"), providerID: "gate-1", name: "Lone", status: "deprecated" },
+      ],
+      newDesigns,
+      {
+        favorite: [{ providerID: "gate-1", modelID: "twin-a" }],
+        recent: [{ providerID: "gate-1", modelID: "twin-b" }],
+      },
+    )
+    setup.resize(100, 80)
+    setup.dialog.replace(() => <DialogModel />)
+    await renderUntil(setup, () => setup.captureCharFrame().includes("Favorites"))
+    const listed = rows(setup.captureCharFrame())
+    const under = (id: string) => listed[listed.indexOf(id) - 1]
+    expect(listed[listed.indexOf("Favorites") + 2]).toBe("twin-a")
+    expect(listed[listed.indexOf("Recent") + 2]).toBe("twin-b")
+    for (const id of ["twin-a", "twin-b", "gate-1/twin-c", "gate-2/twin-c"]) expect(under(id)).toStartWith("Twin")
+    // The same name at another provider, or on a model that isn't listed, needs no ID.
+    expect(listed.join("\n")).not.toContain("twin-other")
+    expect(listed.join("\n")).not.toContain("lone-")
+
+    const found = rows(await search(setup, "Twin"))
+    for (const id of ["twin-a", "twin-b", "gate-1/twin-c", "gate-2/twin-c"])
+      expect(found[found.indexOf(id) - 1]).toStartWith("Twin")
+    expect(found.join("\n")).not.toContain("twin-other")
+  },
+)
+
+test.each([true, false])(
+  "finds IDs and tells shared names apart without a connection (new designs: %p)",
+  async (newDesigns) => {
+    await using setup = await renderLocal({
+      config: { experimental: { "new-designs": newDesigns } },
+      models: [
+        { ...model("twin-a"), providerID: "opencode", name: "Twin", cost: [freeCost] },
+        { ...model("twin-b"), providerID: "opencode", name: "Twin", cost: [freeCost] },
+        { ...model("lone-id"), providerID: "opencode", name: "Lone", cost: [freeCost] },
+      ],
+      fetch: (url) => {
+        if (url.pathname === "/api/provider")
+          return json({
+            location: { directory },
+            data: [{ id: "opencode", name: "OpenCode", activation: "auto", package: "opencode" }],
+          })
+      },
+    })
+    setup.dialog.replace(() => <DialogModel />)
+    await setup.renderOnce()
+    const listed = rows(setup.captureCharFrame())
+    expect(listed[listed.indexOf("twin-a") - 1]).toStartWith("Twin")
+    expect(listed[listed.indexOf("twin-b") - 1]).toStartWith("Twin")
+    expect(listed).not.toContain("lone-id")
+
+    const found = await search(setup, "opencode/lone-id")
+    expect(rows(found).some((row) => row.startsWith("Lone"))).toBe(true)
+    expect(found).not.toContain("Twin")
+  },
+)

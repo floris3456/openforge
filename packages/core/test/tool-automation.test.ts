@@ -5,6 +5,7 @@ import { Automation } from "@opencode/core/automation"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
+import { Location } from "@opencode/core/location"
 import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -14,6 +15,7 @@ import { AutomationTools } from "@opencode/core/tool/plugin/automation"
 import { Workspace } from "@opencode/core/workspace"
 import { Document, Info } from "@opencode/schema/config"
 import type { CommandDefinition } from "@opencode/plugin/effect/command"
+import { location } from "./fixture/location"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
 import { codeModeListings, executeTool, registerToolPlugin, toolIdentity, toolNodeReplacements } from "./lib/tool"
@@ -35,11 +37,18 @@ const names = [
 ].map((name) => name.replace("automation_", "automation."))
 
 const it = testEffect(AppNodeBuilder.build(Tool.node, toolNodeReplacements()))
-/** The server's own environment, which the tool layer does not build on its own. */
-const localEnvironment = Layer.succeed(
-  Environment.Service,
-  Environment.make(Environment.localID, Environment.makeMemoryDriver(), { local: true }),
-)
+/** Where the chat is, which the tool layer does not build on its own: the server's own environment, or a machine's. */
+const place = (
+  environment = Environment.make(Environment.localID, Environment.makeMemoryDriver(), { local: true }),
+  machine?: string,
+) =>
+  Layer.merge(
+    Layer.succeed(Environment.Service, environment),
+    Layer.succeed(
+      Location.Service,
+      Location.Service.of({ ...location({ directory: AbsolutePath.make("/project") }), ...(machine && { machine }) }),
+    ),
+  )
 
 /** An in-memory Automation service. The real one is covered in automation.test.ts; this exercises the tool layer. */
 const memory = () => {
@@ -116,7 +125,7 @@ const sessions = Layer.succeed(Session.Service, {
     Effect.succeed({ id, projectID: projects[id]!, location: { directory: AbsolutePath.make("/project") } }),
 } as unknown as Session.Interface)
 
-const setup = (automationsEnabled?: boolean) =>
+const setup = (automationsEnabled?: boolean, where = place()) =>
   Effect.gen(function* () {
     const automations = memory()
     const commands: CommandDefinition[] = []
@@ -140,7 +149,7 @@ const setup = (automationsEnabled?: boolean) =>
       Effect.provide(Layer.succeed(Automation.Service, automations.service)),
       Effect.provide(sessions),
       Effect.provide(permissionLayer({ assert: () => Effect.void })),
-      Effect.provide(localEnvironment),
+      Effect.provide(where),
     )
     return { registry: yield* Tool.Service, ...automations, commands, prompts }
   })
@@ -439,6 +448,15 @@ describe("AutomationTools", () => {
     }),
   )
 
+  it.effect("are there for a chat on a machine", () =>
+    Effect.gen(function* () {
+      const box = Environment.make(Environment.ID.make("box"), Environment.makeMemoryDriver())
+      const { registry, commands } = yield* setup(undefined, place(box, "box"))
+      expect(yield* paths(registry)).toEqual(expect.arrayContaining(names))
+      expect(commands.map((command) => command.name)).toEqual(["automation"])
+    }),
+  )
+
   it.effect("registers nothing in a confined workspace environment", () =>
     Effect.gen(function* () {
       const commands: CommandDefinition[] = []
@@ -458,10 +476,7 @@ describe("AutomationTools", () => {
         Effect.provide(Layer.succeed(Automation.Service, memory().service)),
         Effect.provide(sessions),
         Effect.provide(
-          Layer.succeed(
-            Environment.Service,
-            Environment.workspace(Workspace.ID.make("wrk_automation_tool"), Environment.makeMemoryDriver()),
-          ),
+          place(Environment.workspace(Workspace.ID.make("wrk_automation_tool"), Environment.makeMemoryDriver())),
         ),
       )
       expect(yield* paths(yield* Tool.Service)).toEqual([])

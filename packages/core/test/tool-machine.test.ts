@@ -53,11 +53,16 @@ const workspaceDriver = () => {
   })
 }
 
-const makeGraph = (options?: { readonly environment?: Environment.Interface; readonly directory?: string }) =>
+const makeGraph = (options?: {
+  readonly environment?: Environment.Interface
+  readonly directory?: string
+  readonly machine?: string
+}) =>
   AppNodeBuilder.build(
     LayerNode.group([
       Environment.node,
       Environments.node,
+      Location.node,
       Tool.node,
       MachineCommand.node,
       Machines.node,
@@ -75,7 +80,10 @@ const makeGraph = (options?: { readonly environment?: Environment.Interface; rea
       Location.node.replace(
         Layer.succeed(
           Location.Service,
-          Location.Service.of(location({ directory: AbsolutePath.make(options?.directory ?? tmpdir()) })),
+          Location.Service.of({
+            ...location({ directory: AbsolutePath.make(options?.directory ?? tmpdir()) }),
+            ...(options?.machine && { machine: options.machine }),
+          }),
         ),
       ),
     ],
@@ -203,6 +211,18 @@ describe("MachineTools", () => {
         "machine.unforward",
       ])
       expect(yield* list(registry)).toEqual({ machines: [] })
+    }),
+  )
+
+  it.effect("is registered for a chat on a machine, and not in a workspace sandbox", () =>
+    Effect.gen(function* () {
+      const box = Environment.make(Environment.ID.make("box"), Environment.makeMemoryDriver())
+      const sandbox = Environment.workspace(Workspace.ID.make("wrk_machine_tools"), Environment.makeMemoryDriver())
+      const there = setup("machines").pipe(Effect.flatMap(paths))
+      expect(yield* there.pipe(Effect.provide(makeGraph({ environment: box, machine: "box" })))).toContain(
+        "machine.copy",
+      )
+      expect(yield* there.pipe(Effect.provide(makeGraph({ environment: sandbox })))).toEqual([])
     }),
   )
 

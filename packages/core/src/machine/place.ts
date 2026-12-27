@@ -178,7 +178,14 @@ const layer = Layer.effect(
 
     const resolve = Effect.fn("MachinePlace.resolve")(function* (id: Environment.ID, directory: string) {
       const machine = yield* Cache.get(machines, id)
-      if (!(yield* machine.fs.isDir(directory))) return undefined
+      // The link may have gone since the machine was built: that says nothing of the folder.
+      const found = yield* machine.fs.stat(directory).pipe(
+        Effect.catch((error) => {
+          const lost = MachineCommand.unreachable(error)
+          return lost ? Effect.fail(lost) : Effect.undefined
+        }),
+      )
+      if (found?.type !== "Directory") return undefined
       const resolved = yield* machine.project.resolve(AbsolutePath.make(directory), { persist: false })
       const canonical = AbsolutePath.make(format(id, resolved.canonical))
       yield* upsertProject(db, { id: resolved.id, canonical, vcs: resolved.vcs }).pipe(Effect.orDie)

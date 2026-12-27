@@ -12,6 +12,7 @@ import { Environments } from "@opencode/core/environments"
 import { Location } from "@opencode/core/location"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
+import { MachinePlace } from "@opencode/core/machine/place"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Shell } from "@opencode/core/shell"
 import { location } from "./fixture/location"
@@ -24,6 +25,8 @@ import { it } from "./lib/effect"
 // run there for gone. The machine is a stand-in (`env HOME=…` on this computer) that refuses while the file `away` is there.
 
 const BOX = Environment.ID.make("box")
+
+type Services = Shell.Service | MachineCommand.Service | Machines.Service | Environments.Service | MachinePlace.Service
 
 const setup = Effect.fnUntraced(function* () {
   const tmp = yield* tmpdirScoped()
@@ -42,34 +45,34 @@ const setup = Effect.fnUntraced(function* () {
   ]
   const data = at("service")
   /** One run of the service, of a release: on the same database and folders as the one before. */
-  const service = <A, E>(
-    version: string,
-    effect: Effect.Effect<A, E, Shell.Service | MachineCommand.Service | Machines.Service | Environments.Service>,
-  ) =>
+  const service = <A, E>(version: string, effect: Effect.Effect<A, E, Services>) =>
     effect.pipe(
       Effect.provide(
-        AppNodeBuilder.build(LayerNode.group([Shell.node, Environments.node, Machines.node, MachineCommand.node]), [
-          Location.node.replace(
-            Layer.succeed(
-              Location.Service,
-              Location.Service.of(location({ directory: AbsolutePath.make(at("project")) })),
+        AppNodeBuilder.build(
+          LayerNode.group([Shell.node, Environments.node, Machines.node, MachineCommand.node, MachinePlace.node]),
+          [
+            Location.node.replace(
+              Layer.succeed(
+                Location.Service,
+                Location.Service.of(location({ directory: AbsolutePath.make(at("project")) })),
+              ),
             ),
-          ),
-          Global.node.replace(
-            Global.layerWith({
-              data,
-              cache: data,
-              config: data,
-              state: data,
-              tmp: data,
-              bin: data,
-              log: data,
-              repos: data,
-            }),
-          ),
-          Database.node.replace(Database.configured({ path: path.join(data, "opencode.db") })),
-          ...TestMachine.service(tmp.path, { version, downWait: "300 millis" }),
-        ]),
+            Global.node.replace(
+              Global.layerWith({
+                data,
+                cache: data,
+                config: data,
+                state: data,
+                tmp: data,
+                bin: data,
+                log: data,
+                repos: data,
+              }),
+            ),
+            Database.node.replace(Database.configured({ path: path.join(data, "opencode.db") })),
+            ...TestMachine.service(tmp.path, { version, downWait: "300 millis" }),
+          ],
+        ),
       ),
       Effect.scoped,
     )
@@ -82,9 +85,7 @@ const setup = Effect.fnUntraced(function* () {
     const script = `until [ -e ${at(name)} ]; do sleep 0.05; done; echo ${name} came; touch ${at(`${name}-ended`)}; exit ${code}`
     return yield* shell.create({ command: script, cwd: at("home"), environment })
   })
-  const first = <A, E>(
-    effect: Effect.Effect<A, E, Shell.Service | MachineCommand.Service | Machines.Service | Environments.Service>,
-  ) =>
+  const first = <A, E>(effect: Effect.Effect<A, E, Services>) =>
     service(
       "test-1",
       Effect.gen(function* () {
@@ -201,6 +202,35 @@ describe("a service that starts while a machine can't be reached", () => {
           }),
         )
         yield* put("through")
+      }),
+    120_000,
+  )
+})
+
+describe("a machine that goes away once it was reached", () => {
+  it.live(
+    "can't be reached for a folder not opened before, rather than lacking it",
+    () =>
+      Effect.gen(function* () {
+        const { at, first, put, take } = yield* setup()
+        yield* first(
+          Effect.gen(function* () {
+            const commands = yield* MachineCommand.Service
+            const places = yield* MachinePlace.Service
+            expect((yield* places.resolve(BOX, at("home")))?.directory).toBe(AbsolutePath.make(at("home")))
+            yield* put("away")
+            yield* commands.drop(BOX)
+            yield* until("the machine refuses", () => commands.state(BOX)?._tag === "Reconnecting")
+            expect(yield* places.resolve(BOX, at("project")).pipe(Effect.flip)).toMatchObject({
+              _tag: "Machine.Unreachable",
+              machine: "box",
+            })
+            yield* take("away")
+            yield* commands.reached(BOX)
+            expect((yield* places.resolve(BOX, at("project")))?.directory).toBe(AbsolutePath.make(at("project")))
+            expect(yield* places.resolve(BOX, at("missing"))).toBeUndefined()
+          }),
+        )
       }),
     120_000,
   )

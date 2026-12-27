@@ -901,7 +901,7 @@ describe("the command", () => {
   }
 
   it.live(
-    "the helper watches no keys and offers no clipboard unless cli.json turns it on, while notifications still arrive",
+    "the helper watches keys and offers its clipboard unless cli.json turns it off, while notifications still arrive",
     () =>
       Effect.gen(function* () {
         if (process.platform === "win32") return
@@ -951,7 +951,7 @@ describe("the command", () => {
               await within("following line", async () => {
                 await readUntil(child.stdout.getReader(), output, (text) => text.includes("Following"))
               })
-              const on = setting === true
+              const on = setting !== false
               if (process.platform === "linux") expect(await watchesPts(child.pid)).toBe(on)
               const ask = await api.experimental.attention.clipboard({ terminals: 1 })
               if (on) {
@@ -1010,6 +1010,7 @@ describe("the command", () => {
             await writeFile(temp, JSON.stringify({ experimental: { "clipboard-elsewhere": on } }))
             await rename(temp, cliFile)
           }
+          await replaceConfig(false)
           const played = path.join(dir.path, "played.log")
           const sound = path.join(dir.path, "sound.sh")
           await writeFile(sound, `#!/bin/sh\necho "$1" >> "${played}"\n`)
@@ -1031,7 +1032,7 @@ describe("the command", () => {
               await readUntil(child.stdout.getReader(), output, (text) => text.includes("Following"))
             })
             const pid = child.pid
-            // 1. Starts off (no cli.json).
+            // 1. Starts off.
             if (process.platform === "linux") expect(await watchesPts(pid)).toBe(false)
             expect(await api.experimental.attention.clipboard({ terminals: 1 })).toEqual({
               type: "unknown",

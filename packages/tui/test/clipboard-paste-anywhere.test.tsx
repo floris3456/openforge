@@ -99,7 +99,7 @@ function withoutDisplay() {
   }
 }
 
-test("with the switch off or missing, the window's Ctrl+V keeps this host's clipboard and leaves plain fields alone", async () => {
+test("with the switch missing or on, the window's Ctrl+V reads the person's clipboard; off, it keeps this host's and leaves plain fields alone", async () => {
   const restore = withoutDisplay()
   try {
     for (const experimental of [undefined, { "clipboard-elsewhere": false }, { "clipboard-elsewhere": true }]) {
@@ -147,7 +147,7 @@ test("with the switch off or missing, the window's Ctrl+V keeps this host's clip
         app.mockInput.pressKey("v", { ctrl: true })
         await Bun.sleep(20)
         await app.renderOnce()
-        if (experimental?.["clipboard-elsewhere"] === true) {
+        if (experimental?.["clipboard-elsewhere"] !== false) {
           expect([asked.count, own.reads, area.plainText]).toEqual([1, 0, "from desk"])
         } else {
           // Exact after-0169 behaviour: plain fields don't intercept Ctrl+V, and clipboard.read() uses this host's.
@@ -164,7 +164,7 @@ test("with the switch off or missing, the window's Ctrl+V keeps this host's clip
   }
 })
 
-test("with the switch off or missing, mini's Ctrl+V never asks the service", async () => {
+test("with the switch missing or on, mini's Ctrl+V asks the service; off, it never does", async () => {
   const restore = withoutDisplay()
   try {
     for (const experimental of [undefined, { "clipboard-elsewhere": false }, { "clipboard-elsewhere": true }]) {
@@ -249,7 +249,7 @@ test("with the switch off or missing, mini's Ctrl+V never asks the service", asy
         app.mockInput.pressKey("v", { ctrl: true })
         await Bun.sleep(20)
         await app.renderOnce()
-        if (experimental?.["clipboard-elsewhere"] === true) {
+        if (experimental?.["clipboard-elsewhere"] !== false) {
           expect(asked.count).toBe(1)
           expect(app.renderer.currentFocusedEditor?.plainText).toBe("from desk")
         } else {
@@ -285,7 +285,8 @@ test.skipIf(process.platform === "win32")(
         data: Buffer.from(`from desk ${asked.count}`).toString("base64"),
       }
     }
-    const config = resolve({}, { terminalSuspend: true })
+    const config = resolve({ experimental: { "clipboard-elsewhere": false } }, { terminalSuspend: true })
+    await replace(false)
     const [state] = createSignal<FooterState>({
       phase: "idle",
       status: "",

@@ -728,9 +728,9 @@ export function useNewDesigns() {
   return () => config.data.experimental?.["new-designs"] !== false
 }
 
-/** openforge: whether a paste reads the clipboard of the computer the person sits at; off unless its experiment is on. */
+/** openforge: whether a paste reads the clipboard of the computer the person sits at; on unless its experiment is off. */
 export function pastesFromElsewhere(config: Pick<Info, "experimental">) {
-  return config.experimental?.["clipboard-elsewhere"] === true
+  return config.experimental?.["clipboard-elsewhere"] !== false
 }
 
 /** Reactive accessor for the temporary "session-find" experiment. */

@@ -122,9 +122,9 @@ describe("a paste where openforge runs on another machine", () => {
       expect(whyNot({ type: "nothing", computer: "desk", why })).toContain("desk")
   })
 
-  test("off by default: missing or false are the same, only true turns it on", () => {
-    expect(pastesFromElsewhere({})).toBe(false)
-    expect(pastesFromElsewhere({ experimental: {} })).toBe(false)
+  test("on by default: missing or true are the same, only false turns it off", () => {
+    expect(pastesFromElsewhere({})).toBe(true)
+    expect(pastesFromElsewhere({ experimental: {} })).toBe(true)
     expect(pastesFromElsewhere({ experimental: { "clipboard-elsewhere": false } })).toBe(false)
     expect(pastesFromElsewhere({ experimental: { "clipboard-elsewhere": true } })).toBe(true)
   })

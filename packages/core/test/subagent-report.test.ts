@@ -314,68 +314,70 @@ describe("SubagentReport settlement", () => {
     }),
   )
 
-  it.effect("lists running work again only when it changed since the last report to that parent, over a restart too", () =>
-    Effect.gen(function* () {
-      const database = yield* Database.Service
-      const jobs = yield* Job.Service
-      const parent = sessionID("ses_listed_parent")
-      const other = sessionID("ses_listed_other")
-      const child = sessionID("ses_listed_child")
-      const sibling = sessionID("ses_listed_sibling")
-      yield* seedSessions(database, [parent, other])
-      yield* seedSessions(database, [child, sibling], { parent_id: parent, agent: "explore", title: "Listed audit" })
-      const shell = (id: string, owner: SessionID) =>
-        jobs.start({
-          id,
-          type: "shell",
-          recovery: { kind: "shell", sessionID: owner, shellID: id, command: `run ${id}` },
-          background: true,
-          run: Effect.never,
-        })
-      yield* shell("sh_one", child)
-      yield* shell("sh_sibling", sibling)
+  it.effect(
+    "lists running work again only when it changed since the last report to that parent, over a restart too",
+    () =>
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        const jobs = yield* Job.Service
+        const parent = sessionID("ses_listed_parent")
+        const other = sessionID("ses_listed_other")
+        const child = sessionID("ses_listed_child")
+        const sibling = sessionID("ses_listed_sibling")
+        yield* seedSessions(database, [parent, other])
+        yield* seedSessions(database, [child, sibling], { parent_id: parent, agent: "explore", title: "Listed audit" })
+        const shell = (id: string, owner: SessionID) =>
+          jobs.start({
+            id,
+            type: "shell",
+            recovery: { kind: "shell", sessionID: owner, shellID: id, command: `run ${id}` },
+            background: true,
+            run: Effect.never,
+          })
+        yield* shell("sh_one", child)
+        yield* shell("sh_sibling", sibling)
 
-      const scope = yield* Scope.make()
-      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-      // Each execution is a service of its own on the same database, as after a restart.
-      const start = (id: SessionID) =>
-        buildExecution(scope, replies(database, id, "Reply 1", "Reply 2")).pipe(
-          Effect.map((context) => Context.get(context, SessionExecution.Service)),
-        )
-      const turn = (execution: SessionExecution.Interface, id: SessionID, to = parent) =>
-        Effect.gen(function* () {
-          yield* execution.wake(id)
-          yield* execution.awaitIdle(id)
-          const reports = yield* SessionInbox.list(database.db, to)
-          return (text(reports.at(-1)).split("Background work still running:")[1] ?? "")
-            .replace("</background-result>", "")
-            .trim()
-        })
+        const scope = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+        // Each execution is a service of its own on the same database, as after a restart.
+        const start = (id: SessionID) =>
+          buildExecution(scope, replies(database, id, "Reply 1", "Reply 2")).pipe(
+            Effect.map((context) => Context.get(context, SessionExecution.Service)),
+          )
+        const turn = (execution: SessionExecution.Interface, id: SessionID, to = parent) =>
+          Effect.gen(function* () {
+            yield* execution.wake(id)
+            yield* execution.awaitIdle(id)
+            const reports = yield* SessionInbox.list(database.db, to)
+            return (text(reports.at(-1)).split("Background work still running:")[1] ?? "")
+              .replace("</background-result>", "")
+              .trim()
+          })
 
-      const first = yield* start(child)
-      expect(yield* turn(first, child)).toBe("- shell (sh_one): run sh_one")
-      expect(yield* turn(first, child)).toBe("the same 1 as before")
-      // Another subagent's list is its own.
-      expect(yield* turn(yield* start(sibling), sibling)).toBe("- shell (sh_sibling): run sh_sibling")
+        const first = yield* start(child)
+        expect(yield* turn(first, child)).toBe("- shell (sh_one): run sh_one")
+        expect(yield* turn(first, child)).toBe("the same 1 as before")
+        // Another subagent's list is its own.
+        expect(yield* turn(yield* start(sibling), sibling)).toBe("- shell (sh_sibling): run sh_sibling")
 
-      const second = yield* start(child)
-      expect(yield* turn(second, child)).toBe("the same 1 as before")
-      yield* shell("sh_two", child)
-      expect(yield* turn(second, child)).toBe("- shell (sh_one): run sh_one\n- shell (sh_two): run sh_two")
+        const second = yield* start(child)
+        expect(yield* turn(second, child)).toBe("the same 1 as before")
+        yield* shell("sh_two", child)
+        expect(yield* turn(second, child)).toBe("- shell (sh_one): run sh_one\n- shell (sh_two): run sh_two")
 
-      // Another parent hasn't been told yet.
-      yield* database.db.update(SessionTable).set({ parent_id: other }).where(eq(SessionTable.id, child)).run()
-      const third = yield* start(child)
-      expect(yield* turn(third, child, other)).toBe("- shell (sh_one): run sh_one\n- shell (sh_two): run sh_two")
+        // Another parent hasn't been told yet.
+        yield* database.db.update(SessionTable).set({ parent_id: other }).where(eq(SessionTable.id, child)).run()
+        const third = yield* start(child)
+        expect(yield* turn(third, child, other)).toBe("- shell (sh_one): run sh_one\n- shell (sh_two): run sh_two")
 
-      // A report without running work ends the list: what runs after it is listed anew.
-      yield* jobs.cancel("sh_one")
-      yield* jobs.cancel("sh_two")
-      for (const item of yield* jobs.pendingBackground) yield* jobs.completeBackground(item.notificationID)
-      expect(yield* turn(third, child, other)).toBe("")
-      yield* shell("sh_three", child)
-      expect(yield* turn(yield* start(child), child, other)).toBe("- shell (sh_three): run sh_three")
-    }),
+        // A report without running work ends the list: what runs after it is listed anew.
+        yield* jobs.cancel("sh_one")
+        yield* jobs.cancel("sh_two")
+        for (const item of yield* jobs.pendingBackground) yield* jobs.completeBackground(item.notificationID)
+        expect(yield* turn(third, child, other)).toBe("")
+        yield* shell("sh_three", child)
+        expect(yield* turn(yield* start(child), child, other)).toBe("- shell (sh_three): run sh_three")
+      }),
   )
 
   it.effect("lists running work as global config says at each report, without a restart", () =>
@@ -2017,7 +2019,11 @@ function text(item: SessionInbox.Info | undefined) {
 }
 
 /** Builds the local execution layer against the harness services and a stubbed runner. */
-function buildExecution(scope: Scope.Scope, drain: Drain, options?: { readonly join?: boolean; readonly config?: Config.Interface }) {
+function buildExecution(
+  scope: Scope.Scope,
+  drain: Drain,
+  options?: { readonly join?: boolean; readonly config?: Config.Interface },
+) {
   return Effect.gen(function* () {
     const database = yield* Database.Service
     const bus = yield* Bus.Service

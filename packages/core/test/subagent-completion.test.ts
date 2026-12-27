@@ -88,9 +88,14 @@ describe("SubagentCompletion", () => {
         "Report body\n\nBackground work still running: the same 12 as before",
       )
       expect(
-        SubagentCompletion.formatBody("Report body", child, shells(12), false, { max_items: 2, command_characters: 12 }),
+        SubagentCompletion.formatBody("Report body", child, shells(12), false, {
+          max_items: 2,
+          command_characters: 12,
+        }),
       ).toBe(
-        [...five.slice(0, 3), "- shell (shell_1): cd /srv/app…", "- shell (shell_2): bun test", "- and 10 more"].join("\n"),
+        [...five.slice(0, 3), "- shell (shell_1): cd /srv/app…", "- shell (shell_2): bun test", "- and 10 more"].join(
+          "\n",
+        ),
       )
       expect(SubagentCompletion.formatBody("Report body", child, shells(7), false, { max_items: 6 })).toBe(
         [...five, "- shell (shell_6): bun test", "- and 1 more"].join("\n"),
@@ -110,7 +115,9 @@ describe("SubagentCompletion", () => {
           time: { created: DateTime.makeUnsafe(0), completed: DateTime.makeUnsafe(1) },
         })
       expect(SubagentCompletion.texts([])).toBe(SubagentCompletion.NO_TEXT)
-      expect(SubagentCompletion.texts([assistant("msg_1", "First", "Same turn"), assistant("msg_2")])).toBe("First\n\nSame turn")
+      expect(SubagentCompletion.texts([assistant("msg_1", "First", "Same turn"), assistant("msg_2")])).toBe(
+        "First\n\nSame turn",
+      )
       expect(SubagentCompletion.texts([assistant("msg_1", "First"), assistant("msg_2", "Second")])).toBe(
         "First\n\nSecond",
       )

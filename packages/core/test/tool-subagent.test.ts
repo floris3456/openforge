@@ -388,6 +388,13 @@ describe("SubagentTool", () => {
             }),
           )
 
+          // The job's row goes before the parent is woken, so only the parent's own turn says that it has the message.
+          const told = yield* bus.subscribe(SessionEvent.Execution.Succeeded).pipe(
+            Stream.filter((event) => event.data.sessionID === parent.id),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped({ startImmediately: true }),
+          )
           const result = yield* executeTool(registry, {
             sessionID: parent.id,
             ...toolIdentity,
@@ -400,6 +407,7 @@ describe("SubagentTool", () => {
           })
           const marker = yield* Deferred.await(admitted)
           yield* jobs.pendingBackground.pipe(Effect.repeat({ until: (pending) => pending.length === 0 }))
+          yield* Fiber.join(told)
           yield* sessions.wait(parent.id)
           const messages = (yield* sessions.context(parent.id)).filter((message) => message.type === "synthetic")
           expect(messages).toEqual([

@@ -314,6 +314,8 @@ describe("worker", () => {
       session: "ses_a",
       chat: "Fix the parser",
       project: "proj-a",
+      top: "ses_top",
+      topAgent: "lead",
     })
     served.receive({ type: "start", id: run, argv: ["sh", "-c", script], cwd: tmp.path, env: {}, stdin: false })
     const started = await wire.until(is("started", (message) => message.id === run))
@@ -334,6 +336,8 @@ describe("worker", () => {
           session: "ses_a",
           chat: "Fix the parser",
           project: "proj-a",
+          top: "ses_top",
+          top_agent: "lead",
           lock: "auto",
           place: "later",
           say: true,

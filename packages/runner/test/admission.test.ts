@@ -81,7 +81,7 @@ describe("admission", () => {
     ])
   })
 
-  test("an ask names the command's track, its chat's task and its agent when the client gives them", async () => {
+  test("an ask names the command's track, its chat's task, its agent and the chat at the top of its tree when the client gives them", async () => {
     await using host = await served(patient)
     const socket = path.join(host.path, "admission.sock")
     await using fake = await service(socket, { onAsk: (asked) => asked.reply(start(3)) })
@@ -89,10 +89,20 @@ describe("admission", () => {
       track: "qf: Fix the parser",
       task: "t1",
       agent: "build",
+      top: "ses_top",
+      topAgent: "lead",
     })
     expect(fake.heard[0]).toMatchObject({
       op: "ask",
-      ask: { session: "ses_test", chat: "Fix the parser", track: "qf: Fix the parser", task: "t1", agent: "build" },
+      ask: {
+        session: "ses_test",
+        chat: "Fix the parser",
+        track: "qf: Fix the parser",
+        task: "t1",
+        agent: "build",
+        top: "ses_top",
+        top_agent: "lead",
+      },
     })
   })
 

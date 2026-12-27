@@ -3167,6 +3167,8 @@ describe("ShellTool", () => {
           )
           const asked = fake.heard[0] as { ask: Record<string, unknown> }
           expect(asked.ask).toMatchObject({ chat: "shell test", track: "qf: shell test", agent: toolIdentity.agent })
+          // It has no parent: the chat at the top of its tree is itself.
+          expect(asked.ask.top).toBe(asked.ask.session)
           // The chat is inside no task: the ask names none.
           expect(asked.ask.task).toBeUndefined()
         }).pipe(Effect.scoped)

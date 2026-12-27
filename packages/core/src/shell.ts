@@ -353,12 +353,14 @@ const layer = () =>
         track?: string,
       ) {
         const chat = Schema.is(SessionSchema.ID)(sessionID) ? yield* sessions.get(sessionID) : undefined
+        const top = chat && (yield* ShellAdmission.top(chat, sessions.get))
         const project = (yield* projects.list()).find((item) => item.id === location.project.id)
         return ShellAdmission.names({
           ...(typeof sessionID === "string" ? { session: sessionID } : {}),
           ...(chat?.title ? { chat: chat.title } : {}),
           project: project?.name || path.basename(location.project.canonical),
           ...(agent ? { agent } : {}),
+          ...(top ? { top: { id: top.id, ...(top.agent ? { agent: top.agent } : {}) } } : {}),
           ...(chat?.metadata ? { metadata: chat.metadata } : {}),
           ...(track !== undefined ? { track } : {}),
         })

@@ -119,6 +119,8 @@ export const ToWorkerExtension = Schema.Union([
     track: Schema.optional(Schema.String),
     task: Schema.optional(Schema.String),
     agent: Schema.optional(Schema.String),
+    top: Schema.optional(Schema.String),
+    topAgent: Schema.optional(Schema.String),
   }),
   /**
    * Sent just before the `start` of `id`: the project's folders that come first on that process's PATH, where they are on

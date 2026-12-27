@@ -767,6 +767,8 @@ export const make = (
           ...(message.track ? { track: message.track } : {}),
           ...(message.task ? { task: message.task } : {}),
           ...(message.agent ? { agent: message.agent } : {}),
+          ...(message.top ? { top: message.top } : {}),
+          ...(message.topAgent ? { topAgent: message.topAgent } : {}),
         })
       case "x-path":
         return void paths.set(message.id, {

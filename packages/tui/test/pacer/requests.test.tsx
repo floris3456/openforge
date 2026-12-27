@@ -160,7 +160,7 @@ const list = (rows: string[]) => (frame: string) => rowsOf(frame).join(" ") === 
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => time(from + index))
 
 describe("opening the tab", () => {
-  test("draws the held first page within 100 ms of the click, reading no list, on every frame", async () => {
+  test("draws the held first page within 100 ms of the click, reading nothing, on every frame", async () => {
     await using setup = await requestsTab()
     using recorder = recordFrames(setup.app)
     const start = performance.now()
@@ -171,7 +171,7 @@ describe("opening the tab", () => {
       `Requests tab: first page on screen ${(drawn.at - start).toFixed(1)} ms after the click (CPP at ${FAR} ms)`,
     )
     expect(drawn.at - start).toBeLessThan(100)
-    expect(setup.fake.since(start).filter((call) => !call.path.startsWith("prompt/"))).toEqual([])
+    expect(setup.fake.since(start)).toEqual([])
     expect(rowsOf(frame)).toEqual(range(0, 6))
     expect(frame).toContain("Requests")
     finished(recorder, [closed, list(range(0, 6))])
@@ -191,7 +191,7 @@ describe("opening the tab", () => {
     const drawn = recorder.frames.find((frame) => rowsOf(frame.text).length > 0)!
     console.log(`Requests tab: first page on screen ${(drawn.at - start).toFixed(1)} ms after → (CPP at ${FAR} ms)`)
     expect(drawn.at - start).toBeLessThan(100)
-    expect(setup.fake.since(start).filter((call) => !call.path.startsWith("prompt/"))).toEqual([])
+    expect(setup.fake.since(start)).toEqual([])
   })
 
   test("the tab comes after Terminals' place, last", async () => {
@@ -410,10 +410,10 @@ describe("what changed", () => {
 
   test("Ctrl+Enter on a held miss shows it in place of the list within 100 ms; Esc goes back on the same row", async () => {
     await using setup = await requestsTab({ requests, prompts: { req_1: promptChange(miss(1)) } })
+    // The miss in the held page was read ahead.
+    await until(() => setup.pacer.held("req_1") !== undefined, 5_000, "what changed read ahead")
     await clickCacheItem(setup)
     await setup.frame((frame) => rowsOf(frame).length > 0)
-    // The miss in the held page is read ahead once the tab is open.
-    await until(() => setup.pacer.held("req_1") !== undefined, 5_000, "what changed read ahead")
     setup.app.mockInput.pressArrow("down")
     await setup.frame(() => selectedTime(setup) === time(1))
     using recorder = recordFrames(setup.app)
@@ -462,16 +462,24 @@ describe("what changed", () => {
     expect(setup.fake.calls.filter((call) => call.path === "prompt/req_2")).toHaveLength(1)
   })
 
-  test("opening the tab and Ctrl+Enter at once shows what changed for the newest row after the one read opening began", async () => {
-    // Found live: the first Ctrl+Enter on the newest row, a hit, waited behind the misses read ahead, three at a time.
+  test("opening the tab and Ctrl+Enter at once draws what changed for the newest row within 100 ms, CPP at 300 ms from the start", async () => {
+    // Found live: the first Ctrl+Enter on the newest row, a hit, waited for its read: only misses were read ahead,
+    // and the tab opens on the newest row.
     const many = [request(0), ...Array.from({ length: 9 }, (_, index) => miss(index + 1))]
-    await using setup = await requestsTab({ requests: many, prompts: { req_0: promptChange(request(0)) } })
+    await using setup = await requestsTab({ requests: many, far: true, prompts: { req_0: promptChange(request(0)) } })
+    // Read with the first pages, at once: not behind the misses read ahead, three at a time.
+    await until(() => setup.pacer.held("req_0") !== undefined, FAR + 200, "the newest row read ahead")
     using recorder = recordFrames(setup.app)
+    const start = performance.now()
     await clickCacheItem(setup)
     setup.app.mockInput.pressEnter({ ctrl: true })
     const detail = await setup.frame((frame) => frame.includes("compared with req_prev"))
-    expect(setup.fake.calls.filter((call) => call.path.startsWith("prompt/"))[0]?.path).toBe("prompt/req_0")
-    expect(setup.fake.calls.filter((call) => call.path === "prompt/req_0")).toHaveLength(1)
+    const drawn = recorder.frames.find((frame) => frame.text.includes("compared with req_prev"))!
+    console.log(
+      `What changed: on screen ${(drawn.at - start).toFixed(1)} ms after the click and Ctrl+Enter (CPP at ${FAR} ms)`,
+    )
+    expect(drawn.at - start).toBeLessThan(100)
+    expect(setup.fake.since(start)).toEqual([])
     expect(detail).toContain("hit")
     expect(detail).toContain("45 unchanged")
     finished(recorder, [closed, list(range(0, 6)), (frame) => frame.includes("compared with req_prev")])
@@ -479,9 +487,12 @@ describe("what changed", () => {
 
   // The owner, 27 Dec 2026: "CPP is just generally very slow". Each open TUI read what changed for every new request of
   // the chat it showed, though nobody looked (task hezvctsznnse).
-  test("nothing is read of what changed while the tab is closed, however many requests come; open, each once", async () => {
+  test("nothing is read ahead in a terminal without the focus, however many requests come; focused again, what it lacks", async () => {
     await using setup = await requestsTab({ requests: [request(0), miss(1)], delay: 0 })
     const reads = () => setup.fake.calls.filter((call) => call.path.startsWith("prompt/")).map((call) => call.path)
+    await until(() => reads().length === 2, 5_000, "the first page's read ahead")
+    setup.app.renderer.emit("blur")
+    setup.fake.calls.length = 0
     for (let n = 1; n <= 12; n++) {
       setup.fake.requests[CHAT] = [n % 3 ? request(-n) : miss(-n), ...setup.fake.requests[CHAT]!]
       setup.emit({ type: "pacer.requests.updated", data: { sessionID: CHAT } })
@@ -490,10 +501,9 @@ describe("what changed", () => {
     }
     await setup.settle()
     expect(reads()).toEqual([])
-    await clickCacheItem(setup)
-    await setup.frame((frame) => rowsOf(frame).length > 0)
-    // The newest row, where the tab opens, and the misses.
-    const wanted = ["req_-12", "req_-3", "req_-6", "req_-9", "req_1"].map((id) => `prompt/${id}`)
+    setup.app.renderer.emit("focus")
+    // The misses that came; the newest, where the tab opens, is one.
+    const wanted = ["req_-12", "req_-3", "req_-6", "req_-9"].map((id) => `prompt/${id}`)
     await until(() => reads().length >= wanted.length, 5_000, "what changed read ahead")
     await setup.settle()
     expect(reads().toSorted()).toEqual(wanted.toSorted())
@@ -507,12 +517,12 @@ describe("what changed", () => {
       prompts: { req_0: promptChange(request(0), { kept: "none", items: [] }) },
     })
     const reads = () => setup.fake.calls.filter((call) => call.path === "prompt/req_0")
-    await clickCacheItem(setup)
-    await setup.frame((frame) => rowsOf(frame).length > 0)
     await until(() => reads().some((call) => call.done !== undefined), 5_000, "the newest row read ahead")
     await setup.settle()
     expect(setup.pacer.held("req_0")).toBeUndefined()
     setup.fake.prompts.req_0 = promptChange(request(0))
+    await clickCacheItem(setup)
+    await setup.frame((frame) => rowsOf(frame).length > 0)
     // The cursor coming back to it doesn't read it again: only asking does.
     setup.app.mockInput.pressArrow("down")
     setup.app.mockInput.pressArrow("up")
@@ -591,25 +601,25 @@ describe("what changed", () => {
 describe("a request asked for from outside the tab", () => {
   const requests = [request(0), request(1), request(2), miss(3), request(4), request(5), request(6), request(7)]
 
-  test("the closed composer opens at the tab, on the request's row, with what changed once it is read", async () => {
+  test("the closed composer opens at the tab, on the request's row, with what changed within 100 ms", async () => {
     await using setup = await requestsTab({ requests, prompts: { req_3: promptChange(miss(3)) } })
+    await until(() => setup.pacer.held("req_3") !== undefined, 5_000, "what changed read ahead")
     await setup.frame(closed)
     using recorder = recordFrames(setup.app)
+    const start = performance.now()
     setup.pacer.showRequest({ sessionID: CHAT, requestID: "req_3" })
     const detail = await setup.frame((frame) => frame.includes("compared with req_prev"))
+    const drawn = recorder.frames.find((frame) => frame.text.includes("compared with req_prev"))!
+    console.log(`A request asked for: what changed on screen ${(drawn.at - start).toFixed(1)} ms after`)
+    expect(drawn.at - start).toBeLessThan(100)
     expect(detail).toContain("Cache miss. The system prompt changed since the step before.")
-    expect(setup.fake.calls.filter((call) => call.path === "prompt/req_3")).toHaveLength(1)
+    expect(setup.fake.since(start)).toEqual([])
     expect(setup.pacer.reveal()).toBeUndefined()
     // Back, the cursor is on its row, not on the newest.
     setup.app.mockInput.pressEscape()
     await setup.frame((frame) => rowsOf(frame).length > 0)
     expect(selectedTime(setup)).toBe(time(3))
-    finished(recorder, [
-      closed,
-      list(range(0, 6)),
-      (frame) => frame.includes("compared with req_prev"),
-      list(range(0, 6)),
-    ])
+    finished(recorder, [closed, (frame) => frame.includes("compared with req_prev"), list(range(0, 6))])
   })
 
   test("the composer open at another tab comes to Requests; what changed not held is read", async () => {
@@ -652,7 +662,7 @@ describe("a request asked for from outside the tab", () => {
 
 // Task 2gxea2qs4gy6: a TUI showing TheorySnap's Planner read the chat's whole first page at each new request, 11 times
 // a minute, and what changed in each of the page's 50 misses again every 20 minutes. The held page stays current with
-// fewer reads, and the promise above holds: opening the tab reads no list.
+// fewer reads, and the promise above holds: opening the tab reads nothing.
 describe("reads that keep the held page current", () => {
   // Ten seconds apart: the rows of the newest one's last minute are read again with the new ones.
   const spaced = (count: number) =>
@@ -693,8 +703,6 @@ describe("reads that keep the held page current", () => {
       delay: 0,
       prompts: { req_1: promptChange(miss(1)) },
     })
-    await clickCacheItem(setup)
-    await setup.frame((frame) => rowsOf(frame).length > 0)
     await until(() => setup.pacer.held("req_1") !== undefined, 5_000, "what changed read ahead")
     // As a busy chat's newest rows are read ahead, one after another: more than the answers held.
     await Promise.all(Array.from({ length: 201 }, (_, index) => setup.pacer.prompt(`req_other${index}`)))
@@ -713,8 +721,6 @@ describe("reads that keep the held page current", () => {
     // row's was read again at each update.
     const misses = Array.from({ length: 250 }, (_, index) => miss(index))
     await using setup = await requestsTab({ requests: misses, delay: 0 })
-    await clickCacheItem(setup)
-    await setup.frame((frame) => rowsOf(frame).length > 0)
     for (const held of [100, 150, 200, 250]) {
       setup.pacer.more(CHAT, "misses")
       await until(() => setup.pacer.page(CHAT, "misses")!.items.length === held, 5_000, `${held} misses held`)
@@ -769,25 +775,26 @@ describe("a held list while the tab is closed", () => {
     expect(answers(setup)).toBeLessThanOrEqual(700)
   })
 
-  test("opened after them, the tab shows the newest rows, reads no list, and what changed shows within 100 ms once read ahead", async () => {
+  test("opened after them, the tab shows the newest rows, reads nothing, and what changed shows within 100 ms", async () => {
     await using setup = await requestsTab({ requests: spaced(30), delay: 0 })
     for (let from = 0; from < 600; from += 20) await arrive(setup, from, 20)
     setup.fake.prompts["req_-620"] = promptChange(request(-620, { at: at(620) }))
     await arrive(setup, 600, 20)
+    await until(() => setup.pacer.held("req_-620") !== undefined, 5_000, "the newest row's answer read ahead")
+    await setup.settle()
     expect(setup.pacer.page(CHAT, "all")!.items.length).toBeLessThanOrEqual(250)
     setup.fake.delay = FAR
     const opened = performance.now()
     await clickCacheItem(setup)
     const newest = Array.from({ length: 6 }, (_, index) => time(-10 * (620 - index)))
     await setup.frame(list(newest))
-    await until(() => setup.pacer.held("req_-620") !== undefined, 5_000, "the newest row's answer read ahead")
     using recorder = recordFrames(setup.app)
     const start = performance.now()
     setup.app.mockInput.pressEnter({ ctrl: true })
     await setup.frame((frame) => frame.includes("compared with req_prev"))
     const drawn = recorder.frames.find((frame) => frame.text.includes("compared with req_prev"))!
     expect(drawn.at - start).toBeLessThan(100)
-    expect(setup.fake.since(opened).filter((call) => !call.path.startsWith("prompt/"))).toEqual([])
+    expect(setup.fake.since(opened)).toEqual([])
     // Down the list, the rows go on where the held ones end, as CPP lists them.
     setup.app.mockInput.pressEscape()
     await setup.frame(list(newest))
@@ -1244,10 +1251,10 @@ describe("a web tool call's row", () => {
     // The newest row, a call, is where the tab opens: a step's would be read with the first page.
     const requests = [webCall(0, 300), webCall(1, 299), request(2), miss(3)]
     await using setup = await requestsTab({ requests, delay: 0, prompts: { req_3: promptChange(miss(3)) } })
-    await clickCacheItem(setup)
-    await setup.frame((frame) => rowsOf(frame).length === 4)
     // The miss is read ahead, as any.
     await until(() => setup.pacer.held("req_3") !== undefined, 5_000, "the miss read ahead")
+    await clickCacheItem(setup)
+    await setup.frame((frame) => rowsOf(frame).length === 4)
     setup.app.mockInput.pressArrow("down")
     await setup.frame(() => selectedTime(setup) === time(1))
     await setup.settle()

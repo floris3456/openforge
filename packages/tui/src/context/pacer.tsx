@@ -14,6 +14,7 @@ import type {
 } from "@opencode/client"
 import { promptless } from "@opencode/schema/pacer"
 import { SystemClock, type Clock, type TimerHandle } from "@opentui/core"
+import { useKeyboard, useRenderer } from "@opentui/solid"
 import {
   batch,
   createContext,
@@ -43,8 +44,8 @@ import { useRoute } from "./route"
 // accounts, the providers serving each model (spec cliproxypacer-usage-meters), and the cache notices of every chat
 // (spec cliproxypacer-cache-notices). Instant screens come from holding
 // data before it is asked for: the shown chat's view and the first page of its requests for both filters are read when
-// the chat is shown, never when a key opens a screen. What changed is read ahead once the Requests tab is open, for each
-// first page's newest row (where it opens) and for every miss held.
+// the chat is shown, never when a key opens a screen, and what changed is read ahead for each first page's newest row
+// (where the Requests tab opens) and for every miss held, while this terminal has the focus.
 
 /** The provider CPP's models are under (part 1, `PacerEndpoint.id`). */
 export const PACER_PROVIDER = "cliproxypacer"
@@ -120,6 +121,7 @@ function createPacer(input: { clock: Clock }) {
   const data = useData()
   const event = useEvent()
   const route = useRoute()
+  const renderer = useRenderer()
   const clock = input.clock
   const [store, setStore] = createStore<{
     status?: PacerStatus
@@ -443,11 +445,10 @@ function createPacer(input: { clock: Clock }) {
       })
     })
     const kept = new Set(page.items.map((item) => item.id))
-    if (open.has(sessionID))
-      readAhead(
-        fresh.items.filter((item) => kept.has(item.id)),
-        page.items[0],
-      )
+    readAhead(
+      fresh.items.filter((item) => kept.has(item.id)),
+      page.items[0],
+    )
     if (cut) {
       // What was kept for the rows let go goes with them: their answers past HELD_PROMPTS, and which not to read again.
       forgetPrompts()
@@ -565,7 +566,7 @@ function createPacer(input: { clock: Clock }) {
             items: [...current!.items, ...next.items.filter((item) => !ids.has(item.id))],
             cursor: next.cursor,
           }))
-          if (open.has(sessionID)) readAhead(next.items)
+          readAhead(next.items)
         },
         () => undefined,
       )
@@ -574,9 +575,8 @@ function createPacer(input: { clock: Clock }) {
       })
   }
 
-  // What changed, read ahead while the chat's Requests tab is open, and never while it is closed (task hezvctsznnse: each
-  // TUI read it for every new request of the chat it showed, looked at or not): each first page's newest row at once,
-  // where the tab opens; then the row under the cursor, then every miss held; and the row asked for now.
+  // What changed, read ahead: each first page's newest row at once, as the tab opens on it (Ctrl+Enter right after
+  // opening it finds its answer held); then the row under the cursor, then every miss held; and the row asked for now.
   // Each ID is read once; a read that failed is tried again only when asked for or reached by the cursor. An answer
   // read ahead that CPP kept no prompt isn't held: CPP may store a prompt just after its request's row, and the newest
   // row is read as soon as it is listed. It is read again only when asked for, and that answer is held whatever it is.
@@ -597,8 +597,35 @@ function createPacer(input: { clock: Clock }) {
   const known = (requestID: string) => answers.has(requestID) || promptReads.has(requestID)
   const wanted = (requestID: string) =>
     !promptless(requestID) && !known(requestID) && !promptFailed.has(requestID) && !promptNone.has(requestID)
+  // Only while this terminal has the focus, as nobody opens a request in another: every open TUI read what changed for
+  // each new request of the chat it showed (task hezvctsznnse). What the held pages lack is read as the focus comes
+  // back. A terminal that doesn't tell its focus counts as having it.
+  const [focused, setFocused] = createSignal(true)
+  const onFocus = () => setFocused(true)
+  const onBlur = () => {
+    setFocused(false)
+    ahead.clear()
+  }
+  useKeyboard(onFocus)
+  renderer.on("focus", onFocus)
+  renderer.on("blur", onBlur)
+  onCleanup(() => {
+    renderer.off("focus", onFocus)
+    renderer.off("blur", onBlur)
+  })
+  createEffect(
+    on(
+      focused,
+      (focused) => {
+        const sessionID = shown()
+        const pages = sessionID === undefined ? undefined : store.chats[sessionID]?.pages
+        if (focused) for (const page of [pages?.all, pages?.misses]) if (page) readAhead(page.items, page.items[0])
+      },
+      { defer: true },
+    ),
+  )
   const readAhead = (items: readonly PacerRequest[], first?: PacerRequest) => {
-    if (state() !== "on") return
+    if (state() !== "on" || !focused()) return
     if (first && wanted(first.id)) readPrompt(first.id)
     items.forEach((item) => {
       if (item.miss && wanted(item.id)) ahead.add(item.id)
@@ -704,16 +731,11 @@ function createPacer(input: { clock: Clock }) {
     loadingMore: (sessionID: string, filter: PacerFilter) => store.chats[sessionID]?.more[filter] ?? false,
     more,
     /**
-     * The chat's Requests tab is open: its held pages keep every row read until the returned function says it closed,
-     * what changed is read ahead for them, and new requests that waited to be read are read now.
+     * The chat's Requests tab is open: its held pages keep every row read until the returned function says it closed, and
+     * new requests that waited to be read are read now.
      */
     watch(sessionID: string) {
       open.add(sessionID)
-      // Untracked: a page that changes while the tab is open is read ahead as it is applied, not by opening it again.
-      untrack(() => {
-        const pages = store.chats[sessionID]?.pages
-        for (const page of [pages?.all, pages?.misses]) if (page) readAhead(page.items, page.items[0])
-      })
       if (wait !== undefined && sessionID === shown() && state() === "on") readNew(sessionID)
       return () => {
         open.delete(sessionID)

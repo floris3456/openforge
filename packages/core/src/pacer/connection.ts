@@ -1148,7 +1148,8 @@ export const layer = Layer.effect(
     /**
      * The chats a `session` notice names, each read by its own view where one is held: at rest, or shown by a TUI. One at
      * work that none shows is only stale, and read once its run ends: its steps change it all the time, and what a step
-     * needs of its view (`PacerWarmth`) is what came after its last request.
+     * needs of its view (`PacerWarmth`) is what came after its last request. What isn't read here may still have been given
+     * its identity, which the badges read for themselves.
      */
     const changed = Effect.fnUntraced(function* (uuids: ReadonlyArray<string>) {
       const working = yield* sessions.active
@@ -1157,12 +1158,15 @@ export const layer = Layer.effect(
         link.active.add(uuid)
         const sessionID = byUuid.get(uuid)
         const chat = sessionID && chats.get(sessionID)
-        if (!chat) continue
-        chat.on = true
-        if (!chat.raw) continue
+        if (chat) chat.on = true
+        if (!chat?.raw) {
+          yield* badges.changed(uuid)
+          continue
+        }
         chat.stale = true
         if (working.has(chat.sessionID) && !(yield* lineage(chat.sessionID)).some((id) => shown.has(id))) {
           chat.passed = true
+          yield* badges.changed(uuid)
           continue
         }
         chat.read = true

@@ -69,6 +69,7 @@ const service = (origin: string | undefined, catalog: PacerModels.Catalog | unde
   const badges = Layer.succeed(
     PacerBadges.Service,
     PacerBadges.Service.of({
+      changed: () => Effect.void,
       learn: () => Effect.void,
       get: () => Effect.succeed({ items: [] }),
       forget: (sessionID) => Effect.sync(() => void forgotten.push(sessionID)),

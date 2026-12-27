@@ -32,6 +32,11 @@ export interface Interface {
    * known. Nothing without `memory.badges`.
    */
   readonly get: (sessionIDs: ReadonlyArray<SessionID>) => Effect.Effect<Pacer.Badges>
+  /**
+   * CPP named chat `uuid` as changed and nothing else reads it: one a TUI asked about that had no badge has its view read,
+   * as an identity it was just given is told that way. A badge already known stays, and costs no read.
+   */
+  readonly changed: (uuid: string) => Effect.Effect<void>
   /** Forgets the chat's badge and reads it again: its identity changed. */
   readonly forget: (sessionID: SessionID) => Effect.Effect<void>
 }
@@ -53,6 +58,8 @@ export const layer = Layer.effect(
     /** The chats a TUI asked about, by CPP's UUID: only their badges are told. */
     const asked = new Map<string, SessionID>()
     const reading = new Set<string>()
+    /** The chats that changed while their view was read: it is read once more. */
+    const again = new Set<string>()
 
     const keep = <V>(map: Map<string, V>, key: string, value: V) => {
       map.delete(key)
@@ -69,7 +76,7 @@ export const layer = Layer.effect(
     })
 
     /** Reads the chat's view for its badge, in the background; CPP knowing no such chat means it has none. */
-    const read = (uuid: string) => {
+    const read = (uuid: string): Effect.Effect<void> => {
       if (reading.has(uuid)) return Effect.void
       reading.add(uuid)
       return http.get(`/pacer/v1/sessions/${encodeURIComponent(uuid)}`, PacerWire.View, { failover: true }).pipe(
@@ -79,12 +86,21 @@ export const layer = Layer.effect(
         Effect.catch((error) => Effect.logDebug("could not read a chat's badge", { reason: error.message })),
         reads.withPermits(1),
         Effect.ensuring(Effect.sync(() => reading.delete(uuid))),
+        Effect.andThen(Effect.suspend(() => (again.delete(uuid) ? changed(uuid) : Effect.void))),
         Effect.forkIn(scope),
         Effect.asVoid,
       )
     }
 
+    const changed = Effect.fn("PacerBadges.changed")(function* (uuid: string) {
+      if (!asked.has(uuid) || badges.get(uuid) || !(yield* offered)) return
+      if (reading.has(uuid)) again.add(uuid)
+      else yield* read(uuid)
+    })
+
     return Service.of({
+      changed,
+
       learn: Effect.fn("PacerBadges.learn")(function* (uuid, item) {
         const badge = PacerWire.badge(item)
         if (badge !== undefined) yield* set(uuid.toLowerCase(), badge)

@@ -97,6 +97,17 @@ describe("SubagentCompletion", () => {
           "\n",
         ),
       )
+      const agent = {
+        kind: "subagent" as const,
+        sessionID: child,
+        childSessionID: SessionSchema.ID.make("ses_grandchild"),
+        agent: "explore",
+        description: "Audit",
+      }
+      for (const relisted of [false, true])
+        expect(
+          SubagentCompletion.formatBody("Report body", child, [...shells(7), agent], relisted, { max_items: 0 }),
+        ).toBe("Report body\n\nBackground work still running: 7 commands, 1 agent")
       expect(SubagentCompletion.formatBody("Report body", child, shells(7), false, { max_items: 6 })).toBe(
         [...five, "- shell (shell_6): bun test", "- and 1 more"].join("\n"),
       )

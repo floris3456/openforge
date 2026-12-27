@@ -77,6 +77,7 @@ export function formatBody(
   limits?: ConfigRunningWork.Info,
 ): string {
   if (!background || background.length === 0) return body
+  if (limits?.max_items === 0) return `${body}${STILL_RUNNING} ${counted(background)}`
   if (relisted) return `${body}${STILL_RUNNING} the same ${background.length} as before`
   const items = limits?.max_items ?? MAX_ITEMS
   const characters = limits?.command_characters ?? COMMAND_CHARACTERS
@@ -90,6 +91,23 @@ export function formatBody(
     )
   const more = background.length > items ? [`- and ${background.length - items} more`] : []
   return [`${body}${STILL_RUNNING}`, ...named, ...more].join("\n")
+}
+
+/** openforge: how many of each kind run, as in "7 commands, 1 agent". */
+function counted(background: ReadonlyArray<RunningBackgroundItem>) {
+  const kinds = [
+    ["shell", "command"],
+    ["subagent", "agent"],
+    ["codemode", "script"],
+    ["image", "image"],
+    ["video", "video"],
+  ] as const
+  return kinds
+    .flatMap(([kind, name]) => {
+      const count = background.filter((item) => item.kind === kind).length
+      return count === 0 ? [] : [`${count} ${name}${count === 1 ? "" : "s"}`]
+    })
+    .join(", ")
 }
 
 /** One running background item as a list line, naming the session it runs in when that is not `owner`. */

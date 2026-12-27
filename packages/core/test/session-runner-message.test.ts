@@ -11,6 +11,7 @@ import { Agent } from "@opencode/core/agent"
 import { Shell } from "@opencode/schema/shell"
 import { Location } from "@opencode/schema/location"
 import { AbsolutePath } from "@opencode/schema/schema"
+import { SummaryText } from "@opencode/util/summary-text"
 import { DateTime } from "effect"
 import path from "path"
 import { pathToFileURL } from "url"
@@ -257,6 +258,41 @@ Recent work
         },
       ],
     ])
+  })
+
+  // Workspace task xf0ws7pa7dy4: the summary's writer reads this wrapper and often copies it.
+  test("sends a stored summary as it is, markers and all, and the wrapper it stands in is what SummaryText removes", () => {
+    const checkpoint = (summary: string, metadata?: Record<string, unknown>) =>
+      toLLMMessages(
+        [
+          SessionMessage.Compaction.make({
+            id: id("compaction"),
+            type: "compaction",
+            status: "completed",
+            reason: "auto",
+            summary,
+            metadata,
+            time: { created },
+          }),
+        ],
+        model,
+      )
+        .flatMap((message) => [...message.content])
+        .flatMap((part) => (part.type === "text" ? [part.text] : []))
+        .join("")
+
+    expect(checkpoint("<summary>\n## Objective\n- Ship it.\n</summary>")).toContain(
+      "\n<summary>\n<summary>\n## Objective\n- Ship it.\n</summary>\n</summary>\n",
+    )
+    expect(SummaryText.clean(checkpoint("## Objective\n- Ship it.", { unverified: true }))).toBe(
+      "## Objective\n- Ship it.",
+    )
+    const shell = { kind: "shell", sessionID: "ses_parent", shellID: "sh_dev", command: "bun dev" }
+    const child = { id: "ses_child", agent: "explore", title: "Search", status: "running" }
+    for (const lists of [{ background: [shell] }, { subagents: [child] }, { background: [shell], subagents: [child] }]) {
+      const copied = SummaryText.clean(checkpoint("## Objective\n- Ship it.", { unverified: true, ...lists }))
+      expect(copied).toStartWith("## Objective\n- Ship it.\n\n<")
+    }
   })
 
   test("leaves out the recent context of a checkpoint that kept none", () => {

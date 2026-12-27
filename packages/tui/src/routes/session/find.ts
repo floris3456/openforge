@@ -1,5 +1,6 @@
 import type { SessionMessageInfo } from "@opencode/client"
 import type { LineInfo, TextChunk } from "@opentui/core"
+import { SummaryText } from "@opencode/util/summary-text"
 import { stringWidth } from "../../util/string-width"
 import { resolvePart, type SessionRow } from "./rows"
 
@@ -20,7 +21,13 @@ export function findParts(rows: readonly SessionRow[], message: (messageID: stri
       if (item?.type !== "compaction") return []
       // CompactionMessage renders the trimmed summary, or the error of a compaction that failed but was not cancelled.
       const text = (
-        item.status !== "failed" ? item.summary : item.error.type === "aborted" ? "" : item.error.message
+        item.status === "completed"
+          ? SummaryText.clean(item.summary)
+          : item.status === "running"
+            ? item.summary
+            : item.error.type === "aborted"
+              ? ""
+              : item.error.message
       ).trim()
       return text ? [{ messageID: item.id, partID: "message", text }] : []
     }

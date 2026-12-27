@@ -14,6 +14,7 @@ import { ClientError } from "@opencode/client/promise"
 import { Event } from "@opencode/schema/event"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { EarlierMessages } from "@opencode/util/earlier-messages"
+import { SummaryText } from "@opencode/util/summary-text"
 import { blockerStatus, pickBlockerView } from "./session-data"
 import { writeSessionOutput } from "./stream"
 import { createFragmentReconciler, fragmentRef, type FragmentReconciler } from "./stream-v2.fragment"
@@ -855,8 +856,9 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       }
       const fragment = { messageID: message.id, partID: "compaction:summary" }
       const show = render || message.status === "running"
-      const earlier = message.status === "completed" ? EarlierMessages.split(message.summary) : undefined
-      const summary = earlier?.summary ?? message.summary
+      const shown = message.status === "completed" ? SummaryText.clean(message.summary) : message.summary
+      const earlier = message.status === "completed" ? EarlierMessages.split(shown) : undefined
+      const summary = earlier?.summary ?? shown
       state.fragments.project(fragment, summary, show)
       if (!show) return
       write([

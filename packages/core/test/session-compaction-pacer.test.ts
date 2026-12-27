@@ -59,6 +59,8 @@ interface Seen {
 const key = "test-client-key"
 const ownSummary = "## Objective\n- openforge's own summary"
 const cppSummary = "The user planned a dark mode; the assistant gave the plan."
+/** A tool call written out as text, as a cheaper model answered in place of a summary on 27 December 2026. */
+const callAsText = '<｜DSML｜ calls>\n<｜DSML｜ invoke name="subagent">\n</｜DSML｜ invoke>\n</｜DSML｜ calls>'
 const fake = {
   seen: [] as Seen[],
   /** How CLIProxyPacer answers `/v1/responses/compact`. */
@@ -74,6 +76,9 @@ const fake = {
    * summary, numbered, as CLIProxyPacer does (`compaction_users.rs`).
    */
   users: false,
+  /** What CLIProxyPacer's readable answer holds of each model, `cppSummary` when not given, and what openforge's own. */
+  wrote: {} as Record<string, string>,
+  own: ownSummary,
   /** The model whose own requests (openforge's summaries) CLIProxyPacer refuses. */
   refused: undefined as string | undefined,
   /** Resolves when a `/responses/compact` request arrives. */
@@ -199,7 +204,7 @@ const server = Bun.serve({
         role: "user",
         id: "msg_cpa_compact_1",
         status: "completed",
-        content: [{ type: "input_text", text: `Context summary from previous turns:\n${cppSummary}${users}` }],
+        content: [{ type: "input_text", text: `Context summary from previous turns:\n${fake.wrote[String(body.model)] ?? cppSummary}${users}` }],
       }
       return Response.json(
         {
@@ -217,7 +222,7 @@ const server = Bun.serve({
     if (url.pathname === "/v1/responses")
       return sse([
         ["response.output_item.added", { type: "response.output_item.added", item: { type: "message", id: "msg_1" } }],
-        ["response.output_text.delta", { type: "response.output_text.delta", item_id: "msg_1", delta: ownSummary }],
+        ["response.output_text.delta", { type: "response.output_text.delta", item_id: "msg_1", delta: fake.own }],
         [
           "response.completed",
           { type: "response.completed", response: { id: "resp_1", usage: { input_tokens: 400, output_tokens: 20 } } },
@@ -235,7 +240,7 @@ const server = Bun.serve({
         ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
         [
           "content_block_delta",
-          { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: ownSummary } },
+          { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: fake.own } },
         ],
         ["content_block_stop", { type: "content_block_stop", index: 0 }],
         ["message_delta", { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 20 } }],
@@ -371,6 +376,8 @@ const reset = (next: PacerSummaries.Decision = { by: "cliproxypacer" }) => {
   fake.header = "warm; model=kimi-e2e; writer=server"
   fake.users = false
   fake.refused = undefined
+  fake.wrote = {}
+  fake.own = ownSummary
   fake.arrived = Promise.withResolvers<void>()
   fake.views.clear()
   plans.length = 0
@@ -1583,6 +1590,76 @@ it.effect("a summary CLIProxyPacer streams shows as it is written; its whole ans
     })
     const body = compactions()[0]!.body
     expect({ ...body, prompt_cache_key: "" }).toEqual({ ...asked, prompt_cache_key: "" })
+  }),
+)
+
+// Workspace task xf0ws7pa7dy4: the writer reads the last summary inside a wrapper and often copies it.
+it.effect("a summary comes in without the wrapper its writer copied, whoever wrote it, and shows none meanwhile", () =>
+  Effect.gen(function* () {
+    const text = "## Objective\n- Ship it."
+    const run = yield* streamed("stream-wrapped", [
+      begins("kimi-e2e"),
+      piece("<summ"),
+      piece("ary>\n## Objective\n- Ship"),
+      piece(" it.\n</sum"),
+      piece("mary>"),
+      whole(`<summary>\n${text}\n</summary>`, { model: "kimi-e2e", cold: false, writer: "server" }),
+    ])
+    const { texts, record: stream } = yield* run.told
+    expect(texts).toEqual([text])
+    expect(stream.summary).toBe(text)
+    const written = Effect.fnUntraced(function* (name: string, by: PacerSummaries.Decision) {
+      reset(by)
+      fake.users = true
+      fake.wrote = { "kimi-e2e": `<conversation-checkpoint>\n<summary>\n${text}\n</summary>` }
+      fake.own = `<template>\n${text}\n</template>`
+      const { session, context } = yield* chat(name, kimi)
+      yield* (yield* SessionCompaction.Service).compact({
+        reason: "auto",
+        context,
+        estimate: { measured: 190_000, estimated: 0 },
+      })
+      return (yield* record(session.id)).summary
+    })
+    expect(yield* written("wrapped-server", { by: "cliproxypacer" })).toStartWith(
+      `${text}\n\n<earlier-user-messages>\n<message n="1">Plan a dark mode.</message>`,
+    )
+    expect(yield* written("wrapped-own", { by: "openforge" })).toBe(text)
+  }),
+)
+
+it.effect("a tool call in place of a summary counts as failed: the next one writes it", () =>
+  Effect.gen(function* () {
+    const compaction = yield* SessionCompaction.Service
+    // No picks: openforge writes it, on the chat's own model.
+    reset()
+    fake.users = true
+    fake.wrote = { "kimi-e2e": callAsText }
+    const alone = yield* chat("call-alone", kimi)
+    yield* compaction.compact({
+      reason: "auto",
+      context: alone.context,
+      estimate: { measured: 190_000, estimated: 0 },
+    })
+    expect(yield* record(alone.session.id)).toMatchObject({
+      summary: ownSummary,
+      writer: { by: "openforge", fallback: "no readable summary" },
+    })
+    // Picks: the next one, and the first isn't asked again.
+    reset()
+    fake.wrote = { "kimi-e2e-mini": `<summary>\n${callAsText}\n</summary>` }
+    const picks = yield* chat("call-picks", kimi)
+    yield* compaction.compact({
+      reason: "move",
+      context: picks.context,
+      models: [pacerRef("kimi-e2e-mini"), pacerRef("kimi-e2e")],
+    })
+    expect(compactions().map((item) => item.body.model)).toEqual(["kimi-e2e-mini", "kimi-e2e"])
+    expect(own()).toEqual([])
+    expect((yield* record(picks.session.id)).summary).toBe(cppSummary)
+    expect(tried(yield* writings(picks.session.id)).at(-1)).toMatchObject({
+      after: { model: pacerRef("kimi-e2e-mini"), reason: "Compaction produced no summary" },
+    })
   }),
 )
 

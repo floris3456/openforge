@@ -2,6 +2,7 @@ import type { SessionMessageCompaction } from "@opencode/client/promise"
 import { Card } from "@opencode/ui/card"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { EarlierMessages } from "@opencode/util/earlier-messages"
+import { SummaryText } from "@opencode/util/summary-text"
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js"
 import { BasicTool } from "../components/basic-tool"
 import { LinkedText } from "../components/linked-text"
@@ -38,11 +39,15 @@ export function CompactionMessage(props: { message: SessionMessageCompaction; er
   const i18n = useI18n()
 
   // The earlier messages CLIProxyPacer keeps after its summary show as lists below it (spec checkpoint, section 5).
-  const earlier = createMemo(() =>
-    props.message.status === "completed" ? EarlierMessages.split(props.message.summary) : undefined,
-  )
+  const shown = createMemo(() => {
+    if (props.message.status === "failed") return ""
 
-  const summary = () => (props.message.status === "failed" ? "" : (earlier()?.summary ?? props.message.summary))
+    return props.message.status === "completed" ? SummaryText.clean(props.message.summary) : props.message.summary
+  })
+
+  const earlier = createMemo(() => (props.message.status === "completed" ? EarlierMessages.split(shown()) : undefined))
+
+  const summary = () => earlier()?.summary ?? shown()
 
   const error = () => {
     if (props.message.status !== "failed") return ""

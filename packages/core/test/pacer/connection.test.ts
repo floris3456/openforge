@@ -1661,6 +1661,51 @@ describe("PacerConnection notices", () => {
       }),
   )
 
+  it.effect("a notice that names a chat without a badge has its view read for it once, at work or never opened", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* SubscriptionRef.set(h.catalog, memoryCatalog(0, false, true))
+      yield* online(h)
+      // One at work that no TUI shows, one a TUI only lists, and one no TUI asked about.
+      const [working, listed, unasked] = [yield* chat(h), yield* chat(h), yield* chat(h)]
+      const view = (id: SessionID, fields: Record<string, unknown>) => {
+        const uuid = PacerSessionID.make(id)
+        h.cpp.views.set(uuid, { ...chatView(uuid, h.cpp.time()), agent_identity: null, agent_badge: null, ...fields })
+      }
+      for (const id of [working, listed, unasked]) view(id, {})
+      yield* step(h, working)
+      yield* ask(h, working)
+      h.execution.active.add(working)
+      const held = () => h.badges.get([working, listed])
+      yield* held()
+      yield* until("asked about", () => seen(h, viewPath(listed)).length === 1)
+      const none = [working, listed].map((sessionID) => ({ sessionID, badge: null }))
+      yield* settle(h)
+      expect(yield* held()).toEqual({ items: none })
+      const scheme = { hue: 150, level: 1, opposite: false, background: "#2f8a52", subject: "#e6ffef" }
+      for (const id of [working, listed, unasked]) view(id, { agent_identity: "k3m9x2v7p0qa", agent_badge: { scheme } })
+      const from = [working, listed].map((id) => seen(h, viewPath(id)).length)
+      h.published.length = 0
+      const notice = () =>
+        h.cpp.notice("session", {
+          keys: [1],
+          sessions: [working, listed, unasked].map((id) => ({ key: 1, session: PacerSessionID.make(id) })),
+          at: 1,
+        })
+      notice()
+      const told = () => h.published.filter((event) => event.type === "pacer.badge.updated")
+      yield* until("both told", () => told().length === 2)
+      const badge = { background: "#2f8a52", hue: 150 }
+      expect(yield* held()).toEqual({ items: [working, listed].map((sessionID) => ({ sessionID, badge })) })
+      // Known now: the next notice reads nothing.
+      notice()
+      yield* settle(h)
+      expect([working, listed].map((id) => seen(h, viewPath(id)).length)).toEqual(from.map((reads) => reads + 1))
+      expect(seen(h, viewPath(unasked))).toHaveLength(0)
+      expect(seen(h, "/pacer/v1/sessions")).toHaveLength(0)
+    }),
+  )
+
   // Found live on 2026-11-08 (run/evidence/cpp-usage-meters/live-2): a chat switched to another model without a step
   // kept its old model's next use, and the Usage section showed that provider's accounts as where it moves.
   it.effect("drops a merged view's next use and forced move when the list names another model or account", () =>

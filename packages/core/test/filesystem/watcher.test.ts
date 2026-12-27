@@ -5,6 +5,7 @@ import fs from "fs/promises"
 import path from "path"
 import { Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, References, Schedule, Stream } from "effect"
 import { Config } from "@opencode/core/config"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -960,6 +961,10 @@ function provide(
     LayerNode.group([PluginSupervisor.node, LocationWatcher.node, LocationWatcherPolicy.node, Bus.node, Config.node]),
     [
       Config.node.replace(config),
+      // openforge: a chat's execution reads global config (`running_work`), whose own watches and timers aren't what is tested.
+      ConfigGlobal.node.replace(
+        Layer.effect(ConfigGlobal.Service, Config.Service).pipe(Layer.provide(Config.testLayer())),
+      ),
       // Its own reads the base settings, with watches of their own.
       PushRelays.node.replace(PushRelays.fixed(PushRelays.defaults)),
       Location.node.replace(locationLayer),

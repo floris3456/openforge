@@ -7,6 +7,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { Database } from "@opencode/core/database/database"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { Form } from "@opencode/core/form"
@@ -420,6 +421,10 @@ describe("LocationActivity eviction", () => {
           LocationActivity.node,
         ]),
         [
+          // openforge: a chat's execution reads global config (`running_work`), whose own watches and timers aren't what is tested.
+          ConfigGlobal.node.replace(
+            Layer.effect(ConfigGlobal.Service, Config.Service).pipe(Layer.provide(Config.testLayer())),
+          ),
           LocationServiceMap.node.replace(
             makeGlobalNode({
               service: LocationServiceMap.Service,

@@ -651,3 +651,31 @@ test("links URLs in user messages without swallowing punctuation or mentions", a
     "set it up on this pc https://github.com/Hona/mesh, then compare @src/a.ts with (https://opencode.ai/docs).",
   )
 })
+
+// The workspace's spec `docs/specs/replies-to-person.md`.
+test("shows each reply for the person with its label in front of its line", async ({ mount }, info) => {
+  const timeline = await mount("current-session-timeline-rows--replies-for-the-person")
+  const labels = timeline.locator('[data-slot="text-part-label"]')
+
+  await expect(labels).toHaveText(["Done", "Look", "Decision", "Question", "Blocked"])
+  await expect(timeline).not.toContainText("[person")
+  await timeline.screenshot({ path: info.outputPath("labels.png") })
+
+  const colors = await labels.evaluateAll((all) => all.map((label) => getComputedStyle(label).color))
+  expect(new Set(colors).size).toBe(5)
+
+  // The line runs beside its label, on the same row.
+  const [label, line] = await Promise.all([
+    labels.first().boundingBox(),
+    timeline.getByText("The hall is finished").boundingBox(),
+  ])
+
+  expect(Math.abs(label!.y + label!.height / 2 - (line!.y + line!.height / 2))).toBeLessThan(2)
+})
+
+test("shows a reply as it was written while replies for the person are off", async ({ mount }) => {
+  const timeline = await mount("current-session-timeline-rows--replies-for-the-person", { args: { labels: false } })
+
+  await expect(timeline).toContainText("[person: question] Which wood for the floor?")
+  await expect(timeline.locator('[data-slot="text-part-label"]')).toHaveCount(0)
+})

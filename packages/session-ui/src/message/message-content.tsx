@@ -1237,8 +1237,11 @@ export function AssistantTextContent(props: {
   // read a header is dropped.
   const shown = createMemo((): ReturnType<typeof ReplyHeader.shown> => {
     const first = props.message.content.find((item) => item.type === "text" && item.text.trim() !== "")
+
     if (first?.type !== "text" || first.text !== props.text) return { text: props.text }
+
     if (data.flags && !data.flag("replies_to_person")) return { text: props.text }
+
     return ReplyHeader.shown(props.text, {
       top: data.store.session.find((item) => item.id === data.sessionID)?.parentID === undefined,
       writing: props.message.time.completed === undefined,

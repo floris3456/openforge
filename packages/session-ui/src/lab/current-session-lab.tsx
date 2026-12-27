@@ -101,6 +101,7 @@ export function CurrentSessionTimelineLab(props: {
   turnDiffs?: boolean
   turnDiff?: TurnDiffSource
   readMedia?: ReadMediaUrlFn
+  flags?: Readonly<Record<string, boolean>>
 }) {
   // Inline page documents rebuild their messages on every prop read, and the timeline projection keys text by identity.
   const document = createMemo(() => props.document)
@@ -139,7 +140,12 @@ export function CurrentSessionTimelineLab(props: {
         <Show when={revision()} keyed>
           {(revision) => (
             <div data-lab-revision={revision}>
-              <CurrentSessionProviders document={document()} readMedia={props.readMedia} turnDiff={props.turnDiff}>
+              <CurrentSessionProviders
+                document={document()}
+                flags={props.flags}
+                readMedia={props.readMedia}
+                turnDiff={props.turnDiff}
+              >
                 <SessionTimeline
                   document={document()}
                   presentation={props.presentation}

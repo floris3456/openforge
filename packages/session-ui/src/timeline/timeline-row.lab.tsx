@@ -133,6 +133,45 @@ export const ResponseSpeed = {
   ),
 }
 
+export const RepliesForThePerson = {
+  args: { labels: true, writing: false },
+  render: (args: { labels: boolean; writing: boolean }) => (
+    <CurrentSessionTimelineLab
+      title="Replies for the person"
+      description="Each reply opens with a header, which shows as its label."
+      width="560px"
+      flags={{ replies_to_person: args.labels }}
+      document={{
+        sessionID: CURRENT_SESSION_ID,
+        status: { type: args.writing ? "busy" : "idle" },
+        diffs: [],
+        messages: REPLIES.flatMap((text, index): SessionMessageInfo[] => [
+          { id: `msg_ask_${index}`, type: "user", text: "How far is it?", time: { created: LAB_TIME + index * 1000 } },
+          {
+            id: `msg_reply_${index}`,
+            type: "assistant",
+            agent: "build",
+            model: LAB_MODEL,
+            content: [{ type: "text", text }],
+            time: {
+              created: LAB_TIME + index * 1000 + 100,
+              completed: args.writing && index === REPLIES.length - 1 ? undefined : LAB_TIME + index * 1000 + 200,
+            },
+          },
+        ]),
+      }}
+    />
+  ),
+}
+
+const REPLIES = [
+  "[person: done] The hall is finished, and all four pictures are in it.",
+  "[person: look] The first picture of the hall is there, with the light from the left; the other three rooms follow as soon as the doors are in.\n\nNothing waits for you.",
+  "[person: decision] Two ways to store the pictures; I'd take the first.\n\n1. One folder for each room.\n2. One folder for all.",
+  "[person: question] Which wood for the floor?",
+  "[person: blocked]\n\n- The door's file is missing.\n- Nothing else is left to do.",
+]
+
 function AgentReasoningLab(props: { mode: ReasoningMode; reasoning: string; tool: boolean; text: string }) {
   const content = createMemo(
     () =>

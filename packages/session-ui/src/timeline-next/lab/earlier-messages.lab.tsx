@@ -34,7 +34,13 @@ const kept = {
   others: [otherMessages],
 }
 
-type KeptArgs = { lists: keyof typeof kept; reason: "auto" | "manual"; timeline: "current" | "next" }
+type KeptArgs = {
+  lists: keyof typeof kept
+  reason: "auto" | "manual"
+  timeline: "current" | "next"
+  /** The summary, in place of the document's own. */
+  summary?: string
+}
 
 export const AfterSummary = {
   args: { lists: "both", reason: "manual", timeline: "next" } satisfies KeptArgs,
@@ -50,7 +56,11 @@ export const AfterSummary = {
           ...compactionManualDocument,
           messages: compactionManualDocument.messages.map((message) =>
             message.type === "compaction" && message.status === "completed"
-              ? { ...message, reason: args.reason, summary: [message.summary, ...kept[args.lists]].join("\n\n") }
+              ? {
+                  ...message,
+                  reason: args.reason,
+                  summary: [args.summary ?? message.summary, ...kept[args.lists]].join("\n\n"),
+                }
               : message,
           ),
         }) satisfies SessionDocument,

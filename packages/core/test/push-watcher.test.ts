@@ -319,6 +319,7 @@ describe("PushWatcher", () => {
         key: `${parentID}/${first.reply.messageID}`,
         title: "Fix the login bug",
         body: "Two ways, I'd take the first",
+        attention: true,
         data: {
           label: "decision",
           outcome: "succeeded",
@@ -329,6 +330,7 @@ describe("PushWatcher", () => {
         },
       })
       expect(sent[1]).toMatchObject({ id: second.reply.messageID, kind: "look", body: "Look" })
+      expect(sent[1].attention).toBeFalsy()
 
       yield* bus.publish(SessionEvent.InboxEnqueued, {
         sessionID: parentID,

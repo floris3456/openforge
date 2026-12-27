@@ -11,6 +11,7 @@ import { compileRequest, TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
@@ -26,6 +27,7 @@ import { Model } from "@opencode/core/model"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
+import { PacerTools } from "@opencode/core/pacer/tools"
 import { PacerWarmth } from "@opencode/core/pacer/warmth"
 import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
@@ -42,6 +44,7 @@ import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionMessage } from "@opencode/core/session/message"
+import { PersonHeaders } from "@opencode/core/session/person-headers"
 import { SessionPromptStart } from "@opencode/core/session/prompt-start"
 import { PromptStartTable, PromptSystemTable, PromptToolsTable } from "@opencode/core/session/prompt-start.sql"
 import { SessionRunCoordinator } from "@opencode/core/session/run-coordinator"
@@ -53,9 +56,9 @@ import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { Skill } from "@opencode/core/skill"
 import { Snapshot } from "@opencode/core/snapshot"
 import { Tool } from "@opencode/core/tool"
-import { Document, Info } from "@opencode/schema/config"
+import { Document, Info, type Entry } from "@opencode/schema/config"
 import { Provider } from "@opencode/schema/provider"
-import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { and, eq, sql } from "drizzle-orm"
@@ -148,6 +151,21 @@ const catalogs = Layer.succeed(
 const client = Layer.fresh(MemoryClient.layer).pipe(
   Layer.provide(Layer.fresh(PacerHttp.layer).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(endpoints))),
 )
+/** The global config, and whether every chat's list holds the board's `task` tool, which a test sets and puts back. */
+const outside: { entries: Entry[]; project?: boolean } = { entries: [] }
+const pacerTools = makeGlobalNode({
+  service: PacerTools.Service,
+  layer: Layer.effect(
+    PacerTools.Service,
+    Effect.map(PacerTools.Service, (real) =>
+      PacerTools.Service.of({
+        ...real,
+        holds: (sessionID, name) => (name === "task" ? outside.project : undefined) ?? real.holds(sessionID, name),
+      }),
+    ),
+  ).pipe(Layer.provide(PacerTools.layer)),
+  deps: [PacerEndpoint.node, PacerHttp.node, PacerModels.node, Bus.node, KV.node],
+})
 const echo = {
   name: "echo",
   description: "Echo text",
@@ -180,6 +198,10 @@ const replacements: LayerNode.Replacements = [
   ReferenceInstructions.node.replace(Layer.mock(ReferenceInstructions.Service, none)),
   Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
   Config.node.replace(Layer.succeedContext(configs)),
+  ConfigGlobal.node.replace(
+    Layer.succeed(ConfigGlobal.Service, { ...config, entries: () => Effect.sync(() => outside.entries) }),
+  ),
+  PacerTools.node.replace(pacerTools),
   Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
   PluginSupervisor.node.replace(Layer.empty),
   Plugin.node.replace(Layer.mock(Plugin.Service, { awaitActivation: Effect.void })),
@@ -1286,6 +1308,91 @@ describe("SessionPromptStart: a cold point takes the instructions as they are th
 
 // openforge (task 2hgt965q1ket): a warm chat's pictures are never cut, so its cached prefix holds however many it has;
 // they are cut only at its cold points, or while warm only once the request is over its provider's published limits.
+// The workspace's spec `docs/specs/replies-to-person.md`: a top-level chat in a project is told which headers reach the
+// person. A chat that already ran hears of them where its start is recorded anew, so no cache is read in twice for it.
+describe("SessionPromptStart: the headers of a reply for the person", () => {
+  const on = [new Document({ type: "document", info: new Info({ experimental: { replies_to_person: true } }) })]
+  const inProject = <A, E, R>(test: Effect.Effect<A, E, R>) =>
+    Effect.sync(() => {
+      outside.project = true
+    }).pipe(
+      Effect.andThen(test),
+      Effect.ensuring(
+        Effect.sync(() => {
+          outside.entries = []
+          delete outside.project
+        }),
+      ),
+    )
+  const all = (request: LLMRequest | undefined) => JSON.stringify([request?.system, request?.messages])
+  const told = (request: LLMRequest | undefined) => startOf(request).includes("[person: look]")
+
+  it.live(
+    "are in a new chat's start, and in none of a subagent's, a chat outside a project or with the switch off",
+    () =>
+      inProject(
+        Effect.gen(function* () {
+          const off = yield* setup()
+          yield* off.prompt("one")
+          expect(all(off.requests()[0])).not.toContain("[person:")
+          outside.entries = on
+          const lead = yield* setup()
+          yield* lead.prompt("one")
+          expect(told(lead.requests()[0])).toBe(true)
+          const child = yield* setup({ parent: lead.sessionID })
+          yield* child.prompt("one")
+          expect(all(child.requests()[0])).not.toContain("[person:")
+          outside.project = false
+          const elsewhere = yield* setup()
+          yield* elsewhere.prompt("one")
+          expect(all(elsewhere.requests()[0])).not.toContain("[person:")
+        }),
+      ),
+  )
+
+  for (const model of ["fake-model", "claude-opus-5-6"])
+    it.live(`reach a running chat on ${model} with its next compaction, every byte before it unchanged`, () =>
+      inProject(
+        Effect.gen(function* () {
+          const h = yield* setup({
+            model: Model.Ref.make({ providerID: Provider.ID.make("fake"), id: Model.ID.make(model) }),
+          })
+          const ask = (text: string) =>
+            h.llm.push(TestLLM.text(`Re: ${text}`, `re-${text}`)).pipe(Effect.andThen(h.prompt(text)))
+          yield* ask("one")
+          outside.entries = on
+          yield* ask("two")
+          yield* ask("three")
+          const [one, two, three] = h.requests()
+          expect([startOf(two), startOf(three)]).toEqual([startOf(one), startOf(one)])
+          expect(all(three)).not.toContain("[person:")
+          expect(yield* h.reminders()).toEqual([])
+          yield* h.compact
+          yield* ask("four")
+          yield* ask("five")
+          const [four, five] = h.requests().slice(-2)
+          expect(told(four)).toBe(true)
+          expect(startOf(five)).toBe(startOf(four))
+        }),
+      ),
+    )
+
+  it.live("are taken back in words when the switch goes off, the start unchanged", () =>
+    inProject(
+      Effect.gen(function* () {
+        outside.entries = on
+        const h = yield* setup()
+        yield* h.prompt("one")
+        outside.entries = []
+        yield* h.prompt("two")
+        const [one, two] = h.requests()
+        expect(startOf(two)).toBe(startOf(one))
+        expect(JSON.stringify(two?.messages)).toContain(PersonHeaders.gone)
+      }),
+    ),
+  )
+})
+
 describe("SessionPromptStart: a chat's pictures", () => {
   const MiB = 1024 * 1024
   /** Each user prompt `n` carries a picture of 9 MiB, as a hook puts it in the step's messages. */

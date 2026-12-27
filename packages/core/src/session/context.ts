@@ -1,12 +1,14 @@
 export * as SessionContext from "./context.js"
 
 import type { Message } from "@opencode/ai/effect"
+import { App } from "../app.js"
 import { Model } from "../model.js"
 import { Permission } from "../permission.js"
 import { Context, Effect, Layer, Option } from "effect"
 import { Agent } from "../agent.js"
 import { Config } from "../config.js"
 import { ConfigAgentSources } from "../config/agent-sources.js"
+import { ConfigGlobal } from "../config/global.js"
 import { ImageBank } from "../image/bank.js"
 import type { ImageFit } from "../image/fit.js"
 import type { CodeModeCatalog } from "../codemode/catalog.js"
@@ -52,9 +54,12 @@ import { SessionPlaceInstructions } from "./place-instructions.js"
 
 import { AgentNotFoundError } from "./error.js"
 import { SessionHistory } from "./history.js"
+import { PersonReplies } from "./execution/person-replies.js"
 import { InstructionEntry } from "./instruction-entry.js"
+import { InstructionState } from "./instruction-state.js"
 import { SessionMessage } from "./message.js"
 import { SessionModelRequest } from "./model-request.js"
+import { PersonHeaders } from "./person-headers.js"
 import { SessionPromptStart } from "./prompt-start.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
@@ -160,6 +165,7 @@ const layer = Layer.effect(
     const leads = yield* Effect.serviceOption(PacerLeads.Service)
     const pacerProject = yield* PacerProject.Service
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
+    const repliesToPerson = yield* PersonReplies.enabled
     const images = (model: SessionRunnerModel.Resolved) => ImageBank.applies(Option.some(config), model)
     const services = yield* CodeModeTool.services
     const api = yield* CodeModeApi.Service
@@ -281,6 +287,29 @@ const layer = Layer.effect(
       return PacerOffer.catalog(catalog, hidden)
     })
 
+    /**
+     * openforge: what the chat is told of headers for the person. A chat that wasn't told and whose recorded start still
+     * holds hears of them at its next cold point.
+     */
+    const personHeaders = Effect.fnUntraced(function* (
+      session: SessionSchema.Info,
+      agent: Agent.ID,
+      resolved: SessionRunnerModel.Resolved | undefined,
+    ) {
+      if (session.parentID !== undefined) return Instructions.empty
+      const project = pacerTools.holds(session.id, "task")
+      if (project === false || !(yield* repliesToPerson)) return PersonHeaders.instructions(false)
+      const state = yield* InstructionState.row(db, session.id)
+      if (state?.initial_values[PersonHeaders.key] ?? state?.current_values[PersonHeaders.key])
+        return PersonHeaders.instructions(true)
+      if (project === undefined) return Instructions.empty
+      const recorded =
+        Option.isSome(starts) && resolved !== undefined
+          ? yield* starts.value.recorded(SessionPromptStart.chat(session.id, agent, resolved))
+          : undefined
+      return recorded === undefined ? PersonHeaders.instructions(true) : Instructions.empty
+    })
+
     // openforge: a selection's model, and whether its step is at a cold point, worked out once in `select` for its list
     // read there, its step's `cold` and its `load`.
     const resolvedFor = new WeakMap<Selection, SessionRunnerModel.Resolved>()
@@ -400,7 +429,11 @@ const layer = Layer.effect(
           pins,
           ...(variant === undefined ? {} : { variant }),
         })
-        .pipe(Effect.map((tools) => SubagentQuestions.tools(session, tools, Config.latest(configured, "question")?.main_chats)))
+        .pipe(
+          Effect.map((tools) =>
+            SubagentQuestions.tools(session, tools, Config.latest(configured, "question")?.main_chats),
+          ),
+        )
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
         {
@@ -435,6 +468,7 @@ const layer = Layer.effect(
           loaded.discovery,
           loaded.builtins,
           SubagentQuestions.instructions(session, pacerTools.holds(session.id, "task") === true),
+          yield* personHeaders(session, agent.info.id, resolved),
           loaded.cwd,
           loaded.entries,
           // Last: it changes whenever the user switches agents, so the sources above stay cached.
@@ -521,7 +555,9 @@ export const node = makeLocationNode({
   layer,
   deps: [
     Agent.node,
+    App.node,
     ConfigAgentSources.node,
+    ConfigGlobal.node,
     CodeModeAgents.node,
     CodeModeApi.node,
     Config.node,

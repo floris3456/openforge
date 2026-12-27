@@ -289,12 +289,7 @@ for (const timeline of ["current", "next"])
       const title = "TheorySnap planner handoff summary: 27 Dec 2026, about 12:42 CET (unverified; check what matters)"
 
       const component = await mount("timeline-earlier-messages--after-summary", {
-        args: {
-          lists: "person",
-          reason,
-          timeline,
-          summary: `<summary>\n## ${title}\n\n- **Goal:** every card has its picture.\n- **Next:** the map of the harbour.\n</summary>`,
-        },
+        args: { lists: "person", reason, timeline, marked: true },
       })
 
       const message = component.locator('[data-component="session-compaction-message"]')

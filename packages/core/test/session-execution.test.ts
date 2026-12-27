@@ -41,6 +41,7 @@ import { Environment } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
+import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
 import { Permission } from "@opencode/core/permission"
 import { Tool } from "@opencode/core/tool"
@@ -303,6 +304,90 @@ describe("SessionExecution lifecycle", () => {
       expect(yield* execution.isActive(sessionID)).toBe(false)
     }),
   )
+
+  describe("a turn whose folder's machine can't be reached", () => {
+    const pause = (ms: number) => Effect.promise(() => Bun.sleep(ms))
+    const waiting = Effect.fnUntraced(function* (sessionID: Session.ID) {
+      const database = yield* Database.Service
+      yield* seedSessions(database, [sessionID])
+      const back = yield* Deferred.make<void>()
+      const drained: SessionRunner.Position[] = []
+      const build = Effect.fnUntraced(function* (scope: Scope.Closeable) {
+        const context = yield* buildExecution(
+          scope,
+          (input) => Effect.sync(() => void drained.push(input.at!)),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { back },
+        )
+        return {
+          execution: Context.get(context, SessionExecution.Service),
+          continuity: Context.get(context, SessionContinuity.Service),
+          restart: Context.get(context, SessionRestart.Service),
+        }
+      })
+      const scope = yield* Scope.fork(yield* Effect.scope)
+      const service = yield* build(scope)
+      yield* service.execution.wake(sessionID)
+      const rests = Effect.map(service.continuity.status, (status) => status.rested.includes(sessionID))
+      for (let tries = 0; tries < 1_000 && !(yield* rests); tries++) yield* pause(5)
+      expect(yield* rests).toBe(true)
+      return { database, back, drained, build, scope, ...service }
+    })
+
+    it.effect("waits for it at rest, and goes on once it is back", () =>
+      Effect.gen(function* () {
+        const sessionID = Session.ID.make("ses_away_woken")
+        const { database, back, drained, execution, continuity } = yield* waiting(sessionID)
+        expect((yield* claims(database))[sessionID]).toBe(true)
+        // A switch isn't held up by it, and what comes back while the service rests starts no turn.
+        expect((yield* continuity.pause()).paused).toBe(true)
+        yield* Deferred.succeed(back, undefined)
+        yield* pause(50)
+        expect(drained).toEqual([])
+        yield* continuity.resume
+        yield* execution.awaitIdle(sessionID)
+        expect(drained).toEqual([{ _tag: "Fresh", forced: false }])
+        const store = yield* SessionStore.Service
+        expect((yield* store.get(sessionID))?.outcome).toBe("completed")
+        expect((yield* claims(database))[sessionID]).toBe(false)
+      }),
+    )
+
+    it.effect("begins in the next process when this one stops meanwhile", () =>
+      Effect.gen(function* () {
+        const sessionID = Session.ID.make("ses_away_stopped")
+        const { database, back, drained, build, scope } = yield* waiting(sessionID)
+        yield* Scope.close(scope, Exit.void)
+        expect((yield* claims(database))[sessionID]).toBe(true)
+        const next = yield* build(yield* Scope.fork(yield* Effect.scope))
+        // Where the turn stood, which its runner takes it up from.
+        expect((yield* next.continuity.restored(sessionID)).rest).toEqual({ kind: "boundary", force: false })
+        const sweep = yield* next.restart.resumeSuspendedSessions.pipe(Effect.forkChild({ startImmediately: true }))
+        yield* pause(50)
+        expect(drained).toEqual([])
+        yield* Deferred.succeed(back, undefined)
+        yield* Fiber.join(sweep)
+        yield* next.execution.awaitIdle(sessionID)
+        expect(drained.length).toBe(1)
+      }),
+    )
+
+    it.effect("ends when the person stops it", () =>
+      Effect.gen(function* () {
+        const sessionID = Session.ID.make("ses_away_cancelled")
+        const { database, back, drained, execution } = yield* waiting(sessionID)
+        expect(yield* execution.interrupt(sessionID)).toBe(true)
+        yield* execution.awaitIdle(sessionID)
+        yield* Deferred.succeed(back, undefined)
+        yield* pause(50)
+        expect(drained).toEqual([])
+        expect((yield* claims(database))[sessionID]).toBe(false)
+      }),
+    )
+  })
 
   it.effect("does not resume a user-cancelled background child whose notification was not admitted", () =>
     Effect.gen(function* () {
@@ -2021,47 +2106,49 @@ describe("SessionRestart background recovery", () => {
     }),
   )
 
-  it.effect("a subagent at work before the sweep that ends with a command of its own running stays held (join on)", () =>
-    Effect.gen(function* () {
-      const h = yield* leftover("held", { doorbell: true })
-      yield* seedInbox(h.database, h.child, ["steer"])
-      yield* h.row("The order")
-      const working = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      const turn = SessionInbox.Service.use((inbox) => inbox.promote(h.child, "input")).pipe(
-        Effect.andThen(Deferred.succeed(working, undefined)),
-        Effect.andThen(Deferred.await(release)),
-        Effect.andThen(record(h.database, h.child, step([said("[parent: done] Inspected.")], { finish: "stop" }))),
-        Effect.orDie,
-      )
-      const first = yield* h.start(turn, "subagent_join")
-      yield* first.execution.wake(h.child)
-      yield* Deferred.await(working)
-      yield* first.restart.resumeSuspendedSessions
-      yield* seedBackground(first.jobs, h.child, [{ id: "job_leftover_own", shellID: "sh_own", command: "sleep 60" }])
-      yield* Deferred.succeed(release, undefined)
-      yield* first.execution.awaitIdle(h.child)
-      yield* Effect.sleep("20 millis").pipe(TestClock.withLive)
-      const rows = Effect.map(first.jobs.pendingBackground, (all) =>
-        all.flatMap((row) => (row.recovery.kind === "subagent" ? [`${row.recovery.description} ${row.status}`] : [])),
-      )
-      expect(yield* rows).toEqual(["The order running"])
-      expect(yield* first.jobs.get(h.child)).toMatchObject({ status: "running" })
-      expect(yield* SessionInbox.list(h.database.db, h.parent)).toEqual([])
+  it.effect(
+    "a subagent at work before the sweep that ends with a command of its own running stays held (join on)",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* leftover("held", { doorbell: true })
+        yield* seedInbox(h.database, h.child, ["steer"])
+        yield* h.row("The order")
+        const working = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const turn = SessionInbox.Service.use((inbox) => inbox.promote(h.child, "input")).pipe(
+          Effect.andThen(Deferred.succeed(working, undefined)),
+          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(record(h.database, h.child, step([said("[parent: done] Inspected.")], { finish: "stop" }))),
+          Effect.orDie,
+        )
+        const first = yield* h.start(turn, "subagent_join")
+        yield* first.execution.wake(h.child)
+        yield* Deferred.await(working)
+        yield* first.restart.resumeSuspendedSessions
+        yield* seedBackground(first.jobs, h.child, [{ id: "job_leftover_own", shellID: "sh_own", command: "sleep 60" }])
+        yield* Deferred.succeed(release, undefined)
+        yield* first.execution.awaitIdle(h.child)
+        yield* Effect.sleep("20 millis").pipe(TestClock.withLive)
+        const rows = Effect.map(first.jobs.pendingBackground, (all) =>
+          all.flatMap((row) => (row.recovery.kind === "subagent" ? [`${row.recovery.description} ${row.status}`] : [])),
+        )
+        expect(yield* rows).toEqual(["The order running"])
+        expect(yield* first.jobs.get(h.child)).toMatchObject({ status: "running" })
+        expect(yield* SessionInbox.list(h.database.db, h.parent)).toEqual([])
 
-      // The next start, that command over: the answer it held back reaches its lead, once, without another turn.
-      yield* Scope.close(first.scope, Exit.void)
-      yield* h.database.db.delete(JobTable).where(eq(JobTable.id, "job_leftover_own")).run().pipe(Effect.orDie)
-      h.drained.length = 0
-      const second = yield* h.start(Effect.void, "subagent_join")
-      yield* second.restart.resumeSuspendedSessions
-      yield* second.execution.awaitIdle(h.parent)
-      expect(h.drained).not.toContain(h.child)
-      const told = yield* SessionInbox.list(h.database.db, h.parent)
-      expect(told).toHaveLength(1)
-      expect(JSON.stringify(told)).toContain("Inspected.")
-      expect(yield* second.jobs.pendingBackground).toEqual([])
-    }),
+        // The next start, that command over: the answer it held back reaches its lead, once, without another turn.
+        yield* Scope.close(first.scope, Exit.void)
+        yield* h.database.db.delete(JobTable).where(eq(JobTable.id, "job_leftover_own")).run().pipe(Effect.orDie)
+        h.drained.length = 0
+        const second = yield* h.start(Effect.void, "subagent_join")
+        yield* second.restart.resumeSuspendedSessions
+        yield* second.execution.awaitIdle(h.parent)
+        expect(h.drained).not.toContain(h.child)
+        const told = yield* SessionInbox.list(h.database.db, h.parent)
+        expect(told).toHaveLength(1)
+        expect(JSON.stringify(told)).toContain("Inspected.")
+        expect(yield* second.jobs.pendingBackground).toEqual([])
+      }),
   )
 
   it.effect("of two running rows of one subagent the newest goes on alone", () =>
@@ -3135,6 +3222,8 @@ function buildExecution(
   restart?: {
     // Defaults to full_codemode on, as the locations that save durable data run.
     readonly flagOverrides?: string
+    /** Every folder is on a machine that can't be reached until this is done. */
+    readonly back?: Deferred.Deferred<void>
   },
 ) {
   return Effect.gen(function* () {
@@ -3171,17 +3260,35 @@ function buildExecution(
           ),
       }),
     )
+    const back = restart?.back
+    const opened = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
+      Layer.unwrap(
+        Effect.suspend(() =>
+          !back || Deferred.isDoneUnsafe(back)
+            ? Effect.succeed(layer)
+            : Effect.fail(
+                new Location.UnavailableError({
+                  directory: AbsolutePath.make("devbox:/work"),
+                  machine: "devbox",
+                  reason: "it did not answer",
+                  cause: new Error("it did not answer"),
+                }),
+              ),
+        ),
+      )
     const locations = Layer.effect(
       LocationServiceMap.Service,
       makeLocationServiceMap(
         () =>
           // The local execution test only needs the Session runner, and the shell when given, from the Location graph.
           // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
-          Layer.mergeAll(
-            runner,
-            Flag.testLayer([], { overrides: restart?.flagOverrides ?? "full_codemode" }),
-            shells ? Layer.succeedContext(shells) : Layer.empty,
-            extra ?? Layer.empty,
+          opened(
+            Layer.mergeAll(
+              runner,
+              Flag.testLayer([], { overrides: restart?.flagOverrides ?? "full_codemode" }),
+              shells ? Layer.succeedContext(shells) : Layer.empty,
+              extra ?? Layer.empty,
+            ),
           ) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
       ),
     )
@@ -3189,7 +3296,8 @@ function buildExecution(
       SessionRestart.layer(options).pipe(
         Layer.provideMerge(sessionLayer),
         Layer.provideMerge(Layer.fresh(SessionExecution.layer)),
-        Layer.provide(Layer.fresh(SessionContinuity.layer())),
+        Layer.provideMerge(Layer.fresh(SessionContinuity.layer())),
+        Layer.provide(back ? Layer.mock(MachineCommand.Service, { reached: () => Deferred.await(back) }) : Layer.empty),
         Layer.provide(Layer.succeed(KV.Service, kv)),
         Layer.provide(Layer.succeed(Database.Service, database)),
         Layer.provide(Layer.succeed(Bus.Service, bus)),

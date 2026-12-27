@@ -15,6 +15,7 @@ import { Job } from "@opencode/core/job"
 import { JobTable } from "@opencode/core/job/sql"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
+import { MachineCommand } from "@opencode/core/machine/command"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
 import { Model } from "@opencode/core/model"
@@ -128,6 +129,8 @@ const restarted = Effect.fnUntraced(function* (options?: {
   const sessions = yield* Session.Service
   const inbox = yield* SessionInbox.Service
   const open = yield* Deferred.make<void>()
+  /** Told once the machine of `MACHINE` answers again; until then its folder gives up each time it is asked for. */
+  const back = yield* Deferred.make<void>()
   const asked = yield* Deferred.make<void>()
   const followed: SessionSchema.ID[] = []
   const turns = new Map<SessionSchema.ID, { readonly at: number; readonly jobs: ReadonlyArray<string> }>()
@@ -172,7 +175,7 @@ const restarted = Effect.fnUntraced(function* (options?: {
   const opening = (directory: string): Effect.Effect<void, Location.UnavailableError> => {
     if (directory === STUCK || directory === FAR)
       return Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(open)))
-    if (directory !== MACHINE) return Effect.void
+    if (directory !== MACHINE || Deferred.isDoneUnsafe(back)) return Effect.void
     return Deferred.succeed(asked, undefined).pipe(
       Effect.andThen(Effect.sleep(GIVES_UP)),
       Effect.andThen(
@@ -233,6 +236,7 @@ const restarted = Effect.fnUntraced(function* (options?: {
       Layer.provide(Layer.succeed(Job.Service, jobs)),
       Layer.provide(Layer.succeed(SessionInbox.Service, inbox)),
       Layer.provide(instances),
+      Layer.provide(Layer.mock(MachineCommand.Service, { reached: () => Deferred.await(back) })),
     ),
     scope,
   )
@@ -252,7 +256,7 @@ const restarted = Effect.fnUntraced(function* (options?: {
   /** Waits until the sweep asks for the folder that doesn't open, and what it does beside that is at rest. */
   const waits = Deferred.await(asked).pipe(Effect.andThen(pause(100)))
   const execution = Context.get(context, SessionExecution.Service)
-  return { open, turns, went, waits, followed, execution }
+  return { open, back, turns, went, waits, followed, execution }
 })
 
 const seed = Effect.fnUntraced(function* (
@@ -384,21 +388,51 @@ describe("a restart with a folder that doesn't open", () => {
     }),
   )
 
-  it.effect("lets the other chats go on at once when it is on a machine that can't be reached", () =>
+  it.effect(
+    "lets the other chats go on at once when its machine can't be reached, and takes up its command later",
+    () =>
+      Effect.gen(function* () {
+        yield* seed(stuck, { directory: MACHINE })
+        yield* command(stuck)
+        yield* seed(second)
+        const { back, turns, went, waits } = yield* restarted()
+        const started = yield* Clock.currentTimeMillis
+        expect(yield* went(1)).toEqual([second])
+        expect(turns.get(second)?.at).toBe(started)
+        yield* waits
+        yield* TestClock.adjust(GIVES_UP)
+        expect(yield* went(1)).toEqual([second])
+        const { db } = yield* Database.Service
+        expect(yield* SessionInbox.list(db, stuck)).toEqual([])
+        expect(yield* told(stuck)).toEqual([])
+        yield* Deferred.succeed(back, undefined)
+        expect(yield* went(2)).toEqual([stuck, second])
+        expect(turns.get(stuck)?.jobs).toContain(`sh_${stuck}`)
+        expect(yield* SessionInbox.list(db, stuck)).toEqual([])
+      }),
+  )
+
+  it.effect("wakes a chat with something unread once its machine is back", () =>
     Effect.gen(function* () {
       yield* seed(stuck, { directory: MACHINE, rests: true })
-      yield* command(stuck)
-      yield* seed(second)
-      const { turns, went, waits } = yield* restarted()
-      const started = yield* Clock.currentTimeMillis
-      expect(yield* went(1)).toEqual([second])
-      expect(turns.get(second)?.at).toBe(started)
-      expect(yield* told(stuck)).toEqual([])
+      const inbox = yield* SessionInbox.Service
+      yield* inbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID: stuck,
+        item: {
+          type: "synthetic",
+          payload: SessionInbox.SyntheticPayload.make({ text: "the build ended" }),
+          delivery: "steer",
+        },
+      })
+      const { db } = yield* Database.Service
+      yield* SessionDoorbell.ring(db, stuck)
+      const { back, went, waits } = yield* restarted()
       yield* waits
       yield* TestClock.adjust(GIVES_UP)
-      const { db } = yield* Database.Service
-      yield* until(Effect.map(SessionInbox.list(db, stuck), (inbox) => inbox.length > 0))
-      expect((yield* SessionInbox.list(db, stuck)).length).toBe(1)
+      expect(yield* went(0)).toEqual([])
+      yield* Deferred.succeed(back, undefined)
+      expect(yield* went(1)).toEqual([stuck])
     }),
   )
 

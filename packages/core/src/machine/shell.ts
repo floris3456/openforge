@@ -183,7 +183,8 @@ const layer = Layer.effect(
             // The worker lists it, or takes it up from the one an earlier release left running it.
             yield* commands.locate(machine, id).pipe(
               Effect.flatMap((listed) => Effect.sync(() => found(listed, false))),
-              Effect.catch((error) => Effect.sync(() => fail(error))),
+              // Only the machine knows what became of it: `connected` hears that with the next link, `removed` that none comes.
+              Effect.ignore,
               Effect.forkScoped,
             )
           const pid =

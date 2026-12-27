@@ -11,6 +11,8 @@ import { Database } from "../database/database.js"
 import { Flag } from "../flag.js"
 import { Job } from "../job.js"
 import { Instance } from "../instance/service.js"
+import { MachineCommand } from "../machine/command.js"
+import { MachineReach } from "../machine/reach.js"
 import { SessionBackground } from "./background.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionDoorbell } from "./doorbell.js"
@@ -134,6 +136,8 @@ export const layer = Layer.effect(
     const subagentEnded = yield* Effect.serviceOption(SubagentEnded.Service)
     // openforge: optional, so a host without it takes every chat as in a project (`SubagentReport.Deps.inProject`).
     const project = yield* Effect.serviceOption(SubagentProject.Service)
+    // openforge: optional, so in a host without it a turn whose folder's machine can't be reached fails.
+    const machines = Option.getOrUndefined(yield* Effect.serviceOption(MachineCommand.Service))
     const logLifecycle = <A>(sessionID: SessionSchema.ID, effect: Effect.Effect<A>) =>
       effect.pipe(
         Effect.tapCause((cause) =>
@@ -252,6 +256,21 @@ export const layer = Layer.effect(
           }),
         )
         .pipe(Effect.orDie)
+    // openforge: a turn whose folder's machine is away rests until it is back, and holds up no pause. One that hadn't begun
+    // is recorded, so that the next process begins it should this one stop meanwhile.
+    const awaitMachine =
+      (sessionID: SessionSchema.ID, at: SessionRunner.Position) =>
+      (reached: Effect.Effect<void, MachineCommand.Unreachable>) =>
+        Effect.gen(function* () {
+          if (at._tag !== "Continue" && (yield* continuity.restored(sessionID)).rest === undefined)
+            yield* continuity.save(sessionID, {
+              kind: "boundary",
+              force: at._tag === "Fresh" && at.forced,
+              ...(at._tag === "BetweenTurns" ? { stepped: true } : {}),
+            })
+          yield* Effect.logInfo("a turn waits for its folder's machine", { sessionID })
+          yield* continuity.idle(Effect.andThen(reached, continuity.awaitOpen))
+        })
     const drain = Effect.fnUntraced(function* (
       sessionID: SessionSchema.ID,
       at: SessionRunner.Position,
@@ -259,7 +278,7 @@ export const layer = Layer.effect(
     ): Effect.fn.Return<void, SessionRunner.RunError> {
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
-      const result = yield* Effect.gen(function* () {
+      const turn = Effect.gen(function* () {
         const subagentJoin = Option.match(yield* Effect.serviceOption(Flag.Service), {
           onNone: () => false,
           onSome: (flags) => flags.current().subagent_join.enabled,
@@ -275,9 +294,14 @@ export const layer = Layer.effect(
             stopReason: (reason) => stop(sessionID, reason),
           }),
         )
-      }).pipe(
-        Effect.provideServiceEffect(CodeModeJob.Current, background),
-        instances.provide(session),
+      }).pipe(Effect.provideServiceEffect(CodeModeJob.Current, background))
+      const result = yield* MachineReach.opening(
+        machines,
+        // Its own failures aren't the folder's.
+        Effect.exit(turn).pipe(instances.provide(session)),
+        awaitMachine(sessionID, at),
+      ).pipe(
+        Effect.flatten,
         Effect.provideService(SessionContinuity.Current, continuity.activity(sessionID)),
         Effect.tapCause((cause) =>
           Cause.hasInterruptsOnly(cause)
@@ -511,6 +535,7 @@ export const node = makeGlobalNode({
     SessionContinuity.node,
     SubagentEnded.node,
     SubagentProject.node,
+    MachineCommand.node,
   ],
 })
 

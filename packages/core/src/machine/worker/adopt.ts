@@ -16,9 +16,6 @@ import { WorkerPaths } from "./paths.js"
 
 export type Listed = Hello["processes"][number]
 
-/** How long an earlier daemon has to say hello once connected. */
-const HELLO_WAIT = 3_000
-
 /**
  * A per-service daemon's socket ends in 12 hex characters (`WorkerPaths.files`): its service's key, or after it, its
  * machine's.
@@ -102,7 +99,7 @@ export const make = (options: Options): Interface => {
       const socket = net.connect(file)
       const frames = WorkerFrames.framer()
       let relay: Relay | undefined
-      const timer = setTimeout(() => socket.destroy(), HELLO_WAIT)
+      // Waited for however long a busy machine takes: only one that goes, or doesn't list a process, no longer runs it.
       socket.on("data", (chunk: Buffer) => {
         const received = frames(chunk)
         if (!received) return socket.destroy()
@@ -114,14 +111,12 @@ export const make = (options: Options): Interface => {
             continue
           }
           if (message.type !== "hello" || !Array.isArray(message.processes)) return socket.destroy()
-          clearTimeout(timer)
           relay = { file, socket, hello: message as unknown as Hello, ids: new Set() }
           resolve(relay)
         }
       })
       socket.on("error", () => socket.destroy())
       socket.on("close", () => {
-        clearTimeout(timer)
         if (relay) return closed(relay)
         resolve(undefined)
       })

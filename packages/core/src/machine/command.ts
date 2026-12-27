@@ -58,8 +58,6 @@ const ANSWERED_PREFIX = "machine.answered:"
 const UNANSWERED_RETRY = 10 * 60_000
 /** Bytes of a link's stderr kept for the reason it ended. */
 const STDERR_TAIL = 4096
-/** How long a link waits for its worker to take up an earlier release's processes (`x-adopt`). */
-const ADOPT_WAIT = Duration.seconds(20)
 const UPLOAD_CHUNK = 256 * 1024
 /** How long a watch must have held for its next failure to count as a new one, tried again soon. */
 const WATCH_HELD = 60_000
@@ -127,6 +125,9 @@ class Attempt extends Schema.TaggedError<Attempt>()("MachineCommand.Attempt", {
   unserved: Schema.optional(Schema.Boolean),
 }) {}
 
+/** The link went before its worker said which of an earlier release's processes run. */
+class Unanswered extends Schema.TaggedError<Unanswered>()("MachineCommand.Unanswered", {}) {}
+
 /** A process as a worker lists it. */
 export type Listed = Machine.Hello["processes"][number]
 
@@ -171,6 +172,8 @@ export interface Interface {
   readonly drop: (id: Environment.ID) => Effect.Effect<void>
   /** Waits for the link as a call does: the hello of the link that is up. */
   readonly ready: (id: Environment.ID) => Effect.Effect<Machine.Hello, Unreachable>
+  /** Waits for the link however long the machine is away. Fails only once no command reaches the machine any more. */
+  readonly reached: (id: Environment.ID) => Effect.Effect<void, Unreachable>
   /**
    * Waits for the link as a call does: what it says of `process`, from its hello, or else taken up by its worker from
    * the one an earlier release left running it; undefined when neither runs it.
@@ -307,7 +310,7 @@ interface Up {
   readonly send: (message: MachineExtension.ToWorkerAny) => void
   readonly lost: Deferred.Deferred<void>
   readonly rg: Effect.Effect<string, Error>
-  readonly locate: (process: Machine.ProcessID) => Effect.Effect<Listed | undefined>
+  readonly locate: (process: Machine.ProcessID) => Effect.Effect<Listed | undefined, Unanswered>
 }
 
 interface Entry {
@@ -319,6 +322,8 @@ interface Entry {
   next: Deferred.Deferred<Up>
   /** Settles when the attempt under way, or the next one, fails; replaced each time one does. */
   failed: Deferred.Deferred<void>
+  /** Settles when the machine is removed or its command changes: this entry is no longer its. */
+  readonly over: Deferred.Deferred<void>
   /** Open while a call waits: the supervisor then tries at once instead of sitting out its backoff. */
   readonly wanted: Latch.Latch
   /** When a link that had come up was last lost. */
@@ -328,7 +333,7 @@ interface Entry {
   /** The home folder there, as its last link said. */
   home?: string
   readonly pending: Map<number, Deferred.Deferred<MachineExtension.Reply, Failed>>
-  readonly adoptions: Map<number, Deferred.Deferred<ReadonlyArray<Listed>>>
+  readonly adoptions: Map<number, Deferred.Deferred<ReadonlyArray<Listed>, Unanswered>>
   readonly owned: Map<Machine.ProcessID, Owner>
   /** Connections to sockets on the machine, by their names on the link; they end with it. */
   readonly sockets: Map<string, Tunnel>
@@ -392,6 +397,7 @@ const layer = (options: Options) =>
         state: undefined,
         next: Deferred.makeUnsafe(),
         failed: Deferred.makeUnsafe(),
+        over: Deferred.makeUnsafe(),
         wanted: Latch.makeUnsafe(false),
         pending: new Map(),
         adoptions: new Map(),
@@ -624,11 +630,11 @@ const layer = (options: Options) =>
                 if (ids.length === 0) return
                 ids.forEach((process) => asked.add(process))
                 const sent = ++req
-                const answer = Deferred.makeUnsafe<ReadonlyArray<Listed>>()
+                const answer = Deferred.makeUnsafe<ReadonlyArray<Listed>, Unanswered>()
                 current.adoptions.set(sent, answer)
                 send({ type: "x-adopt", req: sent, ids })
+                // However long it takes: a process counts as gone only once the worker says it isn't there.
                 const found = yield* Deferred.await(answer).pipe(
-                  Effect.timeoutOrElse({ duration: ADOPT_WAIT, orElse: () => Effect.succeed([]) }),
                   Effect.ensuring(Effect.sync(() => current.adoptions.delete(sent))),
                 )
                 for (const listed of found) adopted.set(listed.id, listed)
@@ -636,7 +642,7 @@ const layer = (options: Options) =>
             const missing = [...current.owned.keys()].filter(
               (process) => process.startsWith(LASTING) && !hello.processes.some((listed) => listed.id === process),
             )
-            const batch = Deferred.makeUnsafe<void>()
+            const batch = Deferred.makeUnsafe<void, Unanswered>()
             const locate = (process: Machine.ProcessID) =>
               Effect.gen(function* () {
                 const listed = hello.processes.find((entry) => entry.id === process)
@@ -804,7 +810,10 @@ const layer = (options: Options) =>
                   for (const process of missing) current.owned.get(process)?.connected(adopted.get(process), restarted)
                 }),
               ),
-              Effect.ensuring(Deferred.done(batch, Exit.void)),
+              Effect.onExit((exit) =>
+                Deferred.done(batch, Exit.isSuccess(exit) ? Exit.void : Exit.fail(new Unanswered())),
+              ),
+              Effect.ignore,
               Effect.forkScoped,
             )
             for (const watch of current.watches.values()) {
@@ -837,7 +846,7 @@ const layer = (options: Options) =>
                   ),
                 )
                 current.pending.clear()
-                current.adoptions.forEach((waiting) => Deferred.doneUnsafe(waiting, Exit.succeed([])))
+                current.adoptions.forEach((waiting) => Deferred.doneUnsafe(waiting, Exit.fail(new Unanswered())))
                 current.adoptions.clear()
                 const sockets = [...current.sockets.values()]
                 current.sockets.clear()
@@ -950,6 +959,25 @@ const layer = (options: Options) =>
             )
           return Effect.raceFirst(waitFor(Duration.zero), refused)
         })
+
+      const reached: Interface["reached"] = (id) =>
+        Effect.suspend(() => {
+          const current = entries.get(id)
+          if (!current)
+            return Effect.fail(new Unreachable({ machine: id, since: Date.now(), reason: "no command reaches it" }))
+          ensure(id, current)
+          if (current.up && !Deferred.isDoneUnsafe(current.up.lost)) return Effect.void
+          return Effect.raceFirst(
+            Effect.as(Deferred.await(current.next), true),
+            Effect.as(Deferred.await(current.over), false),
+          ).pipe(Effect.flatMap((up) => (up ? Effect.void : reached(id))))
+        })
+
+      const locate: Interface["locate"] = (id, process) =>
+        ready(id).pipe(
+          Effect.flatMap((up) => up.locate(process)),
+          Effect.catchTag("MachineCommand.Unanswered", () => locate(id, process)),
+        )
 
       const call: Interface["call"] = (id, request) =>
         Effect.gen(function* () {
@@ -1072,6 +1100,7 @@ const layer = (options: Options) =>
                 }
               : entry(argv),
           )
+          if (previous) Deferred.doneUnsafe(previous.over, Exit.void)
         }),
         get: (id) => entries.get(id)?.argv,
         remove: Effect.fn("MachineCommand.remove")(function* (id) {
@@ -1080,6 +1109,7 @@ const layer = (options: Options) =>
           answered.delete(id)
           const previous = entries.get(id)
           entries.delete(id)
+          if (previous) Deferred.doneUnsafe(previous.over, Exit.void)
           if (previous?.supervisor) yield* Fiber.interrupt(previous.supervisor)
           for (const owner of previous ? [...previous.owned.values()] : []) owner.removed()
           yield* forget(id)
@@ -1104,7 +1134,8 @@ const layer = (options: Options) =>
           if (up) yield* Deferred.succeed(up.lost, undefined)
         }),
         ready: (id) => Effect.map(ready(id), (up) => up.hello),
-        locate: (id, process) => Effect.flatMap(ready(id), (up) => up.locate(process)),
+        reached,
+        locate,
         call,
         send: (id, message) => {
           const up = entries.get(id)?.up

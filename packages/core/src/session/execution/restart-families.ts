@@ -6,7 +6,9 @@ import type { Database } from "../../database/database.js"
 import type { Instance } from "../../instance/service.js"
 import type { Job } from "../../job.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
+import type { MachineCommand } from "../../machine/command.js"
 import { MachinePlacePath } from "../../machine/place-path.js"
+import { MachineReach } from "../../machine/reach.js"
 import { Plugin } from "../../plugin/service.js"
 import type { ShellRunner } from "../../shell/runner.js"
 import { SessionDoorbell } from "../doorbell.js"
@@ -46,6 +48,8 @@ export interface Deps {
   readonly store: SessionStore.Interface
   readonly jobs: Job.Interface
   readonly instances: Pick<Instance.Interface, "provide">
+  /** The machines' links; without them a folder on a machine that can't be reached counts as one that can't be opened. */
+  readonly machines?: Pick<MachineCommand.Interface, "reached">
   readonly runner: Pick<ShellRunner.Interface, "runners" | "runsFor">
   /** The `!` commands a stop left running. */
   readonly shells: Effect.Effect<ReadonlyArray<Command>>
@@ -235,7 +239,11 @@ export const each = Effect.fn("RestartFamilies.each")(function* (
       const session = awaited && (yield* store.get(sessionID))
       if (!session) continue
       // What needs a folder that can't be opened finds that out itself.
-      const open = (awaited === "plugins" ? Plugin.awaitActivation : Effect.void).pipe(deps.instances.provide(session))
+      // One whose machine can't be reached is late until the machine answers: what runs there runs on.
+      const open = MachineReach.opening(
+        deps.machines,
+        (awaited === "plugins" ? Plugin.awaitActivation : Effect.void).pipe(deps.instances.provide(session)),
+      )
       opening.set(sessionID, yield* open.pipe(Effect.exit, Effect.forkChild))
     }
     yield* Effect.forEach(opening.values(), Fiber.await, { discard: true }).pipe(Effect.timeoutOption(PATIENCE))

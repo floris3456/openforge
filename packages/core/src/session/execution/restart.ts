@@ -18,6 +18,7 @@ import { Database } from "../../database/database.js"
 import { Job } from "../../job.js"
 import { Permission } from "../../permission.js"
 import { Plugin } from "../../plugin.js"
+import { MachineCommand } from "../../machine/command.js"
 import { PushSender } from "../../push/sender.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { CodeModeJob } from "../../codemode/job.js"
@@ -147,6 +148,8 @@ export const layer = (options?: Options) =>
       const openQuestions = yield* Effect.serviceOption(SessionOpenQuestions.Service)
       // openforge: likewise for embedders that notify no phones.
       const phones = yield* Effect.serviceOption(PushSender.Service)
+      // openforge: optional, as for a turn (`SessionExecution`).
+      const machines = yield* Effect.serviceOption(MachineCommand.Service)
       const scope = yield* Effect.scope
       const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
       const release = SessionExecution.release(db)
@@ -1682,6 +1685,7 @@ export const layer = (options?: Options) =>
               store,
               jobs,
               instances,
+              ...(Option.isSome(machines) ? { machines: machines.value } : {}),
               runner,
               shells: sessions.recoverShells(),
               asked: Option.isSome(openQuestions) ? openQuestions.value.asked : Effect.succeed([]),
@@ -1713,5 +1717,6 @@ export const node = makeGlobalNode({
     SessionContinuity.node,
     SessionOpenQuestions.node,
     PushSender.node,
+    MachineCommand.node,
   ],
 })

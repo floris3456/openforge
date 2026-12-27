@@ -41,7 +41,6 @@ import { Environment } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
-import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
 import { Permission } from "@opencode/core/permission"
 import { Tool } from "@opencode/core/tool"
@@ -50,6 +49,7 @@ import { VideoID } from "@opencode/schema/generate"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { location } from "./fixture/location"
+import * as TestMachine from "./fixture/test-machine"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { Agent } from "@opencode/core/agent"
 import { ID } from "@opencode/core/model"
@@ -351,7 +351,7 @@ describe("SessionExecution lifecycle", () => {
         yield* execution.awaitIdle(sessionID)
         expect(drained).toEqual([{ _tag: "Fresh", forced: false }])
         const store = yield* SessionStore.Service
-        expect((yield* store.get(sessionID))?.outcome).toBe("completed")
+        expect((yield* store.get(sessionID))?.outcome).toBe("succeeded")
         expect((yield* claims(database))[sessionID]).toBe(false)
       }),
     )
@@ -3297,7 +3297,7 @@ function buildExecution(
         Layer.provideMerge(sessionLayer),
         Layer.provideMerge(Layer.fresh(SessionExecution.layer)),
         Layer.provideMerge(Layer.fresh(SessionContinuity.layer())),
-        Layer.provide(back ? Layer.mock(MachineCommand.Service, { reached: () => Deferred.await(back) }) : Layer.empty),
+        Layer.provide(back ? TestMachine.away(back) : Layer.empty),
         Layer.provide(Layer.succeed(KV.Service, kv)),
         Layer.provide(Layer.succeed(Database.Service, database)),
         Layer.provide(Layer.succeed(Bus.Service, bus)),

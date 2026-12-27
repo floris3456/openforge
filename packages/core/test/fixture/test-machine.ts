@@ -4,7 +4,7 @@ import path from "node:path"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import type { LayerNode } from "@opencode/util/effect/layer-node"
-import { Effect, Layer } from "effect"
+import { Deferred, Effect, Layer } from "effect"
 import { pidIn } from "./pid-file"
 
 // A machine for tests: a container this test starts, reached by `docker exec`, as the spec's tests ask. It runs
@@ -143,6 +143,20 @@ export const service = (
     ),
   ]
 }
+
+/** The machines' links where every machine is away until `back` is told. */
+export const away = (back: Deferred.Deferred<void>) =>
+  Layer.mock(MachineCommand.Service, {
+    service: "test",
+    get: () => undefined,
+    state: () => undefined,
+    answered: () => false,
+    send: () => false,
+    socket: () => {
+      throw new Error("no socket on a machine that is away")
+    },
+    reached: () => Deferred.await(back),
+  })
 
 /** Stops the workers a stand-in machine keeps in `sockets`, as a machine that stops would. */
 export const stopDaemons = (sockets: string) =>

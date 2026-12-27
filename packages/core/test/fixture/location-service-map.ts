@@ -6,7 +6,7 @@ import type { Location } from "@opencode/core/location"
 /** A map that builds every Location with `lookup`, without host globals or private instances. */
 export const makeLocationServiceMap = <R>(
   lookup: (ref: Location.Ref) => Layer.Layer<Instance.Services, Instance.Error, R>,
-  options: { readonly idleTimeToLive?: Duration.Input } = {},
+  options: { readonly idleTimeToLive?: Duration.Input | ((ref: Location.Ref) => Duration.Input) } = {},
 ) =>
   Effect.suspend(() => {
     const listeners = new Set<(ref: Location.Ref) => void>()

@@ -15,7 +15,6 @@ import { Job } from "@opencode/core/job"
 import { JobTable } from "@opencode/core/job/sql"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
-import { MachineCommand } from "@opencode/core/machine/command"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import type { LocationServices } from "@opencode/core/location-services"
 import { Model } from "@opencode/core/model"
@@ -41,6 +40,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Clock, Context, DateTime, Deferred, Effect, Exit, Layer, Schema, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { makeLocationServiceMap } from "./fixture/location-service-map"
+import * as TestMachine from "./fixture/test-machine"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
@@ -202,7 +202,8 @@ const restarted = Effect.fnUntraced(function* (options?: {
             Layer.mergeAll(runner, Flag.testLayer([], { overrides: options?.flags ?? "" }), plugin, shell),
           ),
         ) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
-      { idleTimeToLive: "1 day" },
+      // One that failed to open is asked for again, as the service does.
+      { idleTimeToLive: (ref) => (ref.directory === MACHINE ? 0 : "1 day") },
     ),
   )
   const instances = AppNodeBuilder.build(Instance.node, [LocationServiceMap.node.replace(locations)]).pipe(Layer.fresh)
@@ -236,7 +237,7 @@ const restarted = Effect.fnUntraced(function* (options?: {
       Layer.provide(Layer.succeed(Job.Service, jobs)),
       Layer.provide(Layer.succeed(SessionInbox.Service, inbox)),
       Layer.provide(instances),
-      Layer.provide(Layer.mock(MachineCommand.Service, { reached: () => Deferred.await(back) })),
+      Layer.provide(TestMachine.away(back)),
     ),
     scope,
   )

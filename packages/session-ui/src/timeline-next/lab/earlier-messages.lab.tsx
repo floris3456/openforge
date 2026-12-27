@@ -34,16 +34,25 @@ const kept = {
   others: [otherMessages],
 }
 
+const markedSummary = [
+  "<summary>",
+  "## TheorySnap planner handoff summary: 27 Dec 2026, about 12:42 CET (unverified; check what matters)",
+  "",
+  "- **Goal:** every card has its picture.",
+  "- **Next:** the map of the harbour.",
+  "</summary>",
+].join("\n")
+
 type KeptArgs = {
   lists: keyof typeof kept
   reason: "auto" | "manual"
   timeline: "current" | "next"
-  /** The summary, in place of the document's own. */
-  summary?: string
+  /** A stored summary whose writer copied the marker round the last one, in place of the document's own. */
+  marked: boolean
 }
 
 export const AfterSummary = {
-  args: { lists: "both", reason: "manual", timeline: "next" } satisfies KeptArgs,
+  args: { lists: "both", reason: "manual", timeline: "next", marked: false } satisfies KeptArgs,
   argTypes: {
     lists: { options: Object.keys(kept) },
     reason: { options: ["auto", "manual"] },
@@ -59,7 +68,7 @@ export const AfterSummary = {
               ? {
                   ...message,
                   reason: args.reason,
-                  summary: [args.summary ?? message.summary, ...kept[args.lists]].join("\n\n"),
+                  summary: [args.marked ? markedSummary : message.summary, ...kept[args.lists]].join("\n\n"),
                 }
               : message,
           ),

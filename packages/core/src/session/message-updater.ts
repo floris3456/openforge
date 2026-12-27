@@ -91,7 +91,11 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
       )
     })
 
-  const idle = (outcome: SessionMessage.Idle["outcome"], error?: SessionMessage.Idle["error"]) =>
+  const idle = (
+    outcome: SessionMessage.Idle["outcome"],
+    error?: SessionMessage.Idle["error"],
+    metadata: SessionMessage.Idle["metadata"] = event.metadata,
+  ) =>
     Effect.gen(function* () {
       yield* closeLatest((draft) => settleAssistant(draft, created, error))
       yield* adapter.appendMessage(
@@ -100,7 +104,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
           type: "idle",
           outcome,
           error,
-          metadata: event.metadata,
+          metadata,
           time: { created },
         }),
       )
@@ -153,7 +157,12 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
         )
       })
     case "session.execution.succeeded":
-      return idle("succeeded")
+      // openforge: the marker keeps that the person was told the chat is done, for its next turns (`PersonReplies`).
+      return idle(
+        "succeeded",
+        undefined,
+        event.data.told || event.data.reply?.kind === "done" ? { ...event.metadata, toldDone: true } : undefined,
+      )
     case "session.execution.failed":
       return idle("failed", event.data.error)
     // Shutdown keeps the execution claim and the resumed drain continues the turn.

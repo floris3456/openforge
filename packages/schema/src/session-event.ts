@@ -282,7 +282,7 @@ export namespace Execution {
       ...Base,
       /** openforge: the reply the turn ended with is for the person: its header says of what kind. */
       reply: PersonReply.Info.pipe(optional),
-      /** openforge: the turn said nothing, and the last thing the chat said was that it is done: nothing new to tell. */
+      /** openforge: the chat told the person it is done, they wrote nothing since, and this turn has no label either. */
       told: Schema.Literal(true).pipe(optional),
     },
   })

@@ -1,6 +1,6 @@
 export * as PersonReplies from "./person-replies.js"
 
-import { and, desc, eq, inArray, lt } from "drizzle-orm"
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm"
 import { Effect, Option } from "effect"
 import { PersonReply } from "@opencode/schema/person-reply"
 import { ReplyHeader } from "@opencode/util/reply-header"
@@ -44,10 +44,9 @@ export const make = Effect.fnUntraced(function* (
 ) {
   const on = yield* enabled
 
-  // The chat's last message with words, and whether the turn that ended said it. A prompt of the person's since then
-  // means the turn left it unanswered: none.
+  /** The last message with words of the turn that ends; none where a prompt of the person's came after the last. */
   const lastWords = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-    const seen: { before?: number; earlier: boolean } = { earlier: false }
+    const seen: { before?: number } = {}
     while (true) {
       const rows = yield* db
         .select()
@@ -63,15 +62,32 @@ export const make = Effect.fnUntraced(function* (
         .limit(PAGE)
         .all()
       for (const message of yield* SessionHistory.decodeMessageRows(db, rows)) {
-        if (message.type === "user") return undefined
-        if (message.type === "idle") seen.earlier = true
+        if (message.type === "user" || message.type === "idle") return undefined
         if (message.type !== "assistant" || message.time.completed === undefined || message.error) continue
         const text = SubagentCompletion.words([message])
-        if (text.trim()) return { messageID: message.id, text, earlier: seen.earlier }
+        if (text.trim()) return { messageID: message.id, text }
       }
       if (rows.length < PAGE) return undefined
       seen.before = rows.at(-1)!.seq
     }
+  })
+
+  // The marker of the turn before says it (`toldDone`), unless the person wrote since.
+  const knowsDone = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+    const latest = (type: "idle" | "user") =>
+      db
+        .select({
+          seq: SessionMessageTable.seq,
+          done: sql<number | null>`json_extract(${SessionMessageTable.data}, '$.metadata.toldDone')`,
+        })
+        .from(SessionMessageTable)
+        .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, type)))
+        .orderBy(desc(SessionMessageTable.seq))
+        .limit(1)
+        .get()
+    const before = yield* latest("idle")
+    if (!before?.done) return false
+    return ((yield* latest("user"))?.seq ?? -1) < before.seq
   })
 
   return {
@@ -82,10 +98,9 @@ export const make = Effect.fnUntraced(function* (
         const session = yield* chats.session(sessionID)
         if (!session || session.parentID !== undefined || chats.inProject?.(sessionID) === false) return undefined
         const last = yield* lastWords(sessionID)
-        if (!last) return undefined
-        const said = ReplyHeader.person(last.text)
-        if (!said.kind) return undefined
-        if (last.earlier) return said.kind === "done" ? { told: true } : undefined
+        const said = last && ReplyHeader.person(last.text)
+        // A command's end after a done is no news of the chat's, whatever it says of it without a label.
+        if (!last || !said?.kind) return (yield* knowsDone(sessionID)) ? { told: true } : undefined
         return {
           reply: {
             kind: said.kind,

@@ -671,14 +671,25 @@ describe("replies to the person", () => {
     }),
   )
 
-  it.effect("a turn that says nothing after a done tells nothing new; one that answers does", () =>
+  it.effect("a turn without a label after a done tells nothing new, until the person writes or a label comes", () =>
     Effect.gen(function* () {
-      const { t, say } = yield* open("person_told")
+      const { h, t, say } = yield* open("person_told")
       yield* say(t.planner, "[person: done] The doors are in.")
-      // The background work ends: the chat takes it in without a word, twice.
+      // Its background work ends, piece by piece.
       expect((yield* say(t.planner, "")).end).toEqual({ sessionID: t.planner, told: true })
       expect((yield* say(t.planner)).end).toEqual({ sessionID: t.planner, told: true })
-      expect((yield* say(t.planner, "The tests passed too.")).end).toEqual({ sessionID: t.planner })
+      expect((yield* say(t.planner, "The tests passed too.")).end).toEqual({ sessionID: t.planner, told: true })
+      expect((yield* say(t.planner, "[person: done] Now the windows too.")).end).toHaveProperty("reply.kind", "done")
+      yield* h.say(
+        t.planner,
+        SessionMessage.User.make({
+          id: SessionMessage.ID.create(),
+          type: "user",
+          text: "Which doors?",
+          time: { created: DateTime.makeUnsafe(0) },
+        }),
+      )
+      expect((yield* say(t.planner, "The oak ones.")).end).toEqual({ sessionID: t.planner })
       expect((yield* say(t.planner, "")).end).toEqual({ sessionID: t.planner })
       yield* say(t.planner, "[person: look] The first door.")
       expect((yield* say(t.planner, "")).end).toEqual({ sessionID: t.planner })

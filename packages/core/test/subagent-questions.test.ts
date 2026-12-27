@@ -31,6 +31,8 @@ import { Tool } from "@opencode/core/tool"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
+import { Document, Info, type Entry } from "@opencode/schema/config"
+import { ConfigQuestion } from "@opencode/schema/config/question"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer, Schema, Stream } from "effect"
@@ -99,7 +101,12 @@ const it = testEffect(
     ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
-      Config.node.replace(Config.testLayer()),
+      Config.node.replace(
+        Layer.effect(
+          Config.Service,
+          Effect.map(Config.Service, (config) => ({ ...config, entries: () => Effect.sync(() => configured.entries) })),
+        ).pipe(Layer.provide(Config.testLayer())),
+      ),
       Image.node.replace(imagePassthrough),
       Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
       Form.node.replace(
@@ -178,6 +185,9 @@ const it = testEffect(
     ],
   ),
 )
+
+/** The config the chats read, at each step. */
+const configured = { entries: [] as Entry[] }
 
 /** Whether the chats' lists hold the board's task tool: they work in a project. */
 const inProject = { value: false }
@@ -261,6 +271,30 @@ describe("a subagent's questions", () => {
       const context = yield* chats
       expect(names(yield* context.select(lead))).toContain(QuestionTool.name)
     }),
+  )
+
+  it.effect("question.main_chats takes it from a top-level chat, whose recorded start can still ask with it", () =>
+    Effect.gen(function* () {
+      const context = yield* chats
+      const recorded = (yield* context.select(lead)).tools.definitions
+      configured.entries = [
+        new Document({
+          type: "document",
+          info: new Info({ question: new ConfigQuestion.Info({ main_chats: false }) }),
+        }),
+      ]
+      const tools = (yield* context.select(lead)).tools
+      expect(tools.definitions.map((tool) => tool.name)).not.toContain(QuestionTool.name)
+      expect(tools.definitions.map((tool) => tool.name)).toContain("echo")
+      asked.length = 0
+      yield* tools.execute({
+        sessionID: lead,
+        ...toolIdentity,
+        call: { type: "tool-call", id: "call-question", name: QuestionTool.name, input: question },
+        definitions: new Map(recorded.map((tool) => [tool.name, tool] as const)),
+      })
+      expect(asked).toHaveLength(1)
+    }).pipe(Effect.ensuring(Effect.sync(() => (configured.entries = [])))),
   )
 
   it.effect(

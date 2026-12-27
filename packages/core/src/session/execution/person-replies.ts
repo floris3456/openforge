@@ -44,7 +44,7 @@ export const make = Effect.fnUntraced(function* (
 ) {
   const on = yield* enabled
 
-  /** The last message with words of the turn that ends; none where a prompt of the person's came after the last. */
+  /** The last message with words in the turn that ends; none where a prompt of the person's came after the last. */
   const lastWords = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
     const seen: { before?: number } = {}
     while (true) {

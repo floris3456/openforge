@@ -5,6 +5,7 @@ import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
@@ -218,6 +219,8 @@ const replacements: LayerNode.Replacements = [
   McpInstructions.node.replace(Layer.mock(McpInstructions.Service, none)),
   gitBoundNode("/project"),
   Config.node.replace(Config.testLayer()),
+  // openforge: a chat's instructions read global config (`replies_to_person`), whose own lookups aren't the chat's.
+  ConfigGlobal.node.replace(Layer.effect(ConfigGlobal.Service, Config.Service).pipe(Layer.provide(Config.testLayer()))),
   Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
   PluginSupervisor.node.replace(Layer.empty),
   Plugin.node.replace(Layer.mock(Plugin.Service, { awaitActivation: Effect.void })),

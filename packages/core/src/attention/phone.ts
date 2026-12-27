@@ -97,6 +97,8 @@ export type ClearListener = (clear: Clear) => Effect.Effect<void>
 export interface Interface {
   /** Sets the watched chats for a TUI `stream` (ephemeral) or a phone `client` (replaces its list, persisted). */
   readonly watch: (input: Attention.Watch) => Effect.Effect<void>
+  /** The top-level chats the TUIs show now. */
+  readonly shown: Effect.Effect<ReadonlySet<Session.ID>>
   /** Lets an `/api/event` stream that just opened name the chats it shows; `watch` ignores any other stream. */
   readonly openStream: (stream: string) => Effect.Effect<void>
   /** Drops an ephemeral TUI stream's watched chats when its `/api/event` stream closes. */
@@ -216,6 +218,8 @@ const layer = Layer.effect(
       clients.set(input.client, roots)
       yield* kv.set(key, Array.from(roots))
     })
+
+    const shown = Effect.sync(() => new Set(Array.from(streams.values()).flatMap((set) => Array.from(set))))
 
     const openStream = (stream: string) => Effect.sync(() => void streams.set(stream, new Set()))
 
@@ -547,6 +551,7 @@ const layer = Layer.effect(
 
     return Service.of({
       watch,
+      shown,
       openStream,
       unwatchStream,
       onNotice,

@@ -237,8 +237,9 @@ const PromptRow = Schema.Struct({
   change: Schema.String,
   error: maybe(Schema.Boolean),
 })
-/** `GET /pacer/v1/prompts/{ext}?rows=1`. */
+/** `GET /pacer/v1/prompts/{ext}?rows=1`; `request` is its row's own columns, without its chat's and its account's. */
 export const Prompt = Schema.Struct({
+  request: maybe(Schema.Record(Schema.String, Schema.Unknown)),
   kept: maybe(Schema.Boolean),
   previous: maybe(Schema.Number),
   removed: maybe(Schema.Array(Schema.String)),
@@ -358,7 +359,10 @@ export function keyChange(items: ReadonlyArray<unknown>, change: Readonly<Record
   )
 }
 
-/** What a notice names: the chats a `compact` notice asks to compact, or `many`. */
+/**
+ * What a notice names: the chats a `compact` notice asks to compact, or `many`; the chats that changed on a `session`
+ * notice, none from a CPP that doesn't name them.
+ */
 export function notice(data: string) {
   const decoded = Option.getOrUndefined(decodeNotice(data))
   return { sessions: (decoded?.sessions ?? []).map((item) => item.session.toLowerCase()), many: decoded?.many === true }

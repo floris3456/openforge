@@ -29,6 +29,7 @@ import { PacerAttention } from "@opencode/core/pacer/attention"
 import { PacerReviews } from "@opencode/core/pacer/reviews"
 import { PacerBadges } from "@opencode/core/pacer/badges"
 import { KV } from "@opencode/core/kv"
+import { PhoneAttention } from "@opencode/core/attention/phone"
 import { PushList } from "@opencode/core/push/list"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { PacerStatus } from "@opencode/core/pacer/status"
@@ -356,7 +357,9 @@ const fakeCpp = (now: () => number) =>
         const prompt = path.match(/^\/pacer\/v1\/prompts\/([^/]+)$/)?.[1]
         if (prompt) {
           const found = cpp.prompts.get(prompt)
-          return found ? answer(found) : answer({ error: { type: "not_found", message: "no prompt" } }, 404)
+          // As CPP: the request's own columns, without its chat's and its account's.
+          const { session_ext, subagent, account, ...request } = cpp.rows.find((item) => item.ext === prompt) ?? {}
+          return found ? answer({ request, ...found }) : answer({ error: { type: "not_found", message: "no prompt" } }, 404)
         }
         return answer({ error: { type: "not_found", message: "no route" } }, 404)
       }
@@ -616,6 +619,8 @@ interface Harness {
   /** Catalog reads asked for; while `hold` is set, each waits for it. */
   readonly refreshes: { count: number; hold?: Deferred.Deferred<void> }
   readonly execution: { readonly active: Set<SessionID>; readonly woken: SessionID[] }
+  /** The top-level chats TUIs show. */
+  readonly shown: Set<SessionID>
   /** The real background jobs (`Job`), which the connection counts per chat. */
   readonly jobs: Job.Interface
   /** Every `pacer.*` event published since the harness started. */
@@ -740,6 +745,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
   const reviews: string[] = []
   yield* waiting.onWaiting((round) => Effect.sync(() => void reviews.push(round.key)))
   const phones = { registered: false }
+  const shown = new Set<SessionID>()
   const shared = Context.get(yield* Layer.build(PacerStatus.layer), PacerStatus.Service)
   const warmth = Context.get(yield* Layer.build(PacerWarmth.layer), PacerWarmth.Service)
   const catalogs = Layer.succeed(
@@ -812,6 +818,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
           Layer.succeed(PacerNews.Service, news),
           Layer.succeed(PacerWakes.Service, wakes),
           caps ? Layer.succeed(SubagentCaps.Service, caps) : Layer.empty,
+          Layer.mock(PhoneAttention.Service, { shown: Effect.sync(() => new Set(shown)) }),
         ),
       ),
     ),
@@ -840,6 +847,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
     catalog: models,
     refreshes,
     execution,
+    shown,
     published,
     lookups,
     lists,
@@ -1518,6 +1526,56 @@ describe("PacerConnection notices", () => {
     }),
   )
 
+  // The owner, 27 Dec 2026: "CPP is just generally very slow". Each service read the list of 100 chats again at every
+  // `session` notice, about once a second while any chat of its key worked (task hezvctsznnse).
+  it.effect("a session notice that names its chats reads those opened here alone: none at work that no TUI shows", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const ids = [yield* chat(h), yield* chat(h), yield* chat(h), yield* chat(h), yield* chat(h)]
+      for (const id of ids) {
+        const uuid = PacerSessionID.make(id)
+        h.cpp.views.set(uuid, chatView(uuid, h.cpp.time()))
+        yield* step(h, id)
+        yield* ask(h, id)
+        h.execution.active.add(id)
+      }
+      const reads = () =>
+        seen(h, "/pacer/v1/sessions").length + ids.reduce((all, id) => all + seen(h, viewPath(id)).length, 0)
+      const notice = (named: SessionID[]) =>
+        h.cpp.notice("session", {
+          keys: [1],
+          sessions: named.map((id) => ({ key: 1, session: PacerSessionID.make(id) })),
+          at: 1,
+        })
+      const halfMinute = Effect.fnUntraced(function* () {
+        const from = reads()
+        for (let second = 0; second < 30; second++) {
+          notice([ids[second % ids.length]!])
+          yield* settle(h)
+        }
+        return reads() - from
+      })
+      expect(yield* halfMinute()).toBe(0)
+      // One shown: its changes alone are read, by its view, as they come.
+      h.shown.add(ids[0]!)
+      expect(yield* halfMinute()).toBe(6)
+      expect(seen(h, "/pacer/v1/sessions")).toHaveLength(0)
+      // Another chat's end of work: what was passed over is read once, for the warmth its next step goes by.
+      const [first, second] = [seen(h, viewPath(ids[1]!)).length, seen(h, viewPath(ids[2]!)).length]
+      h.execution.active.delete(ids[1]!)
+      yield* h.bus.publish(SessionEvent.Execution.Succeeded, { sessionID: ids[1]! })
+      yield* until("read at its end", () => seen(h, viewPath(ids[1]!)).length === first + 1)
+      yield* settle(h)
+      expect(seen(h, viewPath(ids[1]!))).toHaveLength(first + 1)
+      expect(seen(h, viewPath(ids[2]!))).toHaveLength(second)
+      // At rest, its pings are read as they go, shown or not; a chat never opened here isn't.
+      notice([ids[1]!, yield* chat(h)])
+      yield* until("read at rest", () => seen(h, viewPath(ids[1]!)).length === first + 2)
+      expect(seen(h, "/pacer/v1/sessions")).toHaveLength(0)
+    }),
+  )
+
   // Agents' colours (workspace spec agent-badges, 3.3): each view and list item names its chat's agent's badge.
   it.effect("gives the badges the views and the list it reads name, reading no view for them", () =>
     Effect.gen(function* () {
@@ -1601,6 +1659,51 @@ describe("PacerConnection notices", () => {
         // The list named it: no view read for it.
         expect(seen(h, viewPath(id))).toHaveLength(1)
       }),
+  )
+
+  it.effect("a notice that names a chat without a badge has its view read for it once, at work or never opened", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* SubscriptionRef.set(h.catalog, memoryCatalog(0, false, true))
+      yield* online(h)
+      // One at work that no TUI shows, one a TUI only lists, and one no TUI asked about.
+      const [working, listed, unasked] = [yield* chat(h), yield* chat(h), yield* chat(h)]
+      const view = (id: SessionID, fields: Record<string, unknown>) => {
+        const uuid = PacerSessionID.make(id)
+        h.cpp.views.set(uuid, { ...chatView(uuid, h.cpp.time()), agent_identity: null, agent_badge: null, ...fields })
+      }
+      for (const id of [working, listed, unasked]) view(id, {})
+      yield* step(h, working)
+      yield* ask(h, working)
+      h.execution.active.add(working)
+      const held = () => h.badges.get([working, listed])
+      yield* held()
+      yield* until("asked about", () => seen(h, viewPath(listed)).length === 1)
+      const none = [working, listed].map((sessionID) => ({ sessionID, badge: null }))
+      yield* settle(h)
+      expect(yield* held()).toEqual({ items: none })
+      const scheme = { hue: 150, level: 1, opposite: false, background: "#2f8a52", subject: "#e6ffef" }
+      for (const id of [working, listed, unasked]) view(id, { agent_identity: "k3m9x2v7p0qa", agent_badge: { scheme } })
+      const from = [working, listed].map((id) => seen(h, viewPath(id)).length)
+      h.published.length = 0
+      const notice = () =>
+        h.cpp.notice("session", {
+          keys: [1],
+          sessions: [working, listed, unasked].map((id) => ({ key: 1, session: PacerSessionID.make(id) })),
+          at: 1,
+        })
+      notice()
+      const told = () => h.published.filter((event) => event.type === "pacer.badge.updated")
+      yield* until("both told", () => told().length === 2)
+      const badge = { background: "#2f8a52", hue: 150 }
+      expect(yield* held()).toEqual({ items: [working, listed].map((sessionID) => ({ sessionID, badge })) })
+      // Known now: the next notice reads nothing.
+      notice()
+      yield* settle(h)
+      expect([working, listed].map((id) => seen(h, viewPath(id)).length)).toEqual(from.map((reads) => reads + 1))
+      expect(seen(h, viewPath(unasked))).toHaveLength(0)
+      expect(seen(h, "/pacer/v1/sessions")).toHaveLength(0)
+    }),
   )
 
   // Found live on 2026-11-08 (run/evidence/cpp-usage-meters/live-2): a chat switched to another model without a step
@@ -4026,10 +4129,10 @@ describe("PacerConnection reads", () => {
         const all = yield* h.connection.requests(parent, { filter: "all" })
         expect(all.items.find((item) => item.id === "req-3")?.copy).toEqual(copy)
         expect(all.items.find((item) => item.id === "req-1")?.at).toBe(copy?.at)
-        // What changed: the copy held, so the only reads more are the prompt's and its own row's.
+        // What changed: the copy and its own row held, so the only read more is the prompt's.
         const change = yield* h.connection.prompt("req-3")
         expect(change?.request.copy).toEqual(copy)
-        expect(one()).toEqual(["1", "404", "404", "req-3"])
+        expect(one()).toEqual(["1", "404", "404"])
       }),
   )
 
@@ -4190,7 +4293,7 @@ describe("PacerConnection reads", () => {
       // All of them held: the row it is compared with isn't read.
       let from = h.cpp.seen.length
       expect((yield* h.connection.prompt(`req-${rows - 1}`))?.comparedWith?.id).toBe(`req-${rows}`)
-      expect(reads(from)).toEqual([`/pacer/v1/prompts/req-${rows - 1}`, `req-${rows - 1}`])
+      expect(reads(from)).toEqual([`/pacer/v1/prompts/req-${rows - 1}`])
 
       // The offset narrows, and the first page is read again, as a TUI showing the chat does: its rows are the last
       // read.
@@ -4239,21 +4342,43 @@ describe("PacerConnection reads", () => {
           .map((item) => item.query.get("request") ?? item.path)
           .toSorted()
 
-      // Its listed row names the request it is compared with: that one is read while its prompt and row are.
+      // Its listed row names the request it is compared with: that one is read while its prompt is.
       const first = h.cpp.seen.length
       h.cpp.holds.add("/pacer/v1/prompts/")
       h.cpp.holds.add("/pacer/v1/monitor/requests")
       const fiber = yield* h.connection.prompt("req-5").pipe(Effect.forkScoped({ startImmediately: true }))
-      yield* until("three reads out at once", () => h.cpp.seen.length === first + 3)
-      expect(reads(first)).toEqual(["/pacer/v1/prompts/req-5", "2", "req-5"])
+      yield* until("two reads out at once", () => h.cpp.seen.length === first + 2)
+      expect(reads(first)).toEqual(["/pacer/v1/prompts/req-5", "2"])
       h.cpp.release()
       expect(yield* Fiber.join(fiber)).toMatchObject({ request: { id: "req-5" }, comparedWith: { id: "req-2" } })
-      expect(h.cpp.seen).toHaveLength(first + 3)
+      expect(h.cpp.seen).toHaveLength(first + 2)
 
       // The one it is compared with was listed too: not read at all.
       const second = h.cpp.seen.length
       expect(yield* h.connection.prompt("req-3")).toMatchObject({ comparedWith: { id: "req-1" } })
-      expect(reads(second)).toEqual(["/pacer/v1/prompts/req-3", "req-3"])
+      expect(reads(second)).toEqual(["/pacer/v1/prompts/req-3"])
+    }),
+  )
+
+  it.effect("what changed of a listed request says its verdict as CPP has it now, its chat and account as listed", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const parent = yield* chat(h)
+      const uuid = PacerSessionID.make(parent)
+      h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { session_id: 7 }))
+      h.cpp.rows = [row(1, { session_ext: uuid }), row(2, { session_ext: uuid, cache_verdict: null })]
+      h.cpp.prompts.set("req-2", { kept: true, previous: 1, rows: [] })
+      yield* h.connection.requests(parent, { filter: "all" })
+      // CPP refines the verdict just after listing the request.
+      h.cpp.rows = [
+        row(1, { session_ext: uuid }),
+        row(2, { session_ext: uuid, cache_verdict: "miss", cache_cause: "prefix-changed", cache_base: 1 }),
+      ]
+      expect(yield* h.connection.prompt("req-2")).toMatchObject({
+        request: { id: "req-2", verdict: "miss", sessionID: parent, account: "account-a" },
+        comparedWith: { id: "req-1" },
+      })
     }),
   )
 
@@ -4325,7 +4450,6 @@ describe("PacerConnection reads", () => {
         })
         expect(h.cpp.seen.slice(reads).map((item) => item.query.get("request") ?? item.path)).toEqual([
           "/pacer/v1/prompts/req-4",
-          "req-4",
         ])
       }),
   )

@@ -14,6 +14,7 @@ import type {
 } from "@opencode/client"
 import { promptless } from "@opencode/schema/pacer"
 import { SystemClock, type Clock, type TimerHandle } from "@opentui/core"
+import { useKeyboard, useRenderer } from "@opentui/solid"
 import {
   batch,
   createContext,
@@ -44,7 +45,7 @@ import { useRoute } from "./route"
 // (spec cliproxypacer-cache-notices). Instant screens come from holding
 // data before it is asked for: the shown chat's view and the first page of its requests for both filters are read when
 // the chat is shown, never when a key opens a screen, and what changed is read ahead for each first page's newest row
-// (where the Requests tab opens) and for every miss held.
+// (where the Requests tab opens) and for every miss held, while this terminal has the focus.
 
 /** The provider CPP's models are under (part 1, `PacerEndpoint.id`). */
 export const PACER_PROVIDER = "cliproxypacer"
@@ -120,6 +121,7 @@ function createPacer(input: { clock: Clock }) {
   const data = useData()
   const event = useEvent()
   const route = useRoute()
+  const renderer = useRenderer()
   const clock = input.clock
   const [store, setStore] = createStore<{
     status?: PacerStatus
@@ -595,8 +597,35 @@ function createPacer(input: { clock: Clock }) {
   const known = (requestID: string) => answers.has(requestID) || promptReads.has(requestID)
   const wanted = (requestID: string) =>
     !promptless(requestID) && !known(requestID) && !promptFailed.has(requestID) && !promptNone.has(requestID)
+  // Only while this terminal has the focus, as nobody opens a request in another: every open TUI read what changed for
+  // each new request of the chat it showed (task hezvctsznnse). What the held pages lack is read as the focus comes
+  // back. A terminal that doesn't tell its focus counts as having it.
+  const [focused, setFocused] = createSignal(true)
+  const onFocus = () => setFocused(true)
+  const onBlur = () => {
+    setFocused(false)
+    ahead.clear()
+  }
+  useKeyboard(onFocus)
+  renderer.on("focus", onFocus)
+  renderer.on("blur", onBlur)
+  onCleanup(() => {
+    renderer.off("focus", onFocus)
+    renderer.off("blur", onBlur)
+  })
+  createEffect(
+    on(
+      focused,
+      (focused) => {
+        const sessionID = shown()
+        const pages = sessionID === undefined ? undefined : store.chats[sessionID]?.pages
+        if (focused) for (const page of [pages?.all, pages?.misses]) if (page) readAhead(page.items, page.items[0])
+      },
+      { defer: true },
+    ),
+  )
   const readAhead = (items: readonly PacerRequest[], first?: PacerRequest) => {
-    if (state() !== "on") return
+    if (state() !== "on" || !focused()) return
     if (first && wanted(first.id)) readPrompt(first.id)
     items.forEach((item) => {
       if (item.miss && wanted(item.id)) ahead.add(item.id)

@@ -26,7 +26,7 @@ interface Seen {
 }
 
 /** A stand-in CPP that records each request and answers with `answer`. */
-const serve = (answer: (seen: Seen) => Response) =>
+const serve = (answer: (seen: Seen) => Response | Promise<Response>) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const seen: Seen[] = []
@@ -176,6 +176,35 @@ describe("PacerBadges", () => {
       yield* until(() => told.length === 1)
       expect(told).toEqual([{ sessionID: CHAT, badge: { background: "#00537c", hue: 240 } }])
       expect(cpp.seen).toHaveLength(1)
+    }),
+  )
+
+  it.live("a changed chat without a badge is read again, one that has its badge or that no TUI asked about isn't", () =>
+    Effect.gen(function* () {
+      let given: typeof scheme | null = null
+      let hold: Promise<void> | undefined
+      const cpp = yield* serve(async (seen) => {
+        const answer = view(seen.path.split("/").at(-1)!, given)
+        await hold
+        return answer
+      })
+      const { badges, told } = yield* setup(cpp.origin, true)
+      const [chat, other] = [PacerSessionID.make(CHAT), PacerSessionID.make(OTHER)]
+      yield* badges.changed(other)
+      // Given its identity while the first read is on its way: read once more after it.
+      const gate = Promise.withResolvers<void>()
+      hold = gate.promise
+      yield* badges.get([CHAT])
+      yield* until(() => cpp.seen.length === 1)
+      given = scheme
+      yield* badges.changed(chat)
+      gate.resolve()
+      yield* until(() => told.length === 2)
+      const badge = { background: "#00537c", hue: 240 }
+      expect(told.map((item) => item.badge)).toEqual([null, badge])
+      yield* badges.changed(chat)
+      yield* Effect.promise(() => Bun.sleep(50))
+      expect(cpp.seen.map((item) => item.path)).toEqual(Array(2).fill(`/pacer/v1/sessions/${chat}`))
     }),
   )
 

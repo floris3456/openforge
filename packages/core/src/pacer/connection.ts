@@ -9,6 +9,7 @@ import { Pacer } from "@opencode/schema/pacer"
 import { Event as JobEvent } from "@opencode/schema/job"
 import { Push } from "@opencode/schema/push"
 import type { SessionID } from "@opencode/schema/session-id"
+import { PhoneAttention } from "../attention/phone.js"
 import { Bus } from "../bus.js"
 import { Job } from "../job.js"
 import { PushList } from "../push/list.js"
@@ -273,6 +274,8 @@ interface Chat {
   read: boolean
   /** A read of the view is under way: one asked for meanwhile waits for it. */
   reading: boolean
+  /** CPP said it changed while it was at work and no TUI showed it: its view is read once its run ends. */
+  passed: boolean
   /** Its label was read from CPP or told in this process, or there was none to tell. */
   labelled: boolean
   /** A step of it through CPP streamed in this process (since CPP was last reached): its label may be told. */
@@ -384,6 +387,8 @@ export const layer = Layer.effect(
     const wakes = yield* PacerWakes.Service
     // A subagent's wake by news waits while its parent's caps are full (workspace spec nested-agents, section 2).
     const caps = yield* Effect.serviceOption(SubagentCaps.Service)
+    // The chats TUIs show: a chat at work costs a read at each change CPP names only while one does.
+    const phone = yield* Effect.serviceOption(PhoneAttention.Service)
 
     const began = yield* Clock.currentTimeMillis
     const link: Link = {
@@ -584,6 +589,7 @@ export const layer = Layer.effect(
         marks: undefined,
         read: false,
         reading: false,
+        passed: false,
         labelled: false,
         streamed: false,
         missing: false,
@@ -1139,6 +1145,35 @@ export const layer = Layer.effect(
       return { items, full: (answer.items?.length ?? 0) >= LISTED }
     })
 
+    /**
+     * The chats a `session` notice names, each read by its own view where one is held: at rest, or shown by a TUI. One at
+     * work that none shows is only stale, and read once its run ends: its steps change it all the time, and what a step
+     * needs of its view (`PacerWarmth`) is what came after its last request. What isn't read here may still have been given
+     * its identity, which the badges read for themselves.
+     */
+    const changed = Effect.fnUntraced(function* (uuids: ReadonlyArray<string>) {
+      const working = yield* sessions.active
+      const shown = Option.isSome(phone) ? yield* phone.value.shown : new Set<SessionID>()
+      for (const uuid of uuids) {
+        link.active.add(uuid)
+        const sessionID = byUuid.get(uuid)
+        const chat = sessionID && chats.get(sessionID)
+        if (chat) chat.on = true
+        if (!chat?.raw) {
+          yield* badges.changed(uuid)
+          continue
+        }
+        chat.stale = true
+        if (working.has(chat.sessionID) && !(yield* lineage(chat.sessionID)).some((id) => shown.has(id))) {
+          chat.passed = true
+          yield* badges.changed(uuid)
+          continue
+        }
+        chat.read = true
+        mark(chat)
+      }
+    })
+
     // Every read of CPP's request list asks it to leave out the totals (`totals=0`), which this service never reads and
     // a big chat's list summed over its whole tree at each read (task 2gxea2qs4gy6); a CPP before it ignores the word.
     const readNew = Effect.gen(function* () {
@@ -1517,7 +1552,11 @@ export const layer = Layer.effect(
       if (event === "request") return requests()
       // A chat's own settings written, by anyone, come as its `session` notice since CPP 2026-11-06: the list's
       // `settings_at` marks its view stale (`merge`).
-      if (event === "session") return listing()
+      // The chats it names are read alone; without names (a CPP before it named them, or a change it can't name) the list is.
+      if (event === "session") {
+        const named = PacerWire.notice(data).sessions
+        return named.length > 0 ? yield* changed(named) : listing()
+      }
       if (event === "reading") return meters()
       // The server's and the key's settings change what CPP answers for every chat (and a CPP before 2026-11-06 sends
       // one for a chat's own writes too); capabilities and prices have notices of their own. A stale view costs nothing
@@ -1599,6 +1638,7 @@ export const layer = Layer.effect(
         chat.stale = false
         chat.marks = undefined
         chat.read = false
+        chat.passed = false
         chat.labelled = false
         chat.streamed = false
         chat.missing = false
@@ -1820,6 +1860,10 @@ export const layer = Layer.effect(
             return
           const chat = chats.get(sessionID)
           if (!chat?.on) return
+          if (chat.passed) {
+            chat.passed = false
+            chat.read = true
+          }
           // A run that ended waits on nothing, also when it stopped before a call's end was published. A job that ended
           // woke the chat with its notice, so its count goes at the end of that run; one that started in it (an image)
           // counts from there.
@@ -2202,29 +2246,33 @@ export const layer = Layer.effect(
         Effect.gen(function* () {
           // A request that goes by its row sent no prompt; CPP's reads by request ID can't name it.
           if (Pacer.promptless(requestID)) return undefined
-          const held = prompts.get(requestID)
-          if (held) {
-            remember(requestID, held)
-            return held
+          const answered = prompts.get(requestID)
+          if (answered) {
+            remember(requestID, answered)
+            return answered
           }
           yield* requireOn
           // What it is compared with is the request its row names (`cache_base`), else the one its prompt names
           // (`previous`): that read needs one of their answers. A request the chat's pages listed names it before
-          // anything is read, so that row is read beside them in one round trip, or not at all when it was listed too.
-          // Its own row is read again: CPP may refine a verdict after listing it.
+          // anything is read, so that row is read beside its prompt in one round trip, or not at all when it was listed
+          // too. Its own row is the one listed, with what its prompt's answer says of it now: CPP may refine a verdict
+          // after listing it. Only a request no page listed costs a read of its row.
           const listed = heldIDs.get(requestID)
-          const early = listed === undefined ? undefined : (heldRows.get(listed)?.cache_base ?? undefined)
-          const [prompt, row, guessed] = yield* Effect.all(
+          const held = listed === undefined ? undefined : heldRows.get(listed)
+          const early = held?.cache_base ?? undefined
+          const [prompt, own, guessed] = yield* Effect.all(
             [
               get(`/pacer/v1/prompts/${encodeURIComponent(requestID)}?rows=1`, PacerWire.Prompt).pipe(
                 Effect.catchTag("PacerHttp.NotFound", () => Effect.succeed(undefined)),
               ),
-              oneRow(requestID),
+              held ? Effect.succeed(held) : oneRow(requestID),
               early === undefined ? Effect.succeed(undefined) : baseRow(early),
             ],
             { concurrency: "unbounded" },
           ).pipe(Effect.mapError(unavailable))
-          if (!row) return undefined
+          if (!own) return undefined
+          const row = PacerWire.row({ ...own, ...prompt?.request }) ?? own
+          keepRows([row])
           const compared = row.cache_base ?? prompt?.previous ?? undefined
           const base = compared === undefined ? undefined : compared === early ? guessed : yield* baseRow(compared)
           const sessionID = row.session_ext ? byUuid.get(row.session_ext.toLowerCase()) : undefined
@@ -2261,6 +2309,7 @@ export const node = makeGlobalNode({
     PacerWarmth.node,
     PacerNews.node,
     SubagentCaps.node,
+    PhoneAttention.node,
     Bus.node,
     Job.node,
     Session.node,

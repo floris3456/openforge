@@ -485,6 +485,30 @@ describe("what changed", () => {
     finished(recorder, [closed, list(range(0, 6)), (frame) => frame.includes("compared with req_prev")])
   })
 
+  // The owner, 27 Dec 2026: "CPP is just generally very slow". Each open TUI read what changed for every new request of
+  // the chat it showed, though nobody looked (task hezvctsznnse).
+  test("nothing is read ahead in a terminal without the focus, however many requests come; focused again, what it lacks", async () => {
+    await using setup = await requestsTab({ requests: [request(0), miss(1)], delay: 0 })
+    const reads = () => setup.fake.calls.filter((call) => call.path.startsWith("prompt/")).map((call) => call.path)
+    await until(() => reads().length === 2, 5_000, "the first page's read ahead")
+    setup.app.renderer.emit("blur")
+    setup.fake.calls.length = 0
+    for (let n = 1; n <= 12; n++) {
+      setup.fake.requests[CHAT] = [n % 3 ? request(-n) : miss(-n), ...setup.fake.requests[CHAT]!]
+      setup.emit({ type: "pacer.requests.updated", data: { sessionID: CHAT } })
+      setup.clock.advance(5_000)
+      await until(() => setup.pacer.page(CHAT, "all")!.items[0]!.id === `req_${-n}`, 5_000, `request ${n}`)
+    }
+    await setup.settle()
+    expect(reads()).toEqual([])
+    setup.app.renderer.emit("focus")
+    // The misses that came; the newest, where the tab opens, is one.
+    const wanted = ["req_-12", "req_-3", "req_-6", "req_-9"].map((id) => `prompt/${id}`)
+    await until(() => reads().length >= wanted.length, 5_000, "what changed read ahead")
+    await setup.settle()
+    expect(reads().toSorted()).toEqual(wanted.toSorted())
+  })
+
   test("read ahead before CPP stored its prompt, the newest row isn't held as not kept: Ctrl+Enter reads it again", async () => {
     // CPP may store a prompt just after its request's row, and the newest row is read ahead as soon as it is listed.
     await using setup = await requestsTab({

@@ -403,15 +403,16 @@ describe("ConfigNormalize", () => {
   })
 
   test("refuses a wrong number of running_work with its reason and keeps the other", () => {
-    const result = normalized({ running_work: { max_items: 0, command_characters: 120 } })
+    const result = normalized({ running_work: { max_items: -1, command_characters: 120 } })
     expect(result.encoded).toEqual({ running_work: { command_characters: 120 } })
     expect(result.diagnostics).toEqual([
       {
         kind: "invalid",
         path: ["running_work", "max_items"],
-        message: expect.stringMatching(/^refused: .*greater than 0/),
+        message: expect.stringMatching(/^refused: .*greater than or equal to 0/),
       },
     ])
+    expect(normalized({ running_work: { max_items: 0, command_characters: 1 } }).diagnostics).toEqual([])
     expect(normalized({ running_work: { max_items: 2.5, command_characters: "80" } }).diagnostics).toHaveLength(2)
   })
 

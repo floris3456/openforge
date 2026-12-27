@@ -27,6 +27,7 @@ import { Form } from "@opencode/schema/form"
 import { Money } from "@opencode/schema/money"
 import { Pacer } from "@opencode/schema/pacer"
 import { Permission } from "@opencode/schema/permission"
+import type { PersonReply } from "@opencode/schema/person-reply"
 import { Push } from "@opencode/schema/push"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { SessionEvent } from "@opencode/schema/session-event"
@@ -285,6 +286,61 @@ describe("PushWatcher", () => {
           },
         },
       ])
+    }),
+  )
+
+  it.live("a reply for the person goes out under its own message, and all of a chat's clear together", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const key = yield* phone()
+      active = new Set([parentID, childID])
+      const say = Effect.fnUntraced(function* (kind: PersonReply.Kind, line: string) {
+        const reply = { kind, messageID: SessionMessage.ID.create(), line }
+        yield* step(parentID)
+        return { reply, end: yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID, reply }) }
+      })
+      const first = yield* say("decision", "Two ways, I'd take the first")
+      yield* waitUntil(Effect.sync(() => boxes.length === 1))
+      const second = yield* say("look", "")
+      yield* waitUntil(Effect.sync(() => boxes.length === 2))
+      // Nothing new after a done.
+      yield* step(parentID)
+      yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID, told: true })
+
+      const sent = boxes.map((box) => open(key, box))
+      expect(sent[0]).toEqual({
+        v: 1,
+        type: "turn",
+        id: first.reply.messageID,
+        time: first.end.created,
+        sessionID: parentID,
+        directory: "/tmp/push",
+        kind: "decision",
+        key: `${parentID}/${first.reply.messageID}`,
+        title: "Fix the login bug",
+        body: "Two ways, I'd take the first",
+        data: {
+          label: "decision",
+          outcome: "succeeded",
+          messageID: first.reply.messageID,
+          idleMessageID: SessionMessage.ID.fromEvent(first.end.id),
+          text: "Fixed the login bug.",
+          background: { subagent: 1 },
+        },
+      })
+      expect(sent[1]).toMatchObject({ id: second.reply.messageID, kind: "look", body: "Look" })
+
+      yield* bus.publish(SessionEvent.InboxEnqueued, {
+        sessionID: parentID,
+        inboxID: SessionMessage.ID.create(),
+        item: { type: "user", payload: { text: "Next" }, delivery: "steer" },
+      })
+      yield* waitUntil(Effect.sync(() => boxes.length === 4))
+      const cleared = boxes.slice(2).map((box) => open(key, box))
+      expect(cleared.map((item) => item.type)).toEqual(["clear", "clear"])
+      expect(cleared.flatMap((item) => item.ids).toSorted()).toEqual(
+        [first.reply.messageID, second.reply.messageID].toSorted(),
+      )
     }),
   )
 

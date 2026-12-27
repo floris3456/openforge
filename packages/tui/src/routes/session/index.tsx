@@ -185,6 +185,7 @@ import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
 import { useRetryWait } from "../../util/retry-wait"
 import { findMatches, findParts, findPattern, sameFindMatch, type FindMatch } from "./find"
 import { FindBar, FindText, useFindHighlight } from "./find-view"
+import { replyShown, useReplyChat } from "./reply-label"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
 
@@ -228,6 +229,7 @@ export function Session(props: {
   const theme = useTheme()
   const promptRef = usePromptRef()
   const session = createMemo(() => data.session.get(route.sessionID))
+  const replyChat = useReplyChat(() => route.sessionID)
   const messages = () => data.session.message.list(route.sessionID)
   /** The chat's newest check that can be snoozed. */
   const newestCheck = createMemo(() =>
@@ -920,13 +922,13 @@ export function Session(props: {
         const active = prompt()
         return Boolean(
           !sessionDisposed &&
-          route.sessionID === event.data.sessionID &&
-          active &&
-          active.current.text === expectedText &&
-          (active.current.files?.length ?? 0) === expectedFiles &&
-          (active.current.agents?.length ?? 0) === expectedAgents &&
-          (active.current.skills?.length ?? 0) === expectedSkills &&
-          active.current.pasted.length === expectedPasted,
+            route.sessionID === event.data.sessionID &&
+            active &&
+            active.current.text === expectedText &&
+            (active.current.files?.length ?? 0) === expectedFiles &&
+            (active.current.agents?.length ?? 0) === expectedAgents &&
+            (active.current.skills?.length ?? 0) === expectedSkills &&
+            active.current.pasted.length === expectedPasted,
         )
       }
       const canOpen = () =>
@@ -1164,7 +1166,7 @@ export function Session(props: {
     const pattern = findActivePattern()
     if (!pattern) return []
     return findMatches(
-      findParts(rows, (messageID) => data.session.message.get(route.sessionID, messageID)),
+      findParts(rows, (messageID) => data.session.message.get(route.sessionID, messageID), replyChat()),
       pattern,
       (part) => {
         const shown = findShown[`${part.messageID}:${part.partID}`]
@@ -1769,8 +1771,9 @@ export function Session(props: {
         const text =
           lastAssistantMessage.type === "assistant"
             ? lastAssistantMessage.content
-                .filter((part) => part.type === "text")
-                .map((part) => part.text)
+                .flatMap((part) =>
+                  part.type === "text" ? [replyShown(lastAssistantMessage, part, replyChat()).text] : [],
+                )
                 .join("\n")
                 .trim()
             : lastAssistantMessage.type === "compaction" && lastAssistantMessage.status === "completed"

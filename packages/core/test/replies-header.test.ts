@@ -7,6 +7,9 @@ import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { App } from "@opencode/core/app"
+import { Config } from "@opencode/core/config"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { Instance } from "@opencode/core/instance/service"
 import { Job } from "@opencode/core/job"
 import { makeLocationServiceMap } from "./fixture/location-service-map"
@@ -17,6 +20,7 @@ import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
+import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionHistory } from "@opencode/core/session/history"
 import { SessionInbox } from "@opencode/core/session/inbox"
@@ -28,9 +32,10 @@ import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { SubagentProject } from "@opencode/core/session/execution/subagent-project"
+import { Document, Info, type Entry } from "@opencode/schema/config"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { asc, eq } from "drizzle-orm"
-import { Context, DateTime, Deferred, Effect, Layer, Schema, Scope } from "effect"
+import { Context, DateTime, Deferred, Effect, Layer, Schema, Scope, Stream } from "effect"
 import { testEffect } from "./lib/effect"
 
 // Workspace spec `docs/specs/replies-to-parent.md`: a subagent's reply reaches its parent, and wakes it, only when its
@@ -605,14 +610,110 @@ const settle = Effect.gen(function* () {
 /** The silent note an idle subagent without a header leaves its parent. */
 const IDLE = (title: string) => `${title} is idle; its last reply is in its log.`
 
-const harness = Effect.fnUntraced(function* (options: { readonly project?: boolean } = {}) {
+// Workspace spec `docs/specs/replies-to-person.md`: a top-level chat's reply that opens with `[person: …]` goes out with
+// the event that ends its turn, behind the flag `replies_to_person`, which global config turns on and off at once.
+describe("replies to the person", () => {
+  const on = new Document({ type: "document", info: new Info({ experimental: { replies_to_person: true } }) })
+  const open = Effect.fnUntraced(function* (name: string, options: Parameters<typeof harness>[0] = {}) {
+    const h = yield* harness({ config: () => [on], ...options })
+    const t = yield* tree(h, name)
+    const bus = yield* Bus.Service
+    const ends: (typeof SessionEvent.Execution.Succeeded.Type)["data"][] = []
+    yield* bus.subscribe([SessionEvent.Execution.Succeeded]).pipe(
+      Stream.runForEach((event) => Effect.sync(() => void ends.push(event.data))),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    const say = (sessionID: SessionID, ...replies: string[]) =>
+      Effect.gen(function* () {
+        const messages = replies.map(answer)
+        yield* h.turn(sessionID, () => Effect.forEach(messages, (message) => h.say(sessionID, message)))
+        return { end: ends.at(-1), id: messages.at(-1)?.id }
+      })
+    return { h, t, ends, say }
+  })
+
+  for (const kind of ["done", "look", "decision", "question", "blocked"] as const)
+    it.effect(`[person: ${kind}] goes out once with its line and its message, while a shell still runs`, () =>
+      Effect.gen(function* () {
+        const { h, t, ends, say } = yield* open(`person_${kind}`)
+        yield* h.shell(t.planner)
+        const said = yield* say(t.planner, `[Person: ${kind}]  The doors are oak.\n\nMore below.`)
+        expect(said.end).toEqual({
+          sessionID: t.planner,
+          reply: { kind, messageID: said.id!, line: "The doors are oak." },
+        })
+        expect(ends).toHaveLength(1)
+      }),
+    )
+
+  it.effect("a reply without a label ends its turn as before, and so does a subagent's or one outside a project", () =>
+    Effect.gen(function* () {
+      const { t, say } = yield* open("person_plain")
+      for (const text of ["The doors are oak.", "[parent: done] The doors.", "So:\n[person: done] The doors."])
+        expect((yield* say(t.planner, text)).end).toEqual({ sessionID: t.planner })
+      expect((yield* say(t.lead, "[person: done] The doors.")).end).toEqual({ sessionID: t.lead })
+      const outside = yield* open("person_outside", { project: false })
+      expect((yield* outside.say(outside.t.planner, "[person: done] The doors.")).end).toEqual({
+        sessionID: outside.t.planner,
+      })
+    }),
+  )
+
+  it.effect("with the flag off nothing is read, in force from the next turn on", () =>
+    Effect.gen(function* () {
+      const state = { entries: [] as Entry[] }
+      const { t, say } = yield* open("person_switch", { config: () => state.entries })
+      expect((yield* say(t.planner, "[person: done] The doors.")).end).toEqual({ sessionID: t.planner })
+      state.entries = [on]
+      expect((yield* say(t.planner, "[person: done] The doors.")).end).toHaveProperty("reply.kind", "done")
+      state.entries = []
+      expect((yield* say(t.planner, "[person: done] The doors.")).end).toEqual({ sessionID: t.planner })
+    }),
+  )
+
+  it.effect("a turn that says nothing after a done tells nothing new; one that answers does", () =>
+    Effect.gen(function* () {
+      const { t, say } = yield* open("person_told")
+      yield* say(t.planner, "[person: done] The doors are in.")
+      // The background work ends: the chat takes it in without a word, twice.
+      expect((yield* say(t.planner, "")).end).toEqual({ sessionID: t.planner, told: true })
+      expect((yield* say(t.planner)).end).toEqual({ sessionID: t.planner, told: true })
+      expect((yield* say(t.planner, "The tests passed too.")).end).toEqual({ sessionID: t.planner })
+      expect((yield* say(t.planner, "")).end).toEqual({ sessionID: t.planner })
+      yield* say(t.planner, "[person: look] The first door.")
+      expect((yield* say(t.planner, "")).end).toEqual({ sessionID: t.planner })
+    }),
+  )
+
+  it.effect("the reply is the turn's last message with words, however many steps without one follow", () =>
+    Effect.gen(function* () {
+      const { t, say } = yield* open("person_steps")
+      const said = yield* say(t.planner, "[person: blocked] No key.", ...Array.from({ length: 45 }, () => ""))
+      expect(said.end).toMatchObject({ reply: { kind: "blocked", line: "No key." } })
+      expect((yield* say(t.planner, "[person: done] First.", "Then this.")).end).toEqual({ sessionID: t.planner })
+    }),
+  )
+})
+
+const globalConfig = (entries: () => Entry[]) =>
+  Layer.mergeAll(
+    App.layer(),
+    Layer.effect(
+      ConfigGlobal.Service,
+      Effect.map(Config.Service, (config) => ({ ...config, entries: () => Effect.sync(entries) })),
+    ).pipe(Layer.provide(Config.testLayer())),
+  )
+
+const harness = Effect.fnUntraced(function* (
+  options: { readonly project?: boolean; readonly config?: () => Entry[] } = {},
+) {
   const database = yield* Database.Service
   const bus = yield* Bus.Service
   const inbox = yield* SessionInbox.Service
   const jobs = yield* Job.Service
   const drains = new Map<SessionID, number>()
   const scripts = new Map<SessionID, Script>()
-  const context = yield* buildExecution(yield* Scope.Scope, options.project ?? true, ({ sessionID }) =>
+  const context = yield* buildExecution(yield* Scope.Scope, options, ({ sessionID }) =>
     Effect.gen(function* () {
       drains.set(sessionID, (drains.get(sessionID) ?? 0) + 1)
       yield* SessionInbox.promote(database.db, bus, sessionID, "input").pipe(
@@ -760,7 +861,7 @@ const tree = Effect.fnUntraced(function* (h: Harness, name: string) {
 /** The real execution on the harness services; its runner is `drain`. */
 function buildExecution(
   scope: Scope.Scope,
-  project: boolean,
+  options: { readonly project?: boolean; readonly config?: () => Entry[] },
   drain: (input: Parameters<SessionRunner.Interface["drain"]>[0]) => Effect.Effect<void, SessionRunner.RunError>,
 ) {
   return Effect.gen(function* () {
@@ -792,7 +893,8 @@ function buildExecution(
         Layer.provide(Layer.succeed(SessionInbox.Service, inbox)),
         Layer.provide(Layer.succeed(Job.Service, jobs)),
         Layer.provide(SessionContinuity.noopLayer),
-        Layer.provide(Layer.succeed(SubagentProject.Service, SubagentProject.fixed(project))),
+        Layer.provide(options.config ? globalConfig(options.config) : Layer.empty),
+        Layer.provide(Layer.succeed(SubagentProject.Service, SubagentProject.fixed(options.project ?? true))),
         Layer.provide(
           AppNodeBuilder.build(Instance.node, [LocationServiceMap.node.replace(locations)]).pipe(Layer.fresh),
         ),

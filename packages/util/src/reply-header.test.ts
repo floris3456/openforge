@@ -1,0 +1,57 @@
+import { describe, expect, test } from "bun:test"
+import { PersonReply } from "@opencode/schema/person-reply"
+import { ReplyHeader } from "./reply-header.js"
+
+const top = { top: true, writing: false }
+const writing = { top: true, writing: true }
+
+describe("ReplyHeader", () => {
+  test("each kind of each side, no matter of case and spaces", () => {
+    for (const kind of PersonReply.KINDS)
+      expect(ReplyHeader.person(` [Person:  ${kind.toUpperCase()} ]  The outcome.\nMore.`)).toEqual({
+        kind,
+        text: "The outcome.\nMore.",
+      })
+    for (const kind of ReplyHeader.PARENT)
+      expect(ReplyHeader.parent(`[parent: ${kind}] The outcome.`)).toEqual({ kind, text: "The outcome." })
+  })
+
+  test("one side's header is ordinary text to the other, and so is an unknown kind or one further on", () => {
+    for (const text of ["[parent: done] x", "[person: ready] x", "First.\n[person: done] x", "Say [person: done]"])
+      expect(ReplyHeader.person(text)).toEqual({ text })
+    for (const text of ["[person: done] x", "[parent: look] x"]) expect(ReplyHeader.parent(text)).toEqual({ text })
+  })
+
+  test("the line is the first with words, cut by characters", () => {
+    expect(ReplyHeader.line(ReplyHeader.person("[person: look] Here it is.\nMore.").text, 240)).toBe("Here it is.")
+    expect(ReplyHeader.line(ReplyHeader.person("[person: look]\n\nHere it is.\nMore.").text, 240)).toBe("Here it is.")
+    expect(ReplyHeader.line("😀😀😀", 2)).toBe("😀😀")
+    expect(ReplyHeader.line("", 240)).toBe("")
+  })
+
+  test("a view drops either side's header in every chat, and labels only a top-level chat's for the person", () => {
+    expect(ReplyHeader.shown("[person: question] Which one?", top)).toEqual({ label: "question", text: "Which one?" })
+    expect(ReplyHeader.shown("\n\n[person: done]\n\nAll of it.", top)).toEqual({ label: "done", text: "All of it." })
+    expect(ReplyHeader.shown("[person: question] Which one?", { ...top, top: false })).toEqual({ text: "Which one?" })
+    for (const chat of [top, { ...top, top: false }])
+      expect(ReplyHeader.shown("[parent: done] All of it.", chat)).toEqual({ text: "All of it." })
+    expect(ReplyHeader.shown("[x] is a box", top)).toEqual({ text: "[x] is a box" })
+  })
+
+  test("while it is written, no part of a header shows at any character", () => {
+    for (const header of ["[person: done]", "[PERSON:  blocked ]", "[parent: question]"]) {
+      const reply = `${header} The outcome.`
+      for (let end = 1; end <= reply.length; end++) {
+        const { text } = ReplyHeader.shown(reply.slice(0, end), writing)
+        expect("The outcome.".startsWith(text)).toBe(true)
+      }
+    }
+  })
+
+  test("while it is written, what can no longer become a header shows at once", () => {
+    for (const text of ["[pe r", "[person: ready", "[person: done x", "[link](x)", "Then", "[parent: look"])
+      expect(ReplyHeader.shown(text, writing).text).toBe(text)
+    // A finished reply shows what it is, however much it looks like the start of one.
+    expect(ReplyHeader.shown("[person: do", top).text).toBe("[person: do")
+  })
+})

@@ -7,6 +7,7 @@ import { useToast } from "../../ui/toast"
 import { useClient } from "../../context/client"
 import { errorMessage } from "../../util/error"
 import { DialogFork } from "./dialog-fork"
+import { replyShown, useReplyChat } from "./reply-label"
 import { usePromptRestore } from "../../prompt/restore"
 import { appendToSessionPrompt } from "../../component/prompt/draft-stash"
 
@@ -18,6 +19,7 @@ export function DialogMessage(props: { messageID: string; sessionID: string }) {
   const renderer = useRenderer()
   const restorePrompt = usePromptRestore()
   const message = createMemo(() => data.session.message.get(props.sessionID, props.messageID))
+  const replyChat = useReplyChat(() => props.sessionID)
 
   return (
     <DialogSelect
@@ -59,8 +61,9 @@ export function DialogMessage(props: { messageID: string; sessionID: string }) {
                 ? value.text
                 : value.type === "assistant"
                   ? value.content
-                      .filter((content) => content.type === "text")
-                      .map((content) => content.text)
+                      .flatMap((content) =>
+                        content.type === "text" ? [replyShown(value, content, replyChat()).text] : [],
+                      )
                       .join("\n")
                   : "text" in value
                     ? value.text

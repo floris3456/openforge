@@ -10,6 +10,9 @@ import { SessionID } from "./session-id.js"
 /** What happened; each kind has a built-in sound of its own (`kindSounds`). */
 export const Kind = Schema.Literals([
   "done",
+  "look",
+  "decision",
+  "blocked",
   "reply",
   "subagent_done",
   "question",
@@ -24,6 +27,9 @@ export type Kind = typeof Kind.Type
 /** The kinds a player can ask a test occurrence of. */
 export const testKinds = [
   "done",
+  "look",
+  "decision",
+  "blocked",
   "reply",
   "subagent_done",
   "question",
@@ -86,6 +92,9 @@ export type SoundID = typeof SoundID.Type
 /** The sound a kind plays when it names no other. */
 export const kindSounds: Record<Kind, SoundID> = {
   done: "bip-bop-01",
+  look: "bip-bop-05",
+  decision: "bip-bop-04",
+  blocked: "alert-02",
   reply: "bip-bop-01",
   default: "bip-bop-01",
   subagent_done: "yup-01",

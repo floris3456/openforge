@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
 import type { OpenCodeEvent } from "@opencode/client"
 import type { AttentionRequest } from "../src/attention"
+import { ReplyHeader } from "@opencode/util/reply-header"
 import { createAttentionEvents, PERMISSION_GRACE } from "../src/attention-events"
 import { resolve, type Info } from "../src/config"
 
@@ -105,6 +106,51 @@ function root(id: string): string {
   const parent = sessions[id]?.parentID
   return parent ? root(parent) : id
 }
+
+describe("a reply for the person", () => {
+  const reply = (kind: string, line = "Two ways, I'd take the first") => ({ kind, messageID: `msg_${kind}`, line })
+  const end = async (tui: ReturnType<typeof setup>, data: Record<string, unknown>, sessionID = "chat") => {
+    tui.emit("session.execution.started", { sessionID })
+    tui.emit("session.execution.succeeded", { sessionID, ...data })
+    await tui.settle()
+  }
+
+  test("raises its own kind once, whatever still runs, with its label, its line and the reply's key", async () => {
+    for (const [kind, sound] of [
+      ["done", "bip-bop-01"],
+      ["look", "bip-bop-05"],
+      ["decision", "bip-bop-04"],
+      ["question", "bip-bop-03"],
+      ["blocked", "alert-02"],
+    ] as const) {
+      const tui = setup({ events: { reply: { notification: true, sound: "yup-02" } } })
+      tui.shells.push({ status: "running", metadata: { sessionID: "chat" } })
+      await end(tui, { reply: reply(kind) })
+      expect(tui.seen()).toEqual([`${kind}:chat notify ${sound}`])
+      expect(tui.raised[0]).toMatchObject({
+        key: `chat/msg_${kind}`,
+        title: "The chat",
+        message: `${ReplyHeader.LABELS[kind]}: Two ways, I'd take the first`,
+      })
+    }
+  })
+
+  test("each kind has its own switch and sound, and only the chat this TUI shows raises it", async () => {
+    const off = setup({ events: { decision: { notification: false, sound: "off" }, look: { notification: false } } })
+    await end(off, { reply: reply("decision") })
+    await end(off, { reply: reply("look") })
+    await end(off, { reply: reply("blocked") }, "other")
+    expect(off.seen()).toEqual(["look:chat - bip-bop-05"])
+  })
+
+  test("without a line it says its label, and a turn that says nothing after a done raises nothing", async () => {
+    const tui = setup()
+    await end(tui, { reply: reply("done", "") })
+    await end(tui, { told: true })
+    expect(tui.seen()).toEqual(["done:chat notify bip-bop-01"])
+    expect(tui.raised[0]!.message).toBe("Done")
+  })
+})
 
 describe("Done and Reply", () => {
   test("a chat's turn with nothing it started still running is Done, with its notification and bip-bop-01", async () => {

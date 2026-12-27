@@ -25,6 +25,7 @@ import { WEB_TOOLS } from "../../pacer/web-tools"
 import { useSessionLinks } from "../../ui/session-link"
 import { useInlineMath } from "../../ui/inline-math"
 import { useFindHighlight } from "./find-view"
+import { replyContent, replyShown, useReplyChat, useReplyLabel } from "./reply-label"
 import { ReplyMarkdown } from "../../image/reply-markdown"
 
 export const INLINE_TOOL_ICON_WIDTH = 2
@@ -233,13 +234,13 @@ export function TextPart(props: {
   const plugins = usePlugin()
   const links = useSessionLinks()
   const math = useInlineMath()
-  const find = useFindHighlight(() => ({
-    messageID: props.message.id,
-    partID: props.partID,
-    text: props.part.text.trim(),
-  }))
+  const chat = useReplyChat(() => ctx.sessionID)
+  const shown = createMemo(() => replyShown(props.message, props.part, chat()))
+  const content = createMemo(() => replyContent(shown()))
+  const label = useReplyLabel(() => shown().label)
+  const find = useFindHighlight(() => ({ messageID: props.message.id, partID: props.partID, text: content() }))
   return (
-    <Show when={props.part.text.trim()}>
+    <Show when={content()}>
       <box paddingLeft={3} flexShrink={0}>
         {/* Configure custom nodes before parsing; apply content before streaming so completion keeps the final tokens. */}
         <ReplyMarkdown
@@ -247,11 +248,12 @@ export function TextPart(props: {
           ref={(renderable) => {
             links(renderable)
             math(renderable)
+            label(renderable)
             find(renderable)
           }}
           syntaxStyle={syntax()}
           renderBlock={plugins.markdown()}
-          content={props.part.text.trim()}
+          content={content()}
           streaming={props.message.time.completed === undefined}
           tableOptions={{ style: "grid", cellPaddingX: 1, borderColor: theme.border.base }}
           conceal={ctx.markdownMode() === "rendered"}

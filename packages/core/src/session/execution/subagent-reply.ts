@@ -1,5 +1,7 @@
 export * as SubagentReply from "./subagent-reply.js"
 
+import { ReplyHeader } from "@opencode/util/reply-header"
+
 // openforge (workspace spec `docs/specs/replies-to-parent.md`): a subagent's reply is for its parent when its first line
 // opens with a header, `[parent: done]`, `[parent: blocked]`, `[parent: decision]` or `[parent: question]`. Only such a
 // reply reaches the parent and wakes it, even while the subagent's own work still runs. A failure and a stop by the
@@ -10,20 +12,11 @@ export * as SubagentReply from "./subagent-reply.js"
 // pjr42pjdptww: an idle lead slept on the quiet note for hours). This holds in a project
 // (`SubagentProject`); outside one, every finish reaches the parent.
 
-export const KINDS = ["done", "blocked", "decision", "question"] as const
-export type Kind = (typeof KINDS)[number]
-
-const HEADER = /^[ \t]*\[parent:[ \t]*(done|blocked|decision|question)[ \t]*\][ \t]*/i
+export const KINDS = ReplyHeader.PARENT
+export type Kind = ReplyHeader.ParentKind
 
 /** The reply's header, if its first line opens with one, and the reply without it. */
-export function parse(reply: string): { readonly kind?: Kind; readonly text: string } {
-  const found = HEADER.exec(reply)
-  if (!found) return { text: reply }
-  const kind = found[1]!.toLowerCase() as Kind
-  const rest = reply.slice(found[0].length)
-  // A header alone on its line leaves no empty first line behind.
-  return { kind, text: rest.startsWith("\n") ? rest.slice(1) : rest }
-}
+export const parse = ReplyHeader.parent
 
 /**
  * Whether a subagent's turn reaches its parent: a failure, a stop by the person, and a reply with a header do; a stop

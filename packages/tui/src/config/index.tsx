@@ -138,7 +138,17 @@ export const AttentionEventSound = Schema.Union([
   Schema.String.check(Schema.isPattern(/^\//)),
 ]).annotate({ description: "off, a built-in sound (alert-01 … yup-06), or the absolute path of a sound file" })
 export type AttentionEventSound = Schema.Schema.Type<typeof AttentionEventSound>
-export const AttentionEvent = ["done", "reply", "subagent_done", "question", "error", "pacer"] as const
+export const AttentionEvent = [
+  "done",
+  "look",
+  "decision",
+  "question",
+  "blocked",
+  "reply",
+  "subagent_done",
+  "error",
+  "pacer",
+] as const
 export type AttentionEvent = (typeof AttentionEvent)[number]
 const eventFields = (what: string) => ({
   notification: Schema.optional(lenient(Schema.Boolean)).annotate({
@@ -148,8 +158,13 @@ const eventFields = (what: string) => ({
 })
 export const AttentionEvents = Schema.Struct({
   done: Schema.optional(
-    lenient(Schema.Struct(eventFields("a chat's final reply while nothing it started still runs"))),
+    lenient(
+      Schema.Struct(eventFields("a chat's final reply while nothing it started still runs, or one that says so")),
+    ),
   ),
+  look: Schema.optional(lenient(Schema.Struct(eventFields("a reply with something worth seeing now")))),
+  decision: Schema.optional(lenient(Schema.Struct(eventFields("a reply with a choice only you can make")))),
+  blocked: Schema.optional(lenient(Schema.Struct(eventFields("a reply of a chat that can't go on without you")))),
   reply: Schema.optional(lenient(Schema.Struct(eventFields("every final reply of a chat")))),
   subagent_done: Schema.optional(
     lenient(
@@ -161,7 +176,9 @@ export const AttentionEvents = Schema.Struct({
       }),
     ),
   ),
-  question: Schema.optional(lenient(Schema.Struct(eventFields("a question, a form or a permission that waits")))),
+  question: Schema.optional(
+    lenient(Schema.Struct(eventFields("a question, a form or a permission that waits, or a reply that asks"))),
+  ),
   error: Schema.optional(lenient(Schema.Struct(eventFields("a failed turn")))),
   pacer: Schema.optional(
     lenient(Schema.Struct(eventFields("something new that needs your attention on CLIProxyPacer"))),
@@ -175,6 +192,9 @@ export type ResolvedAttentionEvents = Record<AttentionEvent, ResolvedAttentionEv
 }
 export const attentionEventDefaults: Record<AttentionEvent, ResolvedAttentionEvent> = {
   done: { notification: true, sound: "bip-bop-01" },
+  look: { notification: true, sound: "bip-bop-05" },
+  decision: { notification: true, sound: "bip-bop-04" },
+  blocked: { notification: true, sound: "alert-02" },
   reply: { notification: false, sound: "off" },
   subagent_done: { notification: false, sound: "off" },
   question: { notification: true, sound: "bip-bop-03" },
@@ -317,7 +337,7 @@ export const Info = Schema.Struct({
       }),
       events: Schema.optional(lenient(AttentionEvents)).annotate({
         description:
-          "Each event's notification and sound: done, reply, subagent_done, question, error and pacer (CLIProxyPacer: something new needs your attention). A value that is not valid counts as unset",
+          "Each event's notification and sound: done, look, decision, question, blocked, reply, subagent_done, error and pacer (CLIProxyPacer: something new needs your attention). A value that is not valid counts as unset",
       }),
     }),
   ).annotate({ description: "System notification and sound settings" }),
@@ -632,6 +652,9 @@ function resolveEvents(attention: Info["attention"]): ResolvedAttentionEvents {
   })
   return {
     done: event("done", legacy.done),
+    look: event("look", undefined),
+    decision: event("decision", undefined),
+    blocked: event("blocked", undefined),
     reply: event("reply", undefined),
     subagent_done: { ...event("subagent_done", legacy.subagent_done), levels: events?.subagent_done?.levels ?? 1 },
     question: {

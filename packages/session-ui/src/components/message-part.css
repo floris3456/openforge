@@ -576,6 +576,31 @@
     margin-top: 0;
   }
 
+  /* The label of a reply for the person: the reply's first line runs beside it and wraps under it. */
+  [data-slot="text-part-label"] {
+    float: inline-start;
+    margin-inline-end: 8px;
+    font-weight: var(--font-weight-medium);
+    line-height: var(--line-height-large);
+    color: var(--v2-state-fg-success);
+
+    &[data-kind="look"] {
+      color: var(--v2-state-fg-info);
+    }
+
+    &[data-kind="decision"] {
+      color: var(--v2-state-fg-warning);
+    }
+
+    &[data-kind="question"] {
+      color: var(--v2-purple-700);
+    }
+
+    &[data-kind="blocked"] {
+      color: var(--v2-state-fg-danger);
+    }
+  }
+
   [data-slot="text-part-copy-wrapper"] {
     height: 20px;
     margin-top: 8px;

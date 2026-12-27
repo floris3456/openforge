@@ -29490,7 +29490,18 @@
       },
       "Attention.Kind": {
         "type": "string",
-        "enum": ["done", "reply", "subagent_done", "question", "permission", "error", "default"]
+        "enum": [
+          "done",
+          "look",
+          "decision",
+          "blocked",
+          "reply",
+          "subagent_done",
+          "question",
+          "permission",
+          "error",
+          "default"
+        ]
       },
       "Attention.Occurrence": {
         "type": "object",
@@ -29618,7 +29629,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["done", "reply", "subagent_done", "question", "permission", "error"]
+            "enum": ["done", "look", "decision", "blocked", "reply", "subagent_done", "question", "permission", "error"]
           }
         },
         "required": ["kind"],
@@ -31286,6 +31297,9 @@
               "wait": {
                 "type": "string",
                 "enum": ["background", "always"]
+              },
+              "main_chats": {
+                "type": "boolean"
               }
             },
             "additionalProperties": false
@@ -31558,6 +31572,9 @@
                 "type": "boolean"
               },
               "review_links": {
+                "type": "boolean"
+              },
+              "replies_to_person": {
                 "type": "boolean"
               },
               "browser_stream_tunnel": {
@@ -39216,6 +39233,26 @@
           }
         },
         "additionalProperties": false
+      },
+      "PersonReply.Info": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/PersonReply.Kind"
+          },
+          "messageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "line": {
+            "type": "string"
+          }
+        },
+        "required": ["kind", "messageID", "line"],
+        "additionalProperties": false
+      },
+      "PersonReply.Kind": {
+        "type": "string",
+        "enum": ["done", "look", "decision", "question", "blocked"]
       },
       "Plugin.Features": {
         "type": "object",
@@ -47875,6 +47912,13 @@
             "properties": {
               "sessionID": {
                 "$ref": "#/components/schemas/Session.ID"
+              },
+              "reply": {
+                "$ref": "#/components/schemas/PersonReply.Info"
+              },
+              "told": {
+                "type": "boolean",
+                "enum": [true]
               }
             },
             "required": ["sessionID"],

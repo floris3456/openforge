@@ -40,18 +40,21 @@ export function raw(message: SessionMessage.Info | undefined) {
 
 /** Joins the text of one or more assistant messages in order with a blank line, or NO_TEXT when none has text. */
 export function texts(messages: ReadonlyArray<SessionMessage.Info>) {
-  return (
-    messages
-      .flatMap((message) =>
-        message.type === "assistant"
-          ? message.content
-              .filter((part) => part.type === "text")
-              .map((part) => part.text)
-              .filter((text) => text.length > 0)
-          : [],
-      )
-      .join("\n\n") || NO_TEXT
-  )
+  return words(messages) || NO_TEXT
+}
+
+/** As {@link texts}, empty when none has text. */
+export function words(messages: ReadonlyArray<SessionMessage.Info>) {
+  return messages
+    .flatMap((message) =>
+      message.type === "assistant"
+        ? message.content
+            .filter((part) => part.type === "text")
+            .map((part) => part.text)
+            .filter((text) => text.length > 0)
+        : [],
+    )
+    .join("\n\n")
 }
 
 /** `value` on one line, with runs of whitespace collapsed. */

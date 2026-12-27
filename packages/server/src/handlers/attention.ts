@@ -27,6 +27,9 @@ const CONTENT_MS = 30_000
 // A test reads as one: its title is "openforge test".
 const TEST_MESSAGES: Record<Attention.TestKind, string> = {
   done: "A chat is done",
+  look: "A chat has something to see",
+  decision: "A chat has a decision for you",
+  blocked: "A chat can't go on without you",
   reply: "A chat replied",
   subagent_done: "A subagent is done",
   question: "A question waits for an answer",

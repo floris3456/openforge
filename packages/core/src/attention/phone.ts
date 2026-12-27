@@ -5,11 +5,13 @@ import type { Attention } from "@opencode/schema/attention"
 import { Form } from "@opencode/schema/form"
 import { Pacer } from "@opencode/schema/pacer"
 import { Permission } from "@opencode/schema/permission"
+import type { PersonReply } from "@opencode/schema/person-reply"
 import { Product } from "@opencode/schema/product"
 import { SessionError } from "@opencode/schema/session-error"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import { ReplyHeader } from "@opencode/util/reply-header"
 import { Bus } from "../bus.js"
 import { Job } from "../job.js"
 import { KV } from "../kv.js"
@@ -39,7 +41,15 @@ const WATCH_PREFIX = "attention:watch:"
 const StoredSessions = Schema.Array(Session.ID)
 const decodeStoredSessions = Schema.decodeUnknownOption(StoredSessions)
 
-export type Kind = "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "pacer" | "review"
+export type Kind =
+  | PersonReply.Kind
+  | "reply"
+  | "subagent_done"
+  | "question"
+  | "permission"
+  | "error"
+  | "pacer"
+  | "review"
 
 export type NoticeDetail =
   | {
@@ -51,6 +61,8 @@ export type NoticeDetail =
       readonly idleMessageID: SessionMessage.ID
       readonly running: readonly SessionBackground.OutstandingItem[]
       readonly error?: SessionError.Error
+      /** The reply the turn ended with is for the person. */
+      readonly reply?: PersonReply.Info
     }
   | {
       readonly type: "form"
@@ -88,8 +100,12 @@ export interface Notice {
 }
 
 export type NoticeListener = (notice: Notice) => Effect.Effect<void>
-/** What a phone no longer needs to show: the notifications with these ids, or everything of a top-level chat. */
+/**
+ * What a phone no longer needs to show: the notifications with these ids, those of a chat's turns and of its replies for
+ * the person, or everything of a top-level chat.
+ */
 export type Clear =
+  | { readonly turns: Session.ID; readonly time: number }
   | { readonly ids: ReadonlyArray<string>; readonly time: number }
   | { readonly chat: Session.ID; readonly time: number }
 export type ClearListener = (clear: Clear) => Effect.Effect<void>
@@ -263,7 +279,9 @@ const layer = Layer.effect(
       sessionID: Session.ID,
       eventID: string,
       time: number,
+      said: { readonly reply?: PersonReply.Info; readonly told?: true },
     ) {
+      if (said.told) return
       if (!(yield* hasReceivers())) return
       const resolved = yield* resolveSession(sessionID)
       if (!resolved || resolved.depth > SUBAGENT_LEVELS) return
@@ -287,6 +305,20 @@ const layer = Layer.effect(
         ran: true,
         idleMessageID: SessionMessage.ID.fromEvent(eventID),
         running,
+        ...(said.reply && { reply: said.reply }),
+      }
+      if (said.reply) {
+        yield* emit({
+          kind: said.reply.kind,
+          key: `${sessionID}/${said.reply.messageID}`,
+          title,
+          message: normalizeText(said.reply.line, ReplyHeader.LABELS[said.reply.kind], MESSAGE_LIMIT),
+          sessionID,
+          rootSessionID: resolved.root.id,
+          time,
+          detail,
+        })
+        return
       }
       if (resolved.depth === 0) {
         const kind = busy ? "reply" : "done"
@@ -492,10 +524,10 @@ const layer = Layer.effect(
                 )
               case "session.inbox.enqueued":
                 if (event.data.item.type !== "user") return Effect.void
-                return clear({ ids: [event.data.sessionID], time: event.created })
+                return clear({ turns: event.data.sessionID, time: event.created })
               case "session.viewed":
                 if (event.created - event.data.idle < VIEWED_AFTER) return Effect.void
-                return clear({ ids: [event.data.sessionID], time: event.created })
+                return clear({ turns: event.data.sessionID, time: event.created })
               case "session.step.started":
                 return Effect.sync(() => void stepped.add(event.data.sessionID))
               case "session.execution.started":
@@ -513,7 +545,7 @@ const layer = Layer.effect(
                 if (ended.has(sessionID)) return Effect.void
                 ended.add(sessionID)
                 if (!stepped.delete(sessionID)) return Effect.void
-                return succeeded(sessionID, event.id, event.created)
+                return succeeded(sessionID, event.id, event.created, event.data)
               }
               case "session.execution.failed": {
                 const sessionID = event.data.sessionID

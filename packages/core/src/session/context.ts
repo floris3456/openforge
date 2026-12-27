@@ -400,7 +400,7 @@ const layer = Layer.effect(
           pins,
           ...(variant === undefined ? {} : { variant }),
         })
-        .pipe(Effect.map((tools) => SubagentQuestions.tools(session, tools)))
+        .pipe(Effect.map((tools) => SubagentQuestions.tools(session, tools, Config.latest(configured, "question")?.main_chats)))
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
         {

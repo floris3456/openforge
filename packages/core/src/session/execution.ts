@@ -18,9 +18,11 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionDoorbell } from "./doorbell.js"
 import { SessionEvent } from "./event.js"
 import { SessionArrivals } from "./arrivals.js"
+import { App } from "../app.js"
 import { ConfigGlobal } from "../config/global.js"
 import { SessionHistory } from "./history.js"
 import { SessionInbox } from "./inbox.js"
+import { PersonReplies } from "./execution/person-replies.js"
 import { RestartHold } from "./execution/restart-hold.js"
 import { SubagentReport } from "./execution/subagent-report.js"
 import { SubagentListed } from "./execution/subagent-listed.js"
@@ -141,6 +143,10 @@ export const layer = Layer.effect(
     // openforge: optional, so in a host without it a turn whose folder's machine can't be reached fails.
     const machines = Option.getOrUndefined(yield* Effect.serviceOption(MachineCommand.Service))
     const limits = yield* SubagentListed.limits
+    const personReplies = yield* PersonReplies.make(db, {
+      session: store.get,
+      inProject: Option.isSome(project) ? project.value.holds : undefined,
+    })
     const logLifecycle = <A>(sessionID: SessionSchema.ID, effect: Effect.Effect<A>) =>
       effect.pipe(
         Effect.tapCause((cause) =>
@@ -421,7 +427,8 @@ export const layer = Layer.effect(
               settlement.commit,
               StoredCommit.make([SessionStoreCommits.clear(sessionID)], () => continuity.clear(sessionID)),
             )
-            const publish: Effect.Effect<unknown> = publishTerminal(bus, sessionID, outcome, commit)
+            const said = outcome.type === "succeeded" ? yield* personReplies.ended(sessionID) : undefined
+            const publish: Effect.Effect<unknown> = publishTerminal(bus, sessionID, outcome, commit, said)
             // A claimed Job skips its own persistence. If both publications roll back, save
             // the idle summary, claim release and outbox together without the event.
             const fallback = Effect.fnUntraced(function* (error: unknown) {
@@ -518,8 +525,10 @@ function publishTerminal(
   sessionID: SessionSchema.ID,
   outcome: ReturnType<typeof terminal>,
   commit: (seq: number) => Effect.Effect<void>,
+  said?: PersonReplies.Ended,
 ) {
-  if (outcome.type === "succeeded") return bus.publish(SessionEvent.Execution.Succeeded, { sessionID }, { commit })
+  if (outcome.type === "succeeded")
+    return bus.publish(SessionEvent.Execution.Succeeded, { sessionID, ...said }, { commit })
   if (outcome.type === "interrupted") {
     return bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: outcome.reason }, { commit })
   }
@@ -541,6 +550,7 @@ export const node = makeGlobalNode({
     SubagentEnded.node,
     SubagentProject.node,
     MachineCommand.node,
+    App.node,
     ConfigGlobal.node,
   ],
 })

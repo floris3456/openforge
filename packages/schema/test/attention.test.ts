@@ -54,6 +54,9 @@ describe("Attention", () => {
   test("each kind's built-in sound", () => {
     expect(Attention.kindSounds).toEqual({
       done: "bip-bop-01",
+      look: "bip-bop-05",
+      decision: "bip-bop-04",
+      blocked: "alert-02",
       reply: "bip-bop-01",
       default: "bip-bop-01",
       subagent_done: "yup-01",

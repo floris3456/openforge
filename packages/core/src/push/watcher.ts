@@ -4,6 +4,7 @@ import { Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
 import type { PushSend } from "@opencode/plugin/effect/push"
 import { Product } from "@opencode/schema/product"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import { ReplyHeader } from "@opencode/util/reply-header"
 import { PhoneAttention } from "../attention/phone.js"
 import type { Location } from "../location.js"
 import { LocationServiceMap } from "../location-service-map.js"
@@ -31,10 +32,7 @@ const layer = Layer.effectDiscard(
     // sends it. A hook runs on its own fiber, so a slow one doesn't hold up other notifications, and keeps the Location
     // borrowed until it returns, like any other hook. A clear that comes while the hook runs stops the send. Without a
     // hook the send stays inline, so a clear that follows still finds what was sent.
-    const sendThroughHooks = Effect.fnUntraced(function* (
-      location: Location.Ref,
-      notification: HookableNotification,
-    ) {
+    const sendThroughHooks = Effect.fnUntraced(function* (location: Location.Ref, notification: HookableNotification) {
       const borrow = yield* Scope.make()
       const services = yield* locations.contextEffectOption(location).pipe(
         Scope.provide(borrow),
@@ -76,19 +74,20 @@ const layer = Layer.effectDiscard(
             (counts, job) => ({ ...counts, [job.kind]: (counts[job.kind] ?? 0) + 1 }),
             {},
           )
+          const label = detail.reply?.kind
           const [last] = detail.ran
             ? yield* sessions.messages({ sessionID: detail.session.id, type: "assistant", order: "desc", limit: 1 })
             : []
-          const text = Array.from(
-            (last?.type === "assistant" ? last.content : [])
-              .flatMap((part) => (part.type === "text" ? [part.text] : []))
-              .join("\n")
-              .trim(),
-          )
+          const words = (last?.type === "assistant" ? last.content : [])
+            .flatMap((part) => (part.type === "text" ? [part.text] : []))
+            .join("\n")
+            .trim()
+          const text = Array.from(detail.reply ? ReplyHeader.person(words).text.trim() || detail.reply.line : words)
             .slice(-500)
             .join("")
           yield* sendThroughHooks(detail.root.location, {
-            id: detail.session.id,
+            // A reply for the person is one of its own: a later one doesn't replace a question that still waits.
+            id: detail.reply?.messageID ?? detail.session.id,
             type: "turn",
             sessionID: detail.root.id,
             directory: detail.root.location.directory,
@@ -101,6 +100,7 @@ const layer = Layer.effectDiscard(
               outcome: detail.outcome,
               ...(detail.session.id !== detail.root.id && { replySessionID: detail.session.id }),
               ...(last && { messageID: last.id }),
+              ...(detail.reply && { label, messageID: detail.reply.messageID }),
               idleMessageID: detail.idleMessageID,
               ...(text && { text }),
               ...(detail.error && {
@@ -113,7 +113,7 @@ const layer = Layer.effectDiscard(
               }),
               ...(detail.running.length > 0 && { background }),
             },
-            attention: false,
+            attention: label === "decision" || label === "question" || label === "blocked",
           })
           return
         }
@@ -241,6 +241,12 @@ const layer = Layer.effectDiscard(
           if (entry.notification.sessionID === stale.chat) entry.cleared = true
         }
         return sender.clearSession(stale.chat, stale.time)
+      }
+      if ("turns" in stale) {
+        for (const entry of hooking) {
+          if (PushSender.ofTurn(entry.notification.id, entry.notification.sessionID, stale.turns)) entry.cleared = true
+        }
+        return sender.clearTurns(stale.turns, stale.time)
       }
       if (stale.ids.length === 0) return Effect.void
       for (const entry of hooking) {

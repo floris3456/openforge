@@ -25,11 +25,13 @@ export const headers = [
 
 /**
  * The chat's tools: a subagent's without the question tool. A start recorded before may still offer it
- * (`SessionPromptStart`); its call then finds the tool unavailable.
+ * (`SessionPromptStart`); its call then finds the tool unavailable. A main chat's only while `question.main_chats` isn't
+ * false; one whose start still offers it can still ask with it.
  */
-export function tools(session: SessionSchema.Info, snapshot: Tool.Snapshot): Tool.Snapshot {
-  if (session.parentID === undefined) return snapshot
+export function tools(session: SessionSchema.Info, snapshot: Tool.Snapshot, main = true): Tool.Snapshot {
+  if (session.parentID === undefined && main) return snapshot
   const definitions = snapshot.definitions.filter((tool) => tool.name !== QuestionTool.name)
+  if (session.parentID === undefined) return { ...snapshot, definitions }
   return {
     ...snapshot,
     definitions,

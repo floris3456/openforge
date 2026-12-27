@@ -257,6 +257,8 @@ export type SessionInboxSyntheticPayload1 = {
   reminder?: boolean
 }
 
+export type PersonReplyKind = "done" | "look" | "decision" | "question" | "blocked"
+
 export type SessionMessageNative1 = { [x: string]: any }
 
 export type ToolFileContent1 = { type: "file"; uri: string; mime: string; name?: string | undefined }
@@ -536,7 +538,17 @@ export type ServiceEnvironment = { variables: { [x: string]: string } }
 
 export type AttentionPlayers = { sound: boolean; desktop: boolean; handled?: true }
 
-export type AttentionKind = "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
+export type AttentionKind =
+  | "done"
+  | "look"
+  | "decision"
+  | "blocked"
+  | "reply"
+  | "subagent_done"
+  | "question"
+  | "permission"
+  | "error"
+  | "default"
 
 export type AttentionSoundID =
   | "alert-01"
@@ -1119,6 +1131,8 @@ export type InstructionEntrySnapshot = Array<{ key: InstructionEntryKey; value: 
 export type EventLogSynced = { type: "log.synced"; aggregateID: string; seq?: EventSeq }
 
 export type LocationRef = { directory: AbsolutePath; workspaceID?: WorkspaceID }
+
+export type PersonReplyInfo = { kind: PersonReplyKind; messageID: SessionMessageID; line: string }
 
 export type SessionMessageAssistantText1 = { type: "text"; text: string; native?: SessionMessageNative1 }
 
@@ -2122,16 +2136,6 @@ export type SessionExecutionStarted = {
   created: number
   metadata?: { [x: string]: any }
   type: "session.execution.started"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID }
-}
-
-export type SessionExecutionSucceeded = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.execution.succeeded"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: { sessionID: SessionID }
@@ -3164,6 +3168,16 @@ export type ExperimentalSpaceDeleted = {
   data: { space: SpaceName; key: SpaceKey; revision: SpaceRevision }
 }
 
+export type SessionExecutionSucceeded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.execution.succeeded"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; reply?: PersonReplyInfo; told?: true }
+}
+
 export type SessionToolSuccess = {
   id: EventID
   created: number
@@ -3715,7 +3729,7 @@ export type ConfigEntry =
           keep?: { tokens?: number }
           buffer?: ConfigCompactionPercent | number
         }
-        question?: { wait?: "background" | "always" }
+        question?: { wait?: "background" | "always"; main_chats?: boolean }
         running_work?: { max_items?: number; command_characters?: number }
         skills?: Array<string>
         commands?: {
@@ -3846,6 +3860,7 @@ export type ConfigEntry =
           portkey?: boolean
           bifrost?: boolean
           review_links?: boolean
+          replies_to_person?: boolean
           browser_stream_tunnel?: boolean
           rich_media?: boolean
           mcp_apps?: boolean
@@ -6462,7 +6477,17 @@ export type ExperimentalServicePauseOutput = { data: ContinuityPauseResult }["da
 export type ExperimentalServiceResumeOutput = { data: ContinuityStatus }["data"]
 
 export type ExperimentalAttentionOccurrenceInput = {
-  readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
+  readonly kind:
+    | "done"
+    | "look"
+    | "decision"
+    | "blocked"
+    | "reply"
+    | "subagent_done"
+    | "question"
+    | "permission"
+    | "error"
+    | "default"
   readonly sessionID?: string | undefined
   readonly key?: string | undefined
   readonly title: string
@@ -6470,7 +6495,17 @@ export type ExperimentalAttentionOccurrenceInput = {
   readonly notify: boolean
   readonly sound?:
     | {
-        readonly name: "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
+        readonly name:
+          | "done"
+          | "look"
+          | "decision"
+          | "blocked"
+          | "reply"
+          | "subagent_done"
+          | "question"
+          | "permission"
+          | "error"
+          | "default"
         readonly id?:
           | "alert-01"
           | "alert-02"
@@ -6560,7 +6595,16 @@ export type ExperimentalAttentionClipboardReplyInput = {
 export type ExperimentalAttentionClipboardReplyOutput = { data: boolean }["data"]
 
 export type ExperimentalAttentionTestInput = {
-  readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error"
+  readonly kind:
+    | "done"
+    | "look"
+    | "decision"
+    | "blocked"
+    | "reply"
+    | "subagent_done"
+    | "question"
+    | "permission"
+    | "error"
 }
 
 export type ExperimentalAttentionTestOutput = { data: AttentionPlayers }["data"]

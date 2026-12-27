@@ -996,7 +996,17 @@ export type ExperimentalSessionLogOutput =
           readonly location?:
             | { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
             | undefined
-          readonly data: { readonly sessionID: Session.ID }
+          readonly data: {
+            readonly sessionID: Session.ID
+            readonly reply?:
+              | {
+                  readonly kind: "done" | "look" | "decision" | "question" | "blocked"
+                  readonly messageID: SessionMessage.ID
+                  readonly line: string
+                }
+              | undefined
+            readonly told?: true | undefined
+          }
         }
       | {
           readonly id: Event.ID
@@ -2982,7 +2992,17 @@ export type ExperimentalServiceResumeOutput = {
 export type ExperimentalServiceResumeOperation<E = never> = () => Effect.Effect<ExperimentalServiceResumeOutput, E>
 
 export type ExperimentalAttentionOccurrenceInput = {
-  readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
+  readonly kind:
+    | "done"
+    | "look"
+    | "decision"
+    | "blocked"
+    | "reply"
+    | "subagent_done"
+    | "question"
+    | "permission"
+    | "error"
+    | "default"
   readonly sessionID?: Session.ID | undefined
   readonly key?: string | undefined
   readonly title: string
@@ -2990,7 +3010,17 @@ export type ExperimentalAttentionOccurrenceInput = {
   readonly notify: boolean
   readonly sound?:
     | {
-        readonly name: "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
+        readonly name:
+          | "done"
+          | "look"
+          | "decision"
+          | "blocked"
+          | "reply"
+          | "subagent_done"
+          | "question"
+          | "permission"
+          | "error"
+          | "default"
         readonly id?:
           | (
               | "alert-01"
@@ -3064,7 +3094,17 @@ export type ExperimentalAttentionFollowOutput =
   | {
       readonly type: "occurrence"
       readonly occurrence: {
-        readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
+        readonly kind:
+          | "done"
+          | "look"
+          | "decision"
+          | "blocked"
+          | "reply"
+          | "subagent_done"
+          | "question"
+          | "permission"
+          | "error"
+          | "default"
         readonly sessionID?: Session.ID | undefined
         readonly key?: string | undefined
         readonly title: string
@@ -3072,7 +3112,17 @@ export type ExperimentalAttentionFollowOutput =
         readonly notify: boolean
         readonly sound?:
           | {
-              readonly name: "done" | "reply" | "subagent_done" | "question" | "permission" | "error" | "default"
+              readonly name:
+                | "done"
+                | "look"
+                | "decision"
+                | "blocked"
+                | "reply"
+                | "subagent_done"
+                | "question"
+                | "permission"
+                | "error"
+                | "default"
               readonly id?:
                 | (
                     | "alert-01"
@@ -3187,7 +3237,16 @@ export type ExperimentalAttentionClipboardReplyOperation<E = never> = (
 ) => Effect.Effect<ExperimentalAttentionClipboardReplyOutput, E>
 
 export type ExperimentalAttentionTestInput = {
-  readonly kind: "done" | "reply" | "subagent_done" | "question" | "permission" | "error"
+  readonly kind:
+    | "done"
+    | "look"
+    | "decision"
+    | "blocked"
+    | "reply"
+    | "subagent_done"
+    | "question"
+    | "permission"
+    | "error"
 }
 export type ExperimentalAttentionTestOutput = {
   readonly sound: boolean

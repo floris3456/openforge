@@ -25,6 +25,7 @@ import { SessionInbox } from "./session-inbox.js"
 import { Project } from "./project.js"
 import { SessionFork } from "./session-fork.js"
 import { Permission } from "./permission.js"
+import { PersonReply } from "./person-reply.js"
 import { SessionPlace } from "./session-place.js"
 
 const Base = {
@@ -274,7 +275,17 @@ export namespace Execution {
   export const Started = Event.durable({ type: "session.execution.started", ...options, schema: Base })
   export type Started = typeof Started.Type
 
-  export const Succeeded = Event.durable({ type: "session.execution.succeeded", ...options, schema: Base })
+  export const Succeeded = Event.durable({
+    type: "session.execution.succeeded",
+    ...options,
+    schema: {
+      ...Base,
+      /** openforge: the reply the turn ended with is for the person: its header says of what kind. */
+      reply: PersonReply.Info.pipe(optional),
+      /** openforge: the turn said nothing, and the last thing the chat said was that it is done: nothing new to tell. */
+      told: Schema.Literal(true).pipe(optional),
+    },
+  })
   export type Succeeded = typeof Succeeded.Type
 
   export const Failed = Event.durable({

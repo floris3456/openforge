@@ -1,5 +1,7 @@
+import type { PersonReplyInfo } from "@opencode/client"
 import type { Data } from "@opencode/plugin/tui/context"
 import { Attention } from "@opencode/schema/attention"
+import { ReplyHeader } from "@opencode/util/reply-header"
 import { Schema } from "effect"
 import type { AttentionRequest } from "./attention"
 import type { AttentionEventSound, Resolved, ResolvedAttentionEvent } from "./config"
@@ -11,6 +13,9 @@ import type { AttentionEventSound, Resolved, ResolvedAttentionEvent } from "./co
 //   it or of its subagents.
 // - Reply: a top-level chat's turn succeeded while such work runs. A reply that is Done raises only Done; with Done
 //   off, it raises Reply.
+// - Look, Decision, Blocked, and Done and Question likewise: a top-level chat's reply that opens with a header for the
+//   person (`[person: decision]`; the service reads it) raises its own kind once its turn ends, whatever still runs. A
+//   turn that says nothing after a reply that was Done raises nothing.
 // - Subagent done: a subagent's turn succeeded, at most `levels` below its chat, by the same rule as Done.
 // - Question: a question, form or permission that waits, at any depth; a permission once it is still unanswered after
 //   PERMISSION_GRACE.
@@ -18,8 +23,8 @@ import type { AttentionEventSound, Resolved, ResolvedAttentionEvent } from "./co
 //
 // An interrupted turn raises nothing.
 //
-// Each occurrence carries its key: the session and the ID of the event that ended its turn, or of its form or
-// permission, the same in every TUI, so the service plays it once however many TUIs raise it.
+// Each occurrence carries its key: the session and the ID of the event that ended its turn, or of its reply for the
+// person, its form or its permission, the same in every TUI, so the service plays it once however many TUIs raise it.
 
 /**
  * How long a permission waits before it raises anything. Most asks need no one: another TUI on the chat, or this one
@@ -69,6 +74,19 @@ export function createAttentionEvents(input: {
       ...request,
       notification: event.notification ? "blurred" : false,
       sound: soundOf(sound),
+    })
+  }
+
+  const answered = async (sessionID: string, reply: PersonReplyInfo) => {
+    const event = input.settings().events[reply.kind]
+    if (!on(event) || !(await input.ours(sessionID))) return
+    const label = ReplyHeader.LABELS[reply.kind]
+    raise(event, event.sound, {
+      kind: reply.kind,
+      sessionID,
+      key: `${sessionID}/${reply.messageID}`,
+      title: session.get(sessionID)?.title,
+      message: reply.line ? `${label}: ${reply.line}` : label,
     })
   }
 
@@ -200,6 +218,8 @@ export function createAttentionEvents(input: {
     input.data.on("session.execution.succeeded", (event) => {
       if (ended.has(event.data.sessionID)) return
       ended.add(event.data.sessionID)
+      if (event.data.told) return
+      if (event.data.reply) return void answered(event.data.sessionID, event.data.reply)
       void succeeded(event.data.sessionID, `${event.data.sessionID}/${event.id}`)
     }),
     input.data.on("session.execution.interrupted", (event) => void ended.add(event.data.sessionID)),

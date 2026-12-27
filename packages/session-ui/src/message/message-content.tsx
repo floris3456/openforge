@@ -35,6 +35,7 @@ import type { TurnSources } from "../sources/sources"
 import { ImagePreview } from "@opencode/ui/image-preview"
 import { getFilename } from "@opencode/util/path"
 import { EarlierMessages } from "@opencode/util/earlier-messages"
+import { ReplyHeader } from "@opencode/util/reply-header"
 import { SummaryText } from "@opencode/util/summary-text"
 import { EarlierMessageLists } from "./earlier-messages"
 import { AttachmentCard } from "./attachment-card"
@@ -814,10 +815,12 @@ function CurrentHighlightedText(props: {
     // Plain text between references may contain URLs, which become links.
     const pushText = (text: string) =>
       result.push(
-        ...linkSegments(text).map((segment): HighlightSegment => ({
-          text: segment.text,
-          type: segment.href ? "link" : undefined,
-        })),
+        ...linkSegments(text).map(
+          (segment): HighlightSegment => ({
+            text: segment.text,
+            type: segment.href ? "link" : undefined,
+          }),
+        ),
       )
 
     let last = 0
@@ -1229,12 +1232,32 @@ export function AssistantTextContent(props: {
 
   const copy = createCopyFeedback()
 
+  // openforge (the workspace's spec `docs/specs/replies-to-person.md`): the reply without the header its first line opens
+  // with, and a top-level chat's label for the person in its place. Before the flags are read a header is dropped.
+  const shown = createMemo((): ReturnType<typeof ReplyHeader.shown> => {
+    const first = props.message.content.find((item) => item.type === "text" && item.text.trim() !== "")
+    if (first?.type !== "text" || first.text !== props.text) return { text: props.text }
+    if (data.flags && !data.flag("replies_to_person")) return { text: props.text }
+    const session = data.store.session.find((item) => item.id === data.sessionID)
+    return ReplyHeader.shown(props.text, {
+      top: session !== undefined && session.parentID === undefined,
+      writing: props.message.time.completed === undefined,
+    })
+  })
+
   return (
-    <Show when={props.text}>
+    <Show when={shown().label || shown().text}>
       <div data-component="text-part" data-timeline-part-id={props.id}>
         <div data-slot="text-part-body">
+          <Show when={shown().label}>
+            {(kind) => (
+              <span data-slot="text-part-label" data-kind={kind()}>
+                {ReplyHeader.LABELS[kind()]}
+              </span>
+            )}
+          </Show>
           <PacedMarkdown
-            text={props.text}
+            text={shown().text}
             cacheKey={props.id}
             streaming={props.message.time.completed === undefined}
             media
@@ -1268,7 +1291,7 @@ export function AssistantTextContent(props: {
           size="small"
           label={copy.copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyResponse")}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => copy.copy(props.text)}
+          onClick={() => copy.copy(shown().text)}
           aria-label={copy.copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyResponse")}
         />
         <Show when={meta().length > 0}>

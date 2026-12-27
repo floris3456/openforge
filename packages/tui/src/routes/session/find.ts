@@ -2,6 +2,7 @@ import type { SessionMessageInfo } from "@opencode/client"
 import type { LineInfo, TextChunk } from "@opentui/core"
 import { SummaryText } from "@opencode/util/summary-text"
 import { stringWidth } from "../../util/string-width"
+import { replyContent, replyShown, type ReplyChat } from "./reply-label"
 import { resolvePart, type SessionRow } from "./rows"
 
 /** A user prompt or assistant text part, keyed like its transcript anchor. */
@@ -13,7 +14,11 @@ export type FindRange = { start: number; end: number }
  * Searchable text in transcript order: prompts, assistant text and compaction summaries, not reasoning or tool
  * output.
  */
-export function findParts(rows: readonly SessionRow[], message: (messageID: string) => SessionMessageInfo | undefined) {
+export function findParts(
+  rows: readonly SessionRow[],
+  message: (messageID: string) => SessionMessageInfo | undefined,
+  chat?: ReplyChat,
+) {
   return rows.flatMap((row): FindPart[] => {
     if (row.type === "message") {
       const item = message(row.messageID)
@@ -35,8 +40,9 @@ export function findParts(rows: readonly SessionRow[], message: (messageID: stri
     const item = message(row.ref.messageID)
     if (item?.type !== "assistant") return []
     const part = resolvePart(item, row.ref.partID)
-    // TextPart renders the trimmed text.
-    return part?.type === "text" ? [{ messageID: item.id, partID: row.ref.partID, text: part.text.trim() }] : []
+    return part?.type === "text"
+      ? [{ messageID: item.id, partID: row.ref.partID, text: replyContent(replyShown(item, part, chat)) }]
+      : []
   })
 }
 

@@ -3,6 +3,7 @@ export * as PushSender from "./sender.js"
 import { Clock, Context, Effect, Layer, Option, Schema, Scope, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import type { Push } from "@opencode/schema/push"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
@@ -11,7 +12,7 @@ import { PushCrypto } from "./crypto.js"
 import { PushList } from "./list.js"
 
 export interface Notification {
-  /** What a later `clear` names: the permission request, the form, the session for a finished turn, a pacer key, a review key, or a plugin's id. */
+  /** What a later `clear` names: the permission request, the form, the session for a finished turn, the message for a reply for the person, a pacer key, a review key, or a plugin's id. */
   readonly id: string
   readonly type: "turn" | "form" | "permission" | "pacer" | "review" | "plugin"
   /** The session to open: the top-level one, or the one a plugin named (empty for `pacer` and `review`). And the folder it works in. */
@@ -19,7 +20,7 @@ export interface Notification {
   readonly directory: string
   /** When the event happened, in ms since the epoch. */
   readonly time: number
-  /** Semantic notification kind (`done`, `reply`, `subagent_done`, `question`, `permission`, `error`, `pacer`). */
+  /** Semantic notification kind (`done`, `reply`, `subagent_done`, `question`, `permission`, `error`, `pacer`, and a reply for the person's). */
   readonly kind?: string
   /** Deterministic event key for phone-side deduplication. */
   readonly key?: string
@@ -36,6 +37,8 @@ export interface Interface {
   readonly send: (notification: Notification) => Effect.Effect<void>
   /** Removes the notifications sent under these ids from the phones that got them, in the background. */
   readonly clear: (ids: ReadonlyArray<string>, time: number) => Effect.Effect<void>
+  /** Removes those of a session's finished turns and of its replies for the person: it was opened or written in. */
+  readonly clearTurns: (sessionID: string, time: number) => Effect.Effect<void>
   /** Removes every notification sent for this session, for when the session is deleted. */
   readonly clearSession: (sessionID: string, time: number) => Effect.Effect<void>
   /**
@@ -46,6 +49,11 @@ export interface Interface {
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PushSender") {}
+
+/** Whether a notification sent under `id` for `sessionID` is of a finished turn of `chat` or of its reply for the person. */
+export const ofTurn = (id: string, sessionID: string, chat: string) =>
+  id === chat || (sessionID === chat && isReply(id))
+const isReply = Schema.is(SessionMessage.ID)
 
 const maxMessageBytes = 2600
 const maxBodyChars = 200
@@ -297,11 +305,14 @@ const layer = Layer.effect(
     return Service.of({
       send: (notification) => inTurn(deliver(notification)),
       clear: (ids, time) => (ids.length === 0 ? Effect.void : inTurn(clear(ids, time))),
+      clearTurns: (sessionID, time) =>
+        inTurn(sentIDs((id, sent) => ofTurn(id, sent, sessionID)).pipe(Effect.flatMap((ids) => clear(ids, time)))),
       clearSession: (sessionID, time) =>
         inTurn(sentIDs((_, sent) => sent === sessionID).pipe(Effect.flatMap((ids) => clear(ids, time)))),
-      // A finished turn's id is its session's; a review has no sessionID and must stay across restarts.
+      // A finished turn's id is its session's, a reply's for the person its message's; a review has no sessionID. All
+      // three must stay across restarts.
       clearLeft: inTurn(
-        sentIDs((id, sessionID) => sessionID !== "" && id !== sessionID && !own.has(id)).pipe(
+        sentIDs((id, sessionID) => sessionID !== "" && id !== sessionID && !isReply(id) && !own.has(id)).pipe(
           Effect.flatMap((ids) => clear(ids, started)),
         ),
       ),

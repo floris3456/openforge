@@ -27,7 +27,7 @@ async function settings(
   const setup = await renderPacer({
     fake,
     width: 100,
-    height: 170,
+    height: 190,
     newDesigns: input.newDesigns,
     content: () => (
       <>

@@ -357,7 +357,11 @@ describe("replies to the parent: an end without a header that nobody else would 
       expect(looks()).toBe(0)
       yield* h.turn(t.worker, () => h.say(t.worker, answer("[parent: done] Doors done.")))
       yield* h.idle(t.lead)
+      // The first report since the start looks once for what each subagent's last one listed (`SubagentListed`).
+      expect(looks()).toBe(1)
       yield* h.turn(t.worker, () => h.say(t.worker, answer("Noted.")))
+      yield* h.turn(t.worker, () => h.say(t.worker, answer("[parent: done] Windows done.")))
+      yield* h.idle(t.lead)
       expect(looks()).toBe(0)
     }),
   )

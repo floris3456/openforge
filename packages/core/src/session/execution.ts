@@ -22,6 +22,7 @@ import { SessionHistory } from "./history.js"
 import { SessionInbox } from "./inbox.js"
 import { RestartHold } from "./execution/restart-hold.js"
 import { SubagentReport } from "./execution/subagent-report.js"
+import { SubagentListed } from "./execution/subagent-listed.js"
 import { SubagentOwed } from "./execution/subagent-owed.js"
 import { SubagentProject } from "./execution/subagent-project.js"
 import { SessionProjector } from "./projector.js"
@@ -237,6 +238,7 @@ export const layer = Layer.effect(
       subagentJoinEnabled: SubagentReport.subagentJoinEnabledFor(store, instances),
       pending: (sessionID) => SessionBackground.pendingInbox(db, store, sessionID),
       owed: SubagentOwed.make(db),
+      listed: SubagentListed.make(db),
       ...(Option.isSome(subagentEnded) ? { ended: subagentEnded.value.apply } : {}),
       ...(Option.isSome(project) ? { inProject: project.value.holds, recalls: project.value.recalls } : {}),
     })

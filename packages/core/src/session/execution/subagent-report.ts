@@ -13,6 +13,7 @@ import { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
+import type { SubagentListed } from "./subagent-listed.js"
 import type { SubagentOwed } from "./subagent-owed.js"
 import { SubagentReply } from "./subagent-reply.js"
 import { StoredCommit } from "../../event/stored-commit.js"
@@ -51,6 +52,8 @@ export type Deps = {
   readonly recalls?: (sessionID: SessionSchema.ID) => boolean
   /** openforge: what a parent still waits to hear of its subagents (`SubagentOwed`); without it, only of a job's turn. */
   readonly owed?: SubagentOwed.Interface
+  /** openforge: the running work each subagent's last report listed; without it, every report lists it anew. */
+  readonly listed?: SubagentListed.Interface
   /** Non-stopping active executions, including their settlement window; defaults to draining. */
   readonly active?: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** Whether this process still owns an execution (including settlement) for the Session. */
@@ -628,6 +631,11 @@ export const make = (deps: Deps) => {
     // A turn that ends without a word for a parent waiting for one leaves it owed; the parent's own stop ends the wait.
     const owes = kept && owed && outcome.type === "succeeded"
 
+    const listing =
+      deps.listed && initial?.parentID && !kept
+        ? yield* deps.listed.next({ parent: initial.parentID, child: sessionID, items: running })
+        : undefined
+
     const box: { postCommit: PostCommit } = { postCommit: { type: "none" } }
 
     // Runs inside Bus.publish's BEGIN IMMEDIATE transaction: pure flat db.* + Clock only.
@@ -665,11 +673,13 @@ export const make = (deps: Deps) => {
                 agent: child.agent ?? "subagent",
                 description: child.title ?? "Subagent",
               }
+        if (listing) yield* listing.write
         const report: Job.SubagentOutboxReport = {
           notificationID: jobState.mode === "background" ? jobState.notificationID : SessionMessage.ID.create(),
           recovery: {
             ...recovery,
             outstanding: running,
+            ...(listing?.same ? { relisted: true as const } : {}),
             ...(reply ? { reply } : {}),
             ...(silent ? { silent: true as const, ...(owed ? { owed: true as const } : {}) } : {}),
           },
@@ -686,6 +696,7 @@ export const make = (deps: Deps) => {
         deps.owed?.settled(sessionID, owes)
         const current = box.postCommit
         if (current.type === "cleanup") yield* deps.jobs.completeBackground(current.notificationID)
+        if (current.type === "deliver") listing?.settled()
         if (current.type === "deliver") yield* deliverReport(current.report, { awaited: current.owed, join })
         if (initial?.parentID) yield* wakeUntold(initial.parentID)
         yield* next

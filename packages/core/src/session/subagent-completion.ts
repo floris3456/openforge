@@ -62,15 +62,31 @@ export const truncate = (value: string, max: number) => {
   return chars.length <= max ? value : `${chars.slice(0, max - 1).join("")}…`
 }
 
-const STILL_RUNNING = "\n\nBackground work still running:\n"
+const STILL_RUNNING = "\n\nBackground work still running:"
+/** openforge: a report names this many running items and counts the rest. */
+const NAMED = 5
+/** openforge: a report cuts a shell command to this many characters; its id stands before it. */
+const COMMAND_LENGTH = 80
 
 export function formatBody(
   body: string,
   childSessionID: SessionSchema.ID,
   background?: ReadonlyArray<RunningBackgroundItem>,
+  /** openforge: the subagent's last report listed the same items to the same parent. */
+  relisted?: boolean,
 ): string {
   if (!background || background.length === 0) return body
-  return `${body}${STILL_RUNNING}${background.map((item) => line(item, childSessionID)).join("\n")}`
+  if (relisted) return `${body}${STILL_RUNNING} the same ${background.length} as before`
+  const named = background
+    .slice(0, NAMED)
+    .map((item) =>
+      line(
+        item.kind === "shell" ? { ...item, command: truncate(clean(item.command), COMMAND_LENGTH) } : item,
+        childSessionID,
+      ),
+    )
+  const more = background.length > NAMED ? [`- and ${background.length - NAMED} more`] : []
+  return [`${body}${STILL_RUNNING}`, ...named, ...more].join("\n")
 }
 
 /** One running background item as a list line, naming the session it runs in when that is not `owner`. */
@@ -148,7 +164,7 @@ export const deliver = Effect.fnUntraced(function* <E>(
   const outstanding = options?.join ? [] : recovery.outstanding
   // Older rows lack the snapshot. Replay their recorded job status and preserve the full report body.
   const state = input.status === "completed" && outstanding?.length ? "running" : input.status
-  const formatted = formatBody(body, recovery.childSessionID, outstanding)
+  const formatted = formatBody(body, recovery.childSessionID, outstanding, recovery.relisted)
   yield* sessions.synthetic({
     ...(input.notificationID ? { id: input.notificationID } : {}),
     sessionID: recovery.parentSessionID,

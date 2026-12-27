@@ -62,6 +62,34 @@ describe("SubagentCompletion", () => {
     }),
   )
 
+  it.effect("names five running items, a command by its first characters on one line, and counts the rest", () =>
+    Effect.sync(() => {
+      const child = SessionSchema.ID.make("ses_child")
+      const shells = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          kind: "shell" as const,
+          sessionID: child,
+          shellID: `shell_${index + 1}`,
+          command: index === 0 ? `cd /srv/app\n${"x".repeat(100)}` : "bun test",
+        }))
+      const five = [
+        "Report body",
+        "",
+        "Background work still running:",
+        `- shell (shell_1): cd /srv/app ${"x".repeat(67)}…`,
+        "- shell (shell_2): bun test",
+        "- shell (shell_3): bun test",
+        "- shell (shell_4): bun test",
+        "- shell (shell_5): bun test",
+      ]
+      expect(SubagentCompletion.formatBody("Report body", child, shells(5))).toBe(five.join("\n"))
+      expect(SubagentCompletion.formatBody("Report body", child, shells(12))).toBe([...five, "- and 7 more"].join("\n"))
+      expect(SubagentCompletion.formatBody("Report body", child, shells(12), true)).toBe(
+        "Report body\n\nBackground work still running: the same 12 as before",
+      )
+    }),
+  )
+
   it.effect("joins texts of several assistant messages with a blank line and returns NO_TEXT when empty", () =>
     Effect.sync(() => {
       const assistant = (id: string, ...texts: string[]) =>

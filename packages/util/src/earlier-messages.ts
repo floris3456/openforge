@@ -132,12 +132,10 @@ function find(text: string, tag: typeof PERSON | typeof OTHERS, which: "first" |
 function parse(inner: string, escaped: ReadonlyArray<string>) {
   const pattern =
     /<message n="(\d+)"(?: from="([^"]*)")?(?: [\w-]+="[^"]*")*>([\s\S]*?)<\/message>|<gap from="(\d+)" to="(\d+)"(?: [\w-]+="[^"]*")*>[\s\S]*?<\/gap>/g
-  return Array.from(
-    inner.matchAll(pattern),
-    ([, n, from, text, first, last]): Entry =>
-      n !== undefined
-        ? { type: "message", n: Number(n), ...(from ? { from } : {}), text: oneLine(unescape(text ?? "", escaped)) }
-        : { type: "gap", from: Number(first), to: Number(last) },
+  return Array.from(inner.matchAll(pattern), ([, n, from, text, first, last]): Entry =>
+    n !== undefined
+      ? { type: "message", n: Number(n), ...(from ? { from } : {}), text: oneLine(unescape(text ?? "", escaped)) }
+      : { type: "gap", from: Number(first), to: Number(last) },
   )
 }
 

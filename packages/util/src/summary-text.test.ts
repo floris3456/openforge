@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { SummaryText } from "./summary-text.js"
 
-const header =
-  "## TheorySnap planner handoff summary: 27 Dec 2026, about 12:42 CET (unverified; check what matters)"
+const header = "## TheorySnap planner handoff summary: 27 Dec 2026, about 12:42 CET (unverified; check what matters)"
 const body = `${header}\n\n- **Goal:** ship it.\n- Next: the map.`
 const lists = [
   "<earlier-user-messages>",

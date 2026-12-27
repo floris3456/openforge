@@ -204,7 +204,12 @@ const server = Bun.serve({
         role: "user",
         id: "msg_cpa_compact_1",
         status: "completed",
-        content: [{ type: "input_text", text: `Context summary from previous turns:\n${fake.wrote[String(body.model)] ?? cppSummary}${users}` }],
+        content: [
+          {
+            type: "input_text",
+            text: `Context summary from previous turns:\n${fake.wrote[String(body.model)] ?? cppSummary}${users}`,
+          },
+        ],
       }
       return Response.json(
         {

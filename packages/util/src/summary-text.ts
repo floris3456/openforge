@@ -74,7 +74,10 @@ function unwrap(text: string) {
     body = next.trimEnd()
   }
   if (body === text.trim()) return text
-  return NAMES.reduce((rest, name) => withoutHalf(rest, name, opened.includes(name), closed.includes(name)), body).trim()
+  return NAMES.reduce(
+    (rest, name) => withoutHalf(rest, name, opened.includes(name), closed.includes(name)),
+    body,
+  ).trim()
 }
 
 function withoutIntro(text: string) {
@@ -106,7 +109,13 @@ function withoutHalf(text: string, name: string, opened: boolean, closed: boolea
     .toSorted((a, b) => b - a)
     .reduce(
       (rest, at) =>
-        [rest.slice(0, at).join("\n").trimEnd(), rest.slice(at + 1).join("\n").replace(/^\s*\n/, "")]
+        [
+          rest.slice(0, at).join("\n").trimEnd(),
+          rest
+            .slice(at + 1)
+            .join("\n")
+            .replace(/^\s*\n/, ""),
+        ]
           .filter(Boolean)
           .join("\n\n")
           .split("\n"),

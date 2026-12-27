@@ -289,7 +289,11 @@ Recent work
     )
     const shell = { kind: "shell", sessionID: "ses_parent", shellID: "sh_dev", command: "bun dev" }
     const child = { id: "ses_child", agent: "explore", title: "Search", status: "running" }
-    for (const lists of [{ background: [shell] }, { subagents: [child] }, { background: [shell], subagents: [child] }]) {
+    for (const lists of [
+      { background: [shell] },
+      { subagents: [child] },
+      { background: [shell], subagents: [child] },
+    ]) {
       const copied = SummaryText.clean(checkpoint("## Objective\n- Ship it.", { unverified: true, ...lists }))
       expect(copied).toStartWith("## Objective\n- Ship it.\n\n<")
     }

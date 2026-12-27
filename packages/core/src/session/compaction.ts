@@ -431,7 +431,12 @@ export const layer = Layer.effect(
     /** Each running compaction's try, and since when its model thinks, where its text comes as it is written. */
     const writing = new Map<
       SessionContext.Loaded["session"]["id"],
-      { readonly said: Writing; readonly live: ReturnType<typeof SummaryText.live>; readonly thinking?: number; wrote?: true }
+      {
+        readonly said: Writing
+        readonly live: ReturnType<typeof SummaryText.live>
+        readonly thinking?: number
+        wrote?: true
+      }
     >()
 
     /** openforge: says who writes the summary now, on which model, before its request goes out. */

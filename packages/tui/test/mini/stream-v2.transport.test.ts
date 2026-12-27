@@ -530,7 +530,7 @@ describe("V2 mini transport", () => {
       const transport = await createSessionTransport({
         sdk: sdk({
           streams: [events],
-          messages: { ses_1: [compaction("completed", ["## Transport", ...kept].join("\n\n"))] },
+          messages: { ses_1: [compaction("completed", ["<summary>\n## Transport\n</summary>", ...kept].join("\n\n"))] },
         }),
         sessionID: "ses_1",
         thinking: false,

@@ -155,6 +155,7 @@ import { useArgs } from "../../context/args"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
 import { SessionTurn } from "@opencode/util/session-turn"
 import { EarlierMessages } from "@opencode/util/earlier-messages"
+import { SummaryText } from "@opencode/util/summary-text"
 import { TextBoundary } from "@opencode/util/text-boundary"
 import { useSessionTabs, type ScrollAnchor } from "../../context/session-tabs"
 import { createSingleFlight } from "../../util/single-flight"
@@ -919,13 +920,13 @@ export function Session(props: {
         const active = prompt()
         return Boolean(
           !sessionDisposed &&
-            route.sessionID === event.data.sessionID &&
-            active &&
-            active.current.text === expectedText &&
-            (active.current.files?.length ?? 0) === expectedFiles &&
-            (active.current.agents?.length ?? 0) === expectedAgents &&
-            (active.current.skills?.length ?? 0) === expectedSkills &&
-            active.current.pasted.length === expectedPasted,
+          route.sessionID === event.data.sessionID &&
+          active &&
+          active.current.text === expectedText &&
+          (active.current.files?.length ?? 0) === expectedFiles &&
+          (active.current.agents?.length ?? 0) === expectedAgents &&
+          (active.current.skills?.length ?? 0) === expectedSkills &&
+          active.current.pasted.length === expectedPasted,
         )
       }
       const canOpen = () =>
@@ -1773,7 +1774,7 @@ export function Session(props: {
                 .join("\n")
                 .trim()
             : lastAssistantMessage.type === "compaction" && lastAssistantMessage.status === "completed"
-              ? lastAssistantMessage.summary.trim()
+              ? SummaryText.clean(lastAssistantMessage.summary).trim()
               : ""
         if (!text) {
           toast.show({
@@ -2819,13 +2820,13 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
   const [hover, setHover] = createSignal(false)
   const status = () => props.message.status
   const cancelled = () => props.message.status === "failed" && props.message.error.type === "aborted"
-  const text = () =>
-    props.message.status === "failed" ? (cancelled() ? "" : props.message.error.message) : props.message.summary
+  const text = createMemo(() => {
+    if (props.message.status === "failed") return cancelled() ? "" : props.message.error.message
+    return props.message.status === "completed" ? SummaryText.clean(props.message.summary) : props.message.summary
+  })
   // The earlier messages CLIProxyPacer keeps after its summary, shown as lists below it, the person's own apart from
   // those of others (spec checkpoint, section 5); the model still gets the summary as written.
-  const earlier = createMemo(() =>
-    props.message.status === "completed" ? EarlierMessages.split(props.message.summary) : undefined,
-  )
+  const earlier = createMemo(() => (props.message.status === "completed" ? EarlierMessages.split(text()) : undefined))
   const content = createMemo(() => (earlier()?.summary ?? text()).trim())
   const foldable = () => folds() && canFold(props.message)
   const expanded = () => !foldable() || ctx.groupExpanded(props.message.id, "compaction")

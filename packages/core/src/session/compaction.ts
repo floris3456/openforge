@@ -15,6 +15,7 @@ import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
+import { SummaryText } from "@opencode/util/summary-text"
 import { Cause, Clock, Context, DateTime, Effect, Exit, Fiber, Layer, Result, Scope, Stream } from "effect"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
@@ -430,24 +431,29 @@ export const layer = Layer.effect(
     /** Each running compaction's try, and since when its model thinks, where its text comes as it is written. */
     const writing = new Map<
       SessionContext.Loaded["session"]["id"],
-      { readonly said: Writing; readonly thinking?: number; wrote?: true }
+      {
+        readonly said: Writing
+        readonly live: ReturnType<typeof SummaryText.live>
+        readonly thinking?: number
+        wrote?: true
+      }
     >()
 
     /** openforge: says who writes the summary now, on which model, before its request goes out. */
     const announce = (sessionID: SessionContext.Loaded["session"]["id"], said: Writing) =>
       Effect.suspend(() => {
-        writing.set(sessionID, { said })
+        writing.set(sessionID, { said, live: SummaryText.live() })
         return bus.publish(SessionEvent.Compaction.Writing, { sessionID, ...said })
       })
 
     /** openforge: its model thinks from now until the summary's first word. Only where that word comes as it is written. */
     const thinks = Effect.fnUntraced(function* (sessionID: SessionContext.Loaded["session"]["id"], said: Writing) {
       const thinking = yield* Clock.currentTimeMillis
-      writing.set(sessionID, { said, thinking })
+      writing.set(sessionID, { said, live: SummaryText.live(), thinking })
       yield* bus.publish(SessionEvent.Compaction.Writing, { sessionID, ...said, thinking })
     })
 
-    /** openforge: a piece of the running summary's text; the first one ends the thinking. */
+    /** openforge: a piece of the running summary's text, without a wrapper's markers; the first one ends the thinking. */
     const streams = Effect.fnUntraced(function* (sessionID: SessionContext.Loaded["session"]["id"], text: string) {
       const current = writing.get(sessionID)
       if (current && !current.wrote && text) {
@@ -459,7 +465,8 @@ export const layer = Layer.effect(
           writing: yield* Clock.currentTimeMillis,
         })
       }
-      yield* bus.publish(SessionEvent.Compaction.Delta, { sessionID, text })
+      const shown = current ? current.live(text) : text
+      if (shown) yield* bus.publish(SessionEvent.Compaction.Delta, { sessionID, text: shown })
     })
 
     const compact = Effect.fn("SessionCompaction.compact")(function* (trigger: Trigger): Effect.fn.Return<Outcome> {
@@ -562,6 +569,11 @@ export const layer = Layer.effect(
             ? writeOnPacer({ ...trigger, context: onPacer(model) }, budget, settings.keep, asked).pipe(
                 Effect.catch((failure) => {
                   if (!("fallback" in failure)) return Effect.fail(failure)
+                  // openforge: a pick that wrote no summary at all isn't asked again: the next one writes it.
+                  if (failure.unwritten && model.rest.length > 0)
+                    return Effect.fail<Failure>({
+                      error: { type: "compaction.failed", message: "Compaction produced no summary" },
+                    })
                   const writer = { by: "openforge" as const, fallback: failure.fallback }
                   return says(model.context.model.ref, writer).pipe(Effect.andThen(by(writer)))
                 }),
@@ -636,14 +648,14 @@ export const layer = Layer.effect(
      * each try's writer and model, and its text, show as they come. The answer's summary is kept as openforge's own, those recent messages beside it, so
      * they go out once, not also in CLIProxyPacer's list of the user's messages; its compaction item is dropped. A
      * failure with `fallback` (a refusal, a failed request, no readable summary, no answer within
-     * `PacerSummaries.WAIT`) leaves the summary to openforge.
+     * `PacerSummaries.WAIT`) leaves the summary to openforge; `unwritten` says that the model wrote none at all.
      */
     const writeOnPacer = Effect.fnUntraced(function* (
       trigger: Trigger,
       budget: number,
       keep: number,
       said: Writing,
-    ): Effect.fn.Return<Result, Failure | { readonly fallback: string }> {
+    ): Effect.fn.Return<Result, Failure | { readonly fallback: string; readonly unwritten?: boolean }> {
       const context = trigger.context
       const sessionID = context.session.id
       const refOf = (id: string) => Model.Ref.make({ id: Model.ID.make(id), providerID: context.model.ref.providerID })
@@ -690,6 +702,8 @@ export const layer = Layer.effect(
       yield* spend(context.session.id, answer.usage && SessionUsage.record(answer.usage, (wrote ?? context.model).cost))
       const text = PacerSummaries.summaryOf(answer.replacement)
       if (text === undefined) return yield* Effect.fail({ fallback: PacerSummaries.fallback("unreadable") })
+      if (!SummaryText.written(text))
+        return yield* Effect.fail({ fallback: PacerSummaries.fallback("unreadable"), unwritten: true })
       const provider = header?.writer === "provider"
       const size = header?.tokens
         ? PacerSummaries.sizeFrom(header.tokens, answer.usage)
@@ -1459,7 +1473,8 @@ export const layer = Layer.effect(
           model: outcome.model ?? context.model.ref,
           credentialID: outcome.model === undefined ? context.model.credentialID : undefined,
           native: outcome.native,
-          text: outcome.text,
+          // openforge: every summary is stored here, whoever wrote it.
+          text: SummaryText.clean(outcome.text),
           ...(outcome.writer ? { writer: outcome.writer } : {}),
           ...(outcome.size ? { size: outcome.size } : {}),
           ...usage,

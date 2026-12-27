@@ -35,6 +35,7 @@ import type { TurnSources } from "../sources/sources"
 import { ImagePreview } from "@opencode/ui/image-preview"
 import { getFilename } from "@opencode/util/path"
 import { EarlierMessages } from "@opencode/util/earlier-messages"
+import { SummaryText } from "@opencode/util/summary-text"
 import { EarlierMessageLists } from "./earlier-messages"
 import { AttachmentCard } from "./attachment-card"
 import { UserMessageQuotes } from "./user-message-quotes"
@@ -813,12 +814,10 @@ function CurrentHighlightedText(props: {
     // Plain text between references may contain URLs, which become links.
     const pushText = (text: string) =>
       result.push(
-        ...linkSegments(text).map(
-          (segment): HighlightSegment => ({
-            text: segment.text,
-            type: segment.href ? "link" : undefined,
-          }),
-        ),
+        ...linkSegments(text).map((segment): HighlightSegment => ({
+          text: segment.text,
+          type: segment.href ? "link" : undefined,
+        })),
       )
 
     let last = 0
@@ -915,11 +914,15 @@ export function SessionCompactionMessage(props: { message: SessionMessageCompact
   const i18n = useI18n()
 
   // The earlier messages CLIProxyPacer keeps after its summary show as lists below it (spec checkpoint, section 5).
-  const earlier = createMemo(() =>
-    props.message.status === "completed" ? EarlierMessages.split(props.message.summary) : undefined,
-  )
+  const shown = createMemo(() => {
+    if (props.message.status === "failed") return ""
 
-  const summary = () => (props.message.status === "failed" ? "" : (earlier()?.summary ?? props.message.summary))
+    return props.message.status === "completed" ? SummaryText.clean(props.message.summary) : props.message.summary
+  })
+
+  const earlier = createMemo(() => (props.message.status === "completed" ? EarlierMessages.split(shown()) : undefined))
+
+  const summary = () => earlier()?.summary ?? shown()
 
   const error = () => {
     if (props.message.status !== "failed") return ""

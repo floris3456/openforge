@@ -37,8 +37,7 @@ const ESCAPED = {
  * whole list.
  */
 export function split(summary: string) {
-  const person = find(summary, PERSON, "last")
-  const others = find(summary, OTHERS, person ? "first" : "last", person?.end)
+  const { person, others } = found(summary)
   const lists = [person, others].filter((list) => list !== undefined)
   if (lists.length === 0) return undefined
   return {
@@ -51,6 +50,17 @@ export function split(summary: string) {
     person: person?.entries ?? [],
     others: others?.entries ?? [],
   }
+}
+
+/** Where the first of its lists starts; `undefined` when it holds no whole list. */
+export function start(summary: string) {
+  const { person, others } = found(summary)
+  return (person ?? others)?.start
+}
+
+function found(summary: string) {
+  const person = find(summary, PERSON, "last")
+  return { person, others: find(summary, OTHERS, person ? "first" : "last", person?.end) }
 }
 
 /** What each list stands under where a person reads it. */
@@ -122,12 +132,10 @@ function find(text: string, tag: typeof PERSON | typeof OTHERS, which: "first" |
 function parse(inner: string, escaped: ReadonlyArray<string>) {
   const pattern =
     /<message n="(\d+)"(?: from="([^"]*)")?(?: [\w-]+="[^"]*")*>([\s\S]*?)<\/message>|<gap from="(\d+)" to="(\d+)"(?: [\w-]+="[^"]*")*>[\s\S]*?<\/gap>/g
-  return Array.from(
-    inner.matchAll(pattern),
-    ([, n, from, text, first, last]): Entry =>
-      n !== undefined
-        ? { type: "message", n: Number(n), ...(from ? { from } : {}), text: oneLine(unescape(text ?? "", escaped)) }
-        : { type: "gap", from: Number(first), to: Number(last) },
+  return Array.from(inner.matchAll(pattern), ([, n, from, text, first, last]): Entry =>
+    n !== undefined
+      ? { type: "message", n: Number(n), ...(from ? { from } : {}), text: oneLine(unescape(text ?? "", escaped)) }
+      : { type: "gap", from: Number(first), to: Number(last) },
   )
 }
 

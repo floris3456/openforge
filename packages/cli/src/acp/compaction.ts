@@ -3,6 +3,7 @@ import type { OpenCodeEvent } from "@opencode/client/effect"
 import type { SessionError } from "@opencode/schema/session-error"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { EarlierMessages } from "@opencode/util/earlier-messages"
+import { SummaryText } from "@opencode/util/summary-text"
 
 const MarkerMeta = "opencode/compaction"
 
@@ -123,7 +124,7 @@ function update(compaction: Compaction, standardUpdates: boolean): SessionUpdate
     return { sessionUpdate: "compaction_update", compactionId, status: "in_progress" }
   if (compaction.status === "completed") {
     // openforge: the client only shows it, so CLIProxyPacer's lists after it go as Markdown, not in their tags.
-    const text = EarlierMessages.markdown(compaction.summary)
+    const text = EarlierMessages.markdown(SummaryText.clean(compaction.summary))
     const summary = text ? [{ type: "text" as const, text }] : null
     return { sessionUpdate: "compaction_update", compactionId, status: "completed", summary }
   }

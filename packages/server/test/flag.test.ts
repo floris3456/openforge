@@ -124,6 +124,7 @@ it.live("only reports allowlisted flags", () =>
       "mcp_apps",
       "sidebar_multi_select",
       "no_project",
+      "replies_to_person",
     ])
   }),
 )

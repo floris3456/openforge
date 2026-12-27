@@ -18,6 +18,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionDoorbell } from "./doorbell.js"
 import { SessionEvent } from "./event.js"
 import { SessionArrivals } from "./arrivals.js"
+import { ConfigGlobal } from "../config/global.js"
 import { SessionHistory } from "./history.js"
 import { SessionInbox } from "./inbox.js"
 import { RestartHold } from "./execution/restart-hold.js"
@@ -139,6 +140,7 @@ export const layer = Layer.effect(
     const project = yield* Effect.serviceOption(SubagentProject.Service)
     // openforge: optional, so in a host without it a turn whose folder's machine can't be reached fails.
     const machines = Option.getOrUndefined(yield* Effect.serviceOption(MachineCommand.Service))
+    const limits = yield* SubagentListed.limits
     const logLifecycle = <A>(sessionID: SessionSchema.ID, effect: Effect.Effect<A>) =>
       effect.pipe(
         Effect.tapCause((cause) =>
@@ -239,6 +241,7 @@ export const layer = Layer.effect(
       pending: (sessionID) => SessionBackground.pendingInbox(db, store, sessionID),
       owed: SubagentOwed.make(db),
       listed: SubagentListed.make(db),
+      limits,
       ...(Option.isSome(subagentEnded) ? { ended: subagentEnded.value.apply } : {}),
       ...(Option.isSome(project) ? { inProject: project.value.holds, recalls: project.value.recalls } : {}),
     })
@@ -538,6 +541,7 @@ export const node = makeGlobalNode({
     SubagentEnded.node,
     SubagentProject.node,
     MachineCommand.node,
+    ConfigGlobal.node,
   ],
 })
 

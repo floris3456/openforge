@@ -402,6 +402,19 @@ describe("ConfigNormalize", () => {
     expect(JSON.stringify(result.diagnostics)).not.toContain("TOPSECRET")
   })
 
+  test("refuses a wrong number of running_work with its reason and keeps the other", () => {
+    const result = normalized({ running_work: { max_items: 0, command_characters: 120 } })
+    expect(result.encoded).toEqual({ running_work: { command_characters: 120 } })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "invalid",
+        path: ["running_work", "max_items"],
+        message: expect.stringMatching(/^refused: .*greater than 0/),
+      },
+    ])
+    expect(normalized({ running_work: { max_items: 2.5, command_characters: "80" } }).diagnostics).toHaveLength(2)
+  })
+
   test("recovers list items for skills, instructions, and permissions", () => {
     const result = normalized({
       skills: { paths: ["./skills", 1], urls: [false, "https://example.com/skills"] },

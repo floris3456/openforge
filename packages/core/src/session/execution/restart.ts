@@ -25,6 +25,7 @@ import { CodeModeJob } from "../../codemode/job.js"
 import { CodeModeRepl } from "../../codemode/repl.js"
 import { CodeModeSnapshotFile } from "../../codemode/snapshot-file.js"
 import { CodeModeSnapshots } from "../../codemode/snapshots.js"
+import { ConfigGlobal } from "../../config/global.js"
 import { Session } from "../../session.js"
 import { SessionContext } from "../context.js"
 import { Shell } from "../../shell.js"
@@ -53,6 +54,7 @@ import { RestartLost } from "./restart-lost.js"
 import { RestartNote } from "./restart-note.js"
 import { SessionStopTree } from "../stop-tree.js"
 import { SessionSynthetic } from "../synthetic.js"
+import { SubagentListed } from "./subagent-listed.js"
 import { SubagentReport } from "./subagent-report.js"
 
 const CONTINUE_AFTER_SERVER_RESTART =
@@ -150,6 +152,7 @@ export const layer = (options?: Options) =>
       const phones = yield* Effect.serviceOption(PushSender.Service)
       // openforge: optional, as for a turn (`SessionExecution`).
       const machines = yield* Effect.serviceOption(MachineCommand.Service)
+      const limits = yield* SubagentListed.limits
       const scope = yield* Effect.scope
       const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
       const release = SessionExecution.release(db)
@@ -949,7 +952,7 @@ export const layer = (options?: Options) =>
               owed,
               lone: parent !== undefined && !parent.revert && parent.outcome !== "interrupted",
             },
-            { join },
+            { join, limits: yield* limits },
           )
         }).pipe(
           // A deleted parent owes nothing to the report; clear its row.
@@ -1718,5 +1721,6 @@ export const node = makeGlobalNode({
     SessionOpenQuestions.node,
     PushSender.node,
     MachineCommand.node,
+    ConfigGlobal.node,
   ],
 })

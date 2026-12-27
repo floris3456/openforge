@@ -31290,6 +31290,22 @@
             },
             "additionalProperties": false
           },
+          "running_work": {
+            "type": "object",
+            "properties": {
+              "max_items": {
+                "type": "integer",
+                "maximum": 9007199254740991,
+                "exclusiveMinimum": 0
+              },
+              "command_characters": {
+                "type": "integer",
+                "maximum": 9007199254740991,
+                "exclusiveMinimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
           "skills": {
             "type": "array",
             "items": {

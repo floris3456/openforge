@@ -87,6 +87,14 @@ describe("SubagentCompletion", () => {
       expect(SubagentCompletion.formatBody("Report body", child, shells(12), true)).toBe(
         "Report body\n\nBackground work still running: the same 12 as before",
       )
+      expect(
+        SubagentCompletion.formatBody("Report body", child, shells(12), false, { max_items: 2, command_characters: 12 }),
+      ).toBe(
+        [...five.slice(0, 3), "- shell (shell_1): cd /srv/app…", "- shell (shell_2): bun test", "- and 10 more"].join("\n"),
+      )
+      expect(SubagentCompletion.formatBody("Report body", child, shells(7), false, { max_items: 6 })).toBe(
+        [...five, "- shell (shell_6): bun test", "- and 1 more"].join("\n"),
+      )
     }),
   )
 

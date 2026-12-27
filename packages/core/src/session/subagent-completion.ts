@@ -2,6 +2,7 @@ export * as SubagentCompletion from "./subagent-completion.js"
 
 import { Effect } from "effect"
 import { BackgroundResult } from "./background-result.js"
+import type { ConfigRunningWork } from "@opencode/schema/config/running-work"
 import type { Job } from "../job.js"
 import { SubagentOwed } from "./execution/subagent-owed.js"
 import { SubagentReply } from "./execution/subagent-reply.js"
@@ -63,10 +64,9 @@ export const truncate = (value: string, max: number) => {
 }
 
 const STILL_RUNNING = "\n\nBackground work still running:"
-/** openforge: a report names this many running items and counts the rest. */
-const NAMED = 5
-/** openforge: a report cuts a shell command to this many characters; its id stands before it. */
-const COMMAND_LENGTH = 80
+/** openforge: `running_work` in global config where it sets none: how many items are named, and a command's characters. */
+const MAX_ITEMS = 5
+const COMMAND_CHARACTERS = 80
 
 export function formatBody(
   body: string,
@@ -74,18 +74,21 @@ export function formatBody(
   background?: ReadonlyArray<RunningBackgroundItem>,
   /** openforge: the subagent's last report listed the same items to the same parent. */
   relisted?: boolean,
+  limits?: ConfigRunningWork.Info,
 ): string {
   if (!background || background.length === 0) return body
   if (relisted) return `${body}${STILL_RUNNING} the same ${background.length} as before`
+  const items = limits?.max_items ?? MAX_ITEMS
+  const characters = limits?.command_characters ?? COMMAND_CHARACTERS
   const named = background
-    .slice(0, NAMED)
+    .slice(0, items)
     .map((item) =>
       line(
-        item.kind === "shell" ? { ...item, command: truncate(clean(item.command), COMMAND_LENGTH) } : item,
+        item.kind === "shell" ? { ...item, command: truncate(clean(item.command), characters) } : item,
         childSessionID,
       ),
     )
-  const more = background.length > NAMED ? [`- and ${background.length - NAMED} more`] : []
+  const more = background.length > items ? [`- and ${background.length - items} more`] : []
   return [`${body}${STILL_RUNNING}`, ...named, ...more].join("\n")
 }
 
@@ -111,7 +114,11 @@ export const deliver = Effect.fnUntraced(function* <E>(
     /** openforge: the parent has the `recall` tool, by which a silent note names the reply (`SubagentReply.idle`). */
     recalls?: boolean
   },
-  options?: { readonly join?: boolean },
+  options?: {
+    readonly join?: boolean
+    /** openforge: `running_work` as global config says now. */
+    readonly limits?: ConfigRunningWork.Info
+  },
 ) {
   if (input.status === "running") return
   const recovery = input.recovery
@@ -164,7 +171,7 @@ export const deliver = Effect.fnUntraced(function* <E>(
   const outstanding = options?.join ? [] : recovery.outstanding
   // Older rows lack the snapshot. Replay their recorded job status and preserve the full report body.
   const state = input.status === "completed" && outstanding?.length ? "running" : input.status
-  const formatted = formatBody(body, recovery.childSessionID, outstanding, recovery.relisted)
+  const formatted = formatBody(body, recovery.childSessionID, outstanding, recovery.relisted, options?.limits)
   yield* sessions.synthetic({
     ...(input.notificationID ? { id: input.notificationID } : {}),
     sessionID: recovery.parentSessionID,

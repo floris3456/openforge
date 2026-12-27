@@ -3716,6 +3716,7 @@ export type ConfigEntry =
           buffer?: ConfigCompactionPercent | number
         }
         question?: { wait?: "background" | "always" }
+        running_work?: { max_items?: number; command_characters?: number }
         skills?: Array<string>
         commands?: {
           [x: string]: {

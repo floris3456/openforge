@@ -2,6 +2,9 @@ export * as SubagentListed from "./subagent-listed.js"
 
 import { and, eq, gte, lt } from "drizzle-orm"
 import { Effect, Option, Schema, Semaphore } from "effect"
+import type { ConfigRunningWork } from "@opencode/schema/config/running-work"
+import { Config } from "../../config.js"
+import { ConfigGlobal } from "../../config/global.js"
 import type { Database } from "../../database/database.js"
 import type { OutstandingItem } from "../../job/recovery.js"
 import { KVTable } from "../../kv/sql.js"
@@ -11,6 +14,17 @@ import { SessionSchema } from "../schema.js"
 // next one names an unchanged list by its count alone. It lies in the database, so it holds over a restart. Only the
 // service's own execution writes it, so it is kept in memory too and read from the database once after a start: a turn
 // makes a statement only when its report's list changed.
+
+/**
+ * `running_work` as global config (never a project's) says at each call. Optional, so a host without that config lists by
+ * the defaults.
+ */
+export const limits: Effect.Effect<Effect.Effect<ConfigRunningWork.Info | undefined>> = Effect.gen(function* () {
+  const config = Option.getOrUndefined(yield* Effect.serviceOption(ConfigGlobal.Service))
+  return config
+    ? Effect.map(config.entries(), (entries) => Config.latest(entries, "running_work"))
+    : Effect.succeed(undefined)
+})
 
 /** What a report that lists its running work makes of the last one's list. */
 export interface Change {

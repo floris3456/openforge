@@ -22,6 +22,7 @@ import { ConfigPolicy } from "./config/policy.js"
 import { ConfigPush } from "./config/push.js"
 import { ConfigProvider } from "./config/provider.js"
 import { ConfigQuestion } from "./config/question.js"
+import { ConfigRunningWork } from "./config/running-work.js"
 import { ConfigReference } from "./config/reference.js"
 import { ConfigSandbox } from "./config/sandbox.js"
 import { ConfigWebSearch } from "./config/websearch.js"
@@ -118,6 +119,10 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   question: ConfigQuestion.Info.pipe(optional).annotate({
     description: "How a chat's question holds the chat while it waits for the person's answer",
+  }),
+  running_work: ConfigRunningWork.Info.pipe(optional).annotate({
+    description:
+      "The list of background work still running that a subagent's report to its parent ends with. Read from global config only; a change holds from the next report on",
   }),
   skills: Schema.String.pipe(Schema.Array, optional).annotate({
     description: "Additional paths or URLs to discover skills from",

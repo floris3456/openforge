@@ -13,6 +13,7 @@ import { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
+import type { ConfigRunningWork } from "@opencode/schema/config/running-work"
 import type { SubagentListed } from "./subagent-listed.js"
 import type { SubagentOwed } from "./subagent-owed.js"
 import { SubagentReply } from "./subagent-reply.js"
@@ -54,6 +55,8 @@ export type Deps = {
   readonly owed?: SubagentOwed.Interface
   /** openforge: the running work each subagent's last report listed; without it, every report lists it anew. */
   readonly listed?: SubagentListed.Interface
+  /** openforge: how a report lists its running work (`SubagentListed.limits`); without it, by the defaults. */
+  readonly limits?: Effect.Effect<ConfigRunningWork.Info | undefined>
   /** Non-stopping active executions, including their settlement window; defaults to draining. */
   readonly active?: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** Whether this process still owns an execution (including settlement) for the Session. */
@@ -285,7 +288,7 @@ export const make = (deps: Deps) => {
         },
         deps.jobs,
         { ...report, lone, owed, recalls: deps.recalls?.(parentID) },
-        { join: options.join },
+        { join: options.join, limits: deps.limits ? yield* deps.limits : undefined },
       ).pipe(
         Effect.as(true),
         // Retain the outbox row: the conflict proves the notification ID is already

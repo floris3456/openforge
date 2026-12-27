@@ -2,7 +2,7 @@ export * as ConfigNormalize from "./normalize.js"
 
 import { isDeepStrictEqual } from "node:util"
 import { isRecord } from "@opencode/util/record"
-import { Option, Schema } from "effect"
+import { Option, Result as Decoded, Schema } from "effect"
 import { Info } from "@opencode/schema/config"
 import { ConfigAgent } from "@opencode/schema/config/agent"
 import { ConfigCommand } from "@opencode/schema/config/command"
@@ -16,6 +16,7 @@ import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
 import { ConfigProvider } from "@opencode/schema/config/provider"
+import { ConfigRunningWork } from "@opencode/schema/config/running-work"
 import { ConfigReference } from "@opencode/schema/config/reference"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Permission } from "@opencode/schema/permission"
@@ -217,6 +218,7 @@ export function normalize(input: unknown): Result {
   normalizePolicies(input, encoded, diagnostics)
   normalizeExperimental(input, encoded, diagnostics)
   normalizeWatcher(input, encoded, diagnostics)
+  normalizeRunningWork(input, encoded, diagnostics)
   normalizeSelection("formatter", input, encoded, diagnostics)
   normalizeSelection("lsp", input, encoded, diagnostics)
 
@@ -262,6 +264,31 @@ export function normalize(input: unknown): Result {
   if (instructions.length || Array.isArray(input.instructions)) encoded.instructions = instructions
 
   return { type: "normalized", encoded, diagnostics }
+}
+
+// openforge: each number by itself, so that a wrong one leaves the other in force, and with the reason: a number is no
+// secret, as a value elsewhere may be.
+function normalizeRunningWork(
+  input: Record<string, unknown>,
+  encoded: Record<string, unknown>,
+  diagnostics: Diagnostic[],
+) {
+  if (!own(input, "running_work")) return
+  const value = input.running_work
+  if (!isRecord(value)) return invalid(["running_work"], diagnostics)
+  encoded.running_work = Object.fromEntries(
+    Object.entries(ConfigRunningWork.Info.fields).flatMap(([key, schema]) => {
+      if (!own(value, key)) return []
+      const decoded = Schema.decodeUnknownResult(schema)(value[key])
+      if (Decoded.isSuccess(decoded)) return [[key, decoded.success]]
+      diagnostics.push({
+        kind: "invalid",
+        path: ["running_work", key],
+        message: `refused: ${decoded.failure.message.replace(/\s+/g, " ")}`,
+      })
+      return []
+    }),
+  )
 }
 
 function normalizeSkills(input: Record<string, unknown>, encoded: Record<string, unknown>, diagnostics: Diagnostic[]) {

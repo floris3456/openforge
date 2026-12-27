@@ -3,8 +3,12 @@ import { describe, expect } from "bun:test"
 import { AIError } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Automation } from "@opencode/schema/automation"
+import { Document, Info } from "@opencode/schema/config"
+import { ConfigRunningWork } from "@opencode/schema/config/running-work"
 import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { Bus } from "@opencode/core/bus"
+import { Config } from "@opencode/core/config"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -371,6 +375,49 @@ describe("SubagentReport settlement", () => {
       expect(yield* turn(third, child, other)).toBe("")
       yield* shell("sh_three", child)
       expect(yield* turn(yield* start(child), child, other)).toBe("- shell (sh_three): run sh_three")
+    }),
+  )
+
+  it.effect("lists running work as global config says at each report, without a restart", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const parent = sessionID("ses_limits_parent")
+      const child = sessionID("ses_limits_child")
+      yield* seedSessions(database, [parent])
+      yield* seedSessions(database, [child], { parent_id: parent, agent: "explore", title: "Limits audit" })
+      const shell = (id: string) =>
+        jobs.start({
+          id,
+          type: "shell",
+          recovery: { kind: "shell", sessionID: child, shellID: id, command: `run ${id}` },
+          background: true,
+          run: Effect.never,
+        })
+      yield* shell("sh_one")
+      yield* shell("sh_two")
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const config = Context.get(yield* Layer.build(Config.testLayer()), Config.Test)
+      const execution = Context.get(
+        yield* buildExecution(scope, replies(database, child, "Reply 1", "Reply 2"), { config }),
+        SessionExecution.Service,
+      )
+      const turn = Effect.gen(function* () {
+        yield* execution.wake(child)
+        yield* execution.awaitIdle(child)
+        return text((yield* SessionInbox.list(database.db, parent)).at(-1)).split("Background work still running:")[1]
+      })
+
+      expect(yield* turn).toStartWith("\n- shell (sh_one): run sh_one\n- shell (sh_two): run sh_two\n")
+      yield* config.setEntries([
+        new Document({
+          type: "document",
+          info: new Info({ running_work: new ConfigRunningWork.Info({ max_items: 1, command_characters: 5 }) }),
+        }),
+      ])
+      yield* shell("sh_three")
+      expect(yield* turn).toStartWith("\n- shell (sh_one): run …\n- and 2 more\n")
     }),
   )
 
@@ -1970,7 +2017,7 @@ function text(item: SessionInbox.Info | undefined) {
 }
 
 /** Builds the local execution layer against the harness services and a stubbed runner. */
-function buildExecution(scope: Scope.Scope, drain: Drain, options?: { readonly join?: boolean }) {
+function buildExecution(scope: Scope.Scope, drain: Drain, options?: { readonly join?: boolean; readonly config?: Config.Interface }) {
   return Effect.gen(function* () {
     const database = yield* Database.Service
     const bus = yield* Bus.Service
@@ -1995,6 +2042,7 @@ function buildExecution(scope: Scope.Scope, drain: Drain, options?: { readonly j
     )
     return yield* Layer.buildWithScope(
       SessionExecution.layer.pipe(
+        Layer.provide(options?.config ? Layer.succeed(ConfigGlobal.Service, options.config) : Layer.empty),
         Layer.provide(Layer.succeed(Database.Service, database)),
         Layer.provide(Layer.succeed(Bus.Service, bus)),
         Layer.provide(Layer.succeed(SessionStore.Service, store)),

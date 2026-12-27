@@ -1233,14 +1233,14 @@ export function AssistantTextContent(props: {
   const copy = createCopyFeedback()
 
   // openforge (the workspace's spec `docs/specs/replies-to-person.md`): the reply without the header its first line opens
-  // with, and a top-level chat's label for the person in its place. Before the flags are read a header is dropped.
+  // with, its label in its place: a top-level chat's for the person, a subagent's for its parent. Before the flags are
+  // read a header is dropped.
   const shown = createMemo((): ReturnType<typeof ReplyHeader.shown> => {
     const first = props.message.content.find((item) => item.type === "text" && item.text.trim() !== "")
     if (first?.type !== "text" || first.text !== props.text) return { text: props.text }
     if (data.flags && !data.flag("replies_to_person")) return { text: props.text }
-    const session = data.store.session.find((item) => item.id === data.sessionID)
     return ReplyHeader.shown(props.text, {
-      top: session !== undefined && session.parentID === undefined,
+      top: data.store.session.find((item) => item.id === data.sessionID)?.parentID === undefined,
       writing: props.message.time.completed === undefined,
     })
   })

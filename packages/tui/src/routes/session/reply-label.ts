@@ -1,13 +1,15 @@
 import { TextAttributes, type MarkdownInlineHook, type MarkdownRenderable, type RGBA } from "@opentui/core"
 import type { SessionMessageAssistant, SessionMessageAssistantText } from "@opencode/client"
 import type { PersonReply } from "@opencode/schema/person-reply"
+import { rgbToOklch, type ResolvedThemeTokens } from "@opencode/theme/tui"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { createEffect, createMemo, on, type Accessor } from "solid-js"
 import { useData } from "../../context/data"
 import { useTheme } from "../../context/theme"
 
 // openforge (the workspace's spec `docs/specs/replies-to-person.md`): a reply without the header its first line opens
-// with, and a top-level chat's label for the person in its place, in its kind's colour. Behind `replies_to_person`.
+// with, and its label in its kind's colour: a top-level chat's for the person, a subagent's for its parent. Behind
+// `replies_to_person`.
 
 /** The chat a reply stands in. */
 export type ReplyChat = { readonly top: boolean }
@@ -49,17 +51,27 @@ export function replyContent(shown: ReturnType<typeof replyShown>) {
   return `${label}${BLOCK.test(shown.text.split("\n", 1)[0]!) ? "\n\n" : " "}${shown.text}`
 }
 
+type LabelTheme = Pick<ResolvedThemeTokens, "categorical"> & {
+  readonly text: { readonly feedback: ResolvedThemeTokens["text"]["feedback"] }
+}
+
+/** A kind's colour by its meaning; a question's is the theme's categorical colour whose hue is furthest from the other four. */
+export function replyColour(theme: LabelTheme, kind: PersonReply.Kind): RGBA {
+  const feedback = theme.text.feedback
+  if (kind === "done") return feedback.success.base
+  if (kind === "look") return feedback.info.base
+  if (kind === "decision") return feedback.warning.base
+  if (kind === "blocked") return feedback.error.base
+  const hue = (colour: RGBA) => rgbToOklch(colour.r, colour.g, colour.b).h
+  const others = [feedback.success, feedback.info, feedback.warning, feedback.error].map((item) => hue(item.base))
+  const apart = (colour: RGBA) =>
+    Math.min(...others.map((other) => 180 - Math.abs(180 - Math.abs(hue(colour) - other))))
+  return theme.categorical.map((scale) => scale[400]).reduce((best, next) => (apart(next) > apart(best) ? next : best))
+}
+
 /** Returns a `<markdown>` ref, applied before `useFindHighlight()`, that draws the label in its kind's colour. */
 export function useReplyLabel(label: Accessor<PersonReply.Kind | undefined>) {
   const theme = useTheme()
-  const colour = (kind: PersonReply.Kind): RGBA => {
-    if (kind === "done") return theme.text.feedback.success.base
-    if (kind === "look") return theme.text.feedback.info.base
-    if (kind === "decision") return theme.text.feedback.warning.base
-    // The theme's second colour that stands for nothing in particular; opencode's purple.
-    if (kind === "question") return (theme.categorical[1] ?? theme.categorical[0])[400]
-    return theme.text.feedback.error.base
-  }
   let markdown: MarkdownRenderable | undefined
 
   const paint: MarkdownInlineHook = (spans) => {
@@ -68,7 +80,12 @@ export function useReplyLabel(label: Accessor<PersonReply.Kind | undefined>) {
     if (!kind || !span?.text.startsWith(MARK)) return spans
     const end = MARK.length + ReplyHeader.LABELS[kind].length
     return [
-      { ...span, text: span.text.slice(MARK.length, end), fg: colour(kind), attributes: TextAttributes.BOLD },
+      {
+        ...span,
+        text: span.text.slice(MARK.length, end),
+        fg: replyColour(theme, kind),
+        attributes: TextAttributes.BOLD,
+      },
       { ...span, text: span.text.slice(end) },
       ...spans.slice(1),
     ].filter((item) => item.text !== "")
@@ -76,7 +93,7 @@ export function useReplyLabel(label: Accessor<PersonReply.Kind | undefined>) {
 
   createEffect(
     on(
-      () => label() && colour(label()!),
+      () => label() && replyColour(theme, label()!),
       () => {
         if (markdown && !markdown.isDestroyed) markdown.rerunInlineHook((source) => source.includes(MARK))
       },

@@ -29,12 +29,15 @@ describe("ReplyHeader", () => {
     expect(ReplyHeader.line("", 240)).toBe("")
   })
 
-  test("a view drops either side's header in every chat, and labels only a top-level chat's for the person", () => {
+  test("a view drops either side's header in every chat, and labels the one for whom the chat reports to", () => {
     expect(ReplyHeader.shown("[person: question] Which one?", top)).toEqual({ label: "question", text: "Which one?" })
     expect(ReplyHeader.shown("\n\n[person: done]\n\nAll of it.", top)).toEqual({ label: "done", text: "All of it." })
     expect(ReplyHeader.shown("[person: question] Which one?", { ...top, top: false })).toEqual({ text: "Which one?" })
-    for (const chat of [top, { ...top, top: false }])
-      expect(ReplyHeader.shown("[parent: done] All of it.", chat)).toEqual({ text: "All of it." })
+    expect(ReplyHeader.shown("[parent: done] All of it.", top)).toEqual({ text: "All of it." })
+    expect(ReplyHeader.shown("[parent: done] All of it.", { ...top, top: false })).toEqual({
+      label: "done",
+      text: "All of it.",
+    })
     expect(ReplyHeader.shown("[x] is a box", top)).toEqual({ text: "[x] is a box" })
   })
 

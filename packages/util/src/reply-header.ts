@@ -4,8 +4,8 @@ import { PersonReply } from "@opencode/schema/person-reply"
 
 // openforge: the header a reply's first line opens with, `[parent: …]` for the agent that started the chat and
 // `[person: …]` for the person (the workspace's specs `docs/specs/replies-to-parent.md` and `replies-to-person.md`). The
-// service decides by it what a reply reaches; every view drops it and shows a `[person: …]` of a top-level chat as a
-// label. The stored reply keeps it.
+// service decides by it what a reply reaches; every view drops it, and shows as a label a top-level chat's `[person: …]`
+// and a subagent's `[parent: …]`. The stored reply keeps it.
 
 export const PARENT = ["done", "blocked", "decision", "question"] as const
 export type ParentKind = (typeof PARENT)[number]
@@ -63,8 +63,8 @@ function unfinished(text: string) {
 }
 
 /**
- * A reply's text as a view shows it: without its header, and with the label where the chat is a top-level one. While
- * it is written, nothing of a header shows before it is whole.
+ * A reply's text as a view shows it: without its header, and with the label where the header is for whom the chat
+ * reports to, the person or the agent that started it. While it is written, nothing of a header shows before it is whole.
  */
 export function shown(
   reply: string,
@@ -72,8 +72,8 @@ export function shown(
 ): { readonly label?: PersonKind; readonly text: string } {
   const text = reply.trim()
   const said = person(text)
-  if (said.kind) return { ...(chat.top ? { label: said.kind } : {}), text: said.text.trim() }
+  if (said.kind) return { ...(chat.top && { label: said.kind }), text: said.text.trim() }
   const reported = parent(text)
-  if (reported.kind) return { text: reported.text.trim() }
+  if (reported.kind) return { ...(!chat.top && { label: reported.kind }), text: reported.text.trim() }
   return { text: chat.writing && unfinished(text) ? "" : text }
 }

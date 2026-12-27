@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { ReplyHeader } from "@opencode/util/reply-header"
-import { replyContent, replyShown } from "../src/routes/session/reply-label"
+import { parseThemeDocument, resolveThemeDocument, themeModes } from "@opencode/theme/tui"
+import { replyColour, replyContent, replyShown } from "../src/routes/session/reply-label"
+import opencode from "../src/theme/assets/v2/opencode.json" with { type: "json" }
+import classic from "../src/theme/assets/v2/opencode-classic.json" with { type: "json" }
 import { createAppFixture } from "./fixture/app"
 import { tmpdir } from "./fixture/fixture"
 import { waitForHighlightedFrame } from "./fixture/frame"
@@ -40,7 +43,7 @@ async function open(options: { flag: boolean; parentID?: string; messages: Retur
   }
   const setup = await createAppFixture({
     width: 90,
-    height: 44,
+    height: 80,
     state: state.path,
     config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide" } },
     args: { sessionID: session.id },
@@ -101,7 +104,7 @@ describe("a reply for the person", () => {
     expect(new Set(colours).size).toBe(kinds.length)
   })
 
-  test("a subagent's chat drops either header and shows no label", async () => {
+  test("a subagent's chat shows its report's label, and drops a header for the person", async () => {
     await using view = await open({
       flag: true,
       parentID: "ses_parent",
@@ -110,7 +113,7 @@ describe("a reply for the person", () => {
     const shown = lines(
       await waitForHighlightedFrame(view.setup, (frame) => frame.includes("doors") && frame.includes("windows")),
     )
-    expect(shown).toContain("The doors are in.")
+    expect(shown).toContain("Done The doors are in.")
     expect(shown).toContain("The windows too.")
   })
 
@@ -143,5 +146,13 @@ describe("the text of a reply as it shows", () => {
     message.content.push(later)
     expect(of(message, later)).toBe("[person: done] Later.")
     expect(of(reply("msg_2", "[person: done] It."), undefined, undefined)).toBe("Done It.")
+  })
+
+  test("a question is purple in both built-in themes, light and dark, never the colour of another label", () => {
+    const document = [opencode, classic].map((theme) => parseThemeDocument(theme))
+    for (const theme of document.flatMap((item) => themeModes(item).map((mode) => resolveThemeDocument(item, mode)))) {
+      expect(theme.source(replyColour(theme, "question"))?.hue).toBe("purple")
+      expect(new Set(kinds.map((kind) => replyColour(theme, kind).toString())).size).toBe(kinds.length)
+    }
   })
 })

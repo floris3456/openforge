@@ -33,6 +33,9 @@ export type Ask = {
   readonly task?: string
   /** The agent that runs it. */
   readonly agent?: string
+  /** The chat at the top of its tree, and that chat's agent. */
+  readonly top?: string
+  readonly topAgent?: string
 }
 
 export type Timeouts = {
@@ -195,6 +198,8 @@ export function make(options: { readonly warn: (line: string) => void; readonly 
         ...(ask.track ? { track: ask.track } : {}),
         ...(ask.task ? { task: ask.task } : {}),
         ...(ask.agent ? { agent: ask.agent } : {}),
+        ...(ask.top ? { top: ask.top } : {}),
+        ...(ask.topAgent ? { top_agent: ask.topAgent } : {}),
         lock: "auto",
         place: "later",
         say: true,

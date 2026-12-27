@@ -87,6 +87,9 @@ export const Admission = Schema.Struct({
   task: Schema.optional(Schema.String),
   /** The agent that runs it. Added within version 1. */
   agent: Schema.optional(Schema.String),
+  /** The chat at the top of its tree, itself where it has no parent, and that chat's agent. Added within version 1. */
+  top: Schema.optional(Schema.String),
+  topAgent: Schema.optional(Schema.String),
 })
 export type Admission = typeof Admission.Type
 

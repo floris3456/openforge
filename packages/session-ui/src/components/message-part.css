@@ -576,28 +576,45 @@
     margin-top: 0;
   }
 
-  /* The label of a reply for the person: the reply's first line runs beside it and wraps under it. */
-  [data-slot="text-part-label"] {
-    float: inline-start;
-    margin-inline-end: 8px;
-    font-weight: var(--font-weight-medium);
-    line-height: var(--line-height-large);
-    color: var(--v2-state-fg-success);
+  /* The label of a reply for the person: the first words of its first paragraph, or a line of its own above a list,
+     a heading or code. */
+  [data-reply-label] {
+    --reply-label-color: var(--v2-state-fg-success);
 
-    &[data-kind="look"] {
-      color: var(--v2-state-fg-info);
+    &[data-reply-label="look"] {
+      --reply-label-color: var(--v2-state-fg-info);
     }
 
-    &[data-kind="decision"] {
-      color: var(--v2-state-fg-warning);
+    &[data-reply-label="decision"] {
+      --reply-label-color: var(--v2-state-fg-warning);
     }
 
-    &[data-kind="question"] {
-      color: var(--v2-purple-700);
+    &[data-reply-label="question"] {
+      --reply-label-color: var(--v2-purple-700);
     }
 
-    &[data-kind="blocked"] {
-      color: var(--v2-state-fg-danger);
+    &[data-reply-label="blocked"] {
+      --reply-label-color: var(--v2-state-fg-danger);
+    }
+
+    > [data-slot="text-part-label"],
+    > [data-component="markdown"] > [data-markdown-block]:first-child:has(> :first-child:not(p))::before,
+    > [data-component="markdown"] > [data-markdown-block]:first-child > p:first-child::before {
+      color: var(--reply-label-color);
+      font-weight: var(--font-weight-medium);
+    }
+
+    > [data-component="markdown"] > [data-markdown-block]:first-child:has(> :first-child:not(p))::before,
+    > [data-component="markdown"] > [data-markdown-block]:first-child > p:first-child::before {
+      content: var(--reply-label);
+      margin-inline-end: 8px;
+      /* The paragraph takes its direction from its own words. */
+      unicode-bidi: isolate;
+    }
+
+    > [data-component="markdown"] > [data-markdown-block]:first-child:has(> :first-child:not(p))::before {
+      display: block;
+      margin-block-end: 8px;
     }
   }
 

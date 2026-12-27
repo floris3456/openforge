@@ -655,27 +655,32 @@ test("links URLs in user messages without swallowing punctuation or mentions", a
 // The workspace's spec `docs/specs/replies-to-person.md`.
 test("shows each reply for the person with its label in front of its line", async ({ mount }, info) => {
   const timeline = await mount("current-session-timeline-rows--replies-for-the-person")
-  const labels = timeline.locator('[data-slot="text-part-label"]')
+  const replies = timeline.locator("[data-reply-label]")
 
-  await expect(labels).toHaveText(["Done", "Look", "Decision", "Question", "Blocked"])
+  await expect(timeline.getByText("The plan names both")).toBeVisible()
+  await expect(replies).toHaveCount(5)
   await expect(timeline).not.toContainText("[person")
   await timeline.screenshot({ path: info.outputPath("labels.png") })
 
-  const colors = await labels.evaluateAll((all) => all.map((label) => getComputedStyle(label).color))
-  expect(new Set(colors).size).toBe(5)
+  const labels = await replies.evaluateAll((all) =>
+    all.map((reply) => {
+      const block = reply.querySelector("[data-markdown-block]")!
+      const first = block.firstElementChild!
+      const label = getComputedStyle(first.matches("p") ? first : block, "::before")
 
-  // The line runs beside its label, on the same row.
-  const [label, line] = await Promise.all([
-    labels.first().boundingBox(),
-    timeline.getByText("The hall is finished").boundingBox(),
-  ])
+      return { text: label.content, color: label.color, own: label.display === "block" }
+    }),
+  )
 
-  expect(Math.abs(label!.y + label!.height / 2 - (line!.y + line!.height / 2))).toBeLessThan(2)
+  expect(labels.map((label) => label.text)).toEqual(['"Done"', '"Look"', '"Decision"', '"Question"', '"Blocked"'])
+  expect(new Set(labels.map((label) => label.color)).size).toBe(5)
+  // A list keeps its form: the label stands above it.
+  expect(labels.map((label) => label.own)).toEqual([false, false, false, false, true])
 })
 
 test("shows a reply as it was written while replies for the person are off", async ({ mount }) => {
   const timeline = await mount("current-session-timeline-rows--replies-for-the-person", { args: { labels: false } })
 
   await expect(timeline).toContainText("[person: question] Which wood for the floor?")
-  await expect(timeline.locator('[data-slot="text-part-label"]')).toHaveCount(0)
+  await expect(timeline.locator("[data-reply-label]")).toHaveCount(0)
 })

@@ -1251,13 +1251,13 @@ export function AssistantTextContent(props: {
   return (
     <Show when={shown().label || shown().text}>
       <div data-component="text-part" data-timeline-part-id={props.id}>
-        <div data-slot="text-part-body">
-          <Show when={shown().label}>
-            {(kind) => (
-              <span data-slot="text-part-label" data-kind={kind()}>
-                {ReplyHeader.LABELS[kind()]}
-              </span>
-            )}
+        <div
+          data-slot="text-part-body"
+          data-reply-label={shown().label}
+          style={{ "--reply-label": shown().label && JSON.stringify(ReplyHeader.LABELS[shown().label!]) }}
+        >
+          <Show when={!shown().text && shown().label}>
+            {(kind) => <span data-slot="text-part-label">{ReplyHeader.LABELS[kind()]}</span>}
           </Show>
           <PacedMarkdown
             text={shown().text}

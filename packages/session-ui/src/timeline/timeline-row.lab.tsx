@@ -168,7 +168,7 @@ const REPLIES = [
   "[person: done] The hall is finished, and all four pictures are in it.",
   "[person: look] The first picture of the hall is there, with the light from the left; the other three rooms follow as soon as the doors are in.\n\nNothing waits for you.",
   "[person: decision] Two ways to store the pictures; I'd take the first.\n\n1. One folder for each room.\n2. One folder for all.",
-  "[person: question] Which wood for the floor?",
+  "[person: question] Which wood for the floor?\n\n```sh\nls floors\n```\n\nThe plan names both, and the line that follows the code is as wide as the first one.",
   "[person: blocked]\n\n- The door's file is missing.\n- Nothing else is left to do.",
 ]
 

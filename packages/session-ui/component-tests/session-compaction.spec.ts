@@ -281,3 +281,28 @@ for (const timeline of ["current", "next"])
       await expect(await shown("person")).toHaveText([person])
       await expect(await shown("others")).toHaveText([others])
     })
+
+// Workspace task xf0ws7pa7dy4: a summary whose writer copied the marker round the last one, as the owner saw it.
+for (const timeline of ["current", "next"])
+  for (const reason of ["manual", "auto"])
+    test(`opens a stored summary without its marker: ${reason}, ${timeline} timeline`, async ({ mount }, info) => {
+      const title = "TheorySnap planner handoff summary: 27 Dec 2026, about 12:42 CET (unverified; check what matters)"
+
+      const component = await mount("timeline-earlier-messages--after-summary", {
+        args: {
+          lists: "person",
+          reason,
+          timeline,
+          summary: `<summary>\n## ${title}\n\n- **Goal:** every card has its picture.\n- **Next:** the map of the harbour.\n</summary>`,
+        },
+      })
+
+      const message = component.locator('[data-component="session-compaction-message"]')
+
+      if (reason === "auto") await message.locator('[data-slot="session-compaction-divider"]').click()
+
+      await expect(message).toContainText("map of the harbour")
+      await message.screenshot({ path: info.outputPath("summary.png") })
+      await expect(message.getByRole("heading", { name: title })).toBeVisible()
+      await expect(message).not.toContainText("##")
+    })

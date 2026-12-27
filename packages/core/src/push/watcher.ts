@@ -32,7 +32,10 @@ const layer = Layer.effectDiscard(
     // sends it. A hook runs on its own fiber, so a slow one doesn't hold up other notifications, and keeps the Location
     // borrowed until it returns, like any other hook. A clear that comes while the hook runs stops the send. Without a
     // hook the send stays inline, so a clear that follows still finds what was sent.
-    const sendThroughHooks = Effect.fnUntraced(function* (location: Location.Ref, notification: HookableNotification) {
+    const sendThroughHooks = Effect.fnUntraced(function* (
+      location: Location.Ref,
+      notification: HookableNotification,
+    ) {
       const borrow = yield* Scope.make()
       const services = yield* locations.contextEffectOption(location).pipe(
         Scope.provide(borrow),

@@ -815,12 +815,10 @@ function CurrentHighlightedText(props: {
     // Plain text between references may contain URLs, which become links.
     const pushText = (text: string) =>
       result.push(
-        ...linkSegments(text).map(
-          (segment): HighlightSegment => ({
-            text: segment.text,
-            type: segment.href ? "link" : undefined,
-          }),
-        ),
+        ...linkSegments(text).map((segment): HighlightSegment => ({
+          text: segment.text,
+          type: segment.href ? "link" : undefined,
+        })),
       )
 
     let last = 0

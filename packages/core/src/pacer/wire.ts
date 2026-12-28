@@ -202,6 +202,8 @@ const Row = Schema.Struct({
   cache_write_other: maybe(Schema.Number),
   /** Nano-USD. */
   cost_api: maybe(Schema.Number),
+  /** Nano-USD; since CPP 2026-12-28, whose `miss_cost` is real too. */
+  real_cost: maybe(Schema.Number),
   cache_verdict: maybe(Schema.String),
   cache_cause: maybe(Schema.String),
   cache_shortfall: maybe(Schema.Number),
@@ -570,6 +572,7 @@ export function request(row: Row, sender: Sender, context: Context, copy?: Pacer
       cacheWrite: count(row.cache_write_5m) + count(row.cache_write_1h) + count(row.cache_write_other),
     },
     ...(typeof row.cost_api === "number" ? { cost: usd(row.cost_api) } : {}),
+    ...(typeof row.real_cost === "number" ? { realCost: usd(row.real_cost) } : {}),
     ...(verdict ? { verdict } : {}),
     miss: verdict === "miss" || verdict === "partial",
     ...(row.cache_cause ? { cause: row.cache_cause } : {}),

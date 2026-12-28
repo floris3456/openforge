@@ -716,6 +716,8 @@ export const Request = Schema.Struct({
   tokens: Tokens,
   /** What it cost at API prices. */
   cost: Money.USD.pipe(optional),
+  /** What it really cost, by what its tokens use of its account; absent from an older CPP, or where it can't be told. */
+  realCost: Money.USD.pipe(optional),
   /**
    * CPP's cache verdict: `hit`, `miss`, `partial`, `shared`, `cold` or `unreported` (the provider didn't report what
    * it wrote); absent without one (failed, no usage, not a step).
@@ -749,7 +751,7 @@ export const Request = Schema.Struct({
   }).pipe(optional),
   /** Tokens written to the cache again that it should have read. */
   rewritten: NonNegativeInt.pipe(optional),
-  /** What the miss cost beyond a hit. */
+  /** What the miss cost beyond a hit: really, from a CPP that sends `realCost`, else at API prices. */
   missCost: Money.USD.pipe(optional),
 }).annotate({ identifier: "Pacer.Request" })
 

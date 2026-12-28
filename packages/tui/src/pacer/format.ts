@@ -764,7 +764,7 @@ export function requestHelp(request: PacerRequest) {
       `Read from / written to the cache: ${cells.cache} tokens`,
       `Verdict: ${(miss ? request.verdict : cells.verdict) || "none yet"}`,
       ...(miss ? [`Why: ${Pacer.causeWords(request).full}`] : []),
-      ...(cells.cost ? [`Cost: ${cells.cost}`] : []),
+      ...(cells.cost ? [`${request.realCost === undefined ? "Cost" : "Real cost"}: ${cells.cost}`] : []),
     ].join("\n"),
     "Each row is one request this chat or one of its subagents sent through CLIProxyPacer, newest first. Read/write is how many prompt tokens the provider read from its cache and wrote to it. The verdict says whether the cache was reused, partly reused or missed, and for a miss what caused it. A miss names a message by its place in the prompt as sent to the provider, counting from 1: message 4 is messages[3] in what changed.",
     "A narrow window drops the model, account and read/write columns and cuts long values; this help shows them in full. Enter moves the chat to where the request ended; Ctrl+Enter shows what changed in its prompt. The records come from CLIProxyPacer and show only while it answers.",
@@ -804,6 +804,8 @@ export interface RequestLayout {
   readonly cache: number
   readonly verdict: number
   readonly cost: number
+  /** The rows' costs are real ones, none a price. */
+  readonly real?: true
 }
 
 type Cells = Record<"time" | "kind" | "model" | "account" | "cache" | "verdict" | "cost", string>
@@ -818,7 +820,12 @@ const HEADER: Cells = {
   cost: "cost",
 }
 
+function header(real: boolean): Cells {
+  return real ? { ...HEADER, cost: "real cost" } : HEADER
+}
+
 function requestCells(request: PacerRequest): Cells {
+  const cost = request.realCost ?? request.cost
   return {
     time: clockSeconds(request.at),
     kind: requestKind(request),
@@ -826,7 +833,7 @@ function requestCells(request: PacerRequest): Cells {
     account: request.account ?? "–",
     cache: `${Locale.number(request.tokens.cacheRead)}/${Locale.number(request.tokens.cacheWrite)}`,
     verdict: requestVerdict(request),
-    cost: request.cost === undefined ? "" : formatCost(request.cost),
+    cost: cost === undefined ? "" : formatCost(cost),
   }
 }
 
@@ -834,7 +841,10 @@ function requestCells(request: PacerRequest): Cells {
 export function requestLayout(width: number, requests: readonly PacerRequest[]): RequestLayout {
   const widest = { kind: 0, model: 0, account: 0, cache: 0, verdict: 0, cost: 0 }
   const keys = Object.keys(widest) as (keyof typeof widest)[]
-  for (const cells of [HEADER, ...requests.map(requestCells)])
+  const real =
+    requests.some((request) => request.realCost !== undefined) &&
+    requests.every((request) => request.realCost !== undefined || request.cost === undefined)
+  for (const cells of [header(real), ...requests.map(requestCells)])
     for (const key of keys) widest[key] = Math.max(widest[key], stringWidth(cells[key]))
   const layout = {
     width,
@@ -844,6 +854,7 @@ export function requestLayout(width: number, requests: readonly PacerRequest[]):
     cache: 0,
     verdict: Math.min(widest.verdict, VERDICT),
     cost: widest.cost,
+    ...(real ? { real: true as const } : {}),
   }
   const shown = () => [layout.model, layout.account, layout.cache].filter((size) => size > 0).length
   const left = () =>
@@ -872,7 +883,7 @@ export function requestLayout(width: number, requests: readonly PacerRequest[]):
 
 /** The header over the rows, in the same columns. */
 export function requestHeader(layout: RequestLayout) {
-  return requestLine(layout, HEADER)
+  return requestLine(layout, header(layout.real === true))
 }
 
 /** One row of the Requests tab, exactly `layout.width` cells wide (section 7). */
@@ -911,7 +922,9 @@ export function promptChangeLines(change: PacerPromptChange) {
       : (request.verdict ?? (request.failed ? `failed ${request.status}` : "no verdict"))
   const cost = [
     request.rewritten === undefined ? undefined : `${Locale.number(request.rewritten)} tokens written again`,
-    request.missCost === undefined ? undefined : `the miss cost ${formatCost(request.missCost)}`,
+    request.missCost === undefined
+      ? undefined
+      : `the ${request.realCost === undefined ? "miss cost" : "miss's real cost"} ${formatCost(request.missCost)}`,
   ].filter((part): part is string => part !== undefined)
   const compared =
     change.comparedWith === undefined

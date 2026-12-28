@@ -1616,6 +1616,7 @@ export type PacerRequest = {
   refusal?: string
   tokens: PacerTokens
   cost?: MoneyUSD
+  realCost?: MoneyUSD
   verdict?: string
   miss: boolean
   cause?: string

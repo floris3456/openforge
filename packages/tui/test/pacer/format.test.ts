@@ -1365,6 +1365,17 @@ describe("a row of the Requests tab (section 7)", () => {
     expect(requestTone(request(0, { failed: true }))).toBe("error")
   })
 
+  test("what the requests really cost, where CLIProxyPacer says it, and the header says so", () => {
+    const real = (index: number) => request(index, { at, realCost: 0.0045 as PacerRequest["realCost"] })
+    const lines = table([real(0), request(1, { at, cost: undefined })], 110)
+    expect(cells(lines[0]!).at(-1)).toBe("real cost")
+    expect(cells(lines[1]!).at(-1)).toBe("$0.0045")
+    for (const line of lines) expect(line).toHaveLength(110)
+    // With a price among them the header names neither: the help of each says which it is.
+    const mixed = table([real(0), request(1, { at })], 110)
+    expect(mixed.map((line) => cells(line).at(-1))).toEqual(["cost", "$0.0045", "$0.0123"])
+  })
+
   // Found live: at 160 columns the model and the account were cut while some 30 cells of the line stayed blank, and at
   // 80 the cache read and write were dropped while some 35 were.
   const live = [
@@ -1567,6 +1578,12 @@ describe("a request's help (spec row-help)", () => {
     )
   })
 
+  test("what it really cost, where CLIProxyPacer says it, in place of its price", () => {
+    const lines = head(request(0, { at, realCost: 0.0045 as PacerRequest["realCost"] }))
+    expect(lines).toContain("Real cost: $0.0045")
+    expect(lines.join("\n")).not.toContain("$0.0123")
+  })
+
   test("a hit, a failure and a refusal say no why", () => {
     expect(head(request(0, { at }))).toContain("Verdict: hit")
     expect(head(miss(0, { at, failed: true, status: 529 }))).toContain("Verdict: failed 529")
@@ -1613,6 +1630,13 @@ describe("what changed (section 7)", () => {
       "marker   tool       tools[3]  800 chars  bash",
       "45 unchanged",
     ])
+  })
+
+  test("the miss's real cost, from a CLIProxyPacer that sends real costs", () => {
+    const real = miss(3, { realCost: 0.0045 as PacerRequest["realCost"] })
+    expect(promptChangeLines(promptChange(real)).head[1]!.text).toBe(
+      "98.1K tokens written again · the miss's real cost $0.41",
+    )
   })
 
   test("no request to compare with", () => {

@@ -37804,6 +37804,9 @@
           "cost": {
             "$ref": "#/components/schemas/Money.USD"
           },
+          "realCost": {
+            "$ref": "#/components/schemas/Money.USD"
+          },
           "verdict": {
             "type": "string"
           },

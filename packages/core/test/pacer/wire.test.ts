@@ -353,6 +353,14 @@ describe("PacerWire", () => {
       rewritten: 900,
       missCost: Money.USD.make(0.5),
     })
+    // What it really cost, since CPP sends it; without it, as from an older CPP, only its price.
+    const [real, unknown] = PacerWire.rows([
+      { id: 5, at: 1, ext: "req-5", cost_api: 2_500_000_000, real_cost: 900_000_000 },
+      { id: 6, at: 1, ext: "req-6", cost_api: 2_500_000_000, real_cost: null },
+    ]).map((item) => PacerWire.request(item, {}, { offset: 0, now: 0 }))
+    expect(real).toMatchObject({ cost: Money.USD.make(2.5), realCost: Money.USD.make(0.9) })
+    expect(unknown).toMatchObject({ cost: Money.USD.make(2.5) })
+    expect("realCost" in unknown!).toBeFalse()
     const [refused] = PacerWire.rows([
       { id: 4, at: 1, ext: "req-4", kind: 9, status: 429, failed: true, refusal: "accounts_quota" },
     ])

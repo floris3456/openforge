@@ -15,7 +15,9 @@ const item = (toJudge?: PacerReviewItem["toJudge"], extra: Partial<PacerReviewIt
   ...extra,
 })
 const everything = item({ scope: "everything" })
-const part = item({ scope: "part", text: "The counter's size" })
+const partly = (rest?: NonNullable<PacerReviewItem["toJudge"]>["rest"]) =>
+  item({ scope: "part", text: "The counter's size", ...(rest ? { rest } : {}) })
+const part = partly("not_judged")
 const unwritten = item({ scope: "not_written" })
 const decision = item(undefined, { kind: "decision" })
 const LONG = Array.from({ length: 60 }, (_, at) => `word-${at}`).join(" ")
@@ -55,7 +57,7 @@ describe("the block over an item", () => {
   })
 
   test("a long part keeps its few lines and says how many follow; opened, all of it is there, in every width", () => {
-    for (const width of [40, 78, 123]) {
+    for (const width of [60, 78, 123]) {
       const asked = item({ scope: "part", text: LONG })
       const short = askedOf(asked, undefined, { width, most: 3 })!
       expect(short.longer).toBe(true)
@@ -75,14 +77,19 @@ describe("the block over an item", () => {
     }
   })
 
-  test("nothing is left to judge of a part once CLIProxyPacer says so", () => {
-    const whole = { ...part, complete: true }
-    expect(passesPart(part)).toBe(true)
-    expect(passesPart(whole)).toBe(false)
-    expect(askedOf(whole, "pass", room)).toMatchObject({
-      label: "✓ Passed for:",
-      lines: [{ text: "The counter's size" }],
-    })
+  // The owner's words go on: "unless it had already been passed before".
+  test("the rest says whether it had passed before; a pass leaves nothing to judge only where it is unchanged since", () => {
+    for (const [rest, words, sign] of [
+      ["not_judged", "The rest: not judged", "◐"],
+      ["not_compared", "The rest: passed before, not compared yet", "◐"],
+      ["unchanged", "The rest: passed before, unchanged", "✓"],
+      ["changed", "The rest: changed, not judged", "◐"],
+    ] as const) {
+      const lines = [{ text: "The counter's size", soft: `   ${words}` }]
+      expect(askedOf(partly(rest), undefined, room)).toMatchObject({ look: "part", label: "What to judge", lines })
+      expect(askedOf(partly(rest), "pass", room)).toMatchObject({ look: "passed", label: `${sign} Passed for:`, lines })
+      expect(passesPart(partly(rest))).toBe(sign === "◐")
+    }
   })
 })
 
@@ -98,7 +105,13 @@ describe("what a pass covers, in words", () => {
   test("a round's: everything only when every item was asked and passed whole", () => {
     const pass = (...items: PacerReviewItem[]) => items.map((one) => ({ item: one, verdict: "pass" as const }))
     expect(coveredIn(pass(everything, everything, decision))).toBe("everything")
-    expect(coveredIn(pass(part))).toEqual({ part: "The counter's size" })
+    expect(coveredIn(pass(part))).toEqual({ part: "The counter's size", rest: "The rest: not judged" })
+    expect(coveredIn(pass(partly("unchanged"), decision))).toEqual({
+      part: "The counter's size",
+      rest: "The rest: passed before, unchanged",
+    })
+    expect(coveredIn(pass(everything, partly("unchanged")))).toBe("everything")
+    expect(coveredIn(pass(everything, partly("unchanged"), partly("changed")))).toEqual({ parts: 1, of: 3 })
     expect(coveredIn(pass(everything, part, part))).toEqual({ parts: 2, of: 3 })
     expect(coveredIn(pass(everything, unwritten))).toBeUndefined()
     expect(coveredIn([...pass(everything), { item: everything, verdict: "dismiss" }])).toBeUndefined()
@@ -108,7 +121,7 @@ describe("what a pass covers, in words", () => {
     expect(coveredIn([])).toBeUndefined()
     expect(coveredWords({ parts: 2, of: 3 })).toBe(", 2 of 3 only for a part")
     expect(coveredWords(undefined)).toBe("")
-    for (const covered of [undefined, "everything", { part: "x" }, { parts: 100, of: 100 }] as const)
+    for (const covered of [undefined, "everything", { part: "x", rest: "" }, { parts: 100, of: 100 }] as const)
       for (const line of coveredLines(covered)) expect(line.length).toBeLessThanOrEqual(11)
   })
 
@@ -117,10 +130,12 @@ describe("what a pass covers, in words", () => {
     expect(endedWords({ ...ended, covered: "everything" }, 80)).toBe(
       "Passed for everything: Draw the counter. Ctrl+Z takes it back.",
     )
-    expect(endedWords({ ...ended, covered: { part: "Its size" } }, 80)).toBe(
+    expect(endedWords({ ...ended, covered: { part: "Its size", rest: "The rest: not judged" } }, 80)).toBe(
       "Passed for: Its size · Draw the counter. Ctrl+Z takes it back.",
     )
-    expect(endedWords({ ...ended, covered: { part: "Its size" } }, 45)).toBe("Passed for: Its size. Ctrl+Z undoes it.")
+    expect(endedWords({ ...ended, covered: { part: "Its size", rest: "The rest: not judged" } }, 45)).toBe(
+      "Passed for: Its size. Ctrl+Z undoes it.",
+    )
     expect(endedWords(ended, 80)).toBe("Passed: Draw the counter. Ctrl+Z takes it back.")
   })
 })

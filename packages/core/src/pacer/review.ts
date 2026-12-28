@@ -116,12 +116,20 @@ const WireItem = Schema.Struct({
   to_judge: Schema.optional(
     Schema.NullOr(Schema.Struct({ scope: Schema.String, text: Schema.optional(Schema.NullOr(Schema.String)) })),
   ),
-  complete: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  // The newest earlier version that was passed whole, which its reviewer compares the rest of a part with.
+  whole_before: Schema.optional(Schema.Unknown),
   comment: Schema.optional(Schema.NullOr(Schema.String)),
   verdict: Schema.optional(Schema.NullOr(Answer)),
   choice: Schema.optional(Schema.NullOr(Schema.Finite)),
   judged: Schema.optional(
-    Schema.NullOr(Schema.Struct({ answer: Answer, choice: Schema.optional(Schema.NullOr(Schema.Finite)), by: Actor })),
+    Schema.NullOr(
+      Schema.Struct({
+        answer: Answer,
+        choice: Schema.optional(Schema.NullOr(Schema.Finite)),
+        by: Actor,
+        rest_unchanged: Schema.optional(Schema.NullOr(Schema.Boolean)),
+      }),
+    ),
   ),
   file: Schema.optional(WireFile),
   compare: Schema.optional(WireFile),
@@ -579,7 +587,15 @@ function toJudgeOf(item: typeof WireItem.Type): Pacer.ReviewToJudge | undefined 
   const asked = item.to_judge
   if (asked?.scope === "everything" || asked?.scope === "not_written") return { scope: asked.scope }
   const text = asked?.scope === "part" ? asked.text?.trim() : undefined
-  return text ? { scope: "part", text } : undefined
+  return text ? { scope: "part", text, rest: restOf(item) } : undefined
+}
+
+/** How the rest of an item asked for in part stands: what its reviewer says of it holds against a version passed whole. */
+function restOf(item: typeof WireItem.Type): Pacer.ReviewToJudge["rest"] {
+  if (item.whole_before == null) return "not_judged"
+  const unchanged = item.judged?.rest_unchanged
+  if (unchanged == null) return "not_compared"
+  return unchanged ? "unchanged" : "changed"
 }
 
 /** Where a note is on its item, in words. */
@@ -691,7 +707,6 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
             kind: item.kind,
             name: item.name,
             ...(toJudge ? { toJudge } : {}),
-            ...(toJudge && item.complete != null ? { complete: item.complete } : {}),
             ...(item.comment ? { comment: item.comment } : {}),
             ...(item.verdict ? { verdict: item.verdict } : {}),
             ...(item.choice == null ? {} : { choice: item.choice }),

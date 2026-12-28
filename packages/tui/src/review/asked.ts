@@ -4,11 +4,17 @@ import { paged, shortened, wrap } from "./words"
 
 // openforge (the workspace's task gncx2d9r4kfy): what the person is asked to judge of an item, over the panel's whole
 // width as it holds for the item and its comparison alike, and what a pass covers wherever one is told. A pass counts for
-// what was asked and nothing else, so the rest is named too. An item nobody wrote it for reads as it did before.
+// what was asked and nothing else, so the rest is named too, and whether it had passed before. An item nobody wrote it for
+// reads as it did before.
 
 type Answered = { readonly item: PacerReviewItem; readonly verdict: PacerReviewAnswer | null | undefined }
 
-export const REST = "The rest: not judged"
+const REST = {
+  not_judged: "The rest: not judged",
+  not_compared: "The rest: passed before, not compared yet",
+  unchanged: "The rest: passed before, unchanged",
+  changed: "The rest: changed, not judged",
+} as const
 /** The columns of the label with the space after it: "What to judge" and "✓ Passed for:" are as wide, so nothing moves. */
 export const LABEL = 16
 /** The characters of a part told in passing, where the item isn't on show. */
@@ -16,12 +22,12 @@ const BRIEF = 24
 
 const flat = (text: string) => text.replace(/\s+/g, " ").trim()
 
-/** The part an item is asked for, while the rest of it is still to be judged. */
-const partOf = (item: PacerReviewItem) =>
-  item.toJudge?.scope === "part" && item.complete !== true ? flat(item.toJudge.text ?? "") : undefined
+/** How the rest of an item asked for in part stands, in words; nothing on any other. */
+export const restWords = (item: PacerReviewItem) =>
+  item.toJudge?.scope === "part" ? REST[item.toJudge.rest ?? "not_judged"] : undefined
 
-/** Whether a pass on the item leaves some of it not judged. */
-export const passesPart = (item: PacerReviewItem) => partOf(item) !== undefined
+/** Whether a pass on the item leaves some of it to judge: a part's, unless the rest passed before and is unchanged. */
+export const passesPart = (item: PacerReviewItem) => item.toJudge?.scope === "part" && item.toJudge.rest !== "unchanged"
 
 /** What a pass on the item covers, after "Passed" or "passed": the part's first words with `width`. */
 export function coveredBy(item: PacerReviewItem, width = Number.POSITIVE_INFINITY) {
@@ -30,21 +36,26 @@ export function coveredBy(item: PacerReviewItem, width = Number.POSITIVE_INFINIT
   return ""
 }
 
-/** What a passed round covers: all of its items whole, one's part, or how many of them only for a part; else nothing. */
-export type Covered = "everything" | { readonly part: string } | { readonly parts: number; readonly of: number }
+/**
+ * What a passed round covers: its one item's part, with how the rest stands; all of its items whole, or how many of them
+ * only for a part; else nothing.
+ */
+export type Covered =
+  | "everything"
+  | { readonly part: string; readonly rest: string }
+  | { readonly parts: number; readonly of: number }
 
 export function coveredIn(answered: readonly Answered[]): Covered | undefined {
   // A decision takes no request: what was chosen says it.
   const files = answered.filter((one) => one.item.kind !== "decision")
-  const parts = files
-    .flatMap((one) => (one.verdict === "pass" ? [partOf(one.item)] : []))
-    .filter((part) => part !== undefined)
-  if (parts.length === 1 && files.length === 1) return { part: parts[0]! }
-  if (parts.length > 0) return { parts: parts.length, of: files.length }
-  const whole = files.every(
-    ({ item, verdict }) =>
-      verdict === "pass" && (item.toJudge?.scope === "everything" || (item.toJudge?.scope === "part" && item.complete)),
-  )
+  const passed = files.filter((one) => one.verdict === "pass")
+  const rest = files.length === 1 && passed[0] ? restWords(passed[0].item) : undefined
+  if (rest) return { part: flat(passed[0]!.item.toJudge?.text ?? ""), rest }
+  const parts = passed.filter((one) => passesPart(one.item)).length
+  if (parts > 0) return { parts, of: files.length }
+  const whole =
+    passed.length === files.length &&
+    passed.every(({ item }) => item.toJudge?.scope === "everything" || item.toJudge?.scope === "part")
   return files.length > 0 && whole ? "everything" : undefined
 }
 
@@ -93,22 +104,18 @@ export function askedOf(
     return passed
       ? { look: "passed", label: "✓ Passed for everything", lines: [{ text: "" }], ...short }
       : { look: "everything", label: "What to judge", lines: [{ text: "Everything" }], ...short }
-  const width = Math.max(REST.length, room.width - LABEL - 1)
+  const width = room.width - LABEL - 1
+  const rest = restWords(item)!
   const all = wrap(asked.text ?? "", width, "break")
   const opened = room.from === undefined ? undefined : paged(all, room.most, room.from)
   const lines = opened?.lines ?? shortened(all, width, room.most)
-  const part = passesPart(item)
-  const beside = lines.at(-1)!.length + 3 + REST.length <= width
+  const beside = lines.at(-1)!.length + 3 + rest.length <= width
   return {
     look: passed ? "passed" : "part",
-    label: passed ? `${part ? "◐" : "✓"} Passed for:` : "What to judge",
+    label: passed ? `${passesPart(item) ? "◐" : "✓"} Passed for:` : "What to judge",
     lines: [
       ...lines.slice(0, -1).map((text) => ({ text })),
-      ...(!part
-        ? [{ text: lines.at(-1)! }]
-        : beside
-          ? [{ text: lines.at(-1)!, soft: `   ${REST}` }]
-          : [{ text: lines.at(-1)! }, { text: "", soft: REST }]),
+      ...(beside ? [{ text: lines.at(-1)!, soft: `   ${rest}` }] : [{ text: lines.at(-1)! }, { text: "", soft: rest }]),
     ],
     longer: all.length > room.most,
     last: opened?.last ?? 0,

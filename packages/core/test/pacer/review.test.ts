@@ -229,27 +229,56 @@ describe("PacerReview", () => {
         const [round] = wireReview.rounds
         const [picture, decision] = round!.items
         const asked = [
-          { to_judge: { scope: "everything" }, complete: true },
-          { to_judge: { scope: "part", text: "Only **the size**" }, complete: false },
-          { to_judge: { scope: "not_written" }, complete: null },
+          { to_judge: { scope: "everything" } },
+          { to_judge: { scope: "part", text: "Only **the size**" } },
+          { to_judge: { scope: "not_written" } },
           {},
-          { to_judge: null, complete: null },
-          { to_judge: { scope: "a newer one" }, complete: false },
+          { to_judge: null },
+          { to_judge: { scope: "a newer one" } },
         ]
         const items = [...asked.map((one, at) => ({ ...picture, ...one, n: at + 1 })), { ...decision, n: 7 }]
         const cpp = yield* serve(() => Response.json({ ...wireReview, rounds: [{ ...round, items }] }))
         const review = yield* setup(cpp.origin, true)
         const read = yield* review.read(chat, TASK)
-        expect(read.rounds[0]!.items.map((one) => [one.toJudge, one.complete])).toEqual([
-          [{ scope: "everything" }, true],
-          [{ scope: "part", text: "Only **the size**" }, false],
-          [{ scope: "not_written" }, undefined],
-          [undefined, undefined],
-          [undefined, undefined],
-          [undefined, undefined],
-          [undefined, undefined],
+        expect(read.rounds[0]!.items.map((one) => one.toJudge)).toEqual([
+          { scope: "everything" },
+          { scope: "part", text: "Only **the size**", rest: "not_judged" },
+          { scope: "not_written" },
+          undefined,
+          undefined,
+          undefined,
+          undefined,
         ])
       }),
+  )
+
+  it.live("the rest of a part stands as an earlier version passed whole and what its reviewer says against it", () =>
+    Effect.gen(function* () {
+      const [round] = wireReview.rounds
+      const [picture] = round!.items
+      const to_judge = { scope: "part", text: "Only the size" }
+      const whole_before = { version: 1, round: 1, task: TASK, file: null, by: { person: "floris" }, at: 1 }
+      const said = (rest_unchanged?: boolean) => ({ judged: { ...picture!.judged!, rest_unchanged } })
+      const items = [
+        { ...said() },
+        { ...said(true) },
+        { whole_before, ...said() },
+        { whole_before, judged: null },
+        { whole_before, ...said(true) },
+        { whole_before, ...said(false) },
+      ].map((one, at) => ({ ...picture, to_judge, ...one, n: at + 1 }))
+      const cpp = yield* serve(() => Response.json({ ...wireReview, rounds: [{ ...round, items }] }))
+      const review = yield* setup(cpp.origin, true)
+      const read = yield* review.read(chat, TASK)
+      expect(read.rounds[0]!.items.map((one) => one.toJudge?.rest)).toEqual([
+        "not_judged",
+        "not_judged",
+        "not_compared",
+        "not_compared",
+        "unchanged",
+        "changed",
+      ])
+    }),
   )
 
   it.live("reads a task's review in openforge's own shape", () =>

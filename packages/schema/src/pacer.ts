@@ -348,6 +348,12 @@ export const ReviewToJudge = Schema.Struct({
   scope: Schema.Literals(["everything", "part", "not_written"]),
   /** The part, in the maker's words. */
   text: Schema.String.pipe(optional),
+  /**
+   * Beside a part, how everything else of the item stands: never passed (`not_judged`); passed in an earlier version,
+   * and the item's reviewer hasn't compared the two (`not_compared`), says nothing else changed (`unchanged`), whereby a
+   * pass for the part leaves nothing to judge, or says something did (`changed`).
+   */
+  rest: Schema.Literals(["not_judged", "not_compared", "unchanged", "changed"]).pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewToJudge" })
 export interface ReviewToJudge extends Schema.Schema.Type<typeof ReviewToJudge> {}
 
@@ -361,8 +367,6 @@ export const ReviewItem = Schema.Struct({
   name: Schema.String,
   /** One for the whole item, its comparison too; none on a decision, nor from a CPP that doesn't send it. */
   toJudge: ReviewToJudge.pipe(optional),
-  /** Whether nothing of it is left to judge, as CPP reckons it; none where nobody wrote what to judge. */
-  complete: Schema.Boolean.pipe(optional),
   /** The agent's words on the item. */
   comment: Schema.String.pipe(optional),
   /** The person's answer. */

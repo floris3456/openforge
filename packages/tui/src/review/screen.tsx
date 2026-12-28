@@ -36,7 +36,7 @@ import {
 } from "./marks"
 import { NotePane } from "./note"
 import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
-import { askedOf, coveredBy, coveredIn, coveredLines, coveredWords, passesPart, REST } from "./asked"
+import { askedOf, coveredBy, coveredIn, coveredLines, coveredWords, passesPart, restWords } from "./asked"
 import { AskedBlock } from "./asked-block"
 import { openReview } from "./open"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
@@ -729,7 +729,7 @@ export function DialogReview(props: {
             variant: verdict === "pass" ? "success" : "info",
             message: [
               `${verdict === "pass" ? "Passed" : "Denied"}${coveredWords(passed, Number.POSITIVE_INFINITY)}${namedBy(passed)}${title}.`,
-              ...(typeof passed === "object" && "part" in passed ? [`${REST}.`] : []),
+              ...(typeof passed === "object" && "part" in passed ? [`${passed.rest}.`] : []),
               ...(stays ? [`Stays ${stays}.`] : []),
             ].join(" "),
             duration: 20_000,
@@ -1343,7 +1343,7 @@ export function DialogReview(props: {
         ...(shown.judged
           ? [
               `${shown.judged.by}: ${judgedWords(shown).replace(/^./, (first) => first.toLowerCase())}${
-                shown.judged.answer === "pass" && passesPart(shown) ? `. ${REST}` : ""
+                shown.judged.answer === "pass" && restWords(shown) ? `. ${restWords(shown)}` : ""
               }`,
             ]
           : []),

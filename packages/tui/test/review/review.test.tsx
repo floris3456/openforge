@@ -2632,7 +2632,8 @@ describe("what to judge", () => {
     return { ...made, frame }
   }
   const everything = { toJudge: { scope: "everything" } } as const
-  const part = { toJudge: { scope: "part", text: PART }, complete: false } as const
+  const part = { toJudge: { scope: "part", text: PART, rest: "not_judged" } } as const
+  const unchanged = { toJudge: { ...part.toJudge, rest: "unchanged" } } as const
   const unwritten = { toJudge: { scope: "not_written" } } as const
   const rowOf = (frame: string, words: string) => frame.split("\n").findIndex((row) => row.includes(words))
   /** The ground under `words` on the screen. */
@@ -2707,6 +2708,10 @@ describe("what to judge", () => {
   for (const [items, words] of [
     [[everything], "Passed for everything: Draw the counter on the badge card."],
     [[part], `Passed for: ${PART} · Draw the counter on the badge card. The rest: not judged.`],
+    [
+      [unchanged],
+      `Passed for: ${PART} · Draw the counter on the badge card. The rest: passed before, unchanged.`,
+    ],
     [[everything, part], "Passed, 1 of 2 only for a part: Draw the counter on the badge card."],
     [[unwritten], "Passed: Draw the counter on the badge card."],
     [[{}], "Passed: Draw the counter on the badge card."],
@@ -2734,6 +2739,19 @@ describe("what to judge", () => {
     expect(barOf(frame).bar[0]).toContain("Passed for: Only the counter's size")
     expect(barOf(frame).signs(1)?.answer).toBe("◐◐")
     expect(barOf(frame).bar.join("\n")).toMatch(/passed for[^]*a part/)
+  })
+
+  test("the rest that passed before and is unchanged since: said before he answers, and his pass is whole at once", async () => {
+    const compared = { toJudge: { ...part.toJudge, rest: "not_compared" } } as const
+    const { setup, frame } = await judged([unchanged, compared])
+    await using _ = setup
+    expect(frame).toContain(` What to judge  ${PART}   The rest: passed before, unchanged`)
+    setup.app.mockInput.pressKey("p")
+    const next = await setup.frame((frame) => frame.includes("Result · view-2.png"))
+    expect(next).toContain("The rest: passed before, not compared yet")
+    expect(barOf(next).signs(1)?.answer).toBe("✓")
+    setup.app.mockInput.pressArrow("left")
+    expect(await setup.frame((frame) => frame.includes("Result · view-1.png"))).toContain(` ✓ Passed for:  ${PART}`)
   })
 
   test("a server that doesn't send it: nothing of it shows, and a pass reads as before", async () => {

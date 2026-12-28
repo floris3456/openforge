@@ -38020,9 +38020,6 @@
           "toJudge": {
             "$ref": "#/components/schemas/Pacer.ReviewToJudge"
           },
-          "complete": {
-            "type": "boolean"
-          },
           "comment": {
             "type": "string"
           },
@@ -38455,6 +38452,10 @@
           },
           "text": {
             "type": "string"
+          },
+          "rest": {
+            "type": "string",
+            "enum": ["not_judged", "not_compared", "unchanged", "changed"]
           }
         },
         "required": ["scope"],

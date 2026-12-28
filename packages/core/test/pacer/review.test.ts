@@ -221,6 +221,37 @@ describe("PacerReview", () => {
     }),
   )
 
+  // The workspace's task gncx2d9r4kfy: a pass counts for what was asked, so what was asked has to arrive as it is.
+  it.live(
+    "what to judge of an item arrives as asked; none from a CPP without it, nor from a scope not known here",
+    () =>
+      Effect.gen(function* () {
+        const [round] = wireReview.rounds
+        const [picture, decision] = round!.items
+        const asked = [
+          { to_judge: { scope: "everything" }, complete: true },
+          { to_judge: { scope: "part", text: "Only **the size**" }, complete: false },
+          { to_judge: { scope: "not_written" }, complete: null },
+          {},
+          { to_judge: null, complete: null },
+          { to_judge: { scope: "a newer one" }, complete: false },
+        ]
+        const items = [...asked.map((one, at) => ({ ...picture, ...one, n: at + 1 })), { ...decision, n: 7 }]
+        const cpp = yield* serve(() => Response.json({ ...wireReview, rounds: [{ ...round, items }] }))
+        const review = yield* setup(cpp.origin, true)
+        const read = yield* review.read(chat, TASK)
+        expect(read.rounds[0]!.items.map((one) => [one.toJudge, one.complete])).toEqual([
+          [{ scope: "everything" }, true],
+          [{ scope: "part", text: "Only **the size**" }, false],
+          [{ scope: "not_written" }, undefined],
+          [undefined, undefined],
+          [undefined, undefined],
+          [undefined, undefined],
+          [undefined, undefined],
+        ])
+      }),
+  )
+
   it.live("reads a task's review in openforge's own shape", () =>
     Effect.gen(function* () {
       const cpp = yield* serve(() => Response.json(wireReview))
@@ -643,7 +674,13 @@ describe("PacerReview", () => {
           items: [
             { ...entry, task: { id: TASK, title: "Caps" }, steps: 1, step },
             { ...entry, task: { id: "t1", title: "Signs" }, steps: 2 },
-            { ...entry, task: { id: "s2", title: "Labels", parent: { id: "t2", title: "Tools" } }, steps: 0, items: 0, waiting: 0 },
+            {
+              ...entry,
+              task: { id: "s2", title: "Labels", parent: { id: "t2", title: "Tools" } },
+              steps: 0,
+              items: 0,
+              waiting: 0,
+            },
           ],
         }),
       )
@@ -688,10 +725,7 @@ describe("PacerReview", () => {
         })
       const written = {
         description: "Draw a label on every picture.",
-        notes: [
-          { text: "A label can be drawn.", by: "Main as build" },
-          { text: "Waits for the font." },
-        ],
+        notes: [{ text: "A label can be drawn.", by: "Main as build" }, { text: "Waits for the font." }],
       }
       expect(yield* read({ ...bare, rounds: [] })).toEqual(written)
       // Sent back to review after a round he judged, or with a comment of his on it so far.
@@ -699,7 +733,9 @@ describe("PacerReview", () => {
       expect(yield* read({ ...bare, rounds: [{ ...open, items: [], notes: [] }] })).toEqual(written)
       // With something to look at, out of review, or its round replaced: not that.
       expect(yield* read({ ...bare, rounds: [open] })).toBeUndefined()
-      expect(yield* read({ ...bare, rounds: [{ ...decided, items: [{ ...open!.items[0], handed: 2_000 }] }] })).toBeUndefined()
+      expect(
+        yield* read({ ...bare, rounds: [{ ...decided, items: [{ ...open!.items[0], handed: 2_000 }] }] }),
+      ).toBeUndefined()
       expect(yield* read({ ...bare, task: { ...bare.task, state: "done" }, rounds: [] })).toBeUndefined()
       const replaced = { ...open, verdict: "closed", closed: { why: "replaced", task: "t1", round: 1 } }
       expect(yield* read({ ...bare, rounds: [replaced] })).toBeUndefined()

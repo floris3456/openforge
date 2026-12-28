@@ -1050,8 +1050,9 @@ describe("PacerToolsPlugin files", () => {
       yield* h.run("task", {
         id: "t1",
         items: [
-          { picture: "after.png", compare: "requirements.md", compareComment: "three steps" },
+          { picture: "after.png", compare: "requirements.md", compareComment: "three steps", toJudge: "everything" },
           ["after.png", "measures.txt", "the side"],
+          { text: "requirements.md", toJudge: "Only **the steps**" },
         ],
       })
       expect(sent(h)).toEqual({
@@ -1061,12 +1062,14 @@ describe("PacerToolsPlugin files", () => {
             picture: { sha256: sha(png), name: "after.png" },
             compare: { sha256: sha(sheet), name: "requirements.md" },
             compareComment: "three steps",
+            toJudge: "everything",
           },
           [
             { sha256: sha(png), name: "after.png" },
             { sha256: sha(new TextEncoder().encode("18 cm a step")), name: "measures.txt" },
             "the side",
           ],
+          { text: { sha256: sha(sheet), name: "requirements.md" }, toJudge: "Only **the steps**" },
         ],
       })
       expect(h.cpp.puts().map((one) => one.headers.get("content-type"))).toEqual([

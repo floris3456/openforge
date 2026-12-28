@@ -95,13 +95,26 @@ describe("openforge cpp hand-in", () => {
     "sends the files once and the items in the task tool's form, and prints the answer as one line",
     async () => {
       const list = [
-        { picture: "arm.png", compare: "arm.md", key: "arm" },
+        { picture: "arm.png", compare: "arm.md", key: "arm", toJudge: "everything" },
         ["leg.png", "arm.png", "The leg."],
-        { text: "arm.md", comment: "How it bends." },
+        { text: "arm.md", toJudge: "Only **its bend**", comment: "How it bends." },
       ]
       const single = await handIn([
         ...["t/1", "--program", "renders", "--maker", "ses_maker", "--picture", "arm.png", "--compare", "arm.md"],
-        ...["--comment", "The arm.", "--compare-comment", "Its bend.", "--key", "arm", "--tag", "side", "--tag", "day"],
+        ...[
+          "--to-judge",
+          "Only the elbow",
+          "--comment",
+          "The arm.",
+          "--compare-comment",
+          "Its bend.",
+          "--key",
+          "arm",
+          "--tag",
+          "side",
+          "--tag",
+          "day",
+        ],
       ])
       expect(single).toEqual({ stdout: line(DONE), stderr: "", exitCode: 0 })
       const arm = { sha256: sha("arm"), name: "arm.png" }
@@ -117,6 +130,7 @@ describe("openforge cpp hand-in", () => {
               {
                 picture: arm,
                 compare: notes,
+                toJudge: "Only the elbow",
                 comment: "The arm.",
                 compareComment: "Its bend.",
                 key: "arm",
@@ -137,9 +151,9 @@ describe("openforge cpp hand-in", () => {
           body: {
             program: "renders",
             items: [
-              { picture: arm, compare: notes, key: "arm" },
+              { picture: arm, compare: notes, key: "arm", toJudge: "everything" },
               [{ sha256: sha("leg"), name: "leg.png" }, arm, "The leg."],
-              { text: notes, comment: "How it bends." },
+              { text: notes, toJudge: "Only **its bend**", comment: "How it bends." },
             ],
             session: "ses_hand_in",
           },

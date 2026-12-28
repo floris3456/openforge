@@ -3,6 +3,7 @@ import { TextAttributes, type Clock, type RGBA, type TextareaRenderable } from "
 import { createMemo, For, Index, Match, Show, Switch } from "solid-js"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
+import { coveredWords, type Covered } from "./asked"
 import { BAR, figuresWidth, TILE, type Bar } from "./layout"
 import { coverOf, type Point, type Stroke } from "./marks"
 import { MarkedPicture } from "./picture"
@@ -229,18 +230,28 @@ const LETTER: Record<"decision" | "text", readonly (readonly Point[])[]> = {
   ],
 }
 
-/** A review just ended: its title, and the state it stays in when its end didn't move it. */
-export type Ended = { readonly verdict: "pass" | "deny"; readonly title: string; readonly stays?: string }
+/** A review just ended: its title, what its pass covers, and the state it stays in when its end didn't move it. */
+export type Ended = {
+  readonly verdict: "pass" | "deny"
+  readonly title: string
+  readonly covered?: Covered
+  readonly stays?: string
+}
 
 /** What is said of it, its title cut to what the way back leaves; without it where there is hardly room for either. */
 export function endedWords(ended: Ended, width: number) {
-  const word = ended.verdict === "pass" ? "Passed" : "Denied"
+  const word = ended.verdict === "pass" ? `Passed${coveredWords(ended.covered)}` : "Denied"
   const rest = `.${ended.stays ? ` Stays ${ended.stays}.` : ""} Ctrl+Z takes it back.`
-  const room = width - word.length - 2 - rest.length
+  const room = width - word.length - namedBy(ended.covered).length - rest.length
   return room >= Math.min(8, ended.title.length)
-    ? `${word}: ${cut(ended.title, room)}${rest}`
-    : cut(`${word}. Ctrl+Z undoes it.`, width)
+    ? `${word}${namedBy(ended.covered)}${cut(ended.title, room)}${rest}`
+    : cut(`${word}${UNDOES}`, width)
 }
+
+const UNDOES = ". Ctrl+Z undoes it."
+/** What stands between how a review ended and its title: after a part's words a colon would read as theirs. */
+export const namedBy = (covered: Covered | undefined) =>
+  typeof covered === "object" && "part" in covered ? " · " : ": "
 
 /** What is said of an outline an answer or a move dropped. */
 export const droppedWords = (width: number) => {
@@ -248,7 +259,8 @@ export const droppedWords = (width: number) => {
   return words.length <= width ? words : cut("Dropped. Ctrl+Z undoes it.", width)
 }
 /** The columns the shortest words of both need. */
-const SAID_LEAST = 26
+const saidLeast = (ended: Ended | undefined) =>
+  Math.max(26, ended?.verdict === "pass" ? 6 + coveredWords(ended.covered).length + UNDOES.length : 0)
 /** The columns below which a name, or the words beside it, say nothing. */
 const ABOUT_LEAST = 10
 
@@ -262,6 +274,8 @@ export function StripLine(props: {
   readonly whole: number
   readonly name: string
   readonly about: string
+  /** The answer alone in so many columns, for where who gave it has no room. */
+  readonly brief: (width: number) => string
   /** The answer that the words beside the name tell. */
   readonly judged: PacerReviewAnswer | undefined
   readonly refusal?: string
@@ -275,16 +289,16 @@ export function StripLine(props: {
   const theme = useTheme().surface("dialog")
   const over = () =>
     props.refusal === undefined
-      ? (props.dropped || props.ended !== undefined) && props.place.width < SAID_LEAST
+      ? (props.dropped || props.ended !== undefined) && props.place.width < saidLeast(props.ended)
       : props.refusal.length > props.place.width
   const width = () => (over() ? props.whole : props.place.width)
   const said = () => props.refusal !== undefined || props.dropped || props.ended !== undefined
   const more = () => (said() ? "" : [props.before ? "‹" : "", props.after ? "›" : ""].filter(Boolean).join(" "))
   const room = () => width() - (more() ? more().length + 2 : 0)
-  // The name gives way to who answered it, which is told whole or in its first word; who only sent it gives way to it.
+  // The name gives way to who answered it, which is told whole or by the answer alone; who only sent it gives way to it.
   const words = () => {
     const whole = room() - props.about.length - 2 >= ABOUT_LEAST
-    const about = props.judged && !whole ? props.about.split(" ")[0]! : props.about
+    const about = props.judged && !whole ? props.brief(room() - props.name.length - 2) : props.about
     const name = cut(props.name, props.judged ? Math.max(ABOUT_LEAST, room() - about.length - 2) : room())
     const left = room() - name.length - 2
     return { name, about: left >= Math.min(ABOUT_LEAST, about.length) ? cut(about, left) : "" }

@@ -35,7 +35,7 @@ export function barOf(frame: string) {
       const row = (at: number) => bar[at]!.slice(left, left + TILE.width)
       return {
         answer: row(3)
-          .match(/[^\d][✓✕–\d]+$/)?.[0]
+          .match(/[^\d][✓◐✕–\d]+$/)?.[0]
           .slice(1),
         notes: row(1).match(/\d+$/)?.[0],
       }

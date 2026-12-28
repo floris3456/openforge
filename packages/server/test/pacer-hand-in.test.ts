@@ -111,7 +111,14 @@ const service = Effect.fnUntraced(function* (origin: string, handIn = true) {
   }
 })
 
-const ITEMS = [{ picture: { sha256: "a".repeat(64), name: "arm.png" }, comment: "The arm.", key: "arm" }]
+const ITEMS = [
+  {
+    picture: { sha256: "a".repeat(64), name: "arm.png" },
+    toJudge: "Only **the bend**",
+    comment: "The arm.",
+    key: "arm",
+  },
+]
 
 it.live("keeps a hand-in's file on CLIProxyPacer once, by its hash and with its type", () =>
   Effect.gen(function* () {

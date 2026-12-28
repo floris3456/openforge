@@ -340,6 +340,17 @@ export const ReviewFile = Schema.Struct({
 export const ReviewAnswer = Schema.Literals(["pass", "deny", "dismiss"]).annotate({ identifier: "Pacer.ReviewAnswer" })
 export type ReviewAnswer = typeof ReviewAnswer.Type
 
+/**
+ * What the person is asked to judge of an item, and so what his pass covers: all of it, only the part `text` says, or
+ * nobody wrote it, whose pass counts as before.
+ */
+export const ReviewToJudge = Schema.Struct({
+  scope: Schema.Literals(["everything", "part", "not_written"]),
+  /** The part, in the maker's words. */
+  text: Schema.String.pipe(optional),
+}).annotate({ identifier: "Pacer.ReviewToJudge" })
+export interface ReviewToJudge extends Schema.Schema.Type<typeof ReviewToJudge> {}
+
 /** One item of a round: a picture beside what it is compared with, a text, or a decision. */
 export interface ReviewItem extends Schema.Schema.Type<typeof ReviewItem> {}
 export const ReviewItem = Schema.Struct({
@@ -348,6 +359,10 @@ export const ReviewItem = Schema.Struct({
   place: Schema.Finite.pipe(optional),
   kind: Schema.Literals(["picture", "text", "decision"]),
   name: Schema.String,
+  /** One for the whole item, its comparison too; none on a decision, nor from a CPP that doesn't send it. */
+  toJudge: ReviewToJudge.pipe(optional),
+  /** Whether nothing of it is left to judge, as CPP reckons it; none where nobody wrote what to judge. */
+  complete: Schema.Boolean.pipe(optional),
   /** The agent's words on the item. */
   comment: Schema.String.pipe(optional),
   /** The person's answer. */

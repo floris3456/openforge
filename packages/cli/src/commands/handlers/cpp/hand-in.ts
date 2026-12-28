@@ -38,6 +38,7 @@ export default Runtime.handler(
       picture: Option.getOrUndefined(input.picture),
       text: Option.getOrUndefined(input.text),
       compare: Option.getOrUndefined(input.compare),
+      toJudge: Option.getOrUndefined(input.toJudge),
       comment: Option.getOrUndefined(input.comment),
       compareComment: Option.getOrUndefined(input.compareComment),
       key: Option.getOrUndefined(input.key),
@@ -47,7 +48,9 @@ export default Runtime.handler(
     if ([one.picture, one.text, list].filter((given) => given !== undefined).length !== 1)
       return yield* wrong("Give one of --picture, --text and --items")
     if (list !== undefined && Object.values(one).some((given) => given !== undefined))
-      return yield* wrong("With --items each item says its own comparison, comments, key and tags in the list")
+      return yield* wrong(
+        "With --items each item says its own comparison, what to judge, comments, key and tags in the list",
+      )
     yield* Effect.gen(function* () {
       const items = list === undefined ? [one] : yield* listed(list)
       const way = yield* connect()
@@ -138,9 +141,7 @@ const post = Effect.fnUntraced(function* (
       return { status: response.status, body: await response.text() }
     },
     catch: (cause) =>
-      unanswered(
-        way.token ? NO_NETWORK : `openforge's service can't be reached at ${way.url}: ${errorMessage(cause)}`,
-      ),
+      unanswered(way.token ? NO_NETWORK : `openforge's service can't be reached at ${way.url}: ${errorMessage(cause)}`),
   })
   if (status >= 200 && status < 300) return body
   if (status === 401 && way.token) return yield* refused(RESTARTED)

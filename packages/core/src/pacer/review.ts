@@ -112,6 +112,11 @@ const WireItem = Schema.Struct({
   n: Schema.Finite,
   kind: Schema.Literals(["picture", "text", "decision"]),
   name: Schema.String,
+  // Any scope a newer CPP says: one refused would make the whole review unreadable.
+  to_judge: Schema.optional(
+    Schema.NullOr(Schema.Struct({ scope: Schema.String, text: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
+  complete: Schema.optional(Schema.NullOr(Schema.Boolean)),
   comment: Schema.optional(Schema.NullOr(Schema.String)),
   verdict: Schema.optional(Schema.NullOr(Answer)),
   choice: Schema.optional(Schema.NullOr(Schema.Finite)),
@@ -569,6 +574,14 @@ function fileOf(file: typeof WireFile.Type | undefined): Pacer.ReviewFile | unde
   }
 }
 
+/** What the person is asked to judge of an item; nothing for a scope not known here. */
+function toJudgeOf(item: typeof WireItem.Type): Pacer.ReviewToJudge | undefined {
+  const asked = item.to_judge
+  if (asked?.scope === "everything" || asked?.scope === "not_written") return { scope: asked.scope }
+  const text = asked?.scope === "part" ? asked.text?.trim() : undefined
+  return text ? { scope: "part", text } : undefined
+}
+
 /** Where a note is on its item, in words. */
 function whereOf(note: typeof WireNote.Type) {
   const side = note.pane === "compare" ? "on the comparison, " : ""
@@ -671,11 +684,14 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
           const compare = fileOf(item.compare)
           const judged = item.judged
           const newer = newerOf(item, round, wire)
+          const toJudge = toJudgeOf(item)
           return {
             n: item.n,
             ...(item.place == null || item.place === item.n ? {} : { place: item.place }),
             kind: item.kind,
             name: item.name,
+            ...(toJudge ? { toJudge } : {}),
+            ...(toJudge && item.complete != null ? { complete: item.complete } : {}),
             ...(item.comment ? { comment: item.comment } : {}),
             ...(item.verdict ? { verdict: item.verdict } : {}),
             ...(item.choice == null ? {} : { choice: item.choice }),

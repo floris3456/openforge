@@ -2605,3 +2605,161 @@ describe("note labels on a picture", () => {
     expect(find(afterHover, " 1 Harbour streets · note numb… ")).toEqual(firstPos)
   })
 })
+
+// The workspace's task gncx2d9r4kfy.
+describe("what to judge", () => {
+  const PART = "Only the counter's size and its place on the card"
+  type Item = PacerReview["rounds"][number]["items"][number]
+  const judged = async (
+    items: readonly Partial<Item>[],
+    input: Parameters<typeof screen>[0] = {},
+    round: Partial<PacerReview["rounds"][number]> = {},
+  ) => {
+    const made = await screen(input)
+    const first = review().rounds[0]!
+    made.fake.review.reviews[TASK] = review({
+      rounds: [
+        {
+          ...first,
+          notes: [],
+          ...round,
+          items: items.map((one, at) => ({ ...first.items[0]!, n: at + 1, name: `view-${at + 1}.png`, ...one })),
+        },
+      ],
+    })
+    openReview(made.setup.dialog, { sessionID: CHAT, task: TASK, list: [TASK] })
+    const frame = await made.setup.frame((frame) => frame.includes("view-1.png") && barOf(frame).places.length > 0)
+    return { ...made, frame }
+  }
+  const everything = { toJudge: { scope: "everything" } } as const
+  const part = { toJudge: { scope: "part", text: PART }, complete: false } as const
+  const unwritten = { toJudge: { scope: "not_written" } } as const
+  const rowOf = (frame: string, words: string) => frame.split("\n").findIndex((row) => row.includes(words))
+  /** The ground under `words` on the screen. */
+  const ground = (setup: Awaited<ReturnType<typeof screen>>["setup"], words: string) =>
+    setup.app
+      .captureSpans()
+      .lines.flatMap((line) => line.spans)
+      .find((span) => span.text.includes(words))
+      ?.bg.toInts()
+      .join()
+
+  for (const [width, height] of [
+    [127, 48],
+    [80, 24],
+  ] as const)
+    test(`stands first in the panel, once for the item and its comparison, each kind in a look of its own, at ${width} × ${height}`, async () => {
+      const { setup, frame } = await judged([everything, part, unwritten], { width, height })
+      await using _ = setup
+      expect(rowOf(frame, " What to judge  Everything")).toBe(rowOf(frame, "┌") + 1)
+      expect(rowOf(frame, "Result · view-1.png")).toBe(rowOf(frame, "What to judge") + 1)
+      expect(frame.split("What to judge")).toHaveLength(2)
+      const grounds = [ground(setup, "What to judge")]
+      setup.app.mockInput.pressArrow("right")
+      const second = await setup.frame((frame) => frame.includes("Result · view-2.png"))
+      expect(second).toContain(` What to judge  ${PART}`)
+      expect(second).toContain("The rest: not judged")
+      expect(second.split("What to judge")).toHaveLength(2)
+      grounds.push(ground(setup, "What to judge"))
+      setup.app.mockInput.pressArrow("right")
+      expect(await setup.frame((frame) => frame.includes("Result · view-3.png"))).toContain(" What to judge  Not written")
+      expect(grounds[0]).not.toBe(grounds[1])
+    })
+
+  test("it stays with the comparison alone on show, with the texts hidden, and over a text", async () => {
+    const text = { kind: "text" as const, file: { sha256: "c".repeat(64), mime: "text/markdown", lines: 3 }, compare: undefined }
+    const { setup } = await judged([part, { ...text, ...everything }])
+    await using _ = setup
+    setup.app.mockInput.pressKey("f")
+    setup.app.mockInput.pressKey("f")
+    const compared = await setup.frame((frame) => !frame.includes("Result ·") && frame.includes("Compared with"))
+    expect(compared).toContain(PART)
+    setup.app.mockInput.pressKey("t")
+    expect(await setup.frame((frame) => !frame.includes("Compared with"))).toContain(PART)
+    setup.app.mockInput.pressKey("t")
+    setup.app.mockInput.pressArrow("right")
+    const words = await setup.frame((frame) => frame.includes("The counter is drawn."))
+    expect(rowOf(words, "What to judge  Everything")).toBeLessThan(rowOf(words, "Text · view-2.png"))
+  })
+
+  test("his pass says for what: on the item, on its small picture, and before Enter sends it", async () => {
+    const { setup } = await judged([everything, part, unwritten])
+    await using _ = setup
+    for (const answered of [1, 2]) {
+      setup.app.mockInput.pressKey("p")
+      await setup.frame((frame) => frame.includes(`${answered} answered`))
+    }
+    setup.app.mockInput.pressKey("p")
+    const end = await setup.frame((frame) => frame.includes("Enter passes it"))
+    expect(end).toContain("Enter passes it, 1 of 3 only for a part")
+    expect([1, 2, 3].map((n) => barOf(end).signs(n)?.answer)).toEqual(["✓", "◐", "✓"])
+    expect(end).toContain("What to judge  Not written")
+    setup.app.mockInput.pressEscape()
+    setup.app.mockInput.pressArrow("left")
+    const second = await setup.frame((frame) => frame.includes("Result · view-2.png"))
+    expect(second).toContain(` ◐ Passed for:  ${PART}`)
+    expect(second).toContain("The rest: not judged")
+    setup.app.mockInput.pressArrow("left")
+    expect(await setup.frame((frame) => frame.includes("Result · view-1.png"))).toContain("✓ Passed for everything")
+  })
+
+  for (const [items, words] of [
+    [[everything], "Passed for everything: Draw the counter on the badge card."],
+    [[part], `Passed for: ${PART} · Draw the counter on the badge card. The rest: not judged.`],
+    [[everything, part], "Passed, 1 of 2 only for a part: Draw the counter on the badge card."],
+    [[unwritten], "Passed: Draw the counter on the badge card."],
+    [[{}], "Passed: Draw the counter on the badge card."],
+  ] as const)
+    test(`a review ended is told so: ${words}`, async () => {
+      const { setup, toast } = await judged(items)
+      await using _ = setup
+      for (const at of items.keys()) {
+        setup.app.mockInput.pressKey("p")
+        await setup.frame((frame) => (at === items.length - 1 ? frame.includes("Enter passes it") : frame.includes("1 answered")))
+      }
+      setup.app.mockInput.pressEnter()
+      await until(() => toast() !== null, 5_000)
+      expect(toast()?.message).toBe(words)
+    })
+
+  test("a pass of its reviewer and of a round decided before says for what", async () => {
+    const by = "Item reviewer, a job"
+    const pass = { verdict: "pass", judged: { answer: "pass", by } } as const
+    const { setup, frame } = await judged([{ ...part, ...pass }], {}, { verdict: "pass", decided: NOW - 1000 })
+    await using _ = setup
+    expect(frame).toContain("Round 1, passed for: Only the counter's size…")
+    expect(frame).toContain(`${by}: passed for: Only the counter's size`)
+    expect(frame.split("The rest: not judged")).toHaveLength(3)
+    expect(barOf(frame).bar[0]).toContain("Passed for: Only the counter's size")
+    expect(barOf(frame).signs(1)?.answer).toBe("◐◐")
+    expect(barOf(frame).bar.join("\n")).toMatch(/passed for[^]*a part/)
+  })
+
+  test("a server that doesn't send it: nothing of it shows, and a pass reads as before", async () => {
+    const pass = { verdict: "pass", judged: { answer: "pass", by: "Main" } } as const
+    const { setup, frame } = await judged([pass], {}, { verdict: "pass", decided: NOW - 1000 })
+    await using _ = setup
+    expect(frame).not.toContain("judge")
+    expect(frame).toContain("Round 1, passed  ")
+    expect(frame).toContain("Main: passed ")
+    expect(barOf(frame).bar[0]).toContain("Passed by Main")
+    expect(barOf(frame).signs(1)?.answer).toBe("✓✓")
+    expect(rowOf(frame, "Result · view-1.png")).toBe(rowOf(frame, "┌") + 1)
+  })
+
+  test("in the smallest window a long part opens with W, scrolls to its end by Space, and moves nothing", async () => {
+    const text = `${Array.from({ length: 90 }, (_, at) => `word-${at}`).join(" ")} the needle last`
+    const { setup, frame } = await judged([{ toJudge: { scope: "part", text } }], { width: 80, height: 24 })
+    await using _ = setup
+    expect(frame).toMatch(/↓ \d+ more lines/)
+    expect(frame).toContain("The rest: not judged")
+    const title = rowOf(frame, "Result · view-1.png")
+    setup.app.mockInput.pressKey("w")
+    await setup.frame((frame) => !frame.includes("Result · view-1.png"))
+    for (let page = 0; page < 5; page++) setup.app.mockInput.pressKey(" ")
+    await setup.frame((frame) => frame.includes("the needle last"))
+    setup.app.mockInput.pressKey("w")
+    const closed = await setup.frame((frame) => frame.includes("Result · view-1.png"))
+    expect(rowOf(closed, "Result · view-1.png")).toBe(title)
+  })
+})

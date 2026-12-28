@@ -33,8 +33,11 @@ export const wordsLonger = (words: Words, width: number, most: number) => allLin
  * The words opened: all of them in at most `rows` lines. What is longer scrolls, `from` lines down as far as there are
  * any, its last line then saying what is left; `last` is as far as it goes, 0 when all of it shows.
  */
-export function wordsWhole(words: Words, width: number, rows: number, from: number) {
-  const all = allLines(words, width)
+export const wordsWhole = (words: Words, width: number, rows: number, from: number) =>
+  paged(allLines(words, width), rows, from)
+
+/** The same of any lines. */
+export function paged(all: readonly string[], rows: number, from: number) {
   if (all.length <= rows) return { lines: all, last: 0 }
   const page = Math.max(1, rows - 1)
   const last = all.length - page

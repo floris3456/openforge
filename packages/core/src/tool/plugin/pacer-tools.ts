@@ -182,7 +182,13 @@ export const Plugin = {
                 // work (the workspace's spec picture-hand-ins).
                 const checked =
                   name === "task" && session
-                    ? yield* handIn.check(session, String(context.agent), input, context.id)
+                    ? yield* handIn.check(
+                        session,
+                        String(context.agent),
+                        input,
+                        context.id,
+                        itemTakes(schema, "toJudge"),
+                      )
                     : undefined
                 if (checked !== undefined && "refused" in checked)
                   return yield* notSent(checked.refused, checked.metadata)
@@ -277,6 +283,16 @@ function itemLimit(schema: unknown, name: string) {
       : [],
   )
   return limits.length > 0 ? Math.max(...limits) : PICTURE_LIMIT
+}
+
+/** Whether an entry of the tool's `items`, written as an object, takes the field `name`, by the tool's schema. */
+function itemTakes(schema: unknown, name: string) {
+  const forms = (one: unknown): ReadonlyArray<unknown> =>
+    isRecord(one) ? [one, ...[one.anyOf, one.oneOf].flatMap((list) => (Array.isArray(list) ? list : []))] : []
+  const items = isRecord(schema) && isRecord(schema.properties) ? schema.properties.items : undefined
+  return forms(items)
+    .flatMap((list) => (isRecord(list) ? forms(list.items) : []))
+    .some((entry) => isRecord(entry) && isRecord(entry.properties) && name in entry.properties)
 }
 
 /** The most items a file-bearing argument may hold when the tool's schema says none. */

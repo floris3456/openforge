@@ -36,9 +36,11 @@ import {
 } from "./marks"
 import { NotePane } from "./note"
 import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
+import { askedOf, coveredBy, coveredIn, coveredLines, coveredWords, passesPart, REST } from "./asked"
+import { AskedBlock } from "./asked-block"
 import { openReview } from "./open"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
-import { ago, Comment, Count, countWords, cut, Header, KeysLine, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
+import { ago, Comment, Count, countWords, cut, Header, KeysLine, namedBy, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
 import { useReview } from "./store"
 import { decisionView, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
 
@@ -252,6 +254,8 @@ export function DialogReview(props: {
     const verdict = round()?.verdict
     return verdict && (verdict === "pass" ? "passed" : "denied")
   }
+  /** What the passes of the round on show cover, each as he answered it. */
+  const covered = () => coveredIn(items().map((one) => ({ item: one, verdict: answers[one.n]?.verdict })))
   /**
    * Set while there is only something to look at: the round on show is decided or closed, or there is none. An answer
    * names no round, and CPP takes it for the task's open one, so one given here would land on an item of that.
@@ -674,6 +678,7 @@ export function DialogReview(props: {
     const ended = target()
     const id = ended.task
     const verdict = denied ? "deny" : "pass"
+    const passed = denied ? undefined : covered()
     void store
       .write(() =>
         store.api().verdict({
@@ -714,7 +719,7 @@ export function DialogReview(props: {
           if (next) {
             setTarget(next)
             // Over the strip: a toast would cover the answer buttons, just when he wants to answer this one.
-            setJustEnded({ verdict, title, ...(stays ? { stays } : {}) })
+            setJustEnded({ verdict, title, covered: passed, ...(stays ? { stays } : {}) })
             return
           }
           // Back in the chat, where Ctrl+Z is the terminal's own: the toast's button takes it back, and shows it again.
@@ -722,7 +727,11 @@ export function DialogReview(props: {
           const sessionID = props.sessionID
           toast.show({
             variant: verdict === "pass" ? "success" : "info",
-            message: `${verdict === "pass" ? "Passed" : "Denied"}: ${title}.${stays ? ` Stays ${stays}.` : ""}`,
+            message: [
+              `${verdict === "pass" ? "Passed" : "Denied"}${coveredWords(passed, Number.POSITIVE_INFINITY)}${namedBy(passed)}${title}.`,
+              ...(typeof passed === "object" && "part" in passed ? [`${REST}.`] : []),
+              ...(stays ? [`Stays ${stays}.`] : []),
+            ].join(" "),
             duration: 20_000,
             action: {
               label: "Take back",
@@ -852,6 +861,20 @@ export function DialogReview(props: {
     }
   }
 
+  // What to judge of the item on show, over both its panes; the panes have the rows under it, opened or not.
+  const askedMost = (open: boolean) => {
+    const { height } = layout().inner
+    return open ? Math.floor(height / 2) : Math.max(2, Math.floor(height / 4) - 1)
+  }
+  const asking = (from?: number) => {
+    const shown = item()
+    if (!shown) return
+    const most = askedMost(from !== undefined)
+    return askedOf(shown, answers[shown.n]?.verdict, { width: layout().inner.width, most, from })
+  }
+  const askedRows = createMemo(() => asking()?.lines.length ?? 0)
+  const paneRows = () => layout().inner.height - askedRows()
+
   // The panes on show and their sizes in the panel.
   const panes = createMemo(() => {
     const shown = item()
@@ -875,7 +898,7 @@ export function DialogReview(props: {
   }
   const roomOf = (pane: "result" | "compare") => {
     const cell = terminal.cell()
-    return { width: panes()[pane] * cell.width, height: layout().inner.height * cell.height }
+    return { width: panes()[pane] * cell.width, height: paneRows() * cell.height }
   }
   const isPicture = (file: PacerReviewFile | undefined) => !!file && !file.mime.startsWith("text/")
 
@@ -1144,9 +1167,12 @@ export function DialogReview(props: {
   const scrollWords = (by: number) => setDown((from) => Math.max(0, Math.min(furthest(), from + by)))
 
   function scrollText(by: number) {
-    if (furthest() > 0) return scrollWords(by * (decision()?.page ?? Math.max(1, layout().inner.height - 3)))
+    if (furthest() > 0) {
+      const page = decision()?.page ?? Math.min(paneRows() - 3, asking()?.longer ? askedMost(true) - 1 : Infinity)
+      return scrollWords(by * Math.max(1, page))
+    }
     const scroll = scrolls.get(item()?.kind === "text" || noted() ? "text" : "compare")
-    scroll?.scrollBy({ x: 0, y: by * Math.max(1, layout().inner.height - 2) })
+    scroll?.scrollBy({ x: 0, y: by * Math.max(1, paneRows() - 2) })
   }
 
   /** On from a round or an item that isn't there to the round there is. */
@@ -1316,7 +1342,9 @@ export function DialogReview(props: {
         ...onWhole.map((note) => `${note.by ? `${note.by}: ` : ""}${note.text}`),
         ...(shown.judged
           ? [
-              `${shown.judged.by}: ${shown.judged.answer === "pass" ? "passed" : shown.judged.answer === "deny" ? "denied" : "dismissed"}`,
+              `${shown.judged.by}: ${judgedWords(shown).replace(/^./, (first) => first.toLowerCase())}${
+                shown.judged.answer === "pass" && passesPart(shown) ? `. ${REST}` : ""
+              }`,
             ]
           : []),
       ],
@@ -1335,7 +1363,7 @@ export function DialogReview(props: {
     const itself = alone() ? " · by itself" : ""
     return {
       counter: ended()
-        ? `Round ${round()!.round}, ${ended()}${itself}`
+        ? `Round ${round()!.round}, ${ended()}${ended() === "passed" ? coveredWords(covered()) : ""}${itself}`
         : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `Review ${where + 1} of ${list().length}`}${
             (parts?.length ?? 0) > 1 ? ` · part ${at + 1} of ${parts!.length}` : ""
           }${itself}`,
@@ -1391,7 +1419,7 @@ export function DialogReview(props: {
     if (of("deny") > 0) return `Enter denies it (${of("deny")} of ${all.length} denied)`
     const dismissed = of("dismiss") > 0 ? ` (${of("dismiss")} dismissed)` : ""
     if (all.every((one) => one.kind === "decision") && of("pass") > 0) return `Enter decides it${dismissed}`
-    return `Enter passes it${dismissed}`
+    return `Enter passes it${coveredWords(covered())}${dismissed}`
   }
   const why = () => (askedWhy() ? unexplained()[0] : undefined)
   /** Why the round on show is closed, in words for the person. */
@@ -1551,7 +1579,19 @@ export function DialogReview(props: {
   }
 
   const markOf = (one: PacerReviewItem, verdict: PacerReviewAnswer | null | undefined, choice?: number) =>
-    verdict ? { verdict, sign: one.kind === "decision" && verdict === "pass" ? String(choice ?? 1) : sign(verdict) } : undefined
+    verdict
+      ? {
+          verdict,
+          sign:
+            verdict !== "pass"
+              ? sign(verdict)
+              : one.kind === "decision"
+                ? String(choice ?? 1)
+                : passesPart(one)
+                  ? "◐"
+                  : sign(verdict),
+        }
+      : undefined
 
   const tiles = () =>
     items().map((one, at) => ({
@@ -1568,10 +1608,19 @@ export function DialogReview(props: {
   const about = () => {
     const shown = round()
     const one = item()
-    if (one?.judged)
-      return `${one.judged.answer === "pass" ? "Passed" : one.judged.answer === "deny" ? "Denied" : "Dismissed"} by ${one.judged.by}`
+    if (one?.judged) {
+      const part = one.judged.answer === "pass" && one.toJudge?.scope === "part"
+      return `${judgedWords(one, 40)}${part ? " ·" : ""} by ${one.judged.by}`
+    }
     return shown ? `sent${shown.by ? ` by ${shown.by}` : ""}, ${ago(shown.opened, now())}` : ""
   }
+  /** What its reviewer answered, a pass with what it covers. */
+  const judgedWords = (one: PacerReviewItem, width?: number) =>
+    one.judged?.answer === "pass"
+      ? `Passed${coveredBy(one, width)}`
+      : one.judged?.answer === "deny"
+        ? "Denied"
+        : "Dismissed"
 
   const paneMarks = (pane: Pane) =>
     visible(pane).map((one) => ({
@@ -1618,6 +1667,7 @@ export function DialogReview(props: {
   const longer = createMemo(() => {
     const decided = decision()
     if (decided) return decided.last > 0
+    if (asking()?.longer) return true
     return PANES.some((pane) => {
       const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
       return words !== undefined && wordsLonger(words, panes()[pane], layout().words)
@@ -1628,10 +1678,10 @@ export function DialogReview(props: {
     if (item()?.kind === "decision") return decision()!.last
     if (!opened()) return 0
     return Math.max(
-      0,
+      asking(0)?.last ?? 0,
       ...PANES.map((pane) => {
         const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
-        return words ? wordsWhole(words, panes()[pane], layout().inner.height - 1, 0).last : 0
+        return words ? wordsWhole(words, panes()[pane], paneRows() - 1, 0).last : 0
       }),
     )
   })
@@ -1678,7 +1728,7 @@ export function DialogReview(props: {
               text={bytes() instanceof Uint8Array ? new TextDecoder().decode(bytes() as Uint8Array) : undefined}
               failed={bytes() === "failed"}
               columns={paneProps.width}
-              rows={layout().inner.height}
+              rows={paneRows()}
               marks={paneMarks(textPane()).map((mark) => {
                 const note = noteOf(mark.id)!
                 return { ...mark, line: note.line!, to: note.to ?? note.line! }
@@ -1703,7 +1753,7 @@ export function DialogReview(props: {
             file={picture()!}
             bytes={bytes()}
             columns={paneProps.width}
-            rows={layout().inner.height}
+            rows={paneRows()}
             zoom={zoom()}
             place={place()}
             clock={store.clock}
@@ -1803,35 +1853,41 @@ export function DialogReview(props: {
                 borderColor={theme.border.base}
                 title={notice().frame}
                 titleColor={theme.text.feedback.info.base}
-                flexDirection="row"
               >
-                <Show
-                  when={item()}
-                  fallback={
-                    <Show
-                      when={noted()}
-                      fallback={
-                        <box flexGrow={1} padding={1}>
-                          <text fg={theme.text.base} wrapMode="word">
-                            {review()!.summary ?? "Nothing handed in for review."}
-                          </text>
-                        </box>
-                      }
-                    >
-                      <NotePane review={review()!} now={now()} onScroll={(scroll) => scrolls.set("text", scroll)} />
-                    </Show>
-                  }
-                >
-                  <Show when={panes().result > 0}>
-                    <PaneOf side="result" width={panes().result} />
-                  </Show>
-                  <Show when={panes().result > 0 && panes().compare > 0}>
-                    <box width={1} height={layout().inner.height} flexShrink={0} border={["left"]} borderColor={theme.border.base} />
-                  </Show>
-                  <Show when={panes().compare > 0}>
-                    <PaneOf side="compare" width={panes().compare} />
-                  </Show>
+                <Show when={asking(opened() ? down() : undefined)}>
+                  {(asked) => (
+                    <AskedBlock asked={asked()} rows={askedRows()} width={layout().inner.width} opened={wordsOpened} />
+                  )}
                 </Show>
+                <box flexGrow={1} flexDirection="row">
+                  <Show
+                    when={item()}
+                    fallback={
+                      <Show
+                        when={noted()}
+                        fallback={
+                          <box flexGrow={1} padding={1}>
+                            <text fg={theme.text.base} wrapMode="word">
+                              {review()!.summary ?? "Nothing handed in for review."}
+                            </text>
+                          </box>
+                        }
+                      >
+                        <NotePane review={review()!} now={now()} onScroll={(scroll) => scrolls.set("text", scroll)} />
+                      </Show>
+                    }
+                  >
+                    <Show when={panes().result > 0}>
+                      <PaneOf side="result" width={panes().result} />
+                    </Show>
+                    <Show when={panes().result > 0 && panes().compare > 0}>
+                      <box width={1} height={paneRows()} flexShrink={0} border={["left"]} borderColor={theme.border.base} />
+                    </Show>
+                    <Show when={panes().compare > 0}>
+                      <PaneOf side="compare" width={panes().compare} />
+                    </Show>
+                  </Show>
+                </box>
               </box>
               <box height={BAR} flexShrink={0}>
                 <StripLine
@@ -1839,6 +1895,7 @@ export function DialogReview(props: {
                   whole={layout().width - layout().bar.row.left}
                   name={item()?.name ?? ""}
                   about={about()}
+                  brief={(width) => (item() ? judgedWords(item()!, Math.max(1, width - "Passed for: ".length)) : "")}
                   judged={item()?.judged?.answer}
                   refusal={refusal()}
                   dropped={dropped() && !draft()}
@@ -1852,7 +1909,13 @@ export function DialogReview(props: {
                     place={layout().bar.count}
                     at={Math.min(index() + 1, items().length)}
                     of={items().length}
-                    words={ended() ? [ended()!] : countWords(items(), answered(), layout().bar.count.width)}
+                    words={
+                      ended()
+                        ? ended() === "passed"
+                          ? coveredLines(covered())
+                          : [ended()!]
+                        : countWords(items(), answered(), layout().bar.count.width)
+                    }
                   />
                   <Strip
                     place={layout().bar.row}

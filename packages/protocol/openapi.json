@@ -21934,7 +21934,7 @@
                   },
                   "items": {
                     "type": "array",
-                    "description": "The items as the task tool takes them, each file as `{sha256, name}`: `{picture, compare, comment, compareComment, key, tags}`, `{text, comment, key, tags}`, …"
+                    "description": "The items as the task tool takes them, each file as `{sha256, name}`: `{picture, compare, toJudge, comment, compareComment, key, tags}`, `{text, toJudge, comment, key, tags}`, …"
                   },
                   "session": {
                     "anyOf": [
@@ -38017,6 +38017,12 @@
           "name": {
             "type": "string"
           },
+          "toJudge": {
+            "$ref": "#/components/schemas/Pacer.ReviewToJudge"
+          },
+          "complete": {
+            "type": "boolean"
+          },
           "comment": {
             "type": "string"
           },
@@ -38438,6 +38444,20 @@
           }
         },
         "required": ["id", "title", "state"],
+        "additionalProperties": false
+      },
+      "Pacer.ReviewToJudge": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": ["everything", "part", "not_written"]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": ["scope"],
         "additionalProperties": false
       },
       "Pacer.ReviewVerdict": {

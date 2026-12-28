@@ -60,13 +60,15 @@ export interface Interface {
    * ({@link refusedText}), naming the pictures it should hand in as items, how, and the way out; or, sent again right
    * after that refusal, with a note that tells its lead it went without them ({@link wentWithout}). Undefined when it
    * goes as written: a lead's, one with items or that hands nothing in, on a server without review items, one of a chat
-   * on a step where steps take no items, or when its task or step cannot be read (logged). Never fails.
+   * on a step where steps take no items, or when its task or step cannot be read (logged). `asks`: whether the chat's
+   * tool takes what to judge of each item, which the refusal then asks for. Never fails.
    */
   readonly check: (
     session: SessionSchema.Info,
     agent: string,
     input: unknown,
     call: string,
+    asks: boolean,
   ) => Effect.Effect<Check | undefined>
 }
 
@@ -151,6 +153,7 @@ const layer = Layer.effect(
       agent: string,
       input: unknown,
       call: string,
+      asks: boolean,
     ) {
       if (session.parentID === undefined || !isRecord(input) || typeof input.id !== "string") return undefined
       const id = input.id
@@ -212,7 +215,7 @@ const layer = Layer.effect(
       if (pictures.length === 0) return undefined
       if (sentAgain(calls, call, input)) return wentWithout(typeof input.note === "string" ? input.note : "", pictures)
       const ask = step !== undefined ? "first" : kind === "step" && input.state === "done" ? "review" : "again"
-      return { refused: refusedText(kind, own, ask, pictures), metadata: OFFERED }
+      return { refused: refusedText(kind, own, ask, pictures, asks), metadata: OFFERED }
     })
 
     return Service.of({ check })
@@ -236,10 +239,13 @@ export function refusedText(
   id: string,
   ask: "again" | "review" | "first",
   pictures: ReadonlyArray<string>,
+  asks: boolean,
 ) {
   const more = pictures.length - NAMED
   const named = `${pictures.slice(0, NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`
-  const how = "each {picture, comment} saying what it shows and what to judge"
+  const how = asks
+    ? 'each {picture, toJudge, comment}: toJudge "everything" or exactly the part to judge, comment what it shows'
+    : "each {picture, comment} saying what it shows and what to judge"
   return [
     `since ${kind} ${id} went active you looked at pictures changed after that: ${named}.`,
     "Work that made pictures goes to review with them as items:",

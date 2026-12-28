@@ -991,8 +991,14 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
               Flag.withDescription("A finished text's file (.md, .txt), instead of --picture"),
               Flag.optional,
             ),
+            toJudge: Flag.String("to-judge").pipe(
+              Flag.withDescription(
+                "What to judge of it: the word everything, or exactly which part, in plain words; a pass counts for that alone",
+              ),
+              Flag.optional,
+            ),
             comment: Flag.String("comment").pipe(
-              Flag.withDescription("What it shows and what to judge, in plain words"),
+              Flag.withDescription("What it shows, in plain words"),
               Flag.optional,
             ),
             compareComment: Flag.String("compare-comment").pipe(

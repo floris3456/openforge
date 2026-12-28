@@ -653,6 +653,8 @@ export type PacerReviewWaiting = {
 
 export type PacerReviewTask = { id: string; title: string; state: string; parent?: { id: string; title: string } }
 
+export type PacerReviewToJudge = { scope: "everything" | "part" | "not_written"; text?: string }
+
 export type PacerReviewAnswer = "pass" | "deny" | "dismiss"
 
 export type PacerReviewFile = { sha256: string; mime: string; width?: number; height?: number; lines?: number }
@@ -1653,6 +1655,8 @@ export type PacerReviewItem = {
   place?: number
   kind: "picture" | "text" | "decision"
   name: string
+  toJudge?: PacerReviewToJudge
+  complete?: boolean
   comment?: string
   verdict?: PacerReviewAnswer
   choice?: number

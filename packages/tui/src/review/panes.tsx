@@ -371,7 +371,7 @@ export type Opened = {
 }
 
 /** What the pointer does on words that can be opened, and nothing of it on what lies under them. */
-const onWords = (opened: Opened) => ({
+export const onWords = (opened: Opened) => ({
   onMouseDown: (event: MouseEvent) => event.stopPropagation(),
   onMouseUp: (event: MouseEvent) => {
     event.stopPropagation()

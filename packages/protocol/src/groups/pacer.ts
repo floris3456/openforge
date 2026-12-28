@@ -421,7 +421,7 @@ const InspectEndpoints = [
       ),
       items: Schema.Array(Schema.Unknown).annotate({
         description:
-          "The items as the task tool takes them, each file as `{sha256, name}`: `{picture, compare, comment, compareComment, key, tags}`, `{text, comment, key, tags}`, …",
+          "The items as the task tool takes them, each file as `{sha256, name}`: `{picture, compare, toJudge, comment, compareComment, key, tags}`, `{text, toJudge, comment, key, tags}`, …",
       }),
       ...from,
     }),

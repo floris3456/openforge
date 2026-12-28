@@ -227,6 +227,23 @@ const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
   "base64",
 )
+/** The server's answers, the task tool's items in its list taking `toJudge`. */
+const judgedList = async (request: Parameters<typeof server.pass>[0]) => {
+  const response = await server.pass(request)
+  if (request.method !== "GET" || request.path !== "/pacer/v1/tools") return response
+  const entry = { type: "object", properties: { picture: { type: "string" }, toJudge: { type: "string" } } }
+  const items = { anyOf: [{ type: "array", items: { anyOf: [{ type: "string" }, entry] } }, { type: "null" }] }
+  const body = (await response.json()) as {
+    tools: Record<string, { name?: string; input_schema?: { properties?: object } }[]>
+  }
+  body.tools.claude = body.tools.claude!.map((tool) =>
+    tool.name === "task"
+      ? { ...tool, input_schema: { ...tool.input_schema, properties: { ...tool.input_schema?.properties, items } } }
+      : tool,
+  )
+  return Response.json(body)
+}
+
 /** How long before the test the chat began. */
 const STARTED = 60_000
 
@@ -246,6 +263,8 @@ const setup = Effect.fnUntraced(function* (
     readonly catalog?: PacerModels.Catalog
     /** The server's `tools.task_codemode`: `task` runs in Code Mode, as its capabilities and its list say. */
     readonly codemode?: boolean
+    /** The server's task tool takes `toJudge` on an item, as its schema says. */
+    readonly judged?: boolean
   } = {},
 ) {
   Effect.runSync(
@@ -259,6 +278,7 @@ const setup = Effect.fnUntraced(function* (
   server.reset()
   // The list's meta says it too, or a list read would learn `task` back as a direct tool.
   if (input.codemode) server.control.answer = codeModeList(server, ["task"])
+  if (input.judged) server.control.answer = judgedList
   const { db } = yield* Database.Service
   const agents = yield* Agent.Service
   yield* agents.transform((editor) => {
@@ -442,6 +462,28 @@ describe("a helper's hand-in", () => {
       expect(h.sent()).toHaveLength(1)
       expect(h.sent()[0]!.body).toMatchObject({ id: h.task, state: "review" })
       expect(yield* h.state(h.task)).toBe("review")
+    }),
+  )
+
+  // The workspace's task gncx2d9r4kfy: where the task tool takes what to judge, a hand-in as this asks for it goes through.
+  it.live("is asked for what to judge of each picture where the task tool takes it", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ judged: true })
+      const front = made("front.png")
+      yield* h.llm.push(
+        TestLLM.toolCall("call-read", "read", { path: front }),
+        TestLLM.toolCall("call-review", "task", { id: h.task, state: "review" }),
+        TestLLM.text("Refused.", "after"),
+      )
+      yield* h.prompt("draw the counter")
+      const asked =
+        'each {picture, toJudge, comment}: toJudge "everything" or exactly the part to judge, comment what it shows'
+      expect((yield* h.results()).at(-1)).toEqual({
+        name: "task",
+        status: "error",
+        error: onTask(h.task, front).replace(how, asked),
+      })
+      expect(h.sent()).toHaveLength(0)
     }),
   )
 

@@ -6,6 +6,7 @@ import { useLocation } from "../context/location"
 import { modelPreferenceKey } from "../model-preference"
 import { DialogSelect } from "../ui/dialog-select"
 import { FavoriteMarker, ModelDetail, isFreeModel, prioritizeFavorites } from "./model-options"
+import { foundByID, sharedNameIDs } from "./model-id"
 
 /** Model picker for users without a connected provider, under the "new-designs" experiment. */
 export function DialogFreeModels(props: {
@@ -24,24 +25,28 @@ export function DialogFreeModels(props: {
     local.model.favorite().some((item) => item.providerID === value.providerID && item.modelID === value.modelID)
 
   const options = createMemo(() => {
-    const all = (data.location.model.list(location.ref) ?? [])
-      .filter((model) => model.status !== "deprecated" && isFreeModel(model))
-      .map((model) => {
-        const value = { providerID: model.providerID, modelID: model.id }
-        return {
-          value,
-          title: model.name,
-          footer: isFavorite(value) ? <FavoriteMarker /> : undefined,
-          detail: () => <ModelDetail model={model} price={false} />,
-          onSelect: () => props.onSelect(model.providerID, model.id),
-        }
-      })
+    const free = (data.location.model.list(location.ref) ?? []).filter(
+      (model) => model.status !== "deprecated" && isFreeModel(model),
+    )
+    // openforge: no provider is shown here, so models of two providers that share a name look the same too.
+    const sharedIDs = sharedNameIDs(free, () => "")
+    const all = free.map((model) => {
+      const value = { providerID: model.providerID, modelID: model.id }
+      return {
+        value,
+        title: model.name,
+        details: sharedIDs.get(modelPreferenceKey(value)), // openforge
+        footer: isFavorite(value) ? <FavoriteMarker /> : undefined,
+        detail: () => <ModelDetail model={model} price={false} />,
+        onSelect: () => props.onSelect(model.providerID, model.id),
+      }
+    })
     const needle = query().trim()
-    if (needle)
-      return prioritizeFavorites(
-        fuzzysort.go(needle, all, { key: "title" }).map((item) => item.obj),
-        favoritePriority,
-      )
+    if (needle) {
+      const named = fuzzysort.go(needle, all, { key: "title" }).map((item) => item.obj)
+      // openforge: what only the ID finds comes after every match by name.
+      return [named, foundByID(all, needle, named)].flatMap((found) => prioritizeFavorites(found, favoritePriority))
+    }
     // Favorites first, then most recently used, then the server's order.
     const rank = (option: (typeof all)[number]) => recentRank.get(modelPreferenceKey(option.value)) ?? Infinity
     return prioritizeFavorites(

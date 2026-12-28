@@ -2663,7 +2663,8 @@ describe("what to judge", () => {
       grounds.push(ground(setup, "What to judge"))
       setup.app.mockInput.pressArrow("right")
       expect(await setup.frame((frame) => frame.includes("Result · view-3.png"))).toContain(" What to judge  Not written")
-      expect(grounds[0]).not.toBe(grounds[1])
+      grounds.push(ground(setup, "What to judge"))
+      expect(new Set(grounds).size).toBe(3)
     })
 
   test("it stays with the comparison alone on show, with the texts hidden, and over a text", async () => {

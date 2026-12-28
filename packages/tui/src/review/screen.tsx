@@ -864,7 +864,7 @@ export function DialogReview(props: {
   // What to judge of the item on show, over both its panes; the panes have the rows under it, opened or not.
   const askedMost = (open: boolean) => {
     const { height } = layout().inner
-    return open ? Math.floor(height / 2) : Math.max(2, Math.floor(height / 4) - 1)
+    return open ? Math.floor(height / 2) : Math.max(2, Math.floor(height / 4))
   }
   const asking = (from?: number) => {
     const shown = item()

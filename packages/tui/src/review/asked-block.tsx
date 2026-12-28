@@ -12,12 +12,14 @@ export function AskedBlock(props: {
   readonly opened: Opened
 }) {
   const theme = useTheme().surface("dialog")
-  const chip = (): RGBA | undefined =>
-    props.asked.look === "part"
-      ? theme.text.feedback.warning.base
-      : props.asked.look === "passed"
-        ? theme.text.feedback.success.base
-        : undefined
+  // Always a filled one, so that the block is known by it: each look a ground of its own.
+  const chip = (): RGBA =>
+    ({
+      everything: theme.text.base,
+      part: theme.text.feedback.warning.base,
+      none: theme.text.muted,
+      passed: theme.text.feedback.success.base,
+    })[props.asked.look]
   const fg = () => (props.asked.look === "none" ? theme.text.muted : theme.text.base)
   return (
     <box height={props.rows} width={props.width} flexShrink={0} zIndex={1}>
@@ -41,7 +43,7 @@ export function AskedBlock(props: {
                 <Show when={at === 0}>
                   <span
                     style={{
-                      fg: chip() ? theme.background.base : fg(),
+                      fg: theme.background.base,
                       bg: chip(),
                       attributes: props.asked.look === "none" ? undefined : TextAttributes.BOLD,
                     }}

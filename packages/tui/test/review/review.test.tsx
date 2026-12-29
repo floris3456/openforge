@@ -279,7 +279,7 @@ describe("the review screen", () => {
               name: "walk.mp4",
               file: { ...item.file!, mime: "video/mp4", clip: { kind: "video", ms: 65_000 } },
               compare: { ...item.compare!, mime: "audio/mpeg", clip: { kind: "sound", ms: 5240 } },
-              compareName: "voice.mp3",
+              compareName: `${"voice-".repeat(20)}.mp3`,
             },
           ],
           notes: [{ id: "n1", item: 1, pane: "result", text: "too fast", by: "Main", where: "at 0:02.46 (frame 61)" }],
@@ -288,7 +288,8 @@ describe("the review screen", () => {
     }
     openReview(setup.dialog, { sessionID: CHAT, task: TASK })
     const frame = await setup.frame((frame) => frame.includes("walk.mp4 ▶ 1:05") && !frame.includes("Loading"))
-    expect(frame).toContain("voice.mp3 ♪ 0:05.2")
+    // However long the name is.
+    expect(frame).toMatch(/Compared with · voice-\S*… ♪ 0:05\.2/)
     expect(frame).toContain("Main: at 0:02.46 (frame 61): too fast")
   })
 

@@ -1327,15 +1327,17 @@ export function DialogReview(props: {
   function wordsFor(shown: PacerReviewItem, pane: "result" | "compare"): Words {
     const file = pane === "compare" ? shown.compare : shown.file
     const size = sizeWords(file)
+    // A video's or a sound file's sign and length stay behind a name that is cut.
+    const named = (name: string) => (file?.clip ? { title: name, end: size } : { title: `${name}${size}` })
     if (pane === "compare")
       return {
-        title: `Compared with · ${shown.compareName ?? "comparison"}${size}`,
+        ...named(`Compared with · ${shown.compareName ?? "comparison"}`),
         ...(shown.compare && single() !== "compare" ? { key: "F" } : {}),
         lines: shown.compareComment ? [shown.compareComment] : [],
       }
     const onWhole = notes().filter((note) => note.item === shown.n && !placed(note) && (agents() || !note.by))
     return {
-      title: `${shown.kind === "text" ? "Text" : "Result"} · ${shown.name}${size}`,
+      ...named(`${shown.kind === "text" ? "Text" : "Result"} · ${shown.name}`),
       ...(shown.compare ? { key: "F" } : {}),
       lines: [
         ...(shown.comment ? [shown.comment] : []),

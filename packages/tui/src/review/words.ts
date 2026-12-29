@@ -4,8 +4,19 @@ import { firstWords } from "./notes"
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version): the words over a pane's top
 // left, as plain functions, for the pane that draws them and the layout that leaves a picture room below them.
 
-/** What shows over a pane's top left: its name and the agent's words on it; T hides it. */
-export type Words = { readonly title: string; readonly key?: string; readonly lines: readonly string[] }
+/** What shows over a pane's top left: its name, what stays behind it however long it is, and the agent's words on it; T hides it. */
+export type Words = {
+  readonly title: string
+  readonly end?: string
+  readonly key?: string
+  readonly lines: readonly string[]
+}
+
+/** The name over a pane `width` columns wide, cut where it is too long. */
+export function titleWords(words: Words, width: number) {
+  const end = words.end ?? ""
+  return firstWords(words.title, wordsRoom(width) - (words.key ? 4 : 0) - end.length) + end
+}
 
 /** What a file is beside its name: a picture's size, a text's lines, and a video's or a sound file's sign and length. */
 export function sizeWords(file: PacerReviewFile | undefined) {
@@ -67,8 +78,7 @@ export function paged(all: readonly string[], rows: number, from: number) {
 
 /** The cells the words over a pane `width` columns wide cover from its top left, their padding included. */
 export function wordsSize(words: Words, width: number, most: number) {
-  const title =
-    firstWords(words.title, wordsRoom(width) - (words.key ? 4 : 0)).length + (words.key ? words.key.length + 2 : 0)
+  const title = titleWords(words, width).length + (words.key ? words.key.length + 2 : 0)
   const lines = wordsLines(words, width, most)
   return { width: Math.max(title, ...lines.map((line) => line.length)) + 1, height: 1 + lines.length }
 }

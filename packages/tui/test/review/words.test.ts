@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { clock, decisionView, sizeWords, wordsLines, wordsLonger, wordsRoom, wordsSize, wordsWhole } from "../../src/review/words"
+import {
+  clock,
+  decisionView,
+  sizeWords,
+  titleWords,
+  wordsLines,
+  wordsLonger,
+  wordsRoom,
+  wordsSize,
+  wordsWhole,
+} from "../../src/review/words"
 
 // The words over a review's pane: a few lines, and all of them once opened, so that none is out of reach.
 
@@ -18,6 +28,16 @@ describe("the words over a pane", () => {
     expect(short[3]).toBe(`↓ ${all.length - 3} more lines`)
     expect(wordsSize(words(LONG), 61, 4).height).toBe(5)
     expect(wordsLonger(words(LONG), 61, 4)).toBe(true)
+  })
+
+  test("a name too long for its pane is cut, and what stands at its end stays", () => {
+    const long = { title: `Result · ${"walk-".repeat(20)}.mp4`, end: " ▶ 0:07.1", key: "F", lines: [] }
+    for (const width of [30, 61, 123]) {
+      expect(titleWords(long, width)).toMatch(/^Result · walk-.*… ▶ 0:07\.1$/)
+      expect(titleWords(long, width)).toHaveLength(wordsRoom(width) - 4)
+      expect(wordsSize(long, width, 4).width).toBe(wordsRoom(width))
+    }
+    expect(titleWords({ title: "Result · walk.mp4", end: " ▶ 0:07.1", lines: [] }, 61)).toBe("Result · walk.mp4 ▶ 0:07.1")
   })
 
   test("a text of just its lines shows whole", () => {

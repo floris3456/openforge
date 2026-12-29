@@ -21,8 +21,8 @@ import {
   textColumns,
   textLines,
   wordsLines,
+  titleWords,
   wordsLonger,
-  wordsRoom,
   wordsSize,
   wordsWhole,
   type DecisionRow,
@@ -396,7 +396,6 @@ export function WordsOver(props: {
   readonly opened: Opened
 }) {
   const theme = useTheme().surface("dialog")
-  const room = () => wordsRoom(props.width)
   const longer = createMemo(() => wordsLonger(props.words, props.width, props.most))
   const lines = () =>
     longer() && props.opened.open
@@ -414,7 +413,7 @@ export function WordsOver(props: {
       {...(longer() ? onWords(props.opened) : {})}
     >
       <text fg={theme.text.base} attributes={TextAttributes.BOLD} wrapMode="none" selectable={false}>
-        {firstWords(props.words.title, room() - (props.words.key ? 4 : 0))}
+        {titleWords(props.words, props.width)}
         <Show when={props.words.key}>
           {(key) => <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}>{` ${key()} `}</span>}
         </Show>

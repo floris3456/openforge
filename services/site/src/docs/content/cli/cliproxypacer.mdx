@@ -1,18 +1,16 @@
 ---
 title: "CLIProxyPacer"
-description: "What the TUI shows for CLIProxyPacer: the cache timer, the usage meters, the chat's requests, cache notices, its settings, switches and summaries."
+description: "What the TUI shows for CLIProxyPacer: the cache timer, the usage meters, cache notices, its settings, switches and summaries."
 ---
 
-A chat on the [CLIProxyPacer provider](/providers#cliproxypacer) gets four extras in the TUI: a cache item in the
-toolbar, a **Usage** section in the sidebar, a **Requests** tab in the footer, and three switches. Every TUI also
+A chat on the [CLIProxyPacer provider](/providers#cliproxypacer) gets three extras in the TUI: a cache item
+under the prompt, a **Usage** section in the sidebar, and three switches. Every TUI also
 shows [cache notices](#cache-notices), whatever chat it shows, and **Settings** gets a [CLIProxyPacer](#settings)
 section. Without CLIProxyPacer set up, none of these shows.
 
-- The **Requests** tab shows for a chat that used CLIProxyPacer: its model is one of CLIProxyPacer's, or one of its
-  steps went through CLIProxyPacer.
 - The cache item and the switches show only while the chat's model is one of CLIProxyPacer's: the model selected for
   it, else the one its last reply came from. The **Usage** section shows while the model picked in the prompt is one of
-  CLIProxyPacer's. A chat moved to another provider keeps its **Requests** tab.
+  CLIProxyPacer's.
 
 ```text
 warm 23:41
@@ -41,7 +39,6 @@ cache goes cold if nothing more is sent, including the pings CLIProxyPacer still
 - While CLIProxyPacer is unreachable the item keeps its last text, greyed, with the time it is from:
   `warm 12:05 · as of 14:02`. It stops counting until CLIProxyPacer answers again.
 - In a narrow window the shortcuts go first, then the context and cost; the cache item goes last.
-- Click it to open the footer at the **Requests** tab.
 
 ## Sidebar
 
@@ -71,7 +68,7 @@ to its reset at its end.
 ### Groups and rows
 
 - Accounts are grouped by provider and plan, as the provider names the plan (`Claude Ultra`, `Antigravity Google AI
-  Pro`), else as CLIProxyPacer names its plan ID (`Command Code GOAT`); accounts without a plan come last.
+Pro`), else as CLIProxyPacer names its plan ID (`Command Code GOAT`); accounts without a plan come last.
 - One row per account, without its name, in the same place every time. Every other row is a shade quieter, so strips
   on rows next to each other stay apart.
 - Each window's label (`5h`, `7d`, `fable 7d`) sits over its strip's time: on the group's line when the name leaves
@@ -82,13 +79,13 @@ to its reset at its end.
 
 ### Strips
 
-| It shows | When |
-| --- | --- |
-| `62%` | the percent left, rounded down; `<1%` for a sliver, `?` when CLIProxyPacer doesn't know |
-| `2h 10m`, `47m`, `6d 23h` | the time to the reset; one unit (`2h`) when three windows share a line |
-| `~6d 23h` | CLIProxyPacer estimates the reset |
-| `idle` | the window starts with the next request |
-| `now` | the reset has passed with no reading since |
+| It shows                  | When                                                                                    |
+| ------------------------- | --------------------------------------------------------------------------------------- |
+| `62%`                     | the percent left, rounded down; `<1%` for a sliver, `?` when CLIProxyPacer doesn't know |
+| `2h 10m`, `47m`, `6d 23h` | the time to the reset; one unit (`2h`) when three windows share a line                  |
+| `~6d 23h`                 | CLIProxyPacer estimates the reset                                                       |
+| `idle`                    | the window starts with the next request                                                 |
+| `now`                     | the reset has passed with no reading since                                              |
 
 - The strip is green above 20% left, yellow at 20% or less and red at 10% or less; grey while the reading isn't
   current (past its reset, or older than an hour, when CLIProxyPacer stops counting on it).
@@ -120,64 +117,6 @@ Usage             ● last used  › next
 - It polls nothing: the meters come with CLIProxyPacer's change stream, as they are read. A chat's view is read once
   more on its first step, to mark the account in use.
 
-## Requests tab
-
-The **Requests** tab lists the chat's requests at CLIProxyPacer, with its subagents', newest at the top. Press **↓**
-from the prompt to open the footer, then **←/→** to reach the tab after **Terminals**, or click the toolbar's cache
-item. Opening a [cache notice](#cache-notices) opens it too.
-
-```text
-time      kind        model               account       read/write    verdict                              cost
-14:02:13  step        claude-sonnet-5-5   claude-max-2  48.2K/1.0K    hit                               $0.0312
-14:01:40  explore     claude-haiku-5-5    claude-max-2  0/12.5K       miss · prefix-changed · tools[0]  $0.0451
-14:00:02  title       claude-haiku-5-5    claude-max-2  0/0                                             $0.0004
-```
-
-- **kind** is `step`, the agent of a subagent's step, `ping`, `title`, `compaction` (a summary) or `search`, a call of
-  one of CLIProxyPacer's [web tools](#web-tools): its model is the tool, its account the service's key.
-- **read/write** are the tokens read from and written to the prompt cache.
-- **verdict** is CLIProxyPacer's cache verdict. A miss shows its cause and the part of the prompt that changed, as a
-  warning; a failed or refused request shows as an error.
-- The columns are as wide as their values need, so a value is cut only when the line has no room left. They keep their
-  widths while the tab stays open; a longer value that arrives meanwhile is cut until you open the tab again or resize
-  the window.
-- In a narrow window the model goes first, then the account, then read/write.
-- With the newest row selected, a new request takes the selection, so the newest stays under the cursor. With any other
-  row selected, the selection stays on its request as new rows arrive at the top.
-- More rows are read as you near the end of the list.
-
-| Key                             | Does                                                                                                                                                                          |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **↑/↓**, **Page Up/Down**       | Move between requests; **↑** on the newest closes the footer.                                                                                                                 |
-| **Ctrl+A**                      | Shows only cache misses, or all requests again. The TUI remembers it until it exits, as it does the Subagents filter.                                                         |
-| **Enter**                       | Moves the chat to where the request ended: the end of that step's reply. A subagent's request opens the subagent's chat there; a ping or a title goes to the reply before it. |
-| **Ctrl+Enter** or **Alt+Enter** | Shows what changed in the request's prompt, in place of the list. The same key or **Esc** goes back to the same row.                                                          |
-| **?**                           | Opens the request's help as a popup: every column of the row in full, which a narrow window drops or cuts, and what they mean. **Esc** or **?** goes back to the same row.    |
-| **M**                           | [Mutes](#muted-models) the request's model of its provider: its provider's own cache losses raise no card. On a muted one it unmutes. It works in what changed too.           |
-
-What changed shows CLIProxyPacer's verdict and its cause, how many tokens were written to the cache again and what the
-miss cost, and the request it was compared with. Below that come the parts of the prompt that changed, are new, or only
-had their cache marker moved. It scrolls with **↑/↓**, and the footer grows to at most half the window. When
-CLIProxyPacer no longer keeps the prompt, it says `prompt no longer kept`. A `search` row has none: a web tool call
-sends no prompt, so what changed says so and reads nothing, and **Enter** on it goes to the chat's first step after the
-call.
-
-```text
-miss · prefix-changed · tools[0] changed
-12.5K tokens written again · the miss cost $0.0389
-compared with 1793911200-claude-max-2-7f3a of 14:00:02
-changed  tool       tools[0]  1.2K chars  read: Read a file from the local filesystem
-14 unchanged
-```
-
-**Inside tmux use Alt+Enter.** tmux passes a modified Enter on only with its `extended-keys` option; without it,
-Ctrl+Enter can arrive as a plain Enter, which moves the chat to the request instead. Alt+Enter gets through. In macOS
-Terminal it needs **Use Option as Meta key** in the profile's keyboard settings.
-
-The tab says why it is empty: `No requests yet`, `No cache misses yet`, `CLIProxyPacer unreachable · as of 14:02` above the last
-rows, greyed, or `This proxy has no pacer, so it keeps no request records`. It is hidden when CLIProxyPacer isn't set
-up or the chat never used it.
-
 ## Cache notices
 
 When a step or a summary of one of your chats misses CLIProxyPacer's prompt cache, or reuses only part of it, for a
@@ -187,29 +126,47 @@ was lost, in which chat, and why.
 ```text
 Cache miss · 152K tokens not reused        3 min ago ×
 Fix the login flow · build · claude-sonnet-5-5
-prefix-changed · tools[0]
+openforge changed the tools.
 ```
 
 - The first line says `Cache miss` with a red edge or `Partial cache reuse` with a yellow one, the tokens not reused
   when CLIProxyPacer counts them, the card's age (`just now`, `3 min ago`) and `×`.
 - The second names the chat, its agent and its model; a subagent's card names the subagent's chat.
-- The third is the cause, as the **Requests** tab says it, or `unknown cause` when CLIProxyPacer gives none.
+- The third says why, in a sentence.
 - At most 4 cards show, fewer in a short terminal, then `+2 more cache notices`. While a dialog is open they wait
   behind it.
 
-| To                 | Do                                                                                                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Open a card        | Click it, or press `<leader>o` for the newest. The TUI goes to the chat that sent the request, opens its **Requests** tab on that request and shows what changed in it. |
-| Dismiss a card     | Click its `×`. An opened card is dismissed too.                                                                                                                         |
-| Dismiss every card | **Dismiss cache notices** in the command palette (**Ctrl+P**). It has no key until you bind `pacer.notices.dismiss`.                                                    |
+| To                 | Do                                                                                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Open a card        | Click it, or press `<leader>o` for the newest. The TUI goes to the chat that sent the request and shows over it [what was lost](#what-an-opened-card-shows). |
+| Dismiss a card     | Click its `×`. An opened card is dismissed too.                                                                                                              |
+| Dismiss every card | **Dismiss cache notices** in the command palette (**Ctrl+P**). It has no key until you bind `pacer.notices.dismiss`.                                         |
+
+### What an opened card shows
+
+Why the cache was lost, how many tokens were written to it again and what that cost, and the request it was compared
+with. Below that come the parts of the prompt that changed, are new, or only had their cache marker moved. When
+CLIProxyPacer no longer keeps the prompt, it says so.
+
+```text
+Cache miss · 12K tokens not reused                        esc
+Fix the login flow · build · claude-sonnet-5-5
+Cache miss. openforge changed the tools.
+12.5K tokens written again · the miss cost $0.0389
+compared with 1793911200-claude-max-2-7f3a of 14:00:02
+
+changed  tool       tools[0]  1.2K chars  read: Read a file from the local filesystem
+14 unchanged
+```
+
+It scrolls with **↑/↓** and **Page Up/Down**. **M** [mutes](#muted-models) the model, and **Esc** closes it.
 
 What raises a card, and its limits:
 
 - Only steps and summaries raise one, a subagent's included: pings, titles and web tool calls don't.
 - The losses you can expect raise none: the cache went cold (CLIProxyPacer's cause `expired`; the toolbar says
-  `cache cold` then), or a summary replaced the prompt (`compaction`), as in the first step after a compaction. The
-  **Requests** tab still lists them, with their cause, such as `miss · expired`. Every other cause raises a card, and
-  so does a miss or partial reuse without one.
+  `cache cold` then), or a summary replaced the prompt (`compaction`), as in the first step after a compaction.
+  Every other cause raises a card, and so does a miss or partial reuse without one.
 - Only this service's chats: another client's requests on the same key raise none.
 - The background service keeps the cards in memory, the newest 50 of the last 2 hours. A restart of the service starts
   with none, and requests CLIProxyPacer received before it started raise none.
@@ -249,16 +206,15 @@ The provider read an older copy of the chat, from 02:01:32.
 CLIProxyPacer couldn't tell why: one prompt wasn't kept.
 ```
 
-| To                | Do                                                                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Mute a model      | Press **M** on one of its requests in the **Requests** tab, also in what changed, where an opened card lands. A toast says so. |
-| Unmute it         | **M** again on one of its requests, or **Enter** on it in **Settings › CLIProxyPacer › Muted models**.                         |
-| See what is muted | **Settings › CLIProxyPacer › Muted models**: the muted ones first, then every model CLIProxyPacer serves, under its provider.  |
+| To                | Do                                                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Mute a model      | Press **M** in one of its opened cards, or **Enter** on it in **Settings › CLIProxyPacer › Muted models**. A toast says so.   |
+| Unmute it         | **M** again in one of its opened cards, or **Enter** on it in **Settings › CLIProxyPacer › Muted models**.                    |
+| See what is muted | **Settings › CLIProxyPacer › Muted models**: the muted ones first, then every model CLIProxyPacer serves, under its provider. |
 
 - A muted model still raises a card for a loss openforge, CLIProxyPacer or the chat caused: a changed prompt, another
   account or model, a longer cache, CLIProxyPacer's layout or its summary request.
 - A model is muted for one provider: the same model through another provider still raises its cards.
-- The **Requests** tab still lists every request of a muted model, with its cause.
 - The list is this TUI's own, in `cli.json` ([`cliproxypacer.notices.muted`](/cli/config#cliproxypacer)).
 
 ## Settings

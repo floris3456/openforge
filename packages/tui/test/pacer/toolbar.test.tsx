@@ -78,7 +78,7 @@ describe("the cache item", () => {
       })
       if (shown) await setup.app.waitForFrame((frame) => frame.includes("warm 23:41"))
       else {
-        // Its first answer went through CPP: its view is read for the Requests tab, and the item still draws nothing.
+        // Its first answer went through CPP: its view is read, and the item still draws nothing.
         await until(() => fake.calls.some((call) => call.path === `chat/${CHAT}`), 5_000)
         await setup.settle()
         expect(line(setup)).not.toContain("warm")

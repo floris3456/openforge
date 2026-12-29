@@ -4616,7 +4616,7 @@ describe("PacerConnection cache notices", () => {
         "after=1&limit=500&from=0&totals=0",
         "request=1&limit=1&from=0&totals=0",
       ])
-      // At the time the Requests tab lists that request at.
+      // At the time CLIProxyPacer has that request at.
       h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { session_id: 7 }))
       const listed = yield* h.connection.requests(id, { filter: "all" })
       const copy = { id: "req-1", at: listed.items.find((item) => item.id === "req-1")!.at }

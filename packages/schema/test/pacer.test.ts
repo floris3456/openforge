@@ -243,9 +243,15 @@ describe("a miss's cause in words", () => {
     expect(words("summary-request")).toBe("CLIProxyPacer's summary request didn't match the cache.")
     expect(words("account-changed")).toBe("It went to another account, which had no cache of this chat.")
     expect(words("model-changed")).toBe("Another model ran in between; each model has its own cache.")
-    expect(words("lifetime-changed", { changedPart: "system[0]" })).toBe("The cache length was raised, so it was all written again.")
-    expect(words("prefix-changed", { changedPart: "system[1]" })).toBe("The system prompt changed since the step before.")
-    expect(words("server-layout", { changedPart: "messages[1]" })).toBe("CLIProxyPacer's layout of message 2 broke the cache.")
+    expect(words("lifetime-changed", { changedPart: "system[0]" })).toBe(
+      "The cache length was raised, so it was all written again.",
+    )
+    expect(words("prefix-changed", { changedPart: "system[1]" })).toBe(
+      "The system prompt changed since the step before.",
+    )
+    expect(words("server-layout", { changedPart: "messages[1]" })).toBe(
+      "CLIProxyPacer's layout of message 2 broke the cache.",
+    )
     expect(words("server-layout")).toBe("CLIProxyPacer's layout of the prompt broke the cache.")
     expect(words("provider")).toBe("Nothing sent changed; the provider didn't reuse its cache.")
     expect(words("unknown")).toBe("CLIProxyPacer couldn't tell why: one prompt wasn't kept.")
@@ -253,7 +259,9 @@ describe("a miss's cause in words", () => {
 
   test("a provider's miss names the older copy it read by that request's time", () => {
     const at = new Date(2026, 10, 19, 14, 2, 11).getTime()
-    expect(words("provider", { copy: { id: "req-0", at } })).toBe("The provider read an older copy of the chat, from 14:02:11.")
+    expect(words("provider", { copy: { id: "req-0", at } })).toBe(
+      "The provider read an older copy of the chat, from 14:02:11.",
+    )
     // Only a provider's miss reads a copy.
     expect(words("expired", { copy: { id: "req-0", at } })).toBe(words("expired"))
   })
@@ -279,7 +287,9 @@ describe("a miss's cause in words", () => {
     // A part without a cause is a part that changed.
     expect(words(undefined, { changedPart: "tools[0]" })).toEqual(words("prefix-changed", { changedPart: "tools[0]" }))
     expect(words("cache-evicted")).toBe("CLIProxyPacer gave the cause cache-evicted.")
-    expect(words("cache-evicted", { changedPart: "messages[2]" })).toBe("CLIProxyPacer gave the cause cache-evicted, at messages[2].")
+    expect(words("cache-evicted", { changedPart: "messages[2]" })).toBe(
+      "CLIProxyPacer gave the cause cache-evicted, at messages[2].",
+    )
     expect(words("constructor")).toBe("CLIProxyPacer gave the cause constructor.")
   })
 

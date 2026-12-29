@@ -14,7 +14,9 @@ import { ListTab, rowWeight } from "./list-tab"
 /** openforge: what waits for the person's review of this chat's work, while CLIProxyPacer serves reviews. */
 export function ReviewTab(props: { sessionID: string }) {
   const review = useReview()
-  return <Show when={review?.on() && review}>{(review) => <Reviews review={review()} sessionID={props.sessionID} />}</Show>
+  return (
+    <Show when={review?.on() && review}>{(review) => <Reviews review={review()} sessionID={props.sessionID} />}</Show>
+  )
 }
 
 function Reviews(props: { review: Review; sessionID: string }) {

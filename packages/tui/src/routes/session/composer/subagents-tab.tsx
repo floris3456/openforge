@@ -121,7 +121,8 @@ export function SubagentsTab(props: { sessionID: string }) {
    */
   function centre(index: number) {
     const entry = entries()[index]
-    if (entry) scroll?.scrollChildIntoView(rowID(entry.sessionID), { align: "start", inset: Math.floor(composer.rows() / 2) })
+    if (entry)
+      scroll?.scrollChildIntoView(rowID(entry.sessionID), { align: "start", inset: Math.floor(composer.rows() / 2) })
   }
 
   function scrollToIndex(index: number, center: boolean) {

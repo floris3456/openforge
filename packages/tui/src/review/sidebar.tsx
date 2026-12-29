@@ -20,9 +20,7 @@ function openNewest(dialog: DialogContext, review: Review, sessionID: string) {
 
 export function SidebarReview(props: { sessionID: string }) {
   const review = useReview()
-  return (
-    <Show when={review?.on() && review}>{(review) => <Line review={review()} sessionID={props.sessionID} />}</Show>
-  )
+  return <Show when={review?.on() && review}>{(review) => <Line review={review()} sessionID={props.sessionID} />}</Show>
 }
 
 function Line(props: { review: Review; sessionID: string }) {

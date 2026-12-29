@@ -128,9 +128,7 @@ export function ListTab<Entry extends { readonly id: string }>(props: {
                 height={1}
                 paddingLeft={1}
                 paddingRight={1}
-                backgroundColor={
-                  lit() ? theme.background.action.primary.focused : theme.background.action.primary.base
-                }
+                backgroundColor={lit() ? theme.background.action.primary.focused : theme.background.action.primary.base}
                 onMouseMove={() => moveTo(at())}
                 onMouseUp={() => props.open(entry)}
               >

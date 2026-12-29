@@ -922,13 +922,13 @@ export function Session(props: {
         const active = prompt()
         return Boolean(
           !sessionDisposed &&
-          route.sessionID === event.data.sessionID &&
-          active &&
-          active.current.text === expectedText &&
-          (active.current.files?.length ?? 0) === expectedFiles &&
-          (active.current.agents?.length ?? 0) === expectedAgents &&
-          (active.current.skills?.length ?? 0) === expectedSkills &&
-          active.current.pasted.length === expectedPasted,
+            route.sessionID === event.data.sessionID &&
+            active &&
+            active.current.text === expectedText &&
+            (active.current.files?.length ?? 0) === expectedFiles &&
+            (active.current.agents?.length ?? 0) === expectedAgents &&
+            (active.current.skills?.length ?? 0) === expectedSkills &&
+            active.current.pasted.length === expectedPasted,
         )
       }
       const canOpen = () =>

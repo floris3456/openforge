@@ -16,7 +16,10 @@ export type Reply = {
 }
 
 /** The labelled replies among `messages`, the newest first; none where `chat` says replies take no header. */
-export function labelled(messages: readonly SessionMessageInfo[], chat: { readonly top: boolean } | undefined): Reply[] {
+export function labelled(
+  messages: readonly SessionMessageInfo[],
+  chat: { readonly top: boolean } | undefined,
+): Reply[] {
   if (!chat) return []
   return messages
     .flatMap((message): Reply[] => {

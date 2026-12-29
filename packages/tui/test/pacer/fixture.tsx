@@ -356,9 +356,12 @@ export function pacerFake(input: { delay?: number } = {}) {
           return json({ _tag: "InvalidRequestError", message: fake.review.refuse, kind: "review" }, { status: 400 })
         const { withdrawn } = fake.review
         return json({
-          data: parts[5] === "verdict"
+          data:
+            parts[5] === "verdict"
               ? { state: "done", moved: true, ...(fake.review.ended === undefined ? {} : { round: fake.review.ended }) }
-              : withdrawn === undefined ? {} : { withdrawn },
+              : withdrawn === undefined
+                ? {}
+                : { withdrawn },
         })
       }
     }

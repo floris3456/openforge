@@ -74,8 +74,7 @@ async function app(input: { height?: number; waiting?: PacerReviewWaiting["items
       if (url.pathname === "/api/shell" && request.method === "GET")
         return json({ location: { directory }, data: shells })
       if (url.pathname === `/api/session/${CHAT}`) return json({ data: sessionInfo(CHAT, "cliproxypacer") })
-      if (url.pathname === `/api/session/${CHAT}/message`)
-        return json({ data: transcript.toReversed(), cursor: {} })
+      if (url.pathname === `/api/session/${CHAT}/message`) return json({ data: transcript.toReversed(), cursor: {} })
       if (url.pathname === `/api/session/${CHAT}/inbox` || url.pathname === `/api/session/${CHAT}/permission`)
         return json({ data: [] })
     },
@@ -193,10 +192,7 @@ test("the sidebar says how many reviews and questions are open and when the last
   expect(frame).not.toContain("Front cap")
 
   await setup.mockMouse.click(rowsOf(frame)[row("Questions")]!.indexOf("Questions") + 1, row("Questions"))
-  await waitForHighlightedFrame(
-    setup,
-    (frame) => frame.includes("Which name?") && !frame.includes("Last line of all"),
-  )
+  await waitForHighlightedFrame(setup, (frame) => frame.includes("Which name?") && !frame.includes("Last line of all"))
   await setup.mockMouse.click(rowsOf(frame)[row("Review")]!.indexOf("Review") + 1, row("Review"))
   // The newest one, with the other after it.
   await until(setup, "chat/ses_chat/review/task/t2")

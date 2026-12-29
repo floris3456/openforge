@@ -840,14 +840,12 @@ function partWords(changedPart: string | undefined) {
   const message = messageNumber(changedPart)
   if (message !== undefined) return `message ${message} of the prompt`
   const name = changedPart.replace(/^request\./, "").replace(/\[\d+\]$/, "")
-  if (["system", "instructions", "systemInstruction", "system_instruction"].includes(name))
-    return "the system prompt"
+  if (["system", "instructions", "systemInstruction", "system_instruction"].includes(name)) return "the system prompt"
   if (name === "tools") return "the tool list"
   if (["messages", "input", "contents"].includes(name)) return "the messages"
   if (name === "model") return "the model's name"
   if (name === "prompt_cache_key") return "the cache key"
-  if (["thinking", "reasoning", "reasoning_effort"].includes(name))
-    return "the thinking setting"
+  if (["thinking", "reasoning", "reasoning_effort"].includes(name)) return "the thinking setting"
   return `the setting ${name}`
 }
 

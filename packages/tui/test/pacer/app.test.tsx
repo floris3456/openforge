@@ -3,19 +3,7 @@ import type { SessionMessageInfo } from "@opencode/client"
 import { createAppFixture } from "../fixture/app"
 import { waitForHighlightedFrame } from "../fixture/frame"
 import { json } from "../fixture/tui-client"
-import {
-  CHAT,
-  chat,
-  accounts,
-  miss,
-  notice,
-  NOW,
-  OTHER,
-  pacerFake,
-  promptChange,
-  sessionInfo,
-  status,
-} from "./fixture"
+import { CHAT, chat, accounts, miss, notice, NOW, OTHER, pacerFake, promptChange, sessionInfo, status } from "./fixture"
 
 // The fixture's chats and accounts are as of NOW, and the whole app's countdowns run on the wall clock (WallClock):
 // it stands at NOW, or the chat's 5 minutes of warmth would have run out since 2026-11-06 14:07.

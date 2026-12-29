@@ -5,7 +5,8 @@ import { ageOf } from "../../src/util/age"
 
 // The workspace's spec docs/specs/toolbar.md: a chat's labelled replies, and the one rule of which questions are open.
 
-const user = (id: string) => ({ type: "user", id, text: "words", time: { created: 1 } }) as unknown as SessionMessageInfo
+const user = (id: string) =>
+  ({ type: "user", id, text: "words", time: { created: 1 } }) as unknown as SessionMessageInfo
 const reply = (id: string, text: string, completed: number | undefined = 5) =>
   ({
     type: "assistant",
@@ -51,6 +52,13 @@ test("a question is open until the person writes in the chat", () => {
 
 test("an age is in minutes, then hours, then days", () => {
   const minute = 60_000
-  expect([0, 5, 59, 60, 47 * 60, 72 * 60].map((ago) => ageOf(0, ago * minute))).toEqual(["0m", "5m", "59m", "1h", "47h", "3d"])
+  expect([0, 5, 59, 60, 47 * 60, 72 * 60].map((ago) => ageOf(0, ago * minute))).toEqual([
+    "0m",
+    "5m",
+    "59m",
+    "1h",
+    "47h",
+    "3d",
+  ])
   expect(ageOf(10, 0)).toBe("0m")
 })

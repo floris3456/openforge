@@ -11,6 +11,7 @@ import {
 } from "@opentui/core"
 import { For, Match, Switch, createMemo, onCleanup } from "solid-js"
 import { entryBody, entryFlags } from "./entry.body"
+import { plainMadeUpLinks } from "../ui/made-up-link"
 import { monoMarkdownRenderable, monoMarkdownTableOptions } from "./mono"
 import { entryColor, entryLook, entrySyntax } from "./scrollback.shared"
 import { toolFiletype, toolStructuredFinal } from "./tool"
@@ -311,6 +312,7 @@ export function RunEntryContent(props: {
               ref={(renderable: MarkdownRenderable) => {
                 borrowers.push(renderable)
                 if (mono) monoMarkdownRenderable(renderable)
+                plainMadeUpLinks(renderable)
               }}
               width="100%"
               syntaxStyle={syntax()}

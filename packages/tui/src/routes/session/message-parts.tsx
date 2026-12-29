@@ -27,6 +27,7 @@ import { useInlineMath } from "../../ui/inline-math"
 import { useFindHighlight } from "./find-view"
 import { replyContent, replyShown, useReplyChat, useReplyLabel } from "./reply-label"
 import { ReplyMarkdown } from "../../image/reply-markdown"
+import { plainMadeUpLinks } from "../../ui/made-up-link"
 
 export const INLINE_TOOL_ICON_WIDTH = 2
 
@@ -146,6 +147,7 @@ export function ReasoningBody(props: { content: string; streaming: boolean; sour
       }
     >
       <markdown
+        ref={plainMadeUpLinks}
         streaming={props.streaming}
         syntaxStyle={thinkingSyntax()}
         content={props.content}

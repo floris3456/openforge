@@ -44,7 +44,7 @@ it.live("reports full_codemode on by default in dev builds", () =>
         mcp_apps: true,
         sidebar_multi_select: true,
         no_project: true,
-        replies_to_person: false,
+        replies_to_person: true,
       },
     })
   }),
@@ -59,7 +59,7 @@ it.live("reports full_codemode off by default in releases", () =>
       mcp_apps: false,
       sidebar_multi_select: false,
       no_project: false,
-      replies_to_person: false,
+      replies_to_person: true,
     })
   }),
 )
@@ -74,7 +74,7 @@ it.live("follows the project's opencode.json", () =>
       mcp_apps: false,
       sidebar_multi_select: false,
       no_project: false,
-      replies_to_person: false,
+      replies_to_person: true,
     })
     expect(off.body.data).toEqual({
       full_codemode: false,
@@ -82,7 +82,7 @@ it.live("follows the project's opencode.json", () =>
       mcp_apps: true,
       sidebar_multi_select: true,
       no_project: true,
-      replies_to_person: false,
+      replies_to_person: true,
     })
   }),
 )
@@ -101,7 +101,7 @@ it.live("lets OPENCODE_FLAGS override config", () =>
       mcp_apps: false,
       sidebar_multi_select: false,
       no_project: false,
-      replies_to_person: false,
+      replies_to_person: true,
     })
     expect(off.body.data).toEqual({
       full_codemode: false,
@@ -109,7 +109,7 @@ it.live("lets OPENCODE_FLAGS override config", () =>
       mcp_apps: true,
       sidebar_multi_select: true,
       no_project: true,
-      replies_to_person: false,
+      replies_to_person: true,
     })
   }),
 )
@@ -131,12 +131,12 @@ it.live("only reports allowlisted flags", () =>
 
 it.live("reports replies_to_person as global config has it, whatever a project's own says", () =>
   Effect.gen(function* () {
-    const on = { experimental: { replies_to_person: true } }
+    const off = { experimental: { replies_to_person: false } }
     const own = { experimental: { mcp_apps: true } }
-    expect((yield* request({ channel: "latest", global: on, project: own })).body.data).toMatchObject({
+    expect((yield* request({ channel: "latest", global: off, project: own })).body.data).toMatchObject({
       mcp_apps: true,
-      replies_to_person: true,
+      replies_to_person: false,
     })
-    expect((yield* request({ channel: "latest", project: on })).body.data.replies_to_person).toBe(false)
+    expect((yield* request({ channel: "latest", project: off })).body.data.replies_to_person).toBe(true)
   }),
 )

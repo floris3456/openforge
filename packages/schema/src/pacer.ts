@@ -308,8 +308,8 @@ export const Features = Schema.Struct({
    */
   review: Schema.Boolean,
   /**
-   * References to reviews as links (the workspace's spec `docs/specs/links-to-review-items.md`), which the service's flag
-   * `review_links` turns on: without it they stay as written, and task ids alone are links.
+   * References to reviews as links (the workspace's spec `docs/specs/links-to-review-items.md`), by the service's flag
+   * `review_links`: without it they stay as written, and task ids alone are links.
    */
   reviewLinks: Schema.Boolean,
 }).annotate({ identifier: "Pacer.Features" })

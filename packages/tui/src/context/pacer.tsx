@@ -225,8 +225,8 @@ function createPacer(input: { clock: Clock }) {
     ),
   )
 
-  // What CPP offers the TUI's commands (`/identity`): read with the models, and again when the service read CPP's
-  // capabilities anew.
+  // What CPP offers the TUI's commands (`/identity`) and the service's own switches among it: read with the models, and
+  // again when the service read CPP's capabilities or its config anew.
   const readFeatures = () =>
     void client.api.experimental.pacer.features().then(
       (features) => {
@@ -510,6 +510,11 @@ function createPacer(input: { clock: Clock }) {
       if (state() === "unset") return
       setStore("models", { value: event.data.models, epoch: store.epoch })
       readFeatures()
+    }),
+  )
+  onCleanup(
+    event.on("config.updated", () => {
+      if (state() !== "unset") readFeatures()
     }),
   )
   onCleanup(

@@ -611,11 +611,11 @@ const settle = Effect.gen(function* () {
 const IDLE = (title: string) => `${title} is idle; its last reply is in its log.`
 
 // Workspace spec `docs/specs/replies-to-person.md`: a top-level chat's reply that opens with `[person: …]` goes out with
-// the event that ends its turn, behind the flag `replies_to_person`, which global config turns on and off at once.
+// the event that ends its turn, behind the flag `replies_to_person`, on unless global config turns it off, at once.
 describe("replies to the person", () => {
-  const on = new Document({ type: "document", info: new Info({ experimental: { replies_to_person: true } }) })
+  const off = new Document({ type: "document", info: new Info({ experimental: { replies_to_person: false } }) })
   const open = Effect.fnUntraced(function* (name: string, options: Parameters<typeof harness>[0] = {}) {
-    const h = yield* harness({ config: () => [on], ...options })
+    const h = yield* harness({ config: () => [], ...options })
     const t = yield* tree(h, name)
     const bus = yield* Bus.Service
     const ends: (typeof SessionEvent.Execution.Succeeded.Type)["data"][] = []
@@ -661,12 +661,12 @@ describe("replies to the person", () => {
 
   it.effect("with the flag off nothing is read, in force from the next turn on", () =>
     Effect.gen(function* () {
-      const state = { entries: [] as Entry[] }
+      const state = { entries: [off] as Entry[] }
       const { t, say } = yield* open("person_switch", { config: () => state.entries })
       expect((yield* say(t.planner, "[person: done] The doors.")).end).toEqual({ sessionID: t.planner })
-      state.entries = [on]
-      expect((yield* say(t.planner, "[person: done] The doors.")).end).toHaveProperty("reply.kind", "done")
       state.entries = []
+      expect((yield* say(t.planner, "[person: done] The doors.")).end).toHaveProperty("reply.kind", "done")
+      state.entries = [off]
       expect((yield* say(t.planner, "[person: done] The doors.")).end).toEqual({ sessionID: t.planner })
     }),
   )

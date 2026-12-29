@@ -361,6 +361,21 @@ describe("switched off", () => {
     setup.emit({ type: "pacer.models.updated", data: { models: null } })
     await drawnUntil(() => linked().length === 3)
   })
+
+  test("switched in the service's config, they change on screen without a reconnect, both ways", async () => {
+    const { setup, fake, linked, drawnUntil } = await mounted(() => <Reply text={text} />, {
+      references: false,
+      width: 160,
+    })
+    await using _ = setup
+    await drawnUntil(() => linked().length === 1)
+    fake.features = { ...fake.features, reviewLinks: true }
+    setup.emit({ type: "config.updated", data: {} })
+    await drawnUntil(() => linked().length === 3)
+    fake.features = { ...fake.features, reviewLinks: false }
+    setup.emit({ type: "config.updated", data: {} })
+    await drawnUntil(() => linked().length === 1)
+  })
 })
 
 describe("in his own message", () => {

@@ -1311,7 +1311,8 @@ describe("SessionPromptStart: a cold point takes the instructions as they are th
 // The workspace's spec `docs/specs/replies-to-person.md`: a top-level chat in a project is told which headers reach the
 // person. A chat that already ran hears of them where its start is recorded anew, so no cache is read in twice for it.
 describe("SessionPromptStart: the headers of a reply for the person", () => {
-  const on = [new Document({ type: "document", info: new Info({ experimental: { replies_to_person: true } }) })]
+  // On unless a home's config says otherwise.
+  const off = [new Document({ type: "document", info: new Info({ experimental: { replies_to_person: false } }) })]
   const inProject = <A, E, R>(test: Effect.Effect<A, E, R>) =>
     Effect.sync(() => {
       outside.project = true
@@ -1332,10 +1333,11 @@ describe("SessionPromptStart: the headers of a reply for the person", () => {
     () =>
       inProject(
         Effect.gen(function* () {
-          const off = yield* setup()
-          yield* off.prompt("one")
-          expect(all(off.requests()[0])).not.toContain("[person:")
-          outside.entries = on
+          outside.entries = off
+          const without = yield* setup()
+          yield* without.prompt("one")
+          expect(all(without.requests()[0])).not.toContain("[person:")
+          outside.entries = []
           const lead = yield* setup()
           yield* lead.prompt("one")
           expect(told(lead.requests()[0])).toBe(true)
@@ -1359,8 +1361,10 @@ describe("SessionPromptStart: the headers of a reply for the person", () => {
           })
           const ask = (text: string) =>
             h.llm.push(TestLLM.text(`Re: ${text}`, `re-${text}`)).pipe(Effect.andThen(h.prompt(text)))
+          // As a release from before the switch was on by default left it.
+          outside.entries = off
           yield* ask("one")
-          outside.entries = on
+          outside.entries = []
           yield* ask("two")
           yield* ask("three")
           const [one, two, three] = h.requests()
@@ -1380,10 +1384,9 @@ describe("SessionPromptStart: the headers of a reply for the person", () => {
   it.live("are taken back in words when the switch goes off, the start unchanged", () =>
     inProject(
       Effect.gen(function* () {
-        outside.entries = on
         const h = yield* setup()
         yield* h.prompt("one")
-        outside.entries = []
+        outside.entries = off
         yield* h.prompt("two")
         const [one, two] = h.requests()
         expect(startOf(two)).toBe(startOf(one))

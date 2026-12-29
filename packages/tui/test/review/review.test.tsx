@@ -131,7 +131,13 @@ async function screen(
   }
   const fake = pacerFake()
   fake.status = status("on")
-  fake.features = { identities: false, badges: false, review: input.offered ?? true, reviewLinks: false }
+  fake.features = {
+    identities: false,
+    badges: false,
+    review: input.offered ?? true,
+    reviewLinks: false,
+    questions: false,
+  }
   fake.review.reviews[TASK] = review()
   fake.review.files["c".repeat(64)] = new TextEncoder().encode(
     "# Summary\n\nThe counter is drawn.",

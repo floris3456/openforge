@@ -361,6 +361,8 @@ import type {
   ExperimentalPacerReviewKnownOutput,
   ExperimentalPacerReviewRefsInput,
   ExperimentalPacerReviewRefsOutput,
+  ExperimentalPacerQuestionsInput,
+  ExperimentalPacerQuestionsOutput,
   ExperimentalPacerReviewWaitingInput,
   ExperimentalPacerReviewWaitingOutput,
   ExperimentalPacerReviewGetInput,
@@ -2583,6 +2585,7 @@ export function make(options: ClientOptions) {
               {
                 method: "GET",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/waiting`,
+                query: { chats: input["chats"] },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 404, 503],
                 empty: false,
@@ -2697,6 +2700,17 @@ export function make(options: ClientOptions) {
               requestOptions,
             ),
         },
+        questions: (input: ExperimentalPacerQuestionsInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalPacerQuestionsOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/questions`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 503],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
         notices: {
           list: (requestOptions?: RequestOptions) =>
             request<{ readonly data: ExperimentalPacerNoticesListOutput }>(

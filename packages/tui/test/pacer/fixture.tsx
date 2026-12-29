@@ -15,6 +15,7 @@ import type {
   PacerReview,
   PacerReviewKnown,
   PacerReviewRefs,
+  PacerQuestions,
   PacerReviewWaiting,
   PacerStatus,
   SessionMessageInfo,
@@ -229,6 +230,8 @@ export function pacerFake(input: { delay?: number } = {}) {
     delay: input.delay ?? 0,
     status: status("unset"),
     accounts: null as PacerAccounts | null,
+    /** The questions that wait for the person, while the features say CPP keeps them; null: they can't be read. */
+    questions: null as PacerQuestions | null,
     /** The providers serving each of CPP's models (spec cliproxypacer-usage-meters). */
     models: null as PacerModels | null,
     chats: {} as Record<string, PacerChat | null>,
@@ -238,7 +241,13 @@ export function pacerFake(input: { delay?: number } = {}) {
     /** The cache notices the service holds, newest first; a dismissal drops one. */
     notices: [] as PacerNotice[],
     /** What CPP offers the TUI's commands: without identities, no `/identity`; without badges, no coloured titles. */
-    features: { identities: false, badges: false, review: false, reviewLinks: false } as PacerFeatures,
+    features: {
+      identities: false,
+      badges: false,
+      review: false,
+      reviewLinks: false,
+      questions: false,
+    } as PacerFeatures,
     /**
      * Each chat's badge as the service knows it (workspace spec agent-badges, 3.3): `null` for a chat without an
      * identity; a chat not named here the service doesn't know yet, and leaves out of its answer.
@@ -326,6 +335,8 @@ export function pacerFake(input: { delay?: number } = {}) {
       const linked = fake.link(call.body)
       return typeof linked === "string" ? refused(linked) : json({ data: linked })
     }
+    if (parts[0] === "chat" && parts[2] === "questions")
+      return fake.questions ? json({ data: fake.questions }) : refuse()
     if (parts[0] === "chat" && parts[2] === "review") {
       if (parts[3] === "known" && call.method === "POST") {
         const ids = (call.body as { ids: string[] }).ids
@@ -340,7 +351,10 @@ export function pacerFake(input: { delay?: number } = {}) {
         )
       }
       if (parts[3] === "waiting" && fake.review.waitingDown) return refuse()
-      if (parts[3] === "waiting") return json({ data: { items: fake.review.waiting[parts[1]!] ?? [] } })
+      if (parts[3] === "waiting") {
+        const by = call.query.chats ?? parts[1]!
+        return json({ data: { items: fake.review.waiting[by] ?? [] } })
+      }
       if (parts[3] === "task") {
         const task = decodeURIComponent(parts[4]!)
         if (call.method === "GET" && parts.length === 5) {

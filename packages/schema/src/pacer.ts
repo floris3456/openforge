@@ -325,6 +325,11 @@ export const Features = Schema.Struct({
    * `review_links`: without it they stay as written, and task ids alone are links.
    */
   reviewLinks: Schema.Boolean,
+  /**
+   * CPP keeps which questions wait for the person (`memory.questions`): the sidebar's Questions line counts those of the
+   * chat's project only then, else the shown chat's own, by its replies.
+   */
+  questions: Schema.Boolean,
 }).annotate({ identifier: "Pacer.Features" })
 
 // The person's review in the TUI (the workspace's spec `docs/specs/review-in-openforge.md`): a task's review as the
@@ -554,7 +559,7 @@ export const ReviewWaiting = Schema.Struct({
       /** Its round's items, and how many of them wait for the person: none where a note alone waits. */
       items: NonNegativeInt,
       waiting: NonNegativeInt,
-      /** How many of its items ask the person something; absent from a CPP that doesn't say. */
+      /** How many of its items ask the person something he hasn't answered; absent from a CPP that doesn't say. */
       questions: NonNegativeInt.pipe(optional),
       /** A task's: how many of its steps have items waiting; and the step, when its items are all that waits. */
       steps: NonNegativeInt.pipe(optional),
@@ -562,6 +567,32 @@ export const ReviewWaiting = Schema.Struct({
     }),
   ),
 }).annotate({ identifier: "Pacer.ReviewWaiting" })
+
+/** The questions of a chat's project that wait for the person, from all its main chats. */
+export interface Questions extends Schema.Schema.Type<typeof Questions> {}
+export const Questions = Schema.Struct({
+  /** How many he has neither answered nor dismissed. */
+  open: NonNegativeInt,
+  /** When the newest of them was asked; absent without one. */
+  newest: Instant.pipe(optional),
+  /** Those, the newest first. */
+  items: Schema.Array(
+    Schema.Struct({
+      /** CPP's name of it, handed back as it came. */
+      id: Schema.String,
+      /** The chat that asked; absent while CPP doesn't know openforge's ID of it. */
+      sessionID: SessionID.pipe(optional),
+      at: Instant,
+      /** A reply's: the message that asks; absent for one from before CPP was told it. */
+      messageID: Schema.String.pipe(optional),
+      /** A review's: its task, and its item by the number people know it by. */
+      review: Schema.Struct({
+        task: Schema.String,
+        item: Schema.Finite.pipe(optional),
+      }).pipe(optional),
+    }),
+  ),
+}).annotate({ identifier: "Pacer.Questions" })
 
 /** The person's answer to one item: `null` clears it; `choice` a decision's option. */
 export interface ReviewMark extends Schema.Schema.Type<typeof ReviewMark> {}
@@ -1036,6 +1067,9 @@ const RequestsUpdated = ephemeral({
   schema: { sessionID: SessionID.pipe(optional) },
 })
 
+/** CPP's `questions` notice: which questions wait for the person changed, in any project. */
+const QuestionsUpdated = ephemeral({ type: "pacer.questions.updated", schema: {} })
+
 /**
  * Something new needs the owner's attention on CLIProxyPacer (CPP's `GET /pacer/v1/attention`): one notification for
  * the new items, told once (`PacerAttention`). `batch` is what a TUI claims (`attention.claim`) before it raises it, so
@@ -1073,6 +1107,7 @@ export const Event = {
   ChatUpdated,
   BadgeUpdated,
   RequestsUpdated,
+  QuestionsUpdated,
   NoticeAdded,
   NoticeDismissed,
   AttentionRaised: AttentionRaisedEvent,
@@ -1084,6 +1119,7 @@ export const Event = {
     ChatUpdated,
     BadgeUpdated,
     RequestsUpdated,
+    QuestionsUpdated,
     NoticeAdded,
     NoticeDismissed,
     AttentionRaisedEvent,

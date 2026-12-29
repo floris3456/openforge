@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test"
-import type { PacerReviewWaiting, SessionMessageInfo, ShellInfo } from "@opencode/client"
+import type { PacerQuestions, PacerReviewWaiting, SessionMessageInfo, ShellInfo } from "@opencode/client"
 import { createAppFixture } from "../fixture/app"
 import { waitForHighlightedFrame } from "../fixture/frame"
 import { directory, json } from "../fixture/tui-client"
@@ -57,7 +57,14 @@ const shells = Array.from(
     }) as unknown as ShellInfo,
 )
 
-async function app(input: { height?: number; waiting?: PacerReviewWaiting["items"] } = {}) {
+async function app(
+  input: {
+    height?: number
+    waiting?: PacerReviewWaiting["items"]
+    /** What CLIProxyPacer keeps: the project's questions, and the reviews of all its chats. */
+    kept?: { questions: PacerQuestions | null; reviews: PacerReviewWaiting["items"] }
+  } = {},
+) {
   const fake = pacerFake()
   fake.status = status("on")
   fake.chats[CHAT] = chat()
@@ -66,6 +73,11 @@ async function app(input: { height?: number; waiting?: PacerReviewWaiting["items
     { task: { id: "t1", title: "Road signs" }, since: NOW - 26 * 60 * MINUTE, items: 1, waiting: 1 },
     { task: { id: "t2", title: "Front cap" }, since: NOW - 120 * MINUTE, items: 2, waiting: 2 },
   ]
+  if (input.kept) {
+    fake.features = { ...fake.features, questions: true }
+    fake.questions = input.kept.questions
+    fake.review.waiting.all = input.kept.reviews
+  }
   const setup = await createAppFixture({
     width: 160,
     height: input.height ?? 48,
@@ -86,7 +98,7 @@ async function app(input: { height?: number; waiting?: PacerReviewWaiting["items
   await setup.ready
   await waitForHighlightedFrame(
     setup,
-    (frame) => frame.includes("Last line of all") && frame.includes("9 shells") && /Review +2 /.test(frame),
+    (frame) => frame.includes("Last line of all") && frame.includes("9 shells") && /Review +\d+ open/.test(frame),
   )
   return { ...setup, fake, [Symbol.asyncDispose]: () => setup[Symbol.asyncDispose]() }
 }
@@ -203,6 +215,72 @@ test("the sidebar says how many reviews and questions are open and when the last
   await setup.mockMouse.click(rowsOf(frame)[row("Review")]!.indexOf("Review") + 1, row("Review"))
   // The newest one, with the other after it.
   await until(setup, "chat/ses_chat/review/task/t2")
+})
+
+const review = (id: string, title: string, minutes: number) => ({
+  task: { id, title },
+  since: NOW - minutes * MINUTE,
+  items: 1,
+  waiting: 1,
+})
+/** CLIProxyPacer says which questions wait changed. */
+const told = (setup: App) =>
+  setup.events.emit({ id: "evt_q", created: NOW, type: "pacer.questions.updated", data: {} } as unknown as Parameters<
+    typeof setup.events.emit
+  >[0])
+const line = (frame: string, name: string) =>
+  rowsOf(frame).find((row) => new RegExp(`${name} +(\\d+ open|couldn't)`).test(row))
+const click = (setup: App, name: string) => {
+  const rows = rowsOf(setup.captureCharFrame())
+  const at = rows.indexOf(line(setup.captureCharFrame(), name)!)
+  return setup.mockMouse.click(rows[at]!.lastIndexOf(name) + 1, at)
+}
+
+test("where CLIProxyPacer keeps the questions both lines count the project's main chats, and a click opens the last", async () => {
+  await using setup = await app({
+    kept: {
+      questions: {
+        open: 4,
+        newest: NOW - 12 * MINUTE,
+        items: [{ id: "q1", at: NOW - 12 * MINUTE, sessionID: "ses_lead", review: { task: "t9", item: 3 } }],
+      },
+      reviews: [review("t1", "Road signs", 1_560), review("t2", "Front cap", 120), review("t7", "Kerb stones", 60)],
+    },
+  })
+  const frame = await waitForHighlightedFrame(setup, (frame) => /Questions +4 open/.test(frame))
+  expect(line(frame, "Questions")).toMatch(/Questions +4 open · 12m/)
+  expect(line(frame, "Review")).toMatch(/Review +3 open · 1h/)
+  await click(setup, "Questions")
+  await until(setup, "chat/ses_chat/review/task/t9")
+
+  // Answered meanwhile, as in the app: CLIProxyPacer says so, and the line follows.
+  setup.fake.questions = {
+    open: 1,
+    newest: NOW - 60 * MINUTE,
+    items: [{ id: "q2", at: NOW - 60 * MINUTE, sessionID: CHAT, messageID: "msg_a3" }],
+  }
+  setup.mockInput.pressEscape()
+  told(setup)
+  await waitForHighlightedFrame(setup, (frame) => /Questions +1 open · 1h/.test(frame))
+  await click(setup, "Questions")
+  await waitForHighlightedFrame(
+    setup,
+    (frame) => frame.includes("Which colour?") && !frame.includes("Last line of all"),
+  )
+
+  // Not to be read now: the last count stays, with its time.
+  setup.fake.questions = null
+  told(setup)
+  await waitForHighlightedFrame(setup, (frame) => /Questions +1 open · 1h · as of \d\d:\d\d/.test(frame))
+})
+
+test("the Review line's click opens the project's newest, which this chat's Review tab doesn't list", async () => {
+  await using setup = await app({
+    kept: { questions: null, reviews: [review("t1", "Road signs", 1_560), review("t7", "Kerb stones", 60)] },
+  })
+  await waitForHighlightedFrame(setup, (frame) => /Questions +couldn't be read/.test(frame))
+  await click(setup, "Review")
+  await until(setup, "chat/ses_chat/review/task/t7")
 })
 
 test("with none open the lines stay, and a click does nothing", async () => {

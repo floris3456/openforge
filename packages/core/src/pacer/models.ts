@@ -184,6 +184,11 @@ export interface Memory {
    */
   readonly reviewRefs: boolean
   /**
+   * Whether the server keeps which questions wait for the person (workspace spec `docs/specs/toolbar.md`): the sidebar's
+   * lines count those and the reviews of the whole project only then (`PacerReview`).
+   */
+  readonly questions: boolean
+  /**
    * Whether the server keeps blocker news for the chats to tell (workspace spec `docs/specs/blocker-tasks.md`): the
    * connection then claims the news of the chats this install holds and wakes them with it (`PacerNews`).
    */
@@ -341,7 +346,10 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pa
  * variant or `default`, as a stored chat's model reads that names none (`session/info.ts`); undefined for any other
  * model.
  */
-export function own(catalog: Catalog | undefined, ref: { readonly providerID: string; readonly id: string; readonly variant?: string }) {
+export function own(
+  catalog: Catalog | undefined,
+  ref: { readonly providerID: string; readonly id: string; readonly variant?: string },
+) {
   const PACER: string = PacerEndpoint.id
   if (!catalog || ref.providerID !== PACER || catalog.models.some((model) => model.id === ref.id)) return undefined
   const named = catalog.names?.get(ref.id.toLowerCase())
@@ -469,6 +477,7 @@ const MemoryBlock = Schema.Struct({
   badges: Schema.optional(Schema.Unknown),
   person_review: Schema.optional(Schema.Unknown),
   review_refs: Schema.optional(Schema.Unknown),
+  questions: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
   news_held: Schema.optional(Schema.Unknown),
   news_steps: Schema.optional(Schema.Unknown),
@@ -685,6 +694,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           badges: memory.badges === true,
           personReview: memory.person_review === true,
           reviewRefs: memory.person_review === true && memory.review_refs === true,
+          questions: memory.questions === true,
           news: memory.news === true,
           newsHeld: memory.news === true && memory.news_held === true,
           newsSteps: memory.news === true && memory.news_steps === true,

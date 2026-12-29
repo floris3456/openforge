@@ -42,9 +42,8 @@ export function labelled(
 }
 
 /**
- * The one place that says which questions are open, the newest first: for now a main chat's replies labelled Question
- * after which the person has written nothing in that chat. The owner's answer on when a question is dealt with, and the
- * server's log of replies, take this rule's place (workspace task cawdxnt6gyt3).
+ * Which of a main chat's questions are open where CLIProxyPacer doesn't keep them (`Pacer.questions`), the newest first:
+ * its replies labelled Question after which the person has written nothing in that chat.
  */
 export function openQuestions(messages: readonly SessionMessageInfo[], chat: { readonly top: boolean } | undefined) {
   const wrote = messages.findLastIndex((message) => message.type === "user")

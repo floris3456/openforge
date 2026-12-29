@@ -616,7 +616,13 @@ export type PacerPromptItem = {
 
 export type PacerSummaryWriter = "cliproxypacer" | "openforge"
 
-export type PacerFeatures = { identities: boolean; badges: boolean; review: boolean; reviewLinks: boolean }
+export type PacerFeatures = {
+  identities: boolean
+  badges: boolean
+  review: boolean
+  reviewLinks: boolean
+  questions: boolean
+}
 
 export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; since: number; current: boolean }
 
@@ -818,6 +824,18 @@ export type ContinuityWork = { sessionID?: SessionID; kind: "step" | "tool" | "m
 export type AutomationTarget =
   | { session: SessionID; subagent?: never; model?: never }
   | { subagent: AgentID; session?: never; model?: string }
+
+export type PacerQuestions = {
+  open: number
+  newest?: number
+  items: Array<{
+    id: string
+    sessionID?: SessionID
+    at: number
+    messageID?: string
+    review?: { task: string; item?: number }
+  }>
+}
 
 export type SessionForkBoundary =
   | { type: "before"; messageID: SessionMessageID }
@@ -2911,6 +2929,15 @@ export type PacerRequestsUpdated = {
   data: { sessionID?: SessionID }
 }
 
+export type PacerQuestionsUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "pacer.questions.updated"
+  location?: LocationRef
+  data: {}
+}
+
 export type PacerNoticeAdded = {
   id: EventID
   created: number
@@ -4401,6 +4428,7 @@ export type V2Event =
   | PacerChatUpdated
   | PacerBadgeUpdated
   | PacerRequestsUpdated
+  | PacerQuestionsUpdated
   | PacerNoticeAdded
   | PacerNoticeDismissed
   | PacerAttentionRaised
@@ -6146,6 +6174,7 @@ export type EventSubscribeInput = {
         | "pacer.chat.updated"
         | "pacer.badge.updated"
         | "pacer.requests.updated"
+        | "pacer.questions.updated"
         | "pacer.notice.added"
         | "pacer.notice.dismissed"
         | "pacer.attention.raised"
@@ -6702,7 +6731,11 @@ export type ExperimentalPacerReviewRefsInput = { readonly sessionID: string; rea
 
 export type ExperimentalPacerReviewRefsOutput = { data: PacerReviewRefs }["data"]
 
-export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string }
+export type ExperimentalPacerQuestionsInput = { readonly sessionID: string }
+
+export type ExperimentalPacerQuestionsOutput = { data: PacerQuestions }["data"]
+
+export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string; readonly chats?: "all" | undefined }
 
 export type ExperimentalPacerReviewWaitingOutput = { data: PacerReviewWaiting }["data"]
 

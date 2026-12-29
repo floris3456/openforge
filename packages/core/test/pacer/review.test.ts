@@ -52,13 +52,13 @@ const serve = (answer: (seen: Seen) => Response) =>
 
 const it = testEffect(Layer.empty)
 
-const setup = Effect.fnUntraced(function* (origin: string, offered: boolean, refs = false) {
+const setup = Effect.fnUntraced(function* (origin: string, offered: boolean, refs = false, questions = false) {
   const current = PacerEndpoint.resolve({ baseURL: `${origin}/v1`, apiKey: "review-test-key" }, undefined)
   const endpoints = Layer.succeed(
     PacerEndpoint.Service,
     PacerEndpoint.Service.of({ get: () => Effect.succeed(current), changes: () => Stream.make(current) }),
   )
-  const catalog = catalogOf(true, { personReview: offered, reviewRefs: refs })
+  const catalog = catalogOf(true, { personReview: offered, reviewRefs: refs, questions })
   const models = Layer.succeed(
     PacerModels.Service,
     PacerModels.Service.of({
@@ -673,6 +673,81 @@ describe("PacerReview", () => {
       expect(waiting.items[0]?.waiting).toBe(2)
       expect(waiting.items[0]?.questions).toBe(3)
       expect(waiting.items[0]!.newest! - waiting.items[0]!.since).toBe(4_000)
+    }),
+  )
+
+  it.live("lists what waits by the whole project, with the questions he hasn't answered, where CPP keeps those", () =>
+    Effect.gen(function* () {
+      const entry = { task: { id: TASK, title: "Draw" }, round: 1, since: 5_000, items: 3, waiting: 1 }
+      const cpp = yield* serve(() =>
+        Response.json({ items: [{ ...entry, kinds: { picture: 1, decision: 2, text: 0 }, questions: 0 }] }),
+      )
+      const review = yield* setup(cpp.origin, true, false, true)
+      expect((yield* review.waiting(chat, true)).items[0]?.questions).toBe(0)
+      yield* review.waiting(chat)
+      // One that keeps none is asked for the chat's own, as before.
+      yield* (yield* setup(cpp.origin, true)).waiting(chat, true)
+      const path = "/pacer/v1/memory/proj_1/review/waiting?include=unattached"
+      expect(cpp.seen.map((seen) => seen.path)).toEqual([`${path}&chats=all`, path, path])
+    }),
+  )
+
+  // CPP's form of 2026-12-29 (the workspace's run/evidence/cawdxnt6gyt3/form.md, part 1).
+  it.live("reads the questions of the chat's project that wait for the person: a reply's and a review's", () =>
+    Effect.gen(function* () {
+      const project = { id: "proj_1", name: "QuettaForge" }
+      const cpp = yield* serve(() =>
+        Response.json({
+          open: 3,
+          unread: 1,
+          newest: 9_000,
+          items: [
+            {
+              id: "3f2a.9000",
+              source: "reply",
+              project,
+              chat: { id: "ses_other", session: "3f2a", title: "Floors" },
+              at: 9_000,
+              read: null,
+              line: "Which wood?",
+              text: "Which wood?",
+              message: "msg_1",
+            },
+            {
+              id: `${TASK}.k4xw.2`,
+              source: "review",
+              project,
+              chat: { id: "ses_lead", session: "77", title: "Main" },
+              at: 8_000,
+              read: 8_500,
+              line: "Keep it?",
+              text: "Keep it?",
+              options: ["Yes", "No"],
+              task: { id: TASK, title: "Draw" },
+              step: null,
+              round: 1,
+              item: 3,
+            },
+            // From before CPP was told the message, of a chat it has no openforge ID of.
+            { id: "old", source: "reply", project, chat: { id: null, session: "9" }, at: 7_000, message: null },
+          ],
+        }),
+      )
+      const review = yield* setup(cpp.origin, true, false, true)
+      const read = yield* review.questions(chat)
+      expect(cpp.seen[0]?.path).toBe("/pacer/v1/memory/proj_1/questions")
+      expect(cpp.seen[0]?.session).toBe(PacerSessionID.make(CHAT_ID))
+      expect(read.open).toBe(3)
+      expect(read.newest).toBe(read.items[0]!.at)
+      expect(read.items.map(({ at, ...item }) => item)).toEqual([
+        { id: "3f2a.9000", sessionID: SessionID.make("ses_other"), messageID: "msg_1" },
+        { id: `${TASK}.k4xw.2`, sessionID: SessionID.make("ses_lead"), review: { task: TASK, item: 3 } },
+        { id: "old" },
+      ])
+      // One that keeps none is asked nothing.
+      const without = yield* setup(cpp.origin, true)
+      expect((yield* without.questions(chat).pipe(Effect.flip))._tag).toBe("PacerReview.Unavailable")
+      expect(cpp.seen).toHaveLength(1)
     }),
   )
 

@@ -142,6 +142,7 @@ describe("PacerIdentity", () => {
           identities: offered,
           badges: false,
           review: false,
+          questions: false,
         })
         if (offered) continue
         // Without them nothing is asked of CPP.
@@ -156,7 +157,7 @@ describe("PacerIdentity", () => {
         yield* using(service(cpp.origin, catalogOf(true, { identities: true, badges: true })), (identity) =>
           identity.features(),
         ),
-      ).toEqual({ identities: true, badges: true, review: false })
+      ).toEqual({ identities: true, badges: true, review: false, questions: false })
     }),
   )
 

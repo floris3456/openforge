@@ -8,13 +8,13 @@ import { openReview } from "./open"
 import { handedIn, useReview, type Review } from "./store"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, section 3): the sidebar's Review line, under the
-// usage bars: how many tasks and steps wait for the person's review that this chat or the chats under it made or handed
-// in, and when the last came in. A click opens that one, as Ctrl+X Shift+R does; the toolbar's Review tab lists them all.
+// usage bars: how many tasks and steps of the chat's project wait for the person's review, and when the last came in. A
+// click opens that one; the toolbar's Review tab lists this chat's, of which Ctrl+X Shift+R opens the newest.
 // While CLIProxyPacer doesn't answer, the last count with its time, or that it couldn't be read.
 
 /** Opens the newest review that waits, with the others after it. */
-function openNewest(dialog: DialogContext, review: Review, sessionID: string) {
-  const list = (review.waiting(sessionID)?.list.items ?? []).map((item) => item.task.id)
+function openNewest(dialog: DialogContext, review: Review, sessionID: string, all = false) {
+  const list = (review.waiting(sessionID, all)?.list.items ?? []).map((item) => item.task.id)
   if (list[0]) openReview(dialog, { sessionID, task: list[0], list })
 }
 
@@ -25,17 +25,17 @@ export function SidebarReview(props: { sessionID: string }) {
 
 function Line(props: { review: Review; sessionID: string }) {
   const dialog = useDialog()
-  createEffect(() => onCleanup(props.review.watch(props.sessionID)))
-  const held = () => props.review.waiting(props.sessionID)
+  createEffect(() => onCleanup(props.review.watch(props.sessionID, true)))
+  const held = () => props.review.waiting(props.sessionID, true)
   const newest = () => held()?.list.items[0]
   return (
-    <Show when={held() || props.review.unread(props.sessionID)}>
+    <Show when={held() || props.review.unread(props.sessionID, true)}>
       <OpenLine
         name="Review"
         open={held()?.list.items.length}
         last={newest() && handedIn(newest()!)}
         note={held()?.failed ? `as of ${clock(held()!.asOf)}` : undefined}
-        onOpen={() => openNewest(dialog, props.review, props.sessionID)}
+        onOpen={() => openNewest(dialog, props.review, props.sessionID, true)}
       />
     </Show>
   )

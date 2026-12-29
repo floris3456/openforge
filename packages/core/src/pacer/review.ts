@@ -3,6 +3,7 @@ export * as PacerReview from "./review.js"
 import { Context, Effect, Layer, Schema, Stream } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import type { Pacer } from "@opencode/schema/pacer"
+import { SessionID } from "@opencode/schema/session-id"
 import { PacerClips } from "./clips.js"
 import { PacerHeaders } from "./headers.js"
 import { PacerHttp } from "./http.js"
@@ -55,7 +56,10 @@ export interface Interface {
   readonly known: (chat: Chat, ids: ReadonlyArray<string>) => Effect.Effect<Pacer.ReviewKnown, Error>
   /** Which of `ids` are tasks of any project the person can see; of the chat's own alone from a CPP that can't say. */
   readonly refs: (chat: Chat, ids: ReadonlyArray<string>) => Effect.Effect<Pacer.ReviewRefs, Error>
-  readonly waiting: (chat: Chat) => Effect.Effect<Pacer.ReviewWaiting, Error>
+  /** What waits by the chat's tree; with `all`, by every chat of its project, where CPP can say. */
+  readonly waiting: (chat: Chat, all?: boolean) => Effect.Effect<Pacer.ReviewWaiting, Error>
+  /** The questions of the chat's project that wait for the person. */
+  readonly questions: (chat: Chat) => Effect.Effect<Pacer.Questions, Error>
   readonly read: (chat: Chat, task: string) => Effect.Effect<Pacer.Review, Error>
   readonly mark: (
     chat: Chat,
@@ -269,9 +273,26 @@ const WireWaiting = Schema.Struct({
       // Both 0 on one with nothing attached.
       items: Schema.Finite,
       waiting: Schema.Finite,
+      // Those without the person's answer; `kinds` has the answered ones too, from a CPP that doesn't tell them apart.
+      questions: Schema.optional(Schema.NullOr(Schema.Finite)),
       kinds: Schema.optional(Schema.NullOr(Schema.Struct({ decision: Schema.Finite }))),
       steps: Schema.optional(Schema.NullOr(Schema.Finite)),
       step: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
+    }),
+  ),
+})
+
+const WireQuestions = Schema.Struct({
+  open: Schema.Finite,
+  newest: Schema.optional(Schema.NullOr(Schema.Finite)),
+  items: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      chat: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.optional(Schema.NullOr(Schema.String)) }))),
+      at: Schema.Finite,
+      message: Schema.optional(Schema.NullOr(Schema.String)),
+      task: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String }))),
+      item: Schema.optional(Schema.NullOr(Schema.Finite)),
     }),
   ),
 })
@@ -297,6 +318,8 @@ export const layer = Layer.effect(
     const models = yield* PacerModels.Service
 
     const offered = () => Effect.map(models.get(), (catalog) => catalog?.pacer?.memory?.personReview === true)
+    /** Whether CPP keeps the questions, and with them lists what waits by the whole project. */
+    const asks = () => Effect.map(models.get(), (catalog) => catalog?.pacer?.memory?.questions === true)
     /** Whether CPP says of a reference's task where it is. */
     const named = () => Effect.map(models.get(), (catalog) => catalog?.pacer?.memory?.reviewRefs === true)
     const refuseUnoffered = Effect.flatMap(offered(), (yes) =>
@@ -480,11 +503,12 @@ export const layer = Layer.effect(
       known,
       refs,
 
-      waiting: Effect.fn("PacerReview.waiting")(function* (chat) {
+      waiting: Effect.fn("PacerReview.waiting")(function* (chat, all) {
         yield* refuseUnoffered
         // One with nothing attached comes only to who asks, as an older openforge has no answer to give on it.
+        const chats = all && (yield* asks()) ? "&chats=all" : ""
         const answer = yield* http
-          .get(`${base(chat.project)}/review/waiting?include=unattached`, WireWaiting, {
+          .get(`${base(chat.project)}/review/waiting?include=unattached${chats}`, WireWaiting, {
             headers: headers(chat),
             failover: true,
           })
@@ -502,9 +526,38 @@ export const layer = Layer.effect(
             ...(item.newest == null ? {} : { newest: item.newest - skew }),
             items: Math.max(0, Math.floor(item.items)),
             waiting: Math.max(0, Math.floor(item.waiting)),
-            ...(item.kinds ? { questions: Math.max(0, Math.floor(item.kinds.decision)) } : {}),
+            ...((item.questions ?? item.kinds?.decision) == null
+              ? {}
+              : { questions: Math.max(0, Math.floor(item.questions ?? item.kinds!.decision)) }),
             ...(item.steps ? { steps: Math.max(0, Math.floor(item.steps)) } : {}),
             ...(item.step ? { step: item.step } : {}),
+          })),
+        }
+      }),
+
+      questions: Effect.fn("PacerReview.questions")(function* (chat) {
+        if (!(yield* asks()))
+          return yield* new Unavailable({ reason: "CLIProxyPacer doesn't keep questions for openforge." })
+        const answer = yield* http
+          .get(`${base(chat.project)}/questions`, WireQuestions, { headers: headers(chat), failover: true })
+          .pipe(Effect.mapError(failure))
+        const skew = skewOf(answer.offset)
+        return {
+          open: Math.max(0, Math.floor(answer.body.open)),
+          ...(answer.body.newest == null ? {} : { newest: answer.body.newest - skew }),
+          items: answer.body.items.map((item) => ({
+            id: item.id,
+            ...(item.chat?.id?.startsWith("ses") ? { sessionID: SessionID.make(item.chat.id) } : {}),
+            at: item.at - skew,
+            ...(item.message ? { messageID: item.message } : {}),
+            ...(item.task
+              ? {
+                  review: {
+                    task: item.task.id,
+                    ...(item.item == null ? {} : { item: item.item }),
+                  },
+                }
+              : {}),
           })),
         }
       }),

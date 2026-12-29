@@ -28,6 +28,7 @@ export const AHEAD = 5
 export const AHEAD_AGAIN_MS = 10 * 60_000
 /** After a step of a chat's tree ends, what waits is read again this much later, once for steps close together. */
 export const AFTER_STEP_MS = 2_000
+const ALL = "all"
 
 /** The time a review that waits is known by: its newest item's, though another in it may have waited longer. */
 export const handedIn = (item: PacerReviewWaiting["items"][number]) => item.newest ?? item.since
@@ -111,19 +112,24 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     queueMicrotask(flush)
   }
 
-  const readWaiting = (sessionID: string) => {
+  /** By which a list is held: the chat's own, or with `all` its project's, the chat's own from a CPP without it. */
+  const keyOf = (sessionID: string, all: boolean) =>
+    all && input.pacer.questions() ? `${sessionID}\n${ALL}` : sessionID
+
+  const readWaiting = (key: string) => {
     if (!on()) return
-    void client.api.experimental.pacer.review.waiting({ sessionID }).then(
+    const [sessionID, all] = key.split("\n") as [string, typeof ALL | undefined]
+    void client.api.experimental.pacer.review.waiting({ sessionID, ...(all ? { chats: all } : {}) }).then(
       (read) => {
         // CPP gives the one waiting longest first, as its other clients show them: here the newest stands on top.
         const list = { ...read, items: read.items.toReversed().toSorted((a, b) => handedIn(b) - handedIn(a)) }
-        setWaiting(sessionID, reconcile({ list, asOf: input.clock.now(), failed: false }))
-        setUnread(sessionID, false)
+        setWaiting(key, reconcile({ list, asOf: input.clock.now(), failed: false }))
+        setUnread(key, false)
         list.items.slice(0, AHEAD).forEach((item) => readAhead(sessionID, item.task.id))
       },
       () => {
-        if (waiting[sessionID]) return setWaiting(sessionID, "failed", true)
-        setUnread(sessionID, true)
+        if (waiting[key]) return setWaiting(key, "failed", true)
+        setUnread(key, true)
       },
     )
   }
@@ -156,13 +162,13 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     event.on("session.step.ended", (ended) => {
       if (!on() || watched.size === 0) return
       const root = data.session.root(ended.data.sessionID)
-      watched.forEach((_, sessionID) => {
-        if (data.session.root(sessionID) !== root || after.has(sessionID)) return
+      watched.forEach((_, key) => {
+        if (data.session.root(key.split("\n")[0]!) !== root || after.has(key)) return
         after.set(
-          sessionID,
+          key,
           input.clock.setTimeout(() => {
-            after.delete(sessionID)
-            if (watched.has(sessionID)) readWaiting(sessionID)
+            after.delete(key)
+            if (watched.has(key)) readWaiting(key)
           }, AFTER_STEP_MS),
         )
       })
@@ -200,27 +206,31 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
       ask("refs", sessionID, id)
       return undefined
     },
-    /** What waits for the person by the chat's tree, the newest first; read while some screen watches it ({@link watch}). */
-    waiting: (sessionID: string) => (on() ? waiting[sessionID] : undefined),
+    /**
+     * What waits for the person by the chat's tree, with `all` by every chat of its project, the newest first; read while
+     * some screen watches it ({@link watch}).
+     */
+    waiting: (sessionID: string, all = false) => (on() ? waiting[keyOf(sessionID, all)] : undefined),
     /** Whether that couldn't be read yet: nothing is known of it then, not even that nothing waits. */
-    unread: (sessionID: string) => on() && unread[sessionID] === true,
+    unread: (sessionID: string, all = false) => on() && unread[keyOf(sessionID, all)] === true,
     /** Reads what waits for the chat now and every 30 s until the returned function stops it. */
-    watch(sessionID: string) {
-      watched.set(sessionID, (watched.get(sessionID) ?? 0) + 1)
-      if (!timers.has(sessionID)) {
+    watch(sessionID: string, all = false) {
+      const key = keyOf(sessionID, all)
+      watched.set(key, (watched.get(key) ?? 0) + 1)
+      if (!timers.has(key)) {
         const tick = () => {
-          readWaiting(sessionID)
-          timers.set(sessionID, input.clock.setTimeout(tick, WAITING_MS))
+          readWaiting(key)
+          timers.set(key, input.clock.setTimeout(tick, WAITING_MS))
         }
         tick()
       }
       return () => {
-        const count = (watched.get(sessionID) ?? 1) - 1
-        if (count > 0) return void watched.set(sessionID, count)
-        watched.delete(sessionID)
-        const timer = timers.get(sessionID)
+        const count = (watched.get(key) ?? 1) - 1
+        if (count > 0) return void watched.set(key, count)
+        watched.delete(key)
+        const timer = timers.get(key)
         if (timer !== undefined) input.clock.clearTimeout(timer)
-        timers.delete(sessionID)
+        timers.delete(key)
       }
     },
     /** Reads what waits for the chat again now, as after a task call. */

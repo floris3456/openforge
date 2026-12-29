@@ -51,6 +51,7 @@ describe("pacer shapes", () => {
       "pacer.chat.updated",
       "pacer.badge.updated",
       "pacer.requests.updated",
+      "pacer.questions.updated",
       "pacer.notice.added",
       "pacer.notice.dismissed",
       "pacer.attention.raised",

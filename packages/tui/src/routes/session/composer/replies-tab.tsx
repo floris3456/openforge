@@ -5,6 +5,7 @@ import { useData } from "../../../context/data"
 import { useRoute } from "../../../context/route"
 import { useTheme } from "../../../context/theme"
 import { labelled } from "../../../replies/list"
+import { cut } from "../../../review/parts"
 import { useAge } from "../../../util/age"
 import { replyColour, useReplyChat } from "../reply-label"
 import { useComposerTab } from "./context"
@@ -47,8 +48,8 @@ export function RepliesTab(props: { sessionID: string }) {
             {ReplyHeader.LABELS[reply.kind].padEnd(WIDEST)}
           </text>
           <box flexGrow={1} minWidth={0} flexDirection="row">
-            <text fg={ink.fg()} attributes={rowWeight(ink)} wrapMode="none" truncate>
-              {reply.line}
+            <text fg={ink.fg()} attributes={rowWeight(ink)} wrapMode="none">
+              {cut(reply.line, ink.width() - WIDEST - age(reply.at).length - 2)}
             </text>
           </box>
           <text fg={ink.soft()} wrapMode="none" flexShrink={0}>

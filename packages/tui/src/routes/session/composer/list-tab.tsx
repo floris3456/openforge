@@ -1,14 +1,18 @@
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, useContext, type JSX } from "solid-js"
 import { Keymap } from "../../../context/keymap"
 import { useTheme } from "../../../context/theme"
 import { useDialog } from "../../../ui/dialog"
 import { openRowHelp, type RowHelpContent } from "../../../ui/row-help"
+import { useTerminalDimensions } from "../../../util/terminal-dimensions"
+import { context as sessionContext } from "../render-context"
+import { COMPOSER_FRAME } from "./bar"
 import { useComposerTab } from "./context"
 import { followCursor } from "./follow"
 
-/** What a row is drawn with: its text's colours, which the row under the cursor changes. */
+/** What a row is drawn with: its columns, and its text's colours, which the row under the cursor changes. */
 export type RowInk = {
+  readonly width: () => number
   readonly active: () => boolean
   readonly fg: () => ReturnType<typeof useTheme>["text"]["base"]
   readonly soft: () => ReturnType<typeof useTheme>["text"]["base"]
@@ -66,6 +70,9 @@ export function ListTab<Entry extends { readonly id: string }>(props: {
     if (!active()) setHeld(undefined)
   })
   followCursor({ active, selected: index, scroll: () => scroll })
+  const session = useContext(sessionContext)
+  const dimensions = useTerminalDimensions()
+  const width = () => (session?.width ?? dimensions().width - 4) - COMPOSER_FRAME
 
   Keymap.createLayer(() => ({
     mode: "composer",
@@ -119,6 +126,7 @@ export function ListTab<Entry extends { readonly id: string }>(props: {
             const ink: RowInk = {
               active: lit,
               fg: () => (lit() ? theme.text.action.primary.focused : theme.text.action.primary.base),
+              width,
               soft: () => (lit() ? theme.text.action.primary.focused : theme.text.muted),
             }
             return (

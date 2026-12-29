@@ -4,8 +4,9 @@ import { createMemo, createSignal, For, Show } from "solid-js"
 import { Keymap } from "../context/keymap"
 import type { Pacer } from "../context/pacer"
 import { useTheme } from "../context/theme"
-import { DialogHeader, DialogLayout, useDialog, type DialogContext } from "../ui/dialog"
+import { DIALOG_INSET, DialogHeader, DialogLayout, dialogWidth, useDialog, type DialogContext } from "../ui/dialog"
 import { errorMessage } from "../util/error"
+import { cut } from "../review/parts"
 import { noticeSubject, noticeTitle, promptChangeLines } from "./format"
 import { useMuted } from "./muted"
 
@@ -43,6 +44,7 @@ function DialogNotice(props: { pacer: Pacer; notice: PacerNotice }) {
     return promptChangeLines(answer)
   })
   const rows = () => Math.max(1, Math.floor(dimensions().height * 0.75) - FRAME)
+  const width = () => Math.min(dialogWidth("large"), dimensions().width - 2) - 2 * DIALOG_INSET
   const scroll = (delta: number) => {
     setTop((value) => Math.max(0, Math.min(value + delta, lines().items.length - rows())))
   }
@@ -104,8 +106,8 @@ function DialogNotice(props: { pacer: Pacer; notice: PacerNotice }) {
         <box paddingTop={1}>
           <For each={lines().items.slice(top(), top() + rows())}>
             {(line) => (
-              <text fg={ink(line.tone)} wrapMode="none" truncate>
-                {line.text}
+              <text fg={ink(line.tone)} wrapMode="none">
+                {cut(line.text, width())}
               </text>
             )}
           </For>

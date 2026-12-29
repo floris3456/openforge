@@ -31,7 +31,11 @@ const transcript = [
   user("msg_u1", NOW - 300 * MINUTE),
   reply("msg_a1", NOW - 290 * MINUTE, `[person: question] Which size?\n\n${LONG}`),
   user("msg_u2", NOW - 200 * MINUTE),
-  reply("msg_a2", NOW - 180 * MINUTE, `[person: done] The first part is finished\n\n${LONG}`),
+  reply(
+    "msg_a2",
+    NOW - 180 * MINUTE,
+    `[person: done] The first part is finished${", and so on".repeat(20)}\n\n${LONG}`,
+  ),
   reply("msg_a3", NOW - 60 * MINUTE, `[person: question] Which colour?\n\n${LONG}`),
   reply("msg_a4", NOW - 30 * MINUTE, `No label on this one\n\n${LONG}`),
   reply("msg_a5", NOW - 5 * MINUTE, `[person: question] Which name?\n\n${LONG}`),
@@ -169,7 +173,8 @@ test("Replies lists those with a label, the newest first; Enter goes to the one 
   const under = rowsOf(frame).slice(bar(frame) + 1)
   expect(under[0]).toMatch(/Question +Which name\? +5m/)
   expect(under[1]).toMatch(/Question +Which colour\? +1h/)
-  expect(under[2]).toMatch(/Done +The first part is finished +3h/)
+  // Cut at its end, its age whole.
+  expect(under[2]).toMatch(/Done +The first part is finished(, and so on)+[^…]*… 3h /)
   setup.mockInput.pressArrow("down")
   setup.mockInput.pressEnter()
   const moved = await waitForHighlightedFrame(

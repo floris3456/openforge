@@ -1,13 +1,10 @@
-import { createEffect, createMemo, onCleanup, Show, useContext } from "solid-js"
+import { createEffect, createMemo, onCleanup, Show } from "solid-js"
 import { openReview } from "../../../review/open"
 import { lineOf, namesOf } from "../../../review/lines"
 import { handedIn, useReview, type Review } from "../../../review/store"
 import { useDialog } from "../../../ui/dialog"
 import { useAge } from "../../../util/age"
 import { clock } from "../../../component/place"
-import { useTerminalDimensions } from "../../../util/terminal-dimensions"
-import { context as sessionContext } from "../render-context"
-import { COMPOSER_FRAME } from "./bar"
 import { useComposerTab } from "./context"
 import { ListTab, rowWeight } from "./list-tab"
 
@@ -22,15 +19,12 @@ export function ReviewTab(props: { sessionID: string }) {
 function Reviews(props: { review: Review; sessionID: string }) {
   const composer = useComposerTab()
   const dialog = useDialog()
-  const session = useContext(sessionContext)
-  const dimensions = useTerminalDimensions()
   const age = useAge(() => composer.active("review"))
   createEffect(() => {
     if (composer.active("review")) onCleanup(props.review.watch(props.sessionID))
   })
   const held = () => props.review.waiting(props.sessionID)
   const entries = createMemo(() => (held()?.list.items ?? []).map((item) => ({ id: item.task.id, item })))
-  const width = () => (session?.width ?? dimensions().width - 4) - COMPOSER_FRAME
   return (
     <ListTab
       tab="review"
@@ -61,7 +55,7 @@ function Reviews(props: { review: Review; sessionID: string }) {
       }}
     >
       {(entry, ink) => {
-        const line = createMemo(() => lineOf(entry.item, age(handedIn(entry.item)), width()))
+        const line = createMemo(() => lineOf(entry.item, age(handedIn(entry.item)), ink.width()))
         return (
           <>
             <box flexGrow={1} minWidth={0} flexDirection="row">

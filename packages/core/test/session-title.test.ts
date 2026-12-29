@@ -286,7 +286,9 @@ for (const meanwhile of ["a turn's events", "a rename"] as const)
         const result = post.apply(thread, args)
         const message = args[0] as unknown
         sent.push(
-          Array.isArray(message) ? String(message[0]) : `event ${(message as { event?: EventCall.Call })?.event?.type}`,
+          Array.isArray(message)
+            ? String(message[0])
+            : `event ${(message as { events?: ReadonlyArray<EventCall.Call> })?.events?.map((event) => event.type).join("+")}`,
         )
         if (named.done && meanwhile === "a turn's events" && published.length < 20)
           published.push(

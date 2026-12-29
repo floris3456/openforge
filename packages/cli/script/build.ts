@@ -18,6 +18,7 @@ import { resolveRipgrep } from "./ripgrep"
 import { verifyWatcherLibrary, watcherLibrary } from "./watcher-library"
 import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, modelsSnapshotPlugin } from "../../core/script/models-snapshot"
+import { bundleStoreWorker, storeWorkerPlugin } from "../../core/script/store-worker-bundle"
 
 const dir = path.resolve(import.meta.dirname, "..")
 const binary = Product.binary
@@ -42,7 +43,7 @@ const solidPlugin = createSolidTransformPlugin()
 const highlights = Script.preview ? undefined : embed(process.env.OPENCODE_RELEASE_NOTES)
 const releaseAssets = new Map<string, Promise<Map<string, string>>>()
 const modelsSnapshot = modelsSnapshotPlugin(await bundledModelsSnapshot())
-
+const storeWorker = await bundleStoreWorker()
 const allTargets: {
   os: string
   arch: "arm64" | "x64"
@@ -229,6 +230,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       wsReexportPlugin,
       simulationGraphPlugin,
       modelsSnapshot,
+      storeWorkerPlugin(storeWorker),
     ],
     external: ["node-gyp"],
     metafile: true,
@@ -273,7 +275,10 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
     process.exit(1)
   }
   // The files the binary is built from, beside the artifact folder that verifyArtifact checks.
-  await Bun.write(path.join(outdir, `${name}.inputs.json`), JSON.stringify(Object.keys(result.metafile!.inputs)))
+  await Bun.write(
+    path.join(outdir, `${name}.inputs.json`),
+    JSON.stringify([...new Set([...Object.keys(result.metafile!.inputs), ...storeWorker.inputs])]),
+  )
   verifySimulationGraph(simulationInputs)
   const executableName = item.os === "win32" ? `${binary}.exe` : binary
   const binDir = path.join(outdir, name, "bin")

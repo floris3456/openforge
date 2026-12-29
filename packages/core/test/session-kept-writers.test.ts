@@ -152,6 +152,70 @@ for (const store of ["the main thread", "the store thread"])
       ),
     )
 
+    // The comparison itself: a history that isn't the database's any more, as a write nobody noted leaves it.
+    it.live("a wrong history kept on purpose is caught by the step that reads it, beside other changes too", () =>
+      onFile(
+        Effect.gen(function* () {
+          const db = yield* seed
+          const bus = yield* Bus.Service
+          yield* reply("first")
+          yield* reply("second")
+          const base = { sessionID, assistantMessageID: SessionMessage.ID.make("msg_second") }
+          yield* SessionKept.during(
+            db,
+            sessionID,
+            Effect.gen(function* () {
+              yield* step(db)
+              yield* step(db)
+              expect(SessionKept.checked.differed).toEqual([])
+              const behind = (text: string) =>
+                db
+                  .update(SessionPartTable)
+                  .set({ data: { type: "text", text } as never })
+                  .where(
+                    and(
+                      eq(SessionPartTable.message_id, SessionMessage.ID.make("msg_first")),
+                      eq(SessionPartTable.ordinal, 0),
+                    ),
+                  )
+                  .run()
+              yield* behind("behind its back")
+              // A step that takes its history from what is kept is caught, and only such a step.
+              const caught = Effect.gen(function* () {
+                const windows = SessionKept.checked.windows
+                const exit = yield* Effect.exit(step(db))
+                const taken = SessionKept.checked.windows - windows
+                expect(SessionKept.checked.differed.splice(0)).toEqual(Array(taken).fill(sessionID))
+                expect(exit._tag).toBe(taken > 0 ? "Failure" : "Success")
+                if (taken > 0) expect(String(exit)).toContain("isn't the one the database holds")
+                return taken > 0
+              })
+              expect(yield* caught).toBe(true)
+              // Beside other changes a step often reads everything, and then keeps the right history: before each one
+              // the wrong one is put there again.
+              const turn = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
+              const state = { done: false }
+              const beside = yield* Effect.gen(function* () {
+                for (let round = 0; !state.done; round++) {
+                  yield* bus.publish(SessionEvent.Text.Ended, { ...base, ordinal: 0, text: `beside ${round}` })
+                  for (let index = 0; index < 5; index++) yield* turn
+                }
+              }).pipe(Effect.forkChild({ startImmediately: true }))
+              const found = { caught: 0 }
+              for (let round = 0; round < 200 && found.caught < 3; round++) {
+                if (yield* caught) found.caught++
+                yield* behind(`behind its back ${round}`)
+                yield* turn
+              }
+              state.done = true
+              yield* Fiber.join(beside)
+              expect(found.caught).toBe(3)
+            }),
+          )
+        }),
+      ),
+    )
+
     it.live("an event with a commit hook of its own, one replayed, and one replayed again", () =>
       onFile(
         Effect.gen(function* () {

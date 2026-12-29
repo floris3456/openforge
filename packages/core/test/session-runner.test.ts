@@ -7660,7 +7660,12 @@ describe("SessionRunnerLLM", () => {
           input: Schema.Struct({}),
           output: Schema.Struct({}),
           execute: () =>
-            Effect.fail(new Tool.Error({ message: "Wrapped decline", error: new Permission.DeclinedError() })),
+            // openforge: still running when the other call is declined, however few turns of the scheduler that takes.
+            Effect.sleep("1 day").pipe(
+              Effect.andThen(
+                Effect.fail(new Tool.Error({ message: "Wrapped decline", error: new Permission.DeclinedError() })),
+              ),
+            ),
         },
       },
       { codemode: false },

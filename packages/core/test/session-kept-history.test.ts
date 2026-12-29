@@ -218,17 +218,17 @@ describe("a chat at work keeps the history it read", () => {
   it.live("what a step read before a write without an event isn't kept after it", () =>
     Effect.gen(function* () {
       const db = yield* seed
-      const read = Effect.sync(() => SessionKept.reading<string>(db, sessionID, "model", 1)!)
+      const read = Effect.sync(() => SessionKept.reading<string>(db, sessionID, "model")!)
       yield* SessionKept.during(
         db,
         sessionID,
         Effect.gen(function* () {
           const before = yield* read
           yield* SessionKept.unrecorded(db, Effect.void)
-          before.keep("read before the write", 1)
+          before.keep(1, "read before the write", 1)
           const after = yield* read
           expect(after.since).toBeUndefined()
-          after.keep("read after the write", 1)
+          after.keep(1, "read after the write", 1)
           expect((yield* read).since?.window).toBe("read after the write")
         }),
       )
@@ -250,8 +250,8 @@ describe("a chat at work keeps the history it read", () => {
         ]
         /** One step of a chat: whether it found its history kept. */
         const stepOf = (id: Session.ID, chars = third) => {
-          const reading = SessionKept.reading<string>(db, id, "model", 1)!
-          reading.keep(id, chars)
+          const reading = SessionKept.reading<string>(db, id, "model")!
+          reading.keep(1, id, chars)
           return reading.since !== undefined
         }
         const work = Effect.sync(() => {

@@ -11,6 +11,7 @@ import { Database } from "../database/database.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
 import { KV } from "../kv.js"
 import { Session } from "../session.js"
+import { StepReads } from "../database/step-reads.js"
 import { SessionContext } from "../session/context.js"
 import { SessionHistory } from "../session/history.js"
 import { SessionInbox } from "../session/inbox.js"
@@ -371,7 +372,7 @@ export const Plugin = define({
             )
           if (event.type === "session.execution.started") return FiberMap.remove(timers, sessionID)
           if (event.type === "session.execution.succeeded")
-            return watch(sessionID).pipe(
+            return StepReads.beside(event.id, watch(sessionID)).pipe(
               Effect.catchCause((cause) => Effect.logWarning("failed to watch a waiting goal", { sessionID, cause })),
             )
           // Shutdown keeps the goal active; the next process sees the boot change and pauses it.

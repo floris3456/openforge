@@ -357,6 +357,8 @@ test("composer tabs switch by mouse and keyboard", async () => {
     expect(composer.app.captureCharFrame()).toContain("First")
     expect(composer.app.captureCharFrame()).not.toContain("bun test")
 
+    // Past Replies.
+    composer.app.mockInput.pressArrow("right")
     composer.app.mockInput.pressArrow("right")
     await composer.app.renderOnce()
     expect(composer.app.captureCharFrame()).toContain("bun test")
@@ -379,6 +381,8 @@ test("shell list shows one line per command", async () => {
 test("configured composer bindings work with a focused textarea", async () => {
   const composer = await renderComposer("subagents", { "composer.shell.kill": "ctrl+u" }, true)
   try {
+    // Past Replies.
+    composer.app.mockInput.pressArrow("right")
     composer.app.mockInput.pressArrow("right")
     await composer.app.renderOnce()
     expect(composer.app.captureCharFrame()).toContain("bun test")

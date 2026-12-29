@@ -230,7 +230,7 @@ type Stream_ = NonNullable<(typeof Probed.Type)["streams"]>[number]
 const STILL = /^(?:image2|gif|apng|webp|tty|.*_pipe)/
 
 const probe = (computer: Computer, args: ReadonlyArray<string>, file: string) =>
-  run(computer, "ffprobe", ["-v", "error", ...args, "-of", "json", `file:${file}`])
+  run(computer, "ffprobe", ["-v", "error", ...args, "-of", "json", `file:${file}`], computer.path.dirname(file))
 
 /** What is in the file; undefined when it is no clip. */
 export const measure = Effect.fn("Clip.measure")(function* (computer: Computer, file: string) {
@@ -363,7 +363,7 @@ const make = Effect.fnUntraced(function* (
   const at = (name: string) => computer.path.join(folder, name)
   yield* say(undefined)
   let told = 0
-  yield* ffmpeg(computer, argsOf(file, measured, wanted, at), (ms) => {
+  yield* ffmpeg(computer, argsOf(file, measured, wanted, at), folder, (ms) => {
     const percent = measured.ms === undefined ? 0 : Math.min(100, Math.floor((ms * 10) / measured.ms) * 10)
     if (percent <= told) return Effect.void
     told = percent
@@ -371,11 +371,15 @@ const make = Effect.fnUntraced(function* (
   })
   const small = measured.video ? "small.mp4" : "small.m4a"
   if (!measured.video)
-    yield* ffmpeg(computer, [
-      ...["-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", "color=0x0b0d12:s=320x180", "-i", at(WAVE)],
-      ...["-filter_complex", "[1]scale=300:140[wave];[0][wave]overlay=10:20"],
-      ...["-frames:v", "1", "-q:v", "5", "-update", "1", at(ROW)],
-    ])
+    yield* ffmpeg(
+      computer,
+      [
+        ...["-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", "color=0x0b0d12:s=320x180", "-i", at(WAVE)],
+        ...["-filter_complex", "[1]scale=300:140[wave];[0][wave]overlay=10:20"],
+        ...["-frames:v", "1", "-q:v", "5", "-update", "1", at(ROW)],
+      ],
+      folder,
+    )
   const names = (yield* computer.list(folder).pipe(Effect.mapError(reason))).toSorted()
   const frames = measured.video ? stillsOf(measured.video.frames, wanted.stills) : []
   // A last frame that is counted and can't be shown makes no still.
@@ -397,28 +401,30 @@ const make = Effect.fnUntraced(function* (
 const ffmpeg = Effect.fnUntraced(function* (
   computer: Computer,
   args: ReadonlyArray<string>,
+  folder: string,
   progress?: (ms: number) => Effect.Effect<void>,
 ) {
-  const done = yield* run(computer, "ffmpeg", args, progress)
+  const done = yield* run(computer, "ffmpeg", args, folder, progress)
   if (done === "missing") return yield* Effect.fail(NEEDS_FFMPEG)
   if (done.code !== 0)
     return yield* Effect.fail(`ffmpeg couldn't read it: ${done.stderr.trim().split("\n").at(-1) || `exit ${done.code}`}`)
 })
 
 /**
- * Runs one of ffmpeg's programs to its end; ended itself, it ends the program, at once: told to stop, ffmpeg finishes its
- * files first, half a minute of work for what is thrown away.
+ * Runs one of ffmpeg's programs in `folder`, without which another computer starts none, to its end; ended itself, it
+ * ends the program, at once: told to stop, ffmpeg finishes its files first, half a minute of work for what is thrown away.
  */
 const run = (
   computer: Computer,
   command: "ffmpeg" | "ffprobe",
   args: ReadonlyArray<string>,
+  folder: string,
   progress?: (ms: number) => Effect.Effect<void>,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* computer.spawner.spawn(
-        ChildProcess.make(command, [...args], { stdin: "ignore", extendEnv: true, killSignal: "SIGKILL" }),
+        ChildProcess.make(command, [...args], { cwd: folder, stdin: "ignore", extendEnv: true, killSignal: "SIGKILL" }),
       )
       const lines = handle.stdout.pipe(Stream.decodeText(), Stream.splitLines)
       const [stdout, stderr, code] = yield* Effect.all(
@@ -443,9 +449,10 @@ const run = (
     }),
   ).pipe(Effect.catch((error) => (missing(error) ? Effect.succeed("missing" as const) : Effect.fail(error.message))))
 
-/** The program isn't there; a machine says so in its words alone. */
+/** The program isn't there; a machine says so in its words alone, which are its Bun's. */
 const missing = (error: PlatformError) =>
-  error.reason._tag === "NotFound" || /\bENOENT\b/.test(`${error.message} ${error.reason.message}`)
+  error.reason._tag === "NotFound" ||
+  /\bENOENT\b|Executable not found/.test(`${error.message} ${error.reason.message}`)
 
 // ---------------------------------------------------------------- where the files are
 

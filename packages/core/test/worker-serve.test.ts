@@ -11,12 +11,10 @@ import { type Hello, ProcessID } from "../src/machine/wire"
 import { WorkerPaths } from "../src/machine/worker/paths"
 import { WorkerServe } from "../src/machine/worker/serve"
 import type { CommandPath } from "../src/shell/command-path"
-import { Cause, Effect, Exit, Queue, Result, Scope, Stream } from "effect"
-import { Environment } from "../src/environment/index"
-import { Machine } from "../src/machine/index"
-import { Link } from "../src/machine/link"
+import { Effect, Exit, Result, Scope } from "effect"
 import { environmentConformance } from "./lib/environment-conformance"
 import { tmpdir } from "./fixture/tmpdir"
+import { workerMachine } from "./fixture/worker-machine"
 import { service, start } from "../../runner/test/fixture/admission"
 import { alive, ends, script, started as begun, sweep } from "../../runner/test/fixture/process-session"
 
@@ -1270,42 +1268,7 @@ describe("a worker taking up an earlier release's commands", () => {
 environmentConformance("worker environment", () =>
   Effect.gen(function* () {
     const scope = yield* Scope.make()
-    const machine = Machine.make(Environment.ID.make("box"))
-    const worker = WorkerServe.make()
-    const messages = yield* Queue.unbounded<Exclude<Machine.FromWorker, Hello>, Cause.Done>()
-    const frames: Uint8Array[] = []
-    const served = worker.connect({
-      send: (message) => {
-        const frame = WorkerServe.encode(message).subarray(4)
-        if (message.type === "hello") return void frames.push(frame)
-        Effect.runFork(
-          MachineExtension.homeCodec
-            .decode(frame)
-            .pipe(
-              Effect.flatMap((decoded) =>
-                MachineExtension.isExtension(decoded) || decoded.type === "hello"
-                  ? Effect.void
-                  : Queue.offer(messages, decoded),
-              ),
-            ),
-        )
-      },
-      close: () => undefined,
-    })
-    const parsed = Link.parseHello(frames[0]!)
-    if (parsed._tag === "Rejected") throw new Error("the worker's hello was refused")
-    yield* machine
-      .connect({
-        hello: parsed.hello,
-        send: (message) =>
-          Effect.runFork(
-            MachineExtension.homeCodec
-              .encode(message)
-              .pipe(Effect.map((bytes) => served.receive(WorkerServe.decode(bytes)))),
-          ),
-        messages: Stream.fromQueue(messages),
-      })
-      .pipe(Effect.forkIn(scope, { startImmediately: true }))
+    const { machine } = yield* workerMachine("box").pipe(Scope.provide(scope))
     const root = yield* Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "worker-conformance-")))
     return {
       files: machine.environment.files,

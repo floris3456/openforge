@@ -648,20 +648,6 @@ export type PacerReviewRefs = {
   }>
 }
 
-export type PacerReviewWaiting = {
-  items: Array<{
-    task: { id: string; title: string; parent?: { id: string; title: string } }
-    round?: number
-    since: number
-    newest?: number
-    items: number
-    waiting: number
-    questions?: number
-    steps?: number
-    step?: { id: string; title: string }
-  }>
-}
-
 export type PacerReviewTask = { id: string; title: string; state: string; parent?: { id: string; title: string } }
 
 export type PacerReviewToJudge = {
@@ -837,6 +823,21 @@ export type PacerQuestion = {
   messageID?: string
   options?: Array<string>
   review?: { task: string; title: string; step?: { id: string; title: string }; round?: number; item?: number }
+}
+
+export type PacerReviewWaiting = {
+  items: Array<{
+    task: { id: string; title: string; parent?: { id: string; title: string } }
+    round?: number
+    since: number
+    newest?: number
+    items: number
+    waiting: number
+    questions?: number
+    steps?: number
+    step?: { id: string; title: string }
+    chat?: { sessionID: SessionID; title: string }
+  }>
 }
 
 export type SessionForkBoundary =
@@ -6746,7 +6747,7 @@ export type ExperimentalPacerReviewRefsInput = { readonly sessionID: string; rea
 
 export type ExperimentalPacerReviewRefsOutput = { data: PacerReviewRefs }["data"]
 
-export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string; readonly chats?: "all" | undefined }
+export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string }
 
 export type ExperimentalPacerReviewWaitingOutput = { data: PacerReviewWaiting }["data"]
 

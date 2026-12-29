@@ -61,7 +61,7 @@ async function app(
   input: {
     height?: number
     waiting?: PacerReviewWaiting["items"]
-    /** What CLIProxyPacer keeps: the project's questions, and the reviews of all its chats. */
+    /** What CLIProxyPacer keeps: the project's questions, and the reviews in it. */
     kept?: { questions: PacerQuestions | null; reviews: PacerReviewWaiting["items"] }
   } = {},
 ) {
@@ -76,7 +76,7 @@ async function app(
   if (input.kept) {
     fake.features = { ...fake.features, questions: true }
     fake.questions = input.kept.questions
-    fake.review.waiting.all = input.kept.reviews
+    fake.review.waiting[CHAT] = input.kept.reviews
   }
   const setup = await createAppFixture({
     width: 160,
@@ -294,11 +294,19 @@ test("where CLIProxyPacer keeps the questions both lines count the project's mai
   await waitForHighlightedFrame(setup, (frame) => /Questions +1 open · 1h · as of \d\d:\d\d/.test(frame))
 })
 
-test("the Review line's click opens the project's newest, which this chat's Review tab doesn't list", async () => {
+test("the Review tab lists the reviews its line counts, and a click on the line opens the newest", async () => {
   await using setup = await app({
     kept: { questions: null, reviews: [review("t1", "Road signs", 1_560), review("t7", "Kerb stones", 60)] },
   })
   await waitForHighlightedFrame(setup, (frame) => /Questions +couldn't be read/.test(frame))
+  setup.mockInput.pressArrow("down")
+  await setup.waitForFrame((frame) => bar(frame) > 0)
+  setup.mockInput.pressArrow("left")
+  const listed = await setup.waitForFrame((frame) => frame.includes("Road signs"))
+  expect(line(listed, "Review")).toMatch(/Review +2 open · 1h/)
+  expect(listed).toMatch(/Kerb stones +1 · 1h/)
+  setup.mockInput.pressEscape()
+  await setup.waitForFrame((frame) => bar(frame) < 0)
   await click(setup, "Review")
   await until(setup, "chat/ses_chat/review/task/t7")
 })

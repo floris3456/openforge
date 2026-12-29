@@ -2452,7 +2452,7 @@ const EndpointExperimentalPacerReviewRefs =
 const EndpointExperimentalPacerReviewWaiting =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewWaitingInput) =>
     preserveEffect<ExperimentalPacerReviewWaitingOutput>()(
-      raw["pacer.review.waiting"]({ params: { sessionID: input["sessionID"] }, query: { chats: input["chats"] } }).pipe(
+      raw["pacer.review.waiting"]({ params: { sessionID: input["sessionID"] } }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
       ),

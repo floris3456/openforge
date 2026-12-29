@@ -181,6 +181,16 @@ export const makePacer = Effect.gen(function* () {
       if (project === undefined) return relayed(refusal(NO_CLIPS, 404))
       return yield* call(project).pipe(Effect.catch((error) => Effect.succeed(relayed(clipRefused(error)))))
     })
+  /** The main chat of a chat's tree; none for one this service doesn't have, or that has no name yet. */
+  const mainOf = (sessionID: Session.ID): Effect.Effect<PacerReview.Main | undefined> =>
+    sessions.get(sessionID).pipe(
+      Effect.flatMap((session) =>
+        session.parentID
+          ? mainOf(session.parentID)
+          : Effect.succeed(session.title ? { sessionID: session.id, title: session.title } : undefined),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    )
   /** A review call with the chat as CPP names it ({@link identityChat}); its errors as the routes give them. */
   const reviewed = <A>(
     sessionID: Session.ID,
@@ -263,7 +273,7 @@ export const makePacer = Effect.gen(function* () {
         reviewed(sessionID, (chat) => reviews.known(chat, ids)),
       refs: (sessionID: Session.ID, ids: ReadonlyArray<string>) =>
         reviewed(sessionID, (chat) => reviews.refs(chat, ids)),
-      waiting: (sessionID: Session.ID, all: boolean) => reviewed(sessionID, (chat) => reviews.waiting(chat, all)),
+      waiting: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.waiting(chat, mainOf)),
       read: (sessionID: Session.ID, task: string) => reviewed(sessionID, (chat) => reviews.read(chat, task)),
       mark: (sessionID: Session.ID, task: string, n: number, mark: Pacer.ReviewMark) =>
         reviewed(sessionID, (chat) => reviews.mark(chat, task, n, mark)),

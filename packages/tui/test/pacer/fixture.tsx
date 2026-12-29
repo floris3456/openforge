@@ -351,10 +351,7 @@ export function pacerFake(input: { delay?: number } = {}) {
         )
       }
       if (parts[3] === "waiting" && fake.review.waitingDown) return refuse()
-      if (parts[3] === "waiting") {
-        const by = call.query.chats ?? parts[1]!
-        return json({ data: { items: fake.review.waiting[by] ?? [] } })
-      }
+      if (parts[3] === "waiting") return json({ data: { items: fake.review.waiting[parts[1]!] ?? [] } })
       if (parts[3] === "task") {
         const task = decodeURIComponent(parts[4]!)
         if (call.method === "GET" && parts.length === 5) {

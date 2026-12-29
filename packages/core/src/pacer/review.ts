@@ -3,6 +3,7 @@ export * as PacerReview from "./review.js"
 import { Context, Effect, Layer, Schema, Stream } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import type { Pacer } from "@opencode/schema/pacer"
+import { SessionID } from "@opencode/schema/session-id"
 import { PacerClips } from "./clips.js"
 import { PacerHeaders } from "./headers.js"
 import { PacerHttp } from "./http.js"
@@ -49,14 +50,20 @@ export class Unavailable extends Schema.TaggedError<Unavailable>()("PacerReview.
 
 export type Error = Refused | Unavailable
 
+/** A main chat, as a review that waits names the one it comes from. */
+export type Main = NonNullable<Pacer.ReviewWaiting["items"][number]["chat"]>
+
 export interface Interface {
   readonly offered: () => Effect.Effect<boolean>
   /** Which of `ids` are tasks of the chat's project; known ones are kept a while, so most asks read nothing. */
   readonly known: (chat: Chat, ids: ReadonlyArray<string>) => Effect.Effect<Pacer.ReviewKnown, Error>
   /** Which of `ids` are tasks of any project the person can see; of the chat's own alone from a CPP that can't say. */
   readonly refs: (chat: Chat, ids: ReadonlyArray<string>) => Effect.Effect<Pacer.ReviewRefs, Error>
-  /** What waits by the chat's tree; with `all`, by every chat of its project, where CPP can say. */
-  readonly waiting: (chat: Chat, all?: boolean) => Effect.Effect<Pacer.ReviewWaiting, Error>
+  /** What waits in the chat's project, by the chat's tree alone from a CPP that can't say; `mainOf` a chat's main chat. */
+  readonly waiting: (
+    chat: Chat,
+    mainOf: (sessionID: SessionID) => Effect.Effect<Main | undefined>,
+  ) => Effect.Effect<Pacer.ReviewWaiting, Error>
   readonly read: (chat: Chat, task: string) => Effect.Effect<Pacer.Review, Error>
   readonly mark: (
     chat: Chat,
@@ -273,6 +280,7 @@ const WireWaiting = Schema.Struct({
       // Those without the person's answer; `kinds` has the answered ones too, from a CPP that doesn't tell them apart.
       questions: Schema.optional(Schema.NullOr(Schema.Finite)),
       kinds: Schema.optional(Schema.NullOr(Schema.Struct({ decision: Schema.Finite }))),
+      by: Schema.optional(Actor),
       steps: Schema.optional(Schema.NullOr(Schema.Finite)),
       step: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
     }),
@@ -289,6 +297,9 @@ const decodeWritten = Schema.decodeUnknownOption(Schema.fromJsonString(WireWritt
 const decodeError = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ message: Schema.optional(Schema.String) }) })),
 )
+
+/** An ID openforge gave a chat, not another client's or the dashboard's. */
+const isSession = Schema.is(SessionID)
 
 type KnownLine = Pacer.ReviewKnown["items"][number]
 type RefLine = Pacer.ReviewRefs["items"][number]
@@ -485,10 +496,10 @@ export const layer = Layer.effect(
       known,
       refs,
 
-      waiting: Effect.fn("PacerReview.waiting")(function* (chat, all) {
+      waiting: Effect.fn("PacerReview.waiting")(function* (chat, mainOf) {
         yield* refuseUnoffered
         // One with nothing attached comes only to who asks, as an older openforge has no answer to give on it.
-        const chats = all && (yield* asks()) ? "&chats=all" : ""
+        const chats = (yield* asks()) ? "&chats=all" : ""
         const answer = yield* http
           .get(`${base(chat.project)}/review/waiting?include=unattached${chats}`, WireWaiting, {
             headers: headers(chat),
@@ -496,8 +507,18 @@ export const layer = Layer.effect(
           })
           .pipe(Effect.mapError(failure))
         const skew = skewOf(answer.offset)
+        const own = (yield* mainOf(chat.sessionID))?.sessionID
+        const by = [...new Set(answer.body.items.flatMap((item) => item.by?.chat ?? []))].filter(isSession)
+        const mains = new Map(
+          yield* Effect.forEach(by, (id) => Effect.map(mainOf(id), (main) => [id as string, main] as const)),
+        )
+        const mainFor = (id: string | null | undefined) => {
+          const main = id ? mains.get(id) : undefined
+          return main && main.sessionID !== own ? { chat: main } : {}
+        }
         return {
           items: answer.body.items.map((item) => ({
+            ...mainFor(item.by?.chat),
             task: {
               id: item.task.id,
               title: item.task.title,

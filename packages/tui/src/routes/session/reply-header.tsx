@@ -61,12 +61,6 @@ export const REPLY_COLOURS: Record<"dark" | "light", Record<ReplyHeader.Label, R
   },
 }
 
-/** A kind's colour as the theme's ground has it, for a list that names the kind in a word. */
-export function useReplyColour() {
-  const themes = useThemes()
-  return (kind: ReplyHeader.Label) => REPLY_COLOURS[themes.mode()][kind]
-}
-
 const BLACK = RGBA.fromInts(0, 0, 0)
 const WHITE = RGBA.fromInts(255, 255, 255)
 

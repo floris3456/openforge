@@ -83,6 +83,14 @@ const chat: PacerReview.Chat = {
   project: "proj_1",
   headers: { "X-Pacer-Project": "proj_1" },
 }
+/** The main chats this service has: the asking one's, and another whose helper hands in. */
+const mainOf = (sessionID: SessionID) =>
+  Effect.succeed(
+    {
+      [CHAT_ID]: { sessionID: CHAT_ID, title: "Main" },
+      ses_helper: { sessionID: SessionID.make("ses_floors"), title: "Floors" },
+    }[sessionID as string],
+  )
 const TASK = "m08pfywx4es4"
 const SHA = "a".repeat(64)
 
@@ -665,7 +673,7 @@ describe("PacerReview", () => {
         }),
       )
       const review = yield* setup(cpp.origin, true)
-      const waiting = yield* review.waiting(chat)
+      const waiting = yield* review.waiting(chat, mainOf)
       expect(cpp.seen[0]?.path).toBe("/pacer/v1/memory/proj_1/review/waiting?include=unattached")
       expect(cpp.seen[0]?.session).toBe(PacerSessionID.make(CHAT_ID))
       expect(waiting.items).toHaveLength(1)
@@ -679,16 +687,29 @@ describe("PacerReview", () => {
   it.live("lists what waits by the whole project, with the questions he hasn't answered, where CPP keeps those", () =>
     Effect.gen(function* () {
       const entry = { task: { id: TASK, title: "Draw" }, round: 1, since: 5_000, items: 3, waiting: 1 }
+      const by = (chat: string | null) => ({ person: "floris", role: "build", chat })
       const cpp = yield* serve(() =>
-        Response.json({ items: [{ ...entry, kinds: { picture: 1, decision: 2, text: 0 }, questions: 0 }] }),
+        Response.json({
+          items: [
+            { ...entry, by: by("ses_helper"), kinds: { picture: 1, decision: 2, text: 0 }, questions: 0 },
+            { ...entry, by: by(CHAT_ID) },
+            // Of a chat this service doesn't have, the person's own, and one that says none.
+            { ...entry, by: by("ses_gone") },
+            { ...entry, by: by("dashboard") },
+            { ...entry, by: null },
+          ],
+        }),
       )
       const review = yield* setup(cpp.origin, true, false, true)
-      expect((yield* review.waiting(chat, true)).items[0]?.questions).toBe(0)
-      yield* review.waiting(chat)
+      const { items } = yield* review.waiting(chat, mainOf)
+      expect(items[0]?.questions).toBe(0)
+      // The main chat of the helper that handed it in; none for this chat's own.
+      const floors = { sessionID: SessionID.make("ses_floors"), title: "Floors" }
+      expect(items.map((item) => item.chat)).toEqual([floors, undefined, undefined, undefined, undefined])
       // One that keeps none is asked for the chat's own, as before.
-      yield* (yield* setup(cpp.origin, true)).waiting(chat, true)
+      yield* (yield* setup(cpp.origin, true)).waiting(chat, mainOf)
       const path = "/pacer/v1/memory/proj_1/review/waiting?include=unattached"
-      expect(cpp.seen.map((seen) => seen.path)).toEqual([`${path}&chats=all`, path, path])
+      expect(cpp.seen.map((seen) => seen.path)).toEqual([`${path}&chats=all`, path])
     }),
   )
 
@@ -705,7 +726,7 @@ describe("PacerReview", () => {
         }),
       )
       const review = yield* setup(cpp.origin, true)
-      const { items } = yield* review.waiting(chat)
+      const { items } = yield* review.waiting(chat, mainOf)
       expect(items.map((item) => [item.task.id, item.round, item.waiting])).toEqual([
         [TASK, undefined, 4],
         ["t1", 3, 4],
@@ -733,7 +754,7 @@ describe("PacerReview", () => {
         }),
       )
       const review = yield* setup(cpp.origin, true)
-      const { items } = yield* review.waiting(chat)
+      const { items } = yield* review.waiting(chat, mainOf)
       expect(items.map((item) => [item.task.id, item.steps, item.step, item.waiting])).toEqual([
         [TASK, 1, step, 2],
         ["t1", 2, undefined, 2],
@@ -818,7 +839,7 @@ describe("PacerReview", () => {
       expect(yield* review.offered()).toBe(false)
       expect(yield* review.known(chat, [TASK])).toEqual({ items: [] })
       expect((yield* review.read(chat, TASK).pipe(Effect.flip))._tag).toBe("PacerReview.Unavailable")
-      expect((yield* review.waiting(chat).pipe(Effect.flip))._tag).toBe("PacerReview.Unavailable")
+      expect((yield* review.waiting(chat, mainOf).pipe(Effect.flip))._tag).toBe("PacerReview.Unavailable")
       expect((yield* review.mark(chat, TASK, 1, { verdict: "pass" }).pipe(Effect.flip))._tag).toBe(
         "PacerReview.Unavailable",
       )

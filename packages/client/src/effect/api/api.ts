@@ -3381,7 +3381,7 @@ export type ExperimentalPacerReviewRefsOperation<E = never> = (
   input: ExperimentalPacerReviewRefsInput,
 ) => Effect.Effect<ExperimentalPacerReviewRefsOutput, E>
 
-export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: Session.ID; readonly chats?: "all" | undefined }
+export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: Session.ID }
 export type ExperimentalPacerReviewWaitingOutput = Pacer.ReviewWaiting
 export type ExperimentalPacerReviewWaitingOperation<E = never> = (
   input: ExperimentalPacerReviewWaitingInput,

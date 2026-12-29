@@ -44,11 +44,15 @@ const OF_CONNECTION = ["busy_timeout", "synchronous", "cache_size", "foreign_key
 export const make = (config: SqliteClient.SqliteClientConfig, options: Options = {}) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope
+    const reactivity = yield* Reactivity.Reactivity
     const permit = Semaphore.makeUnsafe(1)
     const onStop = options.onStop ?? StoreThread.stopService(yield* Effect.context<never>())
 
     const here = Effect.map(
-      Effect.flatMap(SqliteClient.make(config), (client) => Effect.scoped(client.reserve)),
+      SqliteClient.make(config).pipe(
+        Effect.provideService(Reactivity.Reactivity, reactivity),
+        Effect.flatMap((client) => Effect.scoped(client.reserve)),
+      ),
       (connection) => ({ connection: connection as Held }),
     )
     const there = Effect.gen(function* () {
@@ -63,14 +67,14 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       })
       return { connection: link.connection, link }
     })
-    const open = (own: boolean) =>
+    const open = (own: boolean): Effect.Effect<Place, SqlError> =>
       Effect.gen(function* () {
         const inner = yield* Scope.fork(scope)
-        const place = yield* (own ? there : here).pipe(
+        const place: Omit<Place, "scope"> = yield* (own ? there : here).pipe(
           Scope.provide(inner),
           Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(inner, exit))),
         )
-        return { ...place, scope: inner } satisfies Place
+        return { ...place, scope: inner }
       })
     const close = (place: Place) => Scope.close(place.scope, Exit.void)
     const state: { place: Place } = { place: yield* open(OwnThread.usual.on) }

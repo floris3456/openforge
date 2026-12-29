@@ -79,6 +79,8 @@ export const chat = (
     readonly overrides?: LayerNode.Replacements
     /** Told each of the chat's events, as a client hears it. */
     readonly heard?: (type: string) => void
+    /** Follows changes of its settings, as a service does. */
+    readonly watch?: boolean
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -89,7 +91,7 @@ export const chat = (
       {
         database: { path: store(tmp.path) },
         config: { directory: tmp.path },
-        fs: { filewatcher: false },
+        fs: { filewatcher: options.watch === true },
         models: { fetch: false },
       },
       // It looks for running videos every 5 seconds, whatever the chats do: on a busy machine that fell into a turn.

@@ -28,7 +28,12 @@ it.live(
   () =>
     Effect.gen(function* () {
       const { sent } = yield* sentToThreads
-      const { turn, settled, fetch, store, sessionID } = yield* chat((tmp) => path.join(tmp, "store.db"))
+      const { turn, settled, fetch, store, sessionID } = yield* chat(
+        (tmp) => path.join(tmp, "store.db"),
+        "fake",
+        undefined,
+        { watch: true },
+      )
       const write = (own_thread: unknown) =>
         Effect.promise(() =>
           fetch("http://opencode.local/api/experimental/config", {

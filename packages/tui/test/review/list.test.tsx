@@ -107,10 +107,10 @@ describe("the toolbar's Review tab", () => {
     ])
     await using _ = setup
     const frame = await setup.frame((frame) => frame.includes("Front cap"))
-    expect(row(frame, "Front cap")).toMatch(/^Front cap +Question 2 · 2h$/)
+    expect(row(frame, "Front cap")).toMatch(/^Front cap +Question · 2 · 2h$/)
     expect(row(frame, "Kerb stones")).toMatch(/^Kerb stones +1 · 2h$/)
     expect(lineOf(entry("t1", "Front cap", { questions: 1 }), "2h", 24)).toMatchObject({
-      name: "Front c…",
+      name: "Front…",
       label: "Question",
       tail: " 1 · 2h",
     })

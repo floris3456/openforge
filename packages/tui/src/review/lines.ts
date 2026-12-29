@@ -19,6 +19,8 @@ const TASK_COLUMNS = 6
 
 /** Said on a line whose review asks the person something, as on a reply that does. */
 const QUESTION = ReplyHeader.LABELS.question
+/** Between that and the count. */
+export const SEPARATOR = " · "
 
 /**
  * A line in `width` columns: its age, its count or that there is a note to read, and that it asks something, always whole;
@@ -29,7 +31,7 @@ export function lineOf(item: Item, age: string, width: number) {
   const tail = ` ${item.waiting === 0 ? "note" : item.waiting} · ${age}`
   const label = item.waiting > 0 && (item.questions ?? 0) > 0 ? QUESTION : undefined
   const beside = steps ? ` ${steps}` : ""
-  const room = Math.max(1, width - tail.length - beside.length - (label ? label.length + 1 : 0))
+  const room = Math.max(1, width - tail.length - beside.length - (label ? label.length + SEPARATOR.length : 0))
   const shown = cut(name, room)
   const left = room - shown.length - 1
   const parent = task && shown === name && left >= Math.min(TASK_COLUMNS, task.length) ? ` ${cut(task, left)}` : ""

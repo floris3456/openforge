@@ -2,7 +2,7 @@ import { TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, onCleanup, Show } from "solid-js"
 import { useTheme } from "../../../context/theme"
 import { openReview } from "../../../review/open"
-import { lineOf, namesOf } from "../../../review/lines"
+import { lineOf, namesOf, SEPARATOR } from "../../../review/lines"
 import { handedIn, useReview, type Review } from "../../../review/store"
 import { useDialog } from "../../../ui/dialog"
 import { useAge } from "../../../util/age"
@@ -77,10 +77,11 @@ function Reviews(props: { review: Review; sessionID: string }) {
                       attributes: TextAttributes.BOLD,
                     }}
                   >
-                    {label()}{" "}
+                    {label()}
                   </span>
                 )}
               </Show>
+              {line().label ? SEPARATOR : ""}
               {line().tail.trimStart()}
             </text>
           </>

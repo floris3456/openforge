@@ -4,6 +4,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { OPENCODE_VERSION } from "../src/version"
+import { clipRoutes, standInFfmpeg } from "../../util/test/fixture/clips"
 import { isolatedEnv, stopLeftovers } from "./fixture/environment"
 
 // `openforge cpp hand-in` (the workspace's task 0g51tn4xqndv) against a stand-in service that keeps what it gets: the files
@@ -21,6 +22,9 @@ const files: { readonly name: string | null; readonly text: string }[] = []
 const handIns: { readonly step: string; readonly body: unknown }[] = []
 let root = ""
 let service: ReturnType<typeof Bun.serve> | undefined
+const clips = clipRoutes(() => `http://127.0.0.1:${service?.port}`)
+/** Whether the service is one that knows videos and sound files. */
+let knows = false
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex")
 
@@ -46,6 +50,8 @@ const said = (status: number, type: string, message: string) => Response.json({ 
 async function answer(request: Request) {
   const at = new URL(request.url)
   if (at.pathname === "/api/info") return Response.json({ version: OPENCODE_VERSION })
+  // An upload goes to the store's place itself, without the service's token.
+  if (at.pathname.startsWith("/place/")) return (await clips.answer(request))!
   if (request.headers.get("authorization") !== `Bearer ${TOKEN}`) return said(401, "unauthorized", "no")
   if (at.pathname === `${PREFIX}files`) {
     const name = at.searchParams.get("name")
@@ -54,6 +60,16 @@ async function answer(request: Request) {
     files.push({ name, text })
     return Response.json({ sha256: sha(text) })
   }
+  const clip = new RegExp(`^${PREFIX}clips(?:/([0-9a-f]{64}))?$`).exec(at.pathname)
+  const call = at.pathname.startsWith(`${PREFIX}file-store/`) ? at.pathname.split("/").at(-1)! : undefined
+  if (!knows && (clip || call)) return said(404, "not_found", "no such route")
+  if (call) {
+    const answered = await clips.store(call, ((await request.json()) as { body: unknown }).body)
+    return Response.json({ status: answered.status, body: await answered.json() })
+  }
+  if (clip?.[1] && request.method === "GET") return Response.json({ known: clips.state.clips.has(clip[1]) })
+  if (clip?.[1]) return clips.register(clip[1], ((await request.json()) as { clip: object }).clip)
+  if (clip) return Response.json(clips.state.asked)
   const step = at.pathname.slice(`${PREFIX}tasks/`.length, -"/hand-in".length)
   handIns.push({ step, body: await request.json() })
   if (step === "refused") return said(400, "invalid_request", COMMENT)
@@ -91,6 +107,43 @@ const line = (value: unknown) => `${JSON.stringify(value)}\n`
 const failure = (type: string, message: unknown, again: boolean) => ({ error: { type, message }, again })
 
 describe("openforge cpp hand-in", () => {
+  test(
+    "makes a video's parts here, sends them to the store and hands it in by its hash, saying on stderr what it does",
+    async () => {
+      const bin = path.join(root, "bin")
+      await standInFfmpeg(bin)
+      const video = `VIDEO\n${"moving ".repeat(100_000)}`
+      await Bun.write(path.join(root, "walk.bin"), video)
+      const before = process.env.PATH
+      process.env.PATH = `${bin}:${before}`
+      knows = true
+      const args = ["t1", "--program", "renders", "--picture", "walk.bin", "--compare", "walk.bin"]
+      const [first, again] = [await handIn(args), await handIn(args)]
+      knows = false
+      const older = await handIn(args)
+      process.env.PATH = before
+      expect(first).toMatchObject({ stdout: line(DONE), exitCode: 0 })
+      expect(first.stderr.trim().split("\n")).toEqual([
+        "reading walk.bin",
+        "making the small version of walk.bin",
+        "making the small version of walk.bin, 50 %",
+        "making the small version of walk.bin, 100 %",
+        "sending walk.bin to the project's file store",
+      ])
+      // The service gets the row's picture alone; known already, nothing is made or sent again.
+      expect(files.splice(0).map((file) => file.name)).toEqual(["row.jpg", "walk.bin"])
+      expect(clips.state.clips.get(sha(video))).toMatchObject({ mime: "video/mp4", ms: 5240 })
+      expect(again).toEqual({ stdout: line(DONE), stderr: "reading walk.bin\n", exitCode: 0 })
+      const item = { sha256: sha(video), name: "walk.bin" }
+      expect(handIns.splice(0).map((one) => (one.body as { items: unknown }).items)).toEqual(
+        Array(3).fill([{ picture: item, compare: item }]),
+      )
+      // A service from before them gets the file as it always did.
+      expect(older).toEqual({ stdout: line(DONE), stderr: "", exitCode: 0 })
+    },
+    { timeout: 60_000 },
+  )
+
   test(
     "sends the files once and the items in the task tool's form, and prints the answer as one line",
     async () => {

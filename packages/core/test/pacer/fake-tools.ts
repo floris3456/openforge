@@ -59,7 +59,8 @@ type Answer = (request: Received) => Response | Promise<Response>
  * function the test may change. It records what it gets, can hold answers until released, and counts the requests the
  * client gave up on. Its files route (`HEAD` and `PUT /pacer/v1/files/{sha256}`) keeps the bytes it is sent, answered
  * `200` once held and `404` before, and gives them back (`GET`); a review item's read (`GET
- * /pacer/v1/memory/{project}/tasks/{id}/items/{n}`) is answered by a function the test sets.
+ * /pacer/v1/memory/{project}/tasks/{id}/items/{n}`) is answered by a function the test sets. `more` answers any other
+ * route first, where a test sets it.
  */
 export const fakeCpp = Effect.acquireRelease(
   Effect.sync(() => {
@@ -79,6 +80,7 @@ export const fakeCpp = Effect.acquireRelease(
       item: () => Response.json({ error: { type: "not_found", message: "no such item" } }, { status: 404 }),
       env: () => new Response(null, { status: 204 }),
     }
+    const more: { answer?: (request: Request) => Promise<Response | undefined> } = {}
     const gate = { held: false, release: () => {}, aborted: 0 }
     let opened = Promise.resolve()
     const hold = () => {
@@ -97,6 +99,9 @@ export const fakeCpp = Effect.acquireRelease(
       idleTimeout: 0,
       fetch: async (request) => {
         const url = new URL(request.url)
+        const other = /^\/pacer\/v1\/(?:files|tools|memory)\b/.test(url.pathname) ? undefined : more.answer
+        const answered = await other?.(request)
+        if (answered) return answered
         request.signal.addEventListener("abort", () => void gate.aborted++)
         const file = /^\/pacer\/v1\/files\/([0-9a-f]{64})$/.exec(url.pathname)
         if (file) {
@@ -145,6 +150,7 @@ export const fakeCpp = Effect.acquireRelease(
       server,
       received,
       answers,
+      more,
       gate,
       hold,
       lists,

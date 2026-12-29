@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Context, Effect, Layer, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
@@ -806,4 +806,39 @@ describe("PacerReview", () => {
       expect(cpp.seen).toEqual([])
     }),
   )
+})
+
+test("a video's and a sound's item say their length, a note on one its moment, and its spot is on no other frame", () => {
+  const file = (clip: object, size: object = {}) => ({ sha256: SHA, mime: "video/mp4", ...size, clip })
+  const read = PacerReview.reviewOf({
+    task: { id: TASK, title: "Clips", state: "review" },
+    project: { id: "proj_1", name: "One" },
+    rounds: [
+      {
+        round: 1,
+        opened: 0,
+        items: [
+          {
+            n: 1,
+            kind: "picture",
+            name: "walk.mp4",
+            file: file({ kind: "video", ms: 5240 }, { width: 1920, height: 1080 }),
+            compare: file({ kind: "sound", ms: 80_000 }),
+          },
+        ],
+        notes: [
+          { id: "a", item: 1, pane: "result", text: "too fast", at_ms: 2460, frame: 61, x: 10, y: 20, w: 30, h: 40 },
+          { id: "b", item: 1, pane: "compare", text: "a click", at_ms: 61_000 },
+        ],
+      },
+    ],
+  })
+  expect(read.rounds[0]!.items[0]).toMatchObject({
+    file: { width: 1920, height: 1080, clip: { kind: "video", ms: 5240 } },
+    compare: { width: 320, height: 180, clip: { kind: "sound", ms: 80_000 } },
+  })
+  expect(read.rounds[0]!.notes).toEqual([
+    { id: "a", item: 1, pane: "result", text: "too fast", where: "at 0:02.46 (frame 61), box at 10,20 size 30×40" },
+    { id: "b", item: 1, pane: "compare", text: "a click", where: "on the comparison, at 1:01.00" },
+  ])
 })

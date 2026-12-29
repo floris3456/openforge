@@ -264,6 +264,32 @@ describe("the review screen", () => {
       expect(keys).toContain(word)
   })
 
+  test("a video shows its first frame and a sound its wave, each with its sign and length", async () => {
+    const { setup, fake } = await screen()
+    const made = review()
+    const item = made.rounds[0]!.items[0]!
+    fake.review.reviews[TASK] = {
+      ...made,
+      rounds: [
+        {
+          ...made.rounds[0]!,
+          items: [
+            {
+              ...item,
+              name: "walk.mp4",
+              file: { ...item.file!, mime: "video/mp4", clip: { kind: "video", ms: 65_000 } },
+              compare: { ...item.compare!, mime: "audio/mpeg", clip: { kind: "sound", ms: 5240 } },
+              compareName: "voice.mp3",
+            },
+          ],
+        },
+      ],
+    }
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    const frame = await setup.frame((frame) => frame.includes("walk.mp4 ▶ 1:05") && !frame.includes("Loading"))
+    expect(frame).toContain("voice.mp3 ♪ 0:05.2")
+  })
+
   test("at 80 × 24 a label that would fall under the words over the picture shows whole, below them", async () => {
     // The agent's mark starts near the picture's top, where the pane's name and words sit.
     const { setup } = await opened({ width: 80, height: 24 })

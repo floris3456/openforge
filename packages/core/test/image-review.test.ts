@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { DateTime, Effect, Layer, SubscriptionRef } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { Money } from "@opencode/schema/money"
 import { Session as SessionInfo } from "@opencode/schema/session"
 import { Config } from "@opencode/core/config"
@@ -9,6 +10,9 @@ import { ImageBank } from "@opencode/core/image/bank"
 import { ImageFit } from "@opencode/core/image/fit"
 import { PhotonNormalize } from "@opencode/core/image/photon-normalize"
 import { Location } from "@opencode/core/location"
+import { PacerClips } from "@opencode/core/pacer/clips"
+import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
+import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
 import { PacerTools } from "@opencode/core/pacer/tools"
@@ -447,6 +451,52 @@ describe("image.show of a review item", () => {
       yield* registerToolPlugin(ImageTool.Plugin)
       expect(yield* offered).toEqual(BEFORE)
       expect((yield* show(bank, opus, { task: TASK, item: 1 })).text).toBe("This chat has no images yet.")
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("shows a sound file's item by its wave, with its length and what is said in it", () =>
+    Effect.gen(function* () {
+      const cpp = yield* fakeCpp
+      const started = yield* startTools(endpointOf(cpp.origin))
+      const bank = yield* chat("ses_review_clip")
+      const clip = "c".repeat(64)
+      const wave = yield* Effect.promise(() => picture(1600, 200, 90))
+      cpp.answers.item = () =>
+        Response.json({
+          ...{ task: TASK, round: 2, n: 1, kind: "picture", name: "voice.mp3", compare: null, compare_name: null },
+          file: { sha256: clip, mime: "audio/mpeg", bytes: 9, clip: { kind: "sound", ms: 80_000 } },
+        })
+      cpp.more.answer = async (request) =>
+        new URL(request.url).pathname === `/pacer/v1/clips/${clip}`
+          ? Response.json({
+              clip: { kind: "sound", ms: 80_000 },
+              wave: { url: "/pacer/v1/file-store/play/wave" },
+              transcript: { state: "ready", text: "Turn left." },
+            })
+          : new Response(new Uint8Array(wave), { headers: { "content-type": "image/png" } })
+      const http = PacerHttp.layer.pipe(
+        Layer.provide(
+          Layer.succeed(
+            PacerEndpoint.Service,
+            PacerEndpoint.Service.of({
+              get: () => SubscriptionRef.get(started.endpoints),
+              changes: () => SubscriptionRef.changes(started.endpoints),
+            }),
+          ),
+        ),
+        Layer.provide(FetchHttpClient.layer),
+      )
+      const catalog = yield* catalogs(true)
+      yield* registerToolPlugin(ImageTool.Plugin).pipe(
+        Effect.provide(PacerClips.layer.pipe(Layer.provide(http))),
+        Effect.provideService(PacerTools.Service, started.tools),
+        Effect.provide(services(bank.sessionID)),
+        Effect.provide(catalog.layer),
+      )
+      const shown = yield* show(bank, opus, { task: TASK, item: 1 })
+      expect(shown.text).toContain(
+        `Task ${TASK}'s round 2, item 1, voice.mp3: a sound file of 1:20.00. A mark names its moment with at, in seconds. What is said in it, as a machine wrote it down: "Turn left."`,
+      )
     }).pipe(Effect.scoped),
   )
 

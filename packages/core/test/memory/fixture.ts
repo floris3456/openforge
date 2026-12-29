@@ -11,6 +11,7 @@ import { PacerHeaders } from "@opencode/core/pacer/headers"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
+import { PacerClips } from "@opencode/core/pacer/clips"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
@@ -350,6 +351,7 @@ export const pacerToolsNode = (name: string) =>
     deps: [
       Tool.node,
       Permission.node,
+      PacerClips.node,
       PacerTools.node,
       PacerProject.node,
       FileAccess.node,

@@ -14,9 +14,11 @@ import { ImageFit } from "@opencode/core/image/fit"
 import { ImageTable } from "@opencode/core/image/sql"
 import { MemoryHandIn } from "@opencode/core/memory/hand-in"
 import { Location } from "@opencode/core/location"
+import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerProject } from "@opencode/core/pacer/project"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
+import { PacerClips } from "@opencode/core/pacer/clips"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { Permission } from "@opencode/core/permission"
 import { Project } from "@opencode/core/project"
@@ -30,6 +32,7 @@ import { Tool } from "@opencode/core/tool"
 import { PacerToolsPlugin } from "@opencode/core/tool/plugin/pacer-tools"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { clipRoutes, standInFfmpeg } from "../../util/test/fixture/clips"
 import { testEffect } from "./lib/effect"
 import { gitLocationNode } from "./fixture/location"
 import { tmpdirScoped } from "./fixture/tmpdir"
@@ -89,6 +92,7 @@ const pluginNode = makeLocationNode({
   deps: [
     Tool.node,
     Permission.node,
+    PacerClips.node,
     PacerTools.node,
     PacerProject.node,
     FileAccess.node,
@@ -164,6 +168,15 @@ const setup = Effect.fnUntraced(function* (
           assert: (input) => Effect.sync(() => void asked.push({ ...input, calls: cpp.calls().length })),
         }),
       ),
+      PacerEndpoint.node.replace(
+        Layer.succeed(
+          PacerEndpoint.Service,
+          PacerEndpoint.Service.of({
+            get: () => SubscriptionRef.get(started.endpoints),
+            changes: () => SubscriptionRef.changes(started.endpoints),
+          }),
+        ),
+      ),
       PacerTools.node.replace(Layer.succeed(PacerTools.Service, started.tools)),
       Session.node.replace(sessionsOf(chat)),
       Image.node.replace(imagePassthrough),
@@ -176,8 +189,14 @@ const setup = Effect.fnUntraced(function* (
     yield* until("registered", () => Effect.runSync(names(registry)).length > 1)
   }
   const call = { sessionID, ...toolIdentity }
+  /** What the running calls said they were doing. */
+  const doing: unknown[] = []
   const run = (name: string, input: unknown) =>
-    executeTool(registry, { ...call, call: { type: "tool-call", id: `call-${name}`, name, input } })
+    executeTool(registry, {
+      ...call,
+      call: { type: "tool-call", id: `call-${name}`, name, input },
+      progress: (update) => Effect.sync(() => void doing.push(update.doing)),
+    })
   /** The failure itself, with its metadata, which the test helper leaves out. */
   const failure = (name: string, input: unknown) =>
     registry.snapshot().pipe(
@@ -186,7 +205,7 @@ const setup = Effect.fnUntraced(function* (
       ),
       Effect.flip,
     )
-  return { cpp, registry, started, asked, run, failure, chat }
+  return { cpp, registry, started, asked, doing, run, failure, chat }
 })
 
 const names = (registry: Tool.Interface, permissions?: Permission.Ruleset) =>
@@ -914,7 +933,7 @@ describe("PacerToolsPlugin files", () => {
         metadata: { item: 1, pictures: [{ sha256: after, name: "task t1 item 1, after.png" }] },
       })
       // CPP is told the call's answer may name pictures to show.
-      expect(h.cpp.calls()[0]!.headers.get("x-pacer-shows")).toBe("pictures")
+      expect(h.cpp.calls()[0]!.headers.get("x-pacer-shows")).toBe("pictures, clips")
       expect(h.cpp.uploads.filter((one) => one.method === "GET").map((one) => one.sha256)).toEqual([after])
       // One CPP no longer keeps is said after the text; the call still answers.
       h.cpp.answers.call = () =>
@@ -926,6 +945,93 @@ describe("PacerToolsPlugin files", () => {
       // An answer that names none, or names them in another shape, is its text alone.
       h.cpp.answers.call = () => Response.json({ text, data: [], error: null, metadata: { pictures: "no" } })
       expect((yield* h.run("task", { id: "t1" })).content).toEqual([{ type: "text", text }])
+    }),
+  )
+
+  it.live("shows a video an answer marks by its stills, each named by its moment, and says how a mark names one", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ list: taskList })
+      const clip = "c".repeat(64)
+      h.cpp.more.answer = async (request) => {
+        const at = new URL(request.url).pathname
+        if (at === `/pacer/v1/clips/${clip}`)
+          return Response.json({
+            sha256: clip,
+            width: 1920,
+            height: 1080,
+            clip: { kind: "video", ms: 65_240, fps: 25, frames: 1631, sound: true, transcript: "making" },
+            stills: [
+              { url: "/pacer/v1/file-store/play/one", frame: 0, ms: 0 },
+              { url: "/pacer/v1/file-store/play/two", frame: 1630, ms: 65_200 },
+            ],
+            transcript: { state: "making" },
+          })
+        if (at.startsWith("/pacer/v1/file-store/play/"))
+          return new Response(at.split("/").at(-1), { headers: { "content-type": "image/jpeg" } })
+      }
+      h.cpp.answers.call = () =>
+        Response.json({
+          text: "Task t1's item 1: a video.",
+          data: [],
+          error: null,
+          metadata: { pictures: [{ sha256: clip, name: "task t1 item 1, clip.mp4", clip: true }] },
+        })
+      const still = (text: string, name: string) => ({
+        type: "file" as const,
+        uri: `data:image/jpeg;base64,${Buffer.from(text).toString("base64")}`,
+        mime: "image/jpeg",
+        name: `task t1 item 1, clip.mp4. ${name}`,
+      })
+      expect((yield* h.run("task", { id: "t1", item: 1 })).content).toEqual([
+        {
+          type: "text",
+          text: "Task t1's item 1: a video.\nA mark names its moment with at, in seconds; a box or outline is in the pixels of its 1920×1080 frames, however large a still is shown.",
+        },
+        still("one", "Still 1 of 2, at 0:00.00 (frame 0)"),
+        still("two", "Still 2 of 2, at 1:05.20 (frame 1630)"),
+      ])
+    }),
+  )
+
+  it.live("hands in a video past 20 MB with a picture beside it, saying what it does, by its bytes and not its name", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const path = process.env.PATH
+      yield* Effect.addFinalizer(() => Effect.sync(() => void (process.env.PATH = path)))
+      yield* Effect.promise(() => standInFfmpeg(`${tmp.path}/bin`))
+      process.env.PATH = `${tmp.path}/bin:${path}`
+      const video = Buffer.concat([Buffer.from("VIDEO\n"), Buffer.alloc(21 * 1024 * 1024, 7)])
+      yield* Effect.promise(() => Bun.write(`${tmp.path}/walk.dat`, video))
+      yield* Effect.promise(() => Bun.write(`${tmp.path}/before.png`, png))
+      yield* Effect.promise(() => Bun.write(`${tmp.path}/fake.mp4`, "words"))
+      const h = yield* setup({ list: taskList, directory: tmp.path })
+      const clips = clipRoutes(() => h.cpp.origin)
+      h.cpp.more.answer = clips.answer
+      expect(
+        (yield* h.run("task", { id: "t1", items: [{ picture: "walk.dat", compare: "before.png", toJudge: "everything" }] }))
+          .status,
+      ).toBe("completed")
+      expect(sent(h).items).toEqual([
+        {
+          picture: { sha256: sha(video), name: "walk.dat" },
+          compare: { sha256: sha(png), name: "before.png" },
+          toJudge: "everything",
+        },
+      ])
+      expect(clips.state.clips.get(sha(video))).toMatchObject({ project: info.projectID, bytes: video.byteLength })
+      expect([...clips.state.projects]).toEqual([info.projectID])
+      // The row's picture is a file of the review; the original goes to the store alone.
+      expect(h.cpp.puts().map((one) => one.headers.get("content-type"))).toEqual(["image/jpeg", "image/png"])
+      expect(h.doing).toContain("making the small version of walk.dat")
+      expect((yield* h.failure("task", { id: "t1", items: ["fake.mp4"] })).message).toBe(
+        "Not sent: fake.mp4 is not a picture or a text (.md, .txt)",
+      )
+      // Switched off, a video is refused as before there were any.
+      clips.state.asked = { on: false, why: "switched off", reason: "switched_off" }
+      expect((yield* h.failure("task", { id: "t1", items: ["walk.dat"] })).message).toBe(
+        "Not sent: walk.dat is 22 MB, over 20 MB",
+      )
+      expect(h.cpp.calls()).toHaveLength(1)
     }),
   )
 

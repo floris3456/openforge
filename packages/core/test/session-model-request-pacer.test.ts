@@ -24,6 +24,7 @@ import { PacerProject } from "@opencode/core/pacer/project"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerOffer } from "@opencode/core/pacer/offer"
+import { PacerClips } from "@opencode/core/pacer/clips"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { PacerWhere } from "@opencode/core/pacer/where"
 import { PacerInstall } from "@opencode/core/pacer/install"
@@ -714,6 +715,7 @@ const pluginNode = makeLocationNode({
   deps: [
     Tool.node,
     Permission.node,
+    PacerClips.node,
     PacerTools.node,
     PacerProject.node,
     FileAccess.node,

@@ -9,6 +9,7 @@ import { it } from "../../core/test/lib/effect"
 import { initRepo } from "../../core/test/fixture/git"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { catalogOf } from "../../core/test/memory/fixture"
+import { clipRoutes } from "../../util/test/fixture/clips"
 import { ServerFetch } from "../src/fetch"
 
 // The service's routes of `openforge cpp hand-in` (the workspace's task 0g51tn4xqndv) against a stand-in CLIProxyPacer: a
@@ -25,7 +26,13 @@ const PNG = Buffer.from(
 const NOTES = new TextEncoder().encode("The arm bends at the elbow.\n")
 
 /** A stand-in CPP that keeps files, answering each `PUT` with `put`, and answers every hand-in with `answer`. */
-const cpp = (options: { readonly put?: number; readonly answer?: () => Response } = {}) =>
+const cpp = (
+  options: {
+    readonly put?: number
+    readonly answer?: () => Response
+    readonly more?: (request: Request) => Promise<Response | undefined>
+  } = {},
+) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const files = new Map<string, { type: string | null; bytes: Uint8Array }>()
@@ -43,6 +50,8 @@ const cpp = (options: { readonly put?: number; readonly answer?: () => Response 
             files.set(sha256, { type: request.headers.get("content-type"), bytes })
             return Response.json({ sha256 }, { status: 201 })
           }
+          const more = await options.more?.(request)
+          if (more) return more
           if (!url.pathname.endsWith("/hand-in"))
             return Response.json({ error: { type: "not_found" } }, { status: 404 })
           seen.push({
@@ -93,18 +102,23 @@ const service = Effect.fnUntraced(function* (origin: string, handIn = true) {
       ],
     },
   )
-  const post = (path: string, type: string, body: BodyInit) =>
+  const send = (method: string, path: string, type?: string, body?: BodyInit) =>
     Effect.promise(async () => {
       const response = await handler(
         new Request(`http://opencode.local${BASE}/${path}`, {
-          method: "POST",
-          headers: { "content-type": type },
-          body,
+          method,
+          ...(type === undefined ? {} : { headers: { "content-type": type }, body }),
         }),
       )
       return { status: response.status, body: JSON.parse(await response.text()) }
     })
+  const post = (path: string, type: string, body: BodyInit) => send("POST", path, type, body)
   return {
+    clips: (directory: string) => send("GET", `clips?${new URLSearchParams({ directory })}`),
+    known: (sha256: string) => send("GET", `clips/${sha256}`),
+    register: (sha256: string, body: object) =>
+      send("PUT", `clips/${sha256}`, "application/json", JSON.stringify(body)),
+    store: (call: string, body: object) => post(`file-store/${call}`, "application/json", JSON.stringify(body)),
     file: (name: string, bytes: Uint8Array<ArrayBuffer>) =>
       post(`files?${new URLSearchParams({ name })}`, "application/octet-stream", bytes),
     handIn: (body: object) => post("tasks/t%2F1/hand-in", "application/json", JSON.stringify(body)),
@@ -208,5 +222,51 @@ it.live("tells a folder whose machine can't be reached now, and a CLIProxyPacer 
       body: { error: { type: "no_hand_in", message: PacerInspect.NO_HAND_IN } },
     })
     expect(stand.seen).toEqual([])
+  }).pipe(Effect.scoped),
+)
+
+it.live("asks for a program's video as the project of its folder, and keeps the file store's ticket to itself", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-hand-in-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const routes = clipRoutes(() => "http://place.test")
+    const stand = yield* cpp({ more: routes.answer })
+    const svc = yield* service(stand.origin)
+    expect(yield* svc.clips(repo)).toMatchObject({ status: 200, body: { on: true, stills: 3 } })
+    const sha256 = SessionBlob.hashBytes(NOTES)
+    expect(yield* svc.known(sha256)).toEqual({ status: 200, body: { known: false } })
+    const files = [{ sha256, size: NOTES.byteLength, stored: NOTES.byteLength, folder: "review-clips" }]
+    const grouped = yield* svc.store("group", { body: { files }, directory: repo })
+    expect(grouped).toMatchObject({ status: 200, body: { status: 200, body: { groups: [{ files: [sha256] }] } } })
+    expect(JSON.stringify(grouped)).not.toContain("ticket")
+    // The store's own refusal is an answer, which the program goes by.
+    routes.state.full = true
+    expect(yield* svc.store("upload", { body: { size: 1 }, directory: repo })).toMatchObject({
+      status: 200,
+      body: { status: 409, body: { error: { type: "store_full" } } },
+    })
+    // One ticket for all the calls, and only for calls that lay files in the store.
+    expect(routes.state.calls.filter((call) => call === "ticket")).toHaveLength(1)
+    expect((yield* svc.store("ticket", { body: {}, directory: repo })).status).toBe(400)
+    const clip = { small: { sha256, mime: "video/mp4" } }
+    expect(yield* svc.register(sha256, { clip, directory: repo })).toEqual({
+      status: 400,
+      body: {
+        error: {
+          type: "invalid_request",
+          message: `CLIProxyPacer didn't take it: ${sha256} is not in the project's file store yet`,
+        },
+      },
+    })
+    routes.state.stored.set(sha256, NOTES)
+    expect((yield* svc.register(sha256, { clip, directory: repo })).status).toBe(200)
+    const [project] = routes.state.projects
+    expect(project).toBeTruthy()
+    expect(routes.state.clips.get(sha256)).toEqual({ project, ...clip })
+    // From a folder in no project, and from a CLIProxyPacer without them, there are none.
+    const outside = (yield* tmpdirScoped("opencode-hand-in-")).path
+    expect((yield* svc.clips(outside)).status).toBe(404)
+    routes.state.asked = undefined
+    expect((yield* svc.clips(repo)).status).toBe(404)
   }).pipe(Effect.scoped),
 )

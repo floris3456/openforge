@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { decisionView, wordsLines, wordsLonger, wordsRoom, wordsSize, wordsWhole } from "../../src/review/words"
+import { clock, decisionView, sizeWords, wordsLines, wordsLonger, wordsRoom, wordsSize, wordsWhole } from "../../src/review/words"
 
 // The words over a review's pane: a few lines, and all of them once opened, so that none is out of reach.
 
@@ -99,4 +99,13 @@ describe("the words over a pane", () => {
     }
     expect([...seen]).toEqual([1, 2, 3, 4])
   })
+})
+
+test("beside a file's name stands its size, its lines, or a video's or a sound file's sign and length", () => {
+  const file = { sha256: "a".repeat(64), mime: "video/mp4", width: 1920, height: 1080 }
+  expect(sizeWords(file)).toBe(" 1920×1080")
+  expect(sizeWords({ ...file, clip: { kind: "video", ms: 5240 } })).toBe(" ▶ 0:05.2")
+  expect(sizeWords({ ...file, clip: { kind: "sound", ms: 80_000 } })).toBe(" ♪ 1:20")
+  expect(clock(9_999)).toBe("0:09.9")
+  expect(clock(3_725_000)).toBe("1:02:05")
 })

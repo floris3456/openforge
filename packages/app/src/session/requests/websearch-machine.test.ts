@@ -293,12 +293,12 @@ describe("websearch machine handshake", () => {
     expect(done.effects).toEqual([{ type: "respond.finish" }])
   })
 
-  test("ignores questions, other sessions, and repeated consent forms during the handoff", () => {
+  test("ignores other forms, other sessions, and repeated consent forms during the handoff", () => {
     const chosen = choose()
 
     for (const form of [
       { ...provider, sessionID: "ses_other" },
-      { ...provider, metadata: { kind: "question" } },
+      { ...provider, metadata: { kind: "mcp-elicitation" } },
       consent,
     ]) {
       const result = transitionWebSearch(chosen, { type: "form.created", form })

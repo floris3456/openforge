@@ -5,7 +5,6 @@ import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { Form } from "@opencode/core/form"
 import { Image } from "@opencode/core/image"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { InstructionBuiltIns } from "@opencode/core/instructions/builtins"
@@ -28,39 +27,26 @@ import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { Tool } from "@opencode/core/tool"
-import { QuestionTool } from "@opencode/core/tool/plugin/question"
-import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
-import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
-import { Document, Info, type Entry } from "@opencode/schema/config"
-import { ConfigQuestion } from "@opencode/schema/config/question"
+import { type Entry } from "@opencode/schema/config"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { imagePassthrough } from "./lib/image"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
-import { registerToolPlugin, toolIdentity } from "./lib/tool"
+import { toolIdentity } from "./lib/tool"
 import { languageModel } from "../../ai/test/lib/model"
 
-// Workspace task qty37j716xs8: a subagent (a chat with a parent, whatever agent it runs) is offered no question tool,
-// which would put its question on the person's screen. Its instructions say so; in a project, where a reply's header
-// decides what reaches the agent that started it (workspace spec `docs/specs/replies-to-parent.md`), they name the
-// headers. A top-level chat keeps the tool.
+// A subagent (a chat with a parent, whatever agent it runs) is told in a project which headers its reply opens with to
+// reach the agent that started it (workspace spec `docs/specs/replies-to-parent.md`). No chat has a question tool; one
+// whose recorded start still offers it is told at once to ask in its reply (workspace task wtv7d4xxn6t3).
 
-const lead = Session.ID.make("ses_questions_lead")
-const helper = Session.ID.make("ses_questions_helper")
-const asked: Form.CreateInput[] = []
-const answer = (input: Form.CreateInput) =>
-  Effect.sync((): Form.TerminalState => {
-    asked.push(input)
-    return { status: "answered", answer: { q0: "Yes" } }
-  })
-
-const questionTool = makeLocationNode({
-  name: "test/subagent-questions-tools",
+const lead = Session.ID.make("ses_headers_lead")
+const helper = Session.ID.make("ses_headers_helper")
+const echoTool = makeLocationNode({
+  name: "test/subagent-headers-tools",
   layer: Layer.effectDiscard(
     Effect.gen(function* () {
-      yield* registerToolPlugin(QuestionTool.Plugin)
       const registry = yield* Tool.Service
       yield* registry.transform((editor) =>
         editor.add({
@@ -74,15 +60,7 @@ const questionTool = makeLocationNode({
       )
     }),
   ),
-  deps: [
-    Tool.node,
-    Permission.node,
-    Form.node,
-    Config.node,
-    SessionOpenQuestions.node,
-    PacerModels.node,
-    MemoryQuestionCheck.node,
-  ],
+  deps: [Tool.node],
 })
 
 const it = testEffect(
@@ -97,7 +75,7 @@ const it = testEffect(
       SessionContext.node,
       PluginHooks.node,
       Tool.node,
-      questionTool,
+      echoTool,
     ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
@@ -109,19 +87,7 @@ const it = testEffect(
       ),
       Image.node.replace(imagePassthrough),
       Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
-      Form.node.replace(
-        Layer.mock(Form.Service, {
-          ask: answer,
-          askUntil: answer,
-        }),
-      ),
       PacerModels.node.replace(Layer.mock(PacerModels.Service, { get: () => Effect.undefined })),
-      MemoryQuestionCheck.node.replace(
-        Layer.mock(MemoryQuestionCheck.Service, { check: () => Effect.succeed(undefined) }),
-      ),
-      SessionOpenQuestions.node.replace(
-        Layer.mock(SessionOpenQuestions.Service, { arrived: () => Effect.never, withdraw: () => Effect.void }),
-      ),
       SessionRunnerModel.node.replace(
         Layer.mock(SessionRunnerModel.Service)({
           select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
@@ -192,7 +158,7 @@ const configured = { entries: [] as Entry[] }
 /** Whether the chats' lists hold the board's task tool: they work in a project. */
 const inProject = { value: false }
 
-/** A lead on the build agent and its helper, on the build agent too, which allows questions. */
+/** A lead on the build agent and its helper, on the build agent too. */
 const chats = Effect.gen(function* () {
   const db = (yield* Database.Service).db
   const projects = yield* Project.Service
@@ -246,99 +212,59 @@ const instructions = (selection: SessionContext.Selection) =>
     ),
   )
 
-const question = {
-  questions: [
-    {
-      question: "Read older chats' badges from where?",
-      header: "Badges",
-      options: [{ label: "Here", description: "Here" }],
-    },
-  ],
-}
+/** A call of the question tool, as a start recorded by an older release still offers it. */
+const ask = (selection: SessionContext.Selection, sessionID: Session.ID) =>
+  selection.tools
+    .execute({
+      sessionID,
+      ...toolIdentity,
+      call: {
+        type: "tool-call",
+        id: "call-question",
+        name: "question",
+        input: {
+          questions: [{ question: "Oak or ash?", header: "Wood", options: [{ label: "Oak", description: "" }] }],
+        },
+      },
+      definitions: new Map([
+        ...selection.tools.definitions.map((tool) => [tool.name, tool] as const),
+        ["question", { ...selection.tools.definitions[0]!, name: "question" }] as const,
+      ]),
+    })
+    .pipe(Effect.map((result) => result.content.map((part) => (part.type === "text" ? part.text : "")).join("")))
 
-describe("a subagent's questions", () => {
-  it.effect("a subagent's tool list holds no question tool, whatever agent it runs", () =>
+describe("a subagent's headers", () => {
+  it.effect("no chat is offered a question tool", () =>
     Effect.gen(function* () {
       const context = yield* chats
-      const tools = names(yield* context.select(helper))
-      expect(tools).toContain("echo")
-      expect(tools).not.toContain(QuestionTool.name)
+      for (const id of [lead, helper]) expect(names(yield* context.select(id))).not.toContain("question")
     }),
   )
 
-  it.effect("a top-level chat's tool list keeps the question tool", () =>
+  it.effect("a subagent in a project is told which headers reach its parent; outside one, nothing", () =>
     Effect.gen(function* () {
       const context = yield* chats
-      expect(names(yield* context.select(lead))).toContain(QuestionTool.name)
-    }),
+      expect(yield* instructions(yield* context.select(helper))).not.toContain("subagent")
+
+      inProject.value = true
+      const inside = yield* instructions(yield* context.select(helper))
+      expect(inside).toContain("You are a subagent.")
+      expect(inside).not.toContain("question tool")
+      for (const kind of ["done", "blocked", "decision", "question"]) expect(inside).toContain(`\`[parent: ${kind}]\``)
+      expect(yield* instructions(yield* context.select(lead))).not.toContain("subagent")
+    }).pipe(Effect.ensuring(Effect.sync(() => (inProject.value = false)))),
   )
 
-  it.effect("question.main_chats takes it from a top-level chat, whose recorded start can still ask with it", () =>
+  it.effect("a call of the question tool, as an older start still offers it, is told at once to ask in the reply", () =>
     Effect.gen(function* () {
       const context = yield* chats
-      const recorded = (yield* context.select(lead)).tools.definitions
-      configured.entries = [
-        new Document({
-          type: "document",
-          info: new Info({ question: new ConfigQuestion.Info({ main_chats: false }) }),
-        }),
-      ]
-      const tools = (yield* context.select(lead)).tools
-      expect(tools.definitions.map((tool) => tool.name)).not.toContain(QuestionTool.name)
-      expect(tools.definitions.map((tool) => tool.name)).toContain("echo")
-      asked.length = 0
-      yield* tools.execute({
-        sessionID: lead,
-        ...toolIdentity,
-        call: { type: "tool-call", id: "call-question", name: QuestionTool.name, input: question },
-        definitions: new Map(recorded.map((tool) => [tool.name, tool] as const)),
-      })
-      expect(asked).toHaveLength(1)
-    }).pipe(Effect.ensuring(Effect.sync(() => (configured.entries = [])))),
-  )
+      const outside = yield* ask(yield* context.select(lead), lead)
+      expect(outside).toContain("There is no question tool any more")
+      expect(outside).toContain("ask in your reply, the options numbered")
 
-  it.effect(
-    "a subagent's instructions say it has no question tool, and in a project which headers reach its parent",
-    () =>
-      Effect.gen(function* () {
-        const context = yield* chats
-        inProject.value = false
-        const outside = yield* instructions(yield* context.select(helper))
-        expect(outside).toContain("You are a subagent, so you have no question tool.")
-        expect(outside).not.toContain("[parent:")
-        expect(outside).not.toContain("ask_parent")
-
-        inProject.value = true
-        const inside = yield* instructions(yield* context.select(helper)).pipe(
-          Effect.ensuring(Effect.sync(() => (inProject.value = false))),
-        )
-        expect(inside).toContain("You are a subagent, so you have no question tool.")
-        for (const kind of ["done", "blocked", "decision", "question"])
-          expect(inside).toContain(`\`[parent: ${kind}]\``)
-        expect(yield* instructions(yield* context.select(lead))).not.toContain("subagent")
-      }),
-  )
-
-  it.effect("a subagent's call of the question tool, as a start recorded earlier still offers it, asks nobody", () =>
-    Effect.gen(function* () {
-      const context = yield* chats
-      const leadTools = (yield* context.select(lead)).tools
-      const recorded = leadTools.definitions.find((tool) => tool.name === QuestionTool.name)!
-      const tools = (yield* context.select(helper)).tools
-      asked.length = 0
-      const failure = yield* tools
-        .execute({
-          sessionID: helper,
-          ...toolIdentity,
-          call: { type: "tool-call", id: "call-question", name: QuestionTool.name, input: question },
-          definitions: new Map([
-            ...tools.definitions.map((tool) => [tool.name, tool] as const),
-            [QuestionTool.name, recorded] as const,
-          ]),
-        })
-        .pipe(Effect.flip)
-      expect(failure.message).toContain(QuestionTool.name)
-      expect(asked).toEqual([])
-    }),
+      inProject.value = true
+      expect(yield* ask(yield* context.select(helper), helper)).toContain("`[parent: question]`")
+      expect(yield* ask(yield* context.select(lead), lead)).toContain("`[person: question]`")
+    }).pipe(Effect.ensuring(Effect.sync(() => (inProject.value = false)))),
   )
 })

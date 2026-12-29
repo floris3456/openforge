@@ -256,7 +256,7 @@ describe("current session timeline rows", () => {
       { content: [{ ...active, time: { created: 2, completed: 3 } }], thinking: false },
       { content: [active, { type: "text", text: "Answer" }], thinking: false },
       ...(["streaming", "running", "completed", "error"] as const).flatMap((status) =>
-        ["shell", "read", "subagent", "question"].map((name) => ({
+        ["shell", "read", "subagent"].map((name) => ({
           content: [active, labTool("tool", name, status, {})],
           thinking: false,
         })),
@@ -934,13 +934,6 @@ describe("current session timeline rows", () => {
             name: "todowrite",
             state: { status: "running", input: {}, metadata: {} },
             time: { created: 4 },
-          },
-          {
-            type: "tool",
-            id: "tool_question",
-            name: "question",
-            state: { status: "streaming", input: "" },
-            time: { created: 5 },
           },
           { type: "text", text: "visible" },
         ],

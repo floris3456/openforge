@@ -9,25 +9,24 @@ export default {
     docs: {
       description: {
         component:
-          "The shared production frame for active questions and permission requests. Its question example is the classic dock's layout; the New question UI, the default, fills the same frame from the app (Session/Question switch). Complete interactive examples live under Session/Complete workspace.",
+          "The shared production frame for forms and permission requests. Complete interactive examples live under Session/Complete workspace.",
       },
     },
   },
 }
 
-export const Question = {
-  args: { prompt: "Which Session layout should I implement?", hint: "Select one answer" },
-  render: (args: { prompt: string; hint: string }) => (
+export const Form = {
+  args: { title: "release is requesting input", message: "Publish v2.4.0 to the selected channel?" },
+  render: (args: { title: string; message: string }) => (
     <DockPrompt
-      kind="question"
+      kind="form"
       header={
         <>
-          <div data-slot="question-header-top">
-            <div data-slot="question-header-title">Question</div>
+          <div data-slot="form-header-top">
+            <div data-slot="form-header-title">{args.title}</div>
           </div>
-          <div data-slot="question-details">
-            <div data-slot="question-text">{args.prompt}</div>
-            <div data-slot="question-hint">{args.hint}</div>
+          <div data-slot="form-details">
+            <div data-slot="form-text">{args.message}</div>
           </div>
         </>
       }
@@ -42,7 +41,7 @@ export const Question = {
         </>
       }
     >
-      <div data-slot="question-options" />
+      <div />
     </DockPrompt>
   ),
 }

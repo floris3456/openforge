@@ -29,6 +29,8 @@ export interface Notification {
   readonly data: Push.Data
   /** True when the notification needs the person. Phones at the `attention` level get only these. */
   readonly attention: boolean
+  /** The person sits at the PC, which tells them too: the phone shows it without a sound. */
+  readonly quiet?: true
 }
 
 /** What is asked of one notification reaches a phone in the order it was asked for. */
@@ -57,6 +59,8 @@ const isReply = Schema.is(SessionMessage.ID)
 
 const maxMessageBytes = 2600
 const maxBodyChars = 200
+/** How much of a turn's answer goes with its notification, from its start. */
+export const TEXT_CHARS = 600
 const attempts = 3
 // Which phones were sent a notification, so a clear goes only to them.
 const Sent = Schema.Struct({ sessionID: Schema.String, devices: Schema.Array(Schema.String) })
@@ -117,7 +121,6 @@ const cutField =
 // In the order of specs/v2/push.md: bulk goes before small facts.
 const steps: ReadonlyArray<Step> = [
   (data) => (data.inlineReply ? { ...data, inlineReply: undefined, truncated: true } : data),
-  (data) => (data.text === undefined ? data : { ...data, text: undefined, truncated: true }),
   (data, over) => {
     if (data.error?.message === undefined) return data
     const marked: Push.Data = { ...data, truncated: true }
@@ -132,6 +135,11 @@ const steps: ReadonlyArray<Step> = [
   cutField((field, over) =>
     field.description === undefined ? undefined : { ...field, description: shorten(field.description, over(field)) },
   ),
+  (data, over) => {
+    if (data.text === undefined) return data
+    const marked: Push.Data = { ...data, truncated: true }
+    return { ...marked, text: shorten(data.text, over(marked)) }
+  },
 ]
 
 /**
@@ -150,6 +158,7 @@ export const message = (notification: Notification) => {
       sessionID: notification.sessionID,
       directory,
       ...(notification.attention && { attention: true }),
+      ...(notification.quiet && { quiet: true }),
       ...(notification.kind && { kind: notification.kind }),
       ...(notification.key && { key: notification.key }),
       title: notification.title,
@@ -171,6 +180,7 @@ export const message = (notification: Notification) => {
     requestID: data.requestID,
     formID: data.formID,
     replySessionID: data.replySessionID,
+    chatTitle: data.chatTitle,
     kind: data.kind,
     fieldCount: data.fieldCount,
     decisions: data.decisions,
@@ -182,6 +192,8 @@ export const message = (notification: Notification) => {
     params: data.params,
     ref: data.ref,
     task: data.task,
+    taskTitle: data.taskTitle,
+    kinds: data.kinds,
     round: data.round,
     item: data.item,
     truncated: true,

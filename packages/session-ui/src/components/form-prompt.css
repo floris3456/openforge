@@ -1,0 +1,115 @@
+[data-component="dock-prompt"][data-kind="form"] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-block-size: 0;
+  max-block-size: 100dvh;
+  font-family: var(--v2-font-family-sans);
+  isolation: isolate;
+
+  [data-slot="form-body"] {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    flex: 1;
+    min-block-size: 0;
+    overflow: clip;
+    padding: 8px 12px 12px;
+    background-color: var(--v2-background-bg-base);
+    border-radius: 10px;
+    box-shadow: var(--v2-elevation-raised);
+  }
+
+  [data-slot="form-header"] {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex-shrink: 0;
+    min-block-size: 0;
+    min-inline-size: 0;
+  }
+
+  [data-slot="form-header-top"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-block-size: 28px;
+    min-inline-size: 0;
+  }
+
+  [data-slot="form-header-title"] {
+    min-inline-size: 0;
+    font-size: 13px;
+    font-weight: 440;
+    line-height: var(--line-height-compact);
+    color: var(--v2-text-text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  [data-slot="form-details"] {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-block-size: 0;
+    min-inline-size: 0;
+    max-block-size: max(48px, calc((100dvh - 120px) * 0.45));
+    overflow-y: auto;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
+
+  [data-slot="form-text"] {
+    font-size: 13px;
+    font-weight: 530;
+    line-height: var(--line-height-compact);
+    color: var(--v2-text-text-base);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  [data-slot="form-content"] {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-block-size: 0;
+    min-inline-size: 0;
+  }
+
+  [data-slot="form-footer"] {
+    position: relative;
+    z-index: 0;
+    display: flex;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    padding-block: 16px 8px;
+    padding-inline: 8px;
+    margin-block-start: -9px;
+    border: 0.5px solid var(--v2-border-border-base);
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+    border-end-start-radius: 10px;
+    border-end-end-radius: 10px;
+    background-color: var(--v2-background-bg-layer-01);
+
+    > [data-component="button-v2"][data-variant="ghost"] {
+      color: var(--v2-text-text-muted);
+    }
+  }
+
+  [data-slot="form-footer-actions"] {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+}

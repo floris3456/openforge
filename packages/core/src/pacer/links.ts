@@ -25,7 +25,6 @@ const TEXT: ReadonlySet<string> = new Set([
   "patch",
   "grep",
   "glob",
-  "question",
   "todowrite",
   "subagent",
   "task",

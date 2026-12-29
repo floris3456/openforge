@@ -361,9 +361,6 @@ export const dict = {
   "session.messages.loading": "Učitavanje poruka…",
   "session.messages.jumpToLatest": "Idi na najnovije",
 
-  "session.question.minimize": "Minimiziraj pitanje",
-  "session.question.restore": "Vrati pitanje",
-  "session.question.pending.few": "{{count}} pitanja na čekanju",
 
   "session.new.project.new": "Novi projekat",
   "session.new.project.search": "Pretraži projekte",
@@ -577,7 +574,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "Povezano s tvojim varijablama okruženja",
 
   "dialog.server.add.passwordPlaceholder": "lozinka",
-  "session.question.progress": "{{current}} od {{total}} pitanja",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "File Explorer",
   "session.header.reveal.finder": "Prikaži u Finderu",
@@ -1160,7 +1156,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Neke promjene se ne čuvaju",
   "toast.storage.writeFailed.description":
     "Skladište preglednika je puno ili nedostupno, pa se promjene postavki i rasporeda mogu izgubiti pri ponovnom učitavanju.",
-  "notification.question.title": "Pitanje zahtijeva odgovor",
   "notification.elicitation.title": "Potreban je unos",
   "home.project.missing.title": "Fascikla projekta nije pronađena",
   "home.project.missing.description": "Fascikla za {{name}} više ne postoji.",
@@ -1261,7 +1256,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Podagenti",
   "session.activity.section.shells": "Shellovi",
-  "session.question.title": "Pitanje",
   "session.elicitation.selectPlaceholder": "Odaberite opciju",
   "session.websearch.unavailable": "Taj provajder pretraživanja više nije dostupan. Odaberite drugog.",
   "session.new.project.trigger.tooltip": "Odaberi projekat",

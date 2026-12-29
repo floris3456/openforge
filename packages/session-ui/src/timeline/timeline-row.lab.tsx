@@ -612,11 +612,11 @@ export const CompactionCancelled = {
   ),
 }
 
-export const AnsweredQuestionAndDeclinedCommand = {
+export const DeclinedCommand = {
   render: () => (
     <CurrentSessionTimelineLab
-      title="Answered question and declined command"
-      description="The chosen answer remains in history, and the declined command keeps its user-visible result."
+      title="Declined command"
+      description="The declined command keeps its user-visible result."
       document={requestHistoryDocument}
       width="620px"
       shellToolDefaultOpen

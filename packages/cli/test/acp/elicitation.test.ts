@@ -11,13 +11,13 @@ import {
   toolSucceeded,
 } from "./wire-fixture"
 
-const questions = (sessionID: string, id = "frm_question") =>
+const choices = (sessionID: string, id = "frm_choice") =>
   ephemeralEvent("form.created", {
     form: {
       id,
       sessionID,
-      title: "Questions",
-      metadata: { kind: "question", tool: { messageID: "msg_tools", id: "call_question" } },
+      title: "Web Search",
+      metadata: { kind: "websearch.provider", tool: { messageID: "msg_tools", id: "call_search" } },
       fields: [
         {
           key: "q0",
@@ -46,7 +46,7 @@ const capable = { childSessionUpdates: false, formElicitation: true, compaction:
 
 const form = (
   fields: ACPElicitation.AskedForm["fields"],
-  metadata: ACPElicitation.AskedForm["metadata"] = { kind: "question" },
+  metadata: ACPElicitation.AskedForm["metadata"] = { kind: "websearch.provider" },
 ) => ({ id: "frm_test", sessionID: "ses_test", title: "Test", metadata, fields })
 
 const accept = (content: Record<string, string | number | boolean | string[]>): CreateElicitationResponse => ({
@@ -119,18 +119,18 @@ describe("acp elicitation mapping", () => {
 })
 
 describe("acp elicitation over the wire", () => {
-  test("answers a question form through elicitation and continues the turn", async () => {
+  test("answers a form through elicitation and continues the turn", async () => {
     await using acp = await startSession({
       capabilities: { elicitation: true },
       onPrompt: ({ sessionID, id }) => [
         delivered(sessionID, id),
-        toolStarted(sessionID, "call_question", "question"),
-        questions(sessionID),
+        toolStarted(sessionID, "call_search", "websearch"),
+        choices(sessionID),
       ],
       elicitation: () => accept({ q0: "Bun", q1: ["Fast"], q1_custom: "Small" }),
       onFormReply: ({ sessionID, formID }) => [
         ephemeralEvent("form.replied", { sessionID, id: formID, answer: {} }),
-        toolSucceeded(sessionID, "call_question", {}, "answered"),
+        toolSucceeded(sessionID, "call_search", {}, "answered"),
         textDelta(sessionID, "msg_after", "thanks"),
         succeeded(sessionID),
       ],
@@ -138,10 +138,10 @@ describe("acp elicitation over the wire", () => {
 
     expect((await acp.prompt(acp.sessionId, "hello")).stopReason).toBe("end_turn")
     expect(acp.elicitations).toMatchObject([
-      { mode: "form", sessionId: acp.sessionId, toolCallId: "call_question", message: "Questions" },
+      { mode: "form", sessionId: acp.sessionId, toolCallId: "call_search", message: "Web Search" },
     ])
     expect(acp.server.repliedForms).toEqual([
-      { sessionID: acp.sessionId, formID: "frm_question", answer: { q0: "Bun", q1: ["Fast", "Small"] } },
+      { sessionID: acp.sessionId, formID: "frm_choice", answer: { q0: "Bun", q1: ["Fast", "Small"] } },
     ])
     expect(acp.server.cancelledForms).toEqual([])
     expect(acp.updates.some((item) => item.update.sessionUpdate === "agent_message_chunk")).toBe(true)
@@ -159,7 +159,7 @@ describe("acp elicitation over the wire", () => {
     const ids = ["frm_decline", "frm_cancel", "frm_fail", "frm_invalid"]
     await using acp = await startSession({
       capabilities: { elicitation: true },
-      onPrompt: ({ sessionID, id }) => [delivered(sessionID, id), ...ids.map((form) => questions(sessionID, form))],
+      onPrompt: ({ sessionID, id }) => [delivered(sessionID, id), ...ids.map((form) => choices(sessionID, form))],
       elicitation: () => responses[acp.elicitations.length - 1](),
       onFormCancel: ({ sessionID }) => (acp.server.cancelledForms.length === ids.length ? [succeeded(sessionID)] : []),
     })

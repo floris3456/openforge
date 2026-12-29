@@ -63,9 +63,6 @@ export function ToolDisplay(
 
   if (toolProps.tool === "todowrite") return null
 
-  const hideQuestion = () =>
-    toolProps.tool === "question" && (toolProps.status === "streaming" || toolProps.status === "running")
-
   const flatExecuteBlock = () => data.flag("full_codemode") && !local.flattenCodeMode
 
   const taskId = createMemo(() => {
@@ -113,78 +110,64 @@ export function ToolDisplay(
   }
 
   return (
-    <Show when={!hideQuestion()}>
-      <div data-component="tool-part-wrapper" data-timeline-part-id={toolProps.id}>
-        <Switch>
-          <Match when={stopped()}>
-            {(stopped) => (
-              <Dynamic component={render()} {...toolProps} output={stopped().output} action={codeAction()} />
-            )}
-          </Match>
-          <Match when={toolProps.stopped}>
-            {/* A call the user stopped ran rather than failed; a flat Execute block draws as one that finished. */}
-            <Dynamic
-              component={render()}
-              {...toolProps}
-              status={toolProps.tool === "execute" && flatExecuteBlock() ? "completed" : toolProps.status}
-              error={undefined}
-              metadata={toolProps.tool === "shell" ? { ...toolProps.metadata, interrupted: true } : toolProps.metadata}
-              action={codeAction()}
-            />
-          </Match>
-          <Match when={error()}>
-            {(error) => {
-              if (toolProps.tool === "question" && error().replace("Error: ", "").includes("dismissed this question")) {
-                return (
-                  <div style="width: 100%; display: flex; justify-content: flex-end;">
-                    <span class="text-13-regular text-v2-text-text-faint cursor-default">
-                      {i18n.t("ui.messagePart.questions.dismissed")}
-                    </span>
-                  </div>
-                )
-              }
+    <div data-component="tool-part-wrapper" data-timeline-part-id={toolProps.id}>
+      <Switch>
+        <Match when={stopped()}>
+          {(stopped) => <Dynamic component={render()} {...toolProps} output={stopped().output} action={codeAction()} />}
+        </Match>
+        <Match when={toolProps.stopped}>
+          {/* A call the user stopped ran rather than failed; a flat Execute block draws as one that finished. */}
+          <Dynamic
+            component={render()}
+            {...toolProps}
+            status={toolProps.tool === "execute" && flatExecuteBlock() ? "completed" : toolProps.status}
+            error={undefined}
+            metadata={toolProps.tool === "shell" ? { ...toolProps.metadata, interrupted: true } : toolProps.metadata}
+            action={codeAction()}
+          />
+        </Match>
+        <Match when={error()}>
+          {(error) => {
+            return (
+              <ErrorCard
+                tool={toolProps.tool}
+                title={scriptError() ? i18n.t("ui.timeline.script.title") : undefined}
+                error={error()}
+                count={repeat()}
+                defaultOpen={toolProps.defaultOpen}
+                open={toolProps.open}
+                onOpenChange={toolProps.onOpenChange}
+                subtitle={taskSubtitle() ?? errorSubtitle()}
+                href={taskHref()}
+                action={codeAction()}
+                onSubtitleClick={(event) => {
+                  if (!data.navigateToSession) return
 
-              return (
-                <ErrorCard
-                  tool={toolProps.tool}
-                  title={scriptError() ? i18n.t("ui.timeline.script.title") : undefined}
-                  error={error()}
-                  count={repeat()}
-                  defaultOpen={toolProps.defaultOpen}
-                  open={toolProps.open}
-                  onOpenChange={toolProps.onOpenChange}
-                  subtitle={taskSubtitle() ?? errorSubtitle()}
-                  href={taskHref()}
-                  action={codeAction()}
-                  onSubtitleClick={(event) => {
-                    if (!data.navigateToSession) return
+                  if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+                  const id = taskId()
 
-                    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-                    const id = taskId()
-
-                    if (!id) return
-                    event.preventDefault()
-                    data.navigateToSession(id)
-                  }}
-                />
-              )
-            }}
-          </Match>
-          <Match when={repeat() && !ownsRepeat()}>
-            <div data-slot="codemode-repeated-row">
-              <Dynamic component={render()} {...toolProps} action={codeAction()} />
-              <RepeatBadge count={repeat()} />
-            </div>
-          </Match>
-          <Match when={true}>
+                  if (!id) return
+                  event.preventDefault()
+                  data.navigateToSession(id)
+                }}
+              />
+            )
+          }}
+        </Match>
+        <Match when={repeat() && !ownsRepeat()}>
+          <div data-slot="codemode-repeated-row">
             <Dynamic component={render()} {...toolProps} action={codeAction()} />
-          </Match>
-        </Switch>
-        <Show when={!local.grouped}>
-          <ToolMcpApp {...toolProps} />
-        </Show>
-        <ToolResultImages images={toolProps.images ?? []} onContentRendered={toolProps.onContentRendered} />
-      </div>
-    </Show>
+            <RepeatBadge count={repeat()} />
+          </div>
+        </Match>
+        <Match when={true}>
+          <Dynamic component={render()} {...toolProps} action={codeAction()} />
+        </Match>
+      </Switch>
+      <Show when={!local.grouped}>
+        <ToolMcpApp {...toolProps} />
+      </Show>
+      <ToolResultImages images={toolProps.images ?? []} onContentRendered={toolProps.onContentRendered} />
+    </div>
   )
 }

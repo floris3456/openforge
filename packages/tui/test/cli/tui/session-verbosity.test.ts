@@ -237,18 +237,6 @@ test("activity summary counts distinct instruction files and skips redacted thou
   expect(summarizeActivity(activity, message, [], true).label).toBe("1 thought, 1 read, 3 instructions")
 })
 
-test("questions stand alone at every level and end an activity run", () => {
-  for (const verbosity of ["low", "medium", "high"] as const)
-    expect(partPath({ type: "tool", name: "question" }, verbosity)).toEqual([])
-  const rows = reduceSessionRows(
-    [assistant("a", [tool("r1", "read"), tool("q", "question", "running"), tool("r2", "read")])],
-    new Set(),
-    false,
-    "low",
-  )
-  expect(rows.map((row) => (row.type === "group" ? row.kind : row.type))).toEqual(["activity", "part", "activity"])
-})
-
 test("a thought still streaming counts as finished once a later row closes its group", () => {
   const open = { ...assistant("a", []), time: { created: 1 } }
   const items = [

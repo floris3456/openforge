@@ -133,7 +133,6 @@ currently use these actions and resources:
 | `unsandboxed`        | Command run outside the [sandbox](/config#sandbox) with `sandbox: false`    |
 | `subagent`           | Target agent ID                                                             |
 | `skill`              | Skill ID                                                                    |
-| `question`           | `*`                                                                         |
 | `webfetch`           | Requested URL                                                               |
 | `websearch`          | Search query                                                                |
 | `generate_image` | `image.generate`'s: the selected image model as `providerID/modelID`, plus `#variant` when set |
@@ -248,9 +247,8 @@ Shipped agents append these policies:
 
 | Agent        | Additional policy                                                              |
 | ------------ | ------------------------------------------------------------------------------ |
-| `build`      | Allows questions                                                               |
-| `plan`       | Allows questions; denies edits except files under `~/.opencode/plan`           |
-| `general`    | Denies questions and launching subagents                                       |
+| `plan`       | Denies edits except files under `~/.opencode/plan`                             |
+| `general`    | Denies launching subagents                                                     |
 | `explore`    | Denies everything except shell, reads, globs, grep, web fetches, web searches, and external directories; asks for `.env` reads |
 | `title`      | Denies all actions                                                              |
 | `summary`    | Denies all actions                                                              |

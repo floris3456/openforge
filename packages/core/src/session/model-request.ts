@@ -56,7 +56,6 @@ import { Mime } from "../mime.js"
 import { Pdf } from "../pdf.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
-import { QuestionTool } from "../tool/plugin/question.js"
 import { Tool } from "../tool.js"
 import { SessionAffinity } from "./affinity.js"
 import { SessionHookMessage } from "./hook-message.js"
@@ -88,7 +87,7 @@ export const WINDOW_HEADROOM = 0.01
 // Never ask for less; only reachable with automatic compaction off, since it keeps the window from filling this far.
 const OUTPUT_TOKEN_MIN = 1_024
 
-export type InteractionError = Permission.DeclinedError | Permission.CancelledError | QuestionTool.CancelledError
+export type InteractionError = Permission.DeclinedError | Permission.CancelledError
 /** Tool failures and interactions that stop the step or require a new Location. */
 export type ExecuteError = Tool.Error | InteractionError
 
@@ -955,7 +954,7 @@ export const layer = Layer.effect(
           : {}),
         retry: (event: Parameters<Prepared["retry"]>[0]) =>
           hooks.trigger("session", "retry", event).pipe(Effect.asVoid),
-        // Permission and question tools raise interaction errors as defects. Promise plugins
+        // Permission prompts raise interaction errors as defects. Promise plugins
         // can also rethrow them wrapped in a Tool.Error.
         executeTool: (call: Parameters<Prepared["executeTool"]>[0]) =>
           tools.execute({ ...call, definitions: runs }).pipe(
@@ -971,8 +970,7 @@ export const layer = Layer.effect(
                   .find(
                     (value): value is InteractionError =>
                       value instanceof Permission.DeclinedError ||
-                      value instanceof Permission.CancelledError ||
-                      value instanceof QuestionTool.CancelledError,
+                      value instanceof Permission.CancelledError,
                   )
                 return interaction ? Result.succeed(interaction) : Result.fail(cause)
               },

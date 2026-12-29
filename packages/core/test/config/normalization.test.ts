@@ -792,6 +792,22 @@ describe("ConfigNormalize", () => {
     expect(JSON.stringify(result.diagnostics)).not.toContain(secret)
   })
 
+  // Workspace task wtv7d4xxn6t3: homes and agents still name what older releases had.
+  test("loads a home that still names the question tool as before", () => {
+    const result = normalized({
+      question: { wait: "always", main_chats: false },
+      default_agent: "reviewer",
+      permission: { question: "deny" },
+      agents: { reviewer: { permissions: [{ action: "question", resource: "*", effect: "allow" }] } },
+    })
+    expect(result.diagnostics).toEqual([])
+    expect(result.encoded.default_agent).toBe("reviewer")
+    expect(result.encoded.permissions).toEqual([{ action: "question", resource: "*", effect: "deny" }])
+    expect(result.encoded.agents).toMatchObject({
+      reviewer: { permissions: [{ action: "question", resource: "*", effect: "allow" }] },
+    })
+  })
+
   test("diagnoses unsupported legacy model selections without dropping their entries", () => {
     const result = normalized({
       command: {

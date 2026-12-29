@@ -65,13 +65,6 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
   },
   {
     tab: "general",
-    label: "settings.general.row.questionSubmitKey.title",
-    target: "settings-question-submit-key",
-    keywords: "question answer enter shift submit send keyboard newline multiline custom",
-    available: "classic-questions",
-  },
-  {
-    tab: "general",
     label: "settings.general.row.pinchZoom.title",
     target: "settings-pinch-zoom",
     available: "desktop",
@@ -229,13 +222,6 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
     target: "settings-transcript-media",
     description: "settings.experimental.row.transcriptMedia.description",
     keywords: "media images video audio gallery screenshots timeline transcript",
-  },
-  {
-    tab: "experimental",
-    label: "settings.experimental.row.questionComposer.title",
-    target: "settings-question-composer",
-    description: "settings.experimental.row.questionComposer.description",
-    keywords: "question answers keyboard dock composer custom answer",
   },
   {
     tab: "experimental",

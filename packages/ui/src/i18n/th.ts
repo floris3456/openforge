@@ -91,7 +91,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "กำลังรวบรวมความคิด",
   "ui.sessionTurn.status.consideringNextSteps": "กำลังพิจารณาขั้นตอนถัดไป",
 
-  "ui.messagePart.questions.dismissed": "ละทิ้งคำถามแล้ว",
   "ui.messagePart.compaction": "บีบอัดเซสชันแล้ว",
   "ui.messagePart.context.read.one": "อ่าน {{count}} รายการ",
   "ui.messagePart.context.read.other": "อ่าน {{count}} รายการ",
@@ -154,15 +153,11 @@ export const dict = {
   "ui.tool.shell": "เชลล์",
   "ui.tool.execute": "เรียกใช้",
   "ui.tool.patch": "แพตช์",
-  "ui.tool.questions": "คำถาม",
-  "ui.tool.questions.numbered": "คำถาม {{number}}",
   "ui.tool.agent": "เอเจนต์ {{type}}",
   "ui.tool.agent.default": "เอเจนต์",
 
   "ui.common.file.one": "ไฟล์",
   "ui.common.file.other": "ไฟล์",
-  "ui.common.question.one": "คำถาม",
-  "ui.common.question.other": "คำถาม",
 
   "ui.common.add": "เพิ่ม",
   "ui.common.clear": "ล้าง",
@@ -198,11 +193,7 @@ export const dict = {
   "ui.patch.action.moved": "ย้าย",
   "ui.patch.action.patched": "แพตช์",
 
-  "ui.question.subtitle.answered": "ตอบแล้ว {{count}} ข้อ",
-  "ui.question.answer.none": "(ไม่มีคำตอบ)",
-  "ui.question.review.notAnswered": "(ไม่ได้ตอบ)",
-  "ui.question.multiHint": "เลือกคำตอบที่เกี่ยวข้องทั้งหมด",
-  "ui.question.custom.placeholder": "พิมพ์คำตอบของคุณ…",
+  "ui.form.custom.placeholder": "พิมพ์คำตอบของคุณ…",
 
   "ui.fileSearch.placeholder": "ค้นหา",
   "ui.fileSearch.previousMatch": "ก่อนหน้า",
@@ -421,7 +412,4 @@ export const dict = {
   "ui.sources.openFailed": "เปิดหน้าไม่ได้",
   "ui.sessionTimeline.notice.variantSwitched": "เปลี่ยนรูปแบบเป็น {{variant}} แล้ว",
   "ui.sessionTimeline.notice.variantDefault": "เปลี่ยนรูปแบบเป็นค่าเริ่มต้นแล้ว",
-  "ui.question.singleHint": "เลือกหนึ่งคำตอบ",
-  "ui.question.classic.multiHint": "เลือกคำตอบที่เกี่ยวข้องทั้งหมด",
-  "ui.question.custom.answerPlaceholder": "พิมพ์คำตอบของคุณเอง…",
 }

@@ -67,7 +67,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "생각 정리 중",
   "ui.sessionTurn.status.consideringNextSteps": "다음 단계 고려 중",
 
-  "ui.messagePart.questions.dismissed": "질문 닫힘",
   "ui.messagePart.compaction": "세션 압축됨",
   "ui.messagePart.context.read.one": "읽기 {{count}}회",
   "ui.messagePart.context.read.other": "읽기 {{count}}회",
@@ -130,15 +129,11 @@ export const dict = {
   "ui.tool.shell": "Shell",
   "ui.tool.execute": "실행",
   "ui.tool.patch": "패치",
-  "ui.tool.questions": "질문",
-  "ui.tool.questions.numbered": "질문 {{number}}",
   "ui.tool.agent": "{{type}} 에이전트",
   "ui.tool.agent.default": "에이전트",
 
   "ui.common.file.one": "파일",
   "ui.common.file.other": "파일",
-  "ui.common.question.one": "질문",
-  "ui.common.question.other": "질문",
 
   "ui.common.add": "추가",
   "ui.common.clear": "지우기",
@@ -174,11 +169,7 @@ export const dict = {
   "ui.patch.action.moved": "이동됨",
   "ui.patch.action.patched": "패치됨",
 
-  "ui.question.subtitle.answered": "{{count}}개 답변됨",
-  "ui.question.answer.none": "(답변 없음)",
-  "ui.question.review.notAnswered": "(답변하지 않음)",
-  "ui.question.multiHint": "해당하는 항목 모두 선택",
-  "ui.question.custom.placeholder": "답변 입력…",
+  "ui.form.custom.placeholder": "답변 입력…",
 
   "ui.fileSearch.placeholder": "찾기",
   "ui.fileSearch.previousMatch": "이전 일치 항목",
@@ -422,7 +413,4 @@ export const dict = {
   "ui.sources.openFailed": "페이지를 열 수 없음",
   "ui.sessionTimeline.notice.variantSwitched": "Variant 전환됨: {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "Variant 전환됨: 기본값",
-  "ui.question.singleHint": "답변을 하나 선택하세요",
-  "ui.question.classic.multiHint": "해당하는 답변을 모두 선택하세요",
-  "ui.question.custom.answerPlaceholder": "직접 답변 입력…",
 }

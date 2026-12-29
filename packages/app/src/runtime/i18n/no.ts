@@ -719,7 +719,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "Koblet til fra miljøvariablene dine",
 
   "dialog.server.add.passwordPlaceholder": "passord",
-  "session.question.progress": "{{current}} av {{total}} spørsmål",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "Filutforsker",
   "session.header.reveal.finder": "Vis i Finder",
@@ -785,8 +784,6 @@ export const dict = {
   "session.error.notFound": "Denne sesjonen finnes ikke",
   "session.error.notFound.description": "Denne fanen peker til en sesjon som ikke lenger finnes på denne serveren.",
   "session.error.notFound.closeTab": "Lukk fane",
-  "session.question.minimize": "Minimer spørsmål",
-  "session.question.restore": "Gjenopprett spørsmål",
   "session.new.project.new": "Nytt prosjekt",
   "session.new.project.search": "Søk etter prosjekter",
   "session.new.project.add": "Legg til prosjekt",
@@ -1148,7 +1145,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Noen endringer blir ikke lagret",
   "toast.storage.writeFailed.description":
     "Nettleserlagringen er full eller utilgjengelig, så endringer i innstillinger og oppsett kan gå tapt når du laster inn på nytt.",
-  "notification.question.title": "Spørsmål krever svar",
   "notification.elicitation.title": "Inndata etterspurt",
   "home.project.missing.title": "Fant ikke prosjektmappen",
   "home.project.missing.description": "Mappen for {{name}} finnes ikke lenger.",
@@ -1245,7 +1241,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Underagenter",
   "session.activity.section.shells": "Shell",
-  "session.question.title": "Spørsmål",
   "session.elicitation.selectPlaceholder": "Velg et alternativ",
   "session.websearch.unavailable": "Den søkeleverandøren er ikke lenger tilgjengelig. Velg en annen.",
   "session.new.project.trigger.tooltip": "Velg prosjekt",

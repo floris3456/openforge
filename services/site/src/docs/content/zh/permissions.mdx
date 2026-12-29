@@ -108,7 +108,6 @@ V2 的操作名是字符串，因此插件可以定义更多操作。内置工�
 | `shell` | 扫描器提取的命令字符串；复合命令可能提取出多个字符串 |
 | `subagent` | 目标 agent ID |
 | `skill` | 技能 ID |
-| `question` | `*` |
 | `webfetch` | 请求的 URL |
 | `websearch` | 搜索词 |
 | `generate_image` | 所选图像模型，格式为 `providerID/modelID`；如果指定了变体，则附加 `#variant` |
@@ -212,9 +211,8 @@ OpenCode 会对提取出的每条子命令和每个 `cd` 目标应用权限规�
 
 | Agent | 追加的策略 |
 | ------------ | ------------------------------------------------------------------------------ |
-| `build` | 允许提问 |
-| `plan` | 允许提问；拒绝编辑，`~/.opencode/plan` 下的文件除外 |
-| `general` | 拒绝提问和启动 subagent |
+| `plan` | 拒绝编辑，`~/.opencode/plan` 下的文件除外 |
+| `general` | 拒绝启动 subagent |
 | `explore` | 除 shell、读取、glob、grep、网页获取、网页搜索和外部目录外，拒绝所有操作；读取 `.env` 时询问 |
 | `title` | 拒绝所有操作 |
 | `summary` | 拒绝所有操作 |

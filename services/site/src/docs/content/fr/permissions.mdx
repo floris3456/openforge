@@ -109,7 +109,6 @@ Les noms d’action V2 sont des chaînes, donc les plugins peuvent en définir d
 | `shell` | Chaîne de commande produite par le scanner ; les commandes composées peuvent en produire plusieurs |
 | `subagent` | ID de l’agent cible |
 | `skill` | ID du skill |
-| `question` | `*` |
 | `webfetch` | URL demandée |
 | `websearch` | Requête de recherche |
 | `generate_image` | Modèle d’image sélectionné sous la forme `providerID/modelID`, plus `#variant` lorsqu’il est défini |
@@ -215,9 +214,8 @@ Les agents fournis ajoutent ces politiques :
 
 | Agent | Politique supplémentaire |
 | --- | --- |
-| `build` | Autorise les questions |
-| `plan` | Autorise les questions ; refuse les modifications sauf les fichiers sous `~/.opencode/plan` |
-| `general` | Refuse les questions et le lancement de subagents |
+| `plan` | Refuse les modifications sauf les fichiers sous `~/.opencode/plan` |
+| `general` | Refuse le lancement de subagents |
 | `explore` | Refuse tout sauf shell, lectures, globs, grep, requêtes web, recherches web et répertoires externes ; demande pour les lectures de `.env` |
 | `title` | Refuse toutes les actions |
 | `summary` | Refuse toutes les actions |

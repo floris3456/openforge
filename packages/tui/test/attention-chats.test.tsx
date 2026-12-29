@@ -260,3 +260,47 @@ test("a TUI registers the chat it shows for phone notifications once server.conn
   await Promise.race([wake.promise, Bun.sleep(5_000)])
   expect(watched).toEqual([{ stream: "stream-tui-1", sessionIDs: ["ses_open"] }])
 })
+
+// One sound per reply (the workspace's task fjc9tkekv053): the service learns from the TUI that the person is at the PC.
+test("a TUI says that the person is at the PC as they use it, and again on a new stream", async () => {
+  const said: unknown[] = []
+  const app = await createAppFixture({
+    config: {
+      animations: false,
+      tabs: { mode: "off" },
+      session: { sidebar: "hide" },
+    } as Config.Info,
+    args: { sessionID: "ses_open" },
+    fetch: async (url, request) => {
+      if (url.pathname === "/api/experimental/attention/front") {
+        said.push(await request.json())
+        return new Response(null, { status: 204 })
+      }
+      if (url.pathname === "/api/experimental/attention/watch") return new Response(null, { status: 204 })
+      if (url.pathname === "/api/session/ses_open") return json({ data: sessions.ses_open })
+      if (/^\/api\/session\/ses_\w+\/(permission|form|inbox|message)$/.test(url.pathname)) return json({ data: [] })
+      if (url.pathname === "/api/permission/request" || url.pathname === "/api/form")
+        return json({ location: { directory }, data: [] })
+      return undefined
+    },
+  })
+  await using _ = app
+  await app.ready
+  const connect = (stream: string) =>
+    app.events.emit({ id: `evt_${stream}`, type: "server.connected", data: { stream } } as OpenCodeEvent)
+  const until = async (count: number) => {
+    for (let i = 0; i < 100 && said.length < count; i++) await Bun.sleep(20)
+  }
+  connect("one")
+  await Bun.sleep(50)
+  expect(said).toEqual([])
+  app.mockInput.pressKey("a")
+  app.mockInput.pressKey("b")
+  await until(1)
+  connect("two")
+  await until(2)
+  expect(said).toEqual([
+    { stream: "one", at: "pc", front: true },
+    { stream: "two", at: "pc", front: true },
+  ])
+})

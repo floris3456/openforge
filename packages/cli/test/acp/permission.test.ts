@@ -119,7 +119,7 @@ describe("acp permissions over the wire", () => {
 
   test.each<[string, string, string, (sessionID: string, id: string) => OpenCodeEventEncoded]>([
     ["session/request_permission", "perm", "reject", (sessionID, id) => permissionAsked(sessionID, id)],
-    ["elicitation/create", "frm", "cancelled", (sessionID, id) => question(sessionID, id)],
+    ["elicitation/create", "frm", "cancelled", (sessionID, id) => choice(sessionID, id)],
   ])(
     "cancelling the turn cancels its pending %s and settles queued asks without sending them",
     async (method, prefix, outcome, ask) => {
@@ -317,7 +317,7 @@ describe("acp permissions over the wire", () => {
       permissionAsked("ses_child", "perm_child", {
         source: { type: "tool", messageID: "msg_child", id: "call_child" },
       }),
-      question("ses_child", "frm_child"),
+      choice("ses_child", "frm_child"),
     )
     await acp.until(() => acp.permissions.length === 1)
     const next = acp.prompt(sessionID, "next")
@@ -442,14 +442,14 @@ describe("acp permissions over the wire", () => {
               id,
               started,
               permissionAsked(child, "perm_child"),
-              question(child, "frm_child"),
+              choice(child, "frm_child"),
               childCreated("ses_nested", child, "Nested"),
               toolStarted("ses_nested", "call_read", "read"),
               toolCalled("ses_nested", "call_read", { path: "notes.md" }),
               permissionAsked("ses_nested", "perm_nested", {
                 source: { type: "tool", messageID: "msg_tools", id: "call_read" },
               }),
-              question("ses_nested", "frm_nested"),
+              choice("ses_nested", "frm_nested"),
               succeeded("ses_nested"),
             )
           : turn(sessionID, id, childCreated(child, sessionID, "Child"), succeeded(child)),
@@ -639,13 +639,13 @@ function untilWithdrawn(_request: unknown, signal: AbortSignal) {
   })
 }
 
-function question(sessionID: string, id: string) {
+function choice(sessionID: string, id: string) {
   return ephemeralEvent("form.created", {
     form: {
       id,
       sessionID,
-      title: "Questions",
-      metadata: { kind: "question" },
+      title: "Web Search",
+      metadata: { kind: "websearch.provider" },
       fields: [{ key: "q0", title: "Runtime", type: "string", options: [{ value: "Bun", label: "Bun" }] }],
     },
   })

@@ -213,7 +213,6 @@ function toolTitle(name: string, i18n: UiI18n) {
     edit: "ui.messagePart.title.edit",
     write: "ui.messagePart.title.write",
     patch: "ui.tool.patch",
-    question: "ui.tool.questions",
     skill: "ui.tool.skill",
   }[name]
 

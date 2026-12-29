@@ -327,6 +327,8 @@ import type {
   ExperimentalAttentionFollowOutput,
   ExperimentalAttentionWatchInput,
   ExperimentalAttentionWatchOutput,
+  ExperimentalAttentionFrontInput,
+  ExperimentalAttentionFrontOutput,
   ExperimentalAttentionClaimInput,
   ExperimentalAttentionClaimOutput,
   ExperimentalAttentionClipboardInput,
@@ -2328,6 +2330,24 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+        front: (input: ExperimentalAttentionFrontInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalAttentionFrontOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/attention/front`,
+              body: {
+                stream: input["stream"],
+                at: input["at"],
+                front: input["front"],
+                ago: input["ago"],
+                kinds: input["kinds"],
+              },
+              successStatus: 204,
+              declaredStatuses: [400, 401],
+              empty: true,
+            },
+            requestOptions,
+          ),
         claim: (input: ExperimentalAttentionClaimInput, requestOptions?: RequestOptions) =>
           request<{ readonly data: ExperimentalAttentionClaimOutput }>(
             {
@@ -2585,7 +2605,6 @@ export function make(options: ClientOptions) {
               {
                 method: "GET",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/waiting`,
-                query: { chats: input["chats"] },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 404, 503],
                 empty: false,

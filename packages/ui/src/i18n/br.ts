@@ -136,7 +136,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "Organizando pensamentos",
   "ui.sessionTurn.status.consideringNextSteps": "Considerando próximos passos",
 
-  "ui.messagePart.questions.dismissed": "Perguntas descartadas",
   "ui.messagePart.compaction": "Sessão compactada",
   "ui.messagePart.context.read.one": "{{count}} leitura",
   "ui.messagePart.context.read.many": "{{count}} de leituras",
@@ -197,17 +196,12 @@ export const dict = {
   "ui.tool.websearch.provider": "{{provider}} Pesquisa na web",
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "Patch",
-  "ui.tool.questions": "Perguntas",
-  "ui.tool.questions.numbered": "Perguntas {{number}}",
   "ui.tool.agent": "Agente {{type}}",
   "ui.tool.agent.default": "Agente",
 
   "ui.common.file.one": "arquivo",
   "ui.common.file.many": "arquivos",
   "ui.common.file.other": "arquivos",
-  "ui.common.question.one": "pergunta",
-  "ui.common.question.many": "perguntas",
-  "ui.common.question.other": "perguntas",
 
   "ui.common.add": "Adicionar",
   "ui.common.clear": "Limpar",
@@ -243,11 +237,7 @@ export const dict = {
   "ui.patch.action.moved": "Movido",
   "ui.patch.action.patched": "Patch aplicado",
 
-  "ui.question.subtitle.answered": "{{count}} respondidas",
-  "ui.question.answer.none": "(sem resposta)",
-  "ui.question.review.notAnswered": "(não respondida)",
-  "ui.question.multiHint": "Selecione todas que se aplicam",
-  "ui.question.custom.placeholder": "Digite sua resposta…",
+  "ui.form.custom.placeholder": "Digite sua resposta…",
 
   "ui.fileSearch.placeholder": "Localizar",
   "ui.fileSearch.previousMatch": "Ocorrência anterior",
@@ -458,7 +448,4 @@ export const dict = {
   "ui.sources.openFailed": "Não foi possível abrir a página",
   "ui.sessionTimeline.notice.variantSwitched": "Variante alterada para {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "Variante alterada para Padrão",
-  "ui.question.singleHint": "Selecione uma resposta",
-  "ui.question.classic.multiHint": "Selecione todas as respostas aplicáveis",
-  "ui.question.custom.answerPlaceholder": "Digite sua própria resposta…",
 }

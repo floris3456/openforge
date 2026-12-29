@@ -14,17 +14,17 @@ export function namesOf(item: Item): { readonly name: string; readonly steps?: s
   return { name: item.task.title, ...((item.steps ?? 0) > 1 ? { steps: `${item.steps} steps` } : {}) }
 }
 
-/** The fewest columns a step's task is worth being named in. */
-const TASK_COLUMNS = 6
+/** The fewest columns a step's task, or the chat it comes from, is worth being named in. */
+const SOFT_COLUMNS = 6
 
 /** Said on a line whose review asks the person something, as on a reply that does. */
 const QUESTION = ReplyHeader.LABELS.question
-/** Between that and the count. */
+/** Between the chat, that and the count. */
 export const SEPARATOR = " · "
 
 /**
  * A line in `width` columns: its age, its count or that there is a note to read, and that it asks something, always whole;
- * the task goes first.
+ * the task goes first, then the main chat it comes from, named where it is another.
  */
 export function lineOf(item: Item, age: string, width: number) {
   const { name, steps, task } = namesOf(item)
@@ -33,13 +33,16 @@ export function lineOf(item: Item, age: string, width: number) {
   const beside = steps ? ` ${steps}` : ""
   const room = Math.max(1, width - tail.length - beside.length - (label ? label.length + SEPARATOR.length : 0))
   const shown = cut(name, room)
-  const left = room - shown.length - 1
-  const parent = task && shown === name && left >= Math.min(TASK_COLUMNS, task.length) ? ` ${cut(task, left)}` : ""
+  const fits = (words: string | undefined, left: number) =>
+    words && shown === name && left >= Math.min(SOFT_COLUMNS, words.length) ? cut(words, left) : undefined
+  const chat = fits(item.chat?.title, room - shown.length - SEPARATOR.length)
+  const under = fits(task, room - shown.length - (chat ? chat.length + SEPARATOR.length : 0) - 1)
+  const parent = under ? ` ${under}` : ""
   return {
     name: shown,
     soft: `${beside}${parent}`,
+    chat,
     label,
     tail,
-    whole: shown === name && (!task || parent === ` ${task}`),
   }
 }

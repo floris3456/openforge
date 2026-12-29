@@ -1,6 +1,5 @@
 import type {
   FileDiffInfo,
-  FormInfo,
   JsonValue,
   ModelRef,
   PermissionRequest,
@@ -762,31 +761,12 @@ export const recoveryDocument = document([
 ] satisfies SessionMessageInfo[])
 
 export const requestHistoryDocument = document([
-  user("msg_user_requests", "Ask before changing the release target.", 40_000),
+  user("msg_user_requests", "Publish the canary release.", 40_000),
   assistant({
     id: "msg_assistant_requests",
     offset: 41_000,
     completed: 44_000,
     content: [
-      completedTool({
-        id: "tool_question_release",
-        name: "question",
-        offset: 41_500,
-        args: {
-          questions: [
-            {
-              question: "Which release target should I use?",
-              header: "Target",
-              options: [
-                { label: "Canary", description: "Publish for internal validation" },
-                { label: "Stable", description: "Publish to all users" },
-              ],
-            },
-          ],
-        },
-        output: "Canary",
-        metadata: { answers: [["Canary"]] },
-      }),
       failedTool({
         id: "tool_permission_release",
         name: "shell",
@@ -1066,68 +1046,6 @@ export const permissionPendingDocument = document(
   ] satisfies SessionMessageInfo[],
   { type: "busy" },
 )
-
-export const questionPendingDocument = document(
-  [
-    user("msg_user_question_pending", "Add the Session panel, but ask which layout to use first.", 85_000),
-    assistant({
-      id: "msg_assistant_question_pending",
-      offset: 86_000,
-      content: [
-        runningTool({
-          id: "tool_question_pending",
-          name: "question",
-          offset: 86_100,
-          args: {
-            questions: [
-              {
-                header: "Layout",
-                question: "Which Session layout should I implement?",
-                options: [
-                  { label: "Focused", description: "Keep the conversation at a comfortable reading width" },
-                  { label: "Wide", description: "Keep the review panel visible beside the conversation" },
-                ],
-              },
-            ],
-          },
-        }),
-      ],
-    }),
-  ] satisfies SessionMessageInfo[],
-  { type: "busy" },
-)
-
-export const activeQuestionRequest = {
-  id: "form_session_layout",
-  sessionID: CURRENT_SESSION_ID,
-  title: "Session layout",
-  metadata: { kind: "question" },
-  fields: [
-    {
-      key: "layout",
-      type: "string",
-      title: "Layout",
-      description: "Which Session layout should I implement?",
-      options: [
-        { value: "focused", label: "Focused", description: "Keep the conversation at a comfortable reading width" },
-        { value: "wide", label: "Wide", description: "Keep the review panel visible beside the conversation" },
-      ],
-      custom: true,
-    },
-    {
-      key: "details",
-      type: "multiselect",
-      title: "Include",
-      description: "Which supporting surfaces should remain visible?",
-      options: [
-        { value: "files", label: "Changed files" },
-        { value: "terminal", label: "Terminal" },
-        { value: "tasks", label: "Background tasks" },
-      ],
-      custom: true,
-    },
-  ],
-} satisfies FormInfo
 
 export const retryDocument = document(
   [

@@ -540,7 +540,10 @@ export const ReviewRefs = Schema.Struct({
   ),
 }).annotate({ identifier: "Pacer.ReviewRefs" })
 
-/** The reviews waiting for the person that a chat or the chats under it made or handed in, longest waiting first. */
+/**
+ * The reviews waiting for the person in a chat's project, longest waiting first; from a CPP that keeps no questions, those
+ * the chat or the chats under it made or handed in.
+ */
 export interface ReviewWaiting extends Schema.Schema.Type<typeof ReviewWaiting> {}
 export const ReviewWaiting = Schema.Struct({
   items: Schema.Array(
@@ -564,6 +567,8 @@ export const ReviewWaiting = Schema.Struct({
       /** A task's: how many of its steps have items waiting; and the step, when its items are all that waits. */
       steps: NonNegativeInt.pipe(optional),
       step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+      /** The main chat it comes from, where that is another than the asking chat's own; absent while not known here. */
+      chat: Schema.Struct({ sessionID: SessionID, title: Schema.String }).pipe(optional),
     }),
   ),
 }).annotate({ identifier: "Pacer.ReviewWaiting" })

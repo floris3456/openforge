@@ -4,7 +4,6 @@ export const dict = {
   "settings.workspaces.deleteAll.confirm.few": "Овим ћете трајно избрисати {{count}} изабрана радна стабла.",
   "settings.workspaces.deleteWithoutSessions.confirm.few":
     "Овим ћете трајно избрисати {{count}} радна стабла без повезаних сесија.",
-  "session.question.pending.few": "{{count}} питања на чекању",
   "settings.workspaces.count.few": "{{count}} радна простора",
   "settings.workspaces.sessions.few": "{{count}} сесије у {{project}}",
   "session.background.runningCount.few": "{{count}} ставке се извршавају у позадини",
@@ -342,9 +341,6 @@ export const dict = {
   "session.files.selectToOpen": "Изаберите датотеку за отварање",
   "session.messages.loading": "Учитавање порука…",
   "session.messages.jumpToLatest": "Скочи на најновије",
-  "session.question.progress": "{{current}} од {{total}} питања",
-  "session.question.minimize": "Смањите питање",
-  "session.question.restore": "Врати питање",
   "session.new.project.new": "Нови пројекат",
   "session.new.project.search": "Претрага пројеката",
   "session.new.project.add": "Додај пројекат",
@@ -1099,7 +1095,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Неке промене се не чувају",
   "toast.storage.writeFailed.description":
     "Складиште прегледача је пуно или недоступно, па се промене подешавања и распореда могу изгубити при поновном учитавању.",
-  "notification.question.title": "Питање чека одговор",
   "notification.elicitation.title": "Потребан је унос",
   "home.project.missing.title": "Фасцикла пројекта није пронађена",
   "home.project.missing.description": "Фасцикла за {{name}} више не постоји.",
@@ -1202,7 +1197,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Подагенти",
   "session.activity.section.shells": "Љуске",
-  "session.question.title": "Питање",
   "session.elicitation.selectPlaceholder": "Изаберите опцију",
   "session.websearch.unavailable": "Тај добављач претраге више није доступан. Изаберите други.",
   "session.new.project.trigger.tooltip": "Изаберите пројекат",

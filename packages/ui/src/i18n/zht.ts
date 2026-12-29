@@ -94,7 +94,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "正在整理思緒",
   "ui.sessionTurn.status.consideringNextSteps": "正在考慮下一步",
 
-  "ui.messagePart.questions.dismissed": "問題已略過",
   "ui.messagePart.compaction": "工作階段已壓縮",
   "ui.messagePart.context.read.one": "{{count}} 次讀取",
   "ui.messagePart.context.read.other": "{{count}} 次讀取",
@@ -154,15 +153,11 @@ export const dict = {
   "ui.tool.websearch.provider": "{{provider}} 網頁搜尋",
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "修補",
-  "ui.tool.questions": "問題",
-  "ui.tool.questions.numbered": "問題 {{number}}",
   "ui.tool.agent": "{{type}} 代理程式",
   "ui.tool.agent.default": "代理程式",
 
   "ui.common.file.one": "個檔案",
   "ui.common.file.other": "個檔案",
-  "ui.common.question.one": "個問題",
-  "ui.common.question.other": "個問題",
 
   "ui.common.add": "新增",
   "ui.common.clear": "清除",
@@ -198,11 +193,7 @@ export const dict = {
   "ui.patch.action.moved": "已移動",
   "ui.patch.action.patched": "已套用修補",
 
-  "ui.question.subtitle.answered": "已回答 {{count}} 題",
-  "ui.question.answer.none": "（無答案）",
-  "ui.question.review.notAnswered": "（未回答）",
-  "ui.question.multiHint": "可多選",
-  "ui.question.custom.placeholder": "輸入你的答案…",
+  "ui.form.custom.placeholder": "輸入你的答案…",
 
   "ui.fileSearch.placeholder": "搜尋",
   "ui.fileSearch.previousMatch": "上一個",
@@ -422,7 +413,4 @@ export const dict = {
   "ui.sources.openFailed": "無法開啟頁面",
   "ui.sessionTimeline.notice.variantSwitched": "已將變體切換為 {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "已將變體切換為預設",
-  "ui.question.singleHint": "選取一個答案",
-  "ui.question.classic.multiHint": "選取所有適用的答案",
-  "ui.question.custom.answerPlaceholder": "輸入你自己的答案…",
 } satisfies Partial<Record<Keys, string>>

@@ -6,8 +6,7 @@ import { Context, Effect } from "effect"
 /**
  * `permission.request.list` and `form.list` in the `server.experimental` group: what waits on the person in every
  * instance the service holds, a Location's default one and its sessions' own alike, in one read each. Nothing is built:
- * a permission request waits only in a running instance, and a stored open question is shown again where its session
- * is, which builds that Location.
+ * a permission request and a form wait only in a running instance.
  */
 export const makePending = Effect.gen(function* () {
   const locations = yield* LocationServiceMap.Service

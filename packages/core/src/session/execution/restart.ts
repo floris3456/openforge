@@ -48,7 +48,7 @@ import { Tool } from "../../tool.js"
 import { ToolOutput } from "../../tool-output.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 import { SubagentJob } from "../subagent-job.js"
-import { SessionOpenQuestions } from "../open-questions.js"
+import { LeftQuestions } from "../left-questions.js"
 import { RestartFamilies } from "./restart-families.js"
 import { RestartLost } from "./restart-lost.js"
 import { RestartNote } from "./restart-note.js"
@@ -146,8 +146,6 @@ export const layer = (options?: Options) =>
       const runner = yield* ShellRunner.Service
       const continuity = yield* SessionContinuity.Service
       const db = (yield* Database.Service).db
-      // Optional for embedders that build the sweep without the question tool's service.
-      const openQuestions = yield* Effect.serviceOption(SessionOpenQuestions.Service)
       // openforge: likewise for embedders that notify no phones.
       const phones = yield* Effect.serviceOption(PushSender.Service)
       // openforge: optional, as for a turn (`SessionExecution`).
@@ -1653,9 +1651,8 @@ export const layer = (options?: Options) =>
               }),
               { discard: true },
             )
-            // Questions left open for the person, shown again; one answered meanwhile reaches its chat now, its attempt
-            // already counted.
-            if (Option.isSome(openQuestions)) yield* openQuestions.value.restore(family.has)
+            // openforge: questions an older release left open for the person, its attempt already counted.
+            yield* LeftQuestions.giveBack({ requests: continuity.requests, store, inbox, wake: execution.wake }, family.has)
           })
           // Phase 4: only after Phases 1-3 complete normally, every doorbell left ringing without
           // a claim gets its drain after clearing stale bells whose work is already gone.
@@ -1691,7 +1688,7 @@ export const layer = (options?: Options) =>
               ...(Option.isSome(machines) ? { machines: machines.value } : {}),
               runner,
               shells: sessions.recoverShells(),
-              asked: Option.isSome(openQuestions) ? openQuestions.value.asked : Effect.succeed([]),
+              asked: LeftQuestions.asked(continuity.requests),
               recheck: execution.recheckSubagentReports?.() ?? Effect.void,
             },
             (family) => recoverFamily(family, rested),
@@ -1718,7 +1715,6 @@ export const node = makeGlobalNode({
     CodeModeSnapshotFile.node,
     ShellRunner.node,
     SessionContinuity.node,
-    SessionOpenQuestions.node,
     PushSender.node,
     MachineCommand.node,
     ConfigGlobal.node,

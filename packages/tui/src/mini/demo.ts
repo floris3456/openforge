@@ -43,12 +43,11 @@ const KINDS = [
   "patch",
   "subagent",
   "todo",
-  "question",
   "error",
   "mix",
 ]
 const PERMISSIONS = ["edit", "shell", "read", "subagent", "external", "doom"] as const
-const FORMS = ["question", "external"] as const
+const FORMS = ["choices", "external"] as const
 
 type PermissionKind = (typeof PERMISSIONS)[number]
 type FormKind = (typeof FORMS)[number]
@@ -59,7 +58,7 @@ function permissionKind(value: string | undefined): PermissionKind | undefined {
 }
 
 function formKind(value: string | undefined): FormKind | undefined {
-  const next = (value || "question").toLowerCase()
+  const next = (value || "choices").toLowerCase()
   return FORMS.find((item) => item === next)
 }
 
@@ -574,45 +573,12 @@ function emitTask(state: State): void {
 function emitTodo(state: State): void {
   const todos = [
     { content: "Trigger permission UI", status: "completed" },
-    { content: "Trigger question UI", status: "in_progress" },
+    { content: "Trigger form UI", status: "in_progress" },
     { content: "Tune tool formatting", status: "pending" },
     { content: "Rewrite the renderer", status: "cancelled" },
   ]
   const ref = make(state, "todowrite", { todos })
   doneTool(state, ref, { output: "1 completed, 1 in progress, 1 pending, 1 cancelled", metadata: { todos } })
-}
-
-function emitQuestionTool(state: State): void {
-  const ref = make(state, "question", {
-    questions: [
-      {
-        header: "Style",
-        question: "Which output style do you want to inspect?",
-        options: [
-          { label: "Diff", description: "Show diff block" },
-          { label: "Code", description: "Show code block" },
-        ],
-        multiple: false,
-        custom: false,
-      },
-      {
-        header: "Extras",
-        question: "Pick extra rows",
-        options: [
-          { label: "Usage", description: "Add usage row" },
-          { label: "Duration", description: "Add duration row" },
-        ],
-        multiple: true,
-        custom: true,
-      },
-    ],
-  })
-  doneTool(state, ref, {
-    output: "",
-    metadata: {
-      answers: [["Diff"], ["Usage", "custom-note"]],
-    },
-  })
 }
 
 function emitPermission(state: State, kind: PermissionKind = "edit"): void {
@@ -734,33 +700,10 @@ function emitPermission(state: State, kind: PermissionKind = "edit"): void {
   })
 }
 
-function demoForm(kind: FormKind): { title: string; fields: MiniFormRequest["fields"]; questions?: JsonValue[] } {
-  if (kind === "question") {
-    const questions: JsonValue[] = [
-      {
-        header: "Layout",
-        question: "Which footer view should be the reference for spacing checks?",
-        options: [
-          { label: "Form", description: "Inspect the canonical Form footer" },
-          { label: "Prompt", description: "Return to the normal composer" },
-        ],
-        multiple: false,
-        custom: true,
-      },
-      {
-        header: "Checks",
-        question: "Pick formatting previews",
-        options: [
-          { label: "Diff", description: "Emit an edit diff" },
-          { label: "Subagent", description: "Emit a subagent card" },
-        ],
-        multiple: true,
-        custom: true,
-      },
-    ]
+function demoForm(kind: FormKind): Pick<MiniFormRequest, "title" | "fields"> {
+  if (kind === "choices") {
     return {
-      title: "Questions",
-      questions,
+      title: "Preview choices",
       fields: [
         {
           key: "q0",
@@ -801,21 +744,16 @@ function demoForm(kind: FormKind): { title: string; fields: MiniFormRequest["fie
   }
 }
 
-function emitForm(state: State, kind: FormKind = "question"): void {
+function emitForm(state: State, kind: FormKind = "choices"): void {
   const form = demoForm(kind)
-  const ref = make(state, kind === "question" ? "question" : "mcp_demo", {
-    ...(form.questions ? { questions: form.questions } : { form: kind }),
-  })
+  const ref = make(state, "mcp_demo", { form: kind })
   startTool(state, ref)
   state.form++
   const request: MiniFormRequest = {
     id: `frm_demo_${state.form}`,
     sessionID: state.id,
     title: form.title,
-    metadata:
-      kind === "question"
-        ? { kind: "question", tool: { messageID: ref.msg, id: ref.call } }
-        : { kind: "mcp", message: `Synthetic ${kind} MCP elicitation` },
+    metadata: { kind: "mcp", message: `Synthetic ${kind} MCP elicitation` },
     fields: form.fields,
   }
   state.forms.set(request.id, { ref, kind, request })
@@ -884,11 +822,6 @@ async function emitFmt(state: State, kind: string, body: string, signal?: AbortS
     return true
   }
 
-  if (kind === "question") {
-    emitQuestionTool(state)
-    return true
-  }
-
   if (kind === "error") {
     emitError(state, body || "demo error event")
     return true
@@ -905,7 +838,6 @@ async function emitFmt(state: State, kind: string, body: string, signal?: AbortS
     emitPatch(state)
     emitTask(state)
     emitTodo(state)
-    emitQuestionTool(state)
     emitError(state, "demo mixed scenario error")
     return true
   }
@@ -923,7 +855,7 @@ function intro(state: State): void {
       `- /fmt <kind> (${KINDS.join(", ")})`,
       "Examples:",
       "- /permission shell",
-      "- /form question",
+      "- /form choices",
       "- /form external",
       "- /fmt markdown",
       "- /fmt motion",
@@ -1040,19 +972,6 @@ export function createRunDemo(input: Input) {
     if (!form || input.sessionID !== form.request.sessionID) return false
     state.forms.delete(input.formID)
     clearBlocker(state)
-    if (form.kind === "question") {
-      doneTool(state, form.ref, {
-        output: "",
-        metadata: {
-          answers: form.request.fields.map((field) => {
-            const value = input.answer[field.key]
-            if (value === undefined) return []
-            return Array.isArray(value) ? [...value] : [String(value)]
-          }),
-        },
-      })
-      return true
-    }
     doneTool(state, form.ref, {
       output: `Form submitted: ${Object.entries(input.answer)
         .map(([key, value]) => `${key}=${Array.isArray(value) ? value.join(", ") : String(value)}`)

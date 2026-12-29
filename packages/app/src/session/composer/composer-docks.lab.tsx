@@ -1,13 +1,13 @@
 import {
   activePermissionRequest,
-  activeQuestionRequest,
+  CURRENT_SESSION_ID,
   CurrentSessionProviders,
   editThenTestDocument,
 } from "@opencode/session-ui/lab"
 import { SessionTimeline } from "@opencode/session-ui/timeline"
 import { motionTuning } from "@opencode/ui/motion-tuning"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { createEffect, on, onCleanup, onMount } from "solid-js"
+import { createEffect, on, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { FormInfo } from "@opencode/client/promise"
 import { Composer } from "@/composer/composer"
@@ -19,7 +19,6 @@ import { SessionComposerRegion, type SessionComposerRegionViewController } from 
 import { SubagentBar } from "./subagent-bar"
 
 type DockArgs = {
-  question: boolean
   permission: boolean
   responding: boolean
   websearch: boolean
@@ -37,7 +36,7 @@ const prompts = [
 
 const websearchRequest: FormInfo = {
   id: "frm_docks_websearch",
-  sessionID: activeQuestionRequest.sessionID,
+  sessionID: CURRENT_SESSION_ID,
   title: "Web Search",
   metadata: { kind: "websearch.provider" },
   fields: [{ key: "choice", type: "string", required: true, custom: false }],
@@ -51,7 +50,6 @@ function ComposerDocksPreview(props: DockArgs) {
   const [state, setState] = createStore({
     ...props,
     rows: prompts.slice(0, props.queue).map((_, index) => index),
-    revision: 0,
     searchProvider: "exa",
   })
 
@@ -67,7 +65,7 @@ function ComposerDocksPreview(props: DockArgs) {
   const dequeue = (id: string) => setState("rows", (rows) => rows.filter((index) => `queued_${index}` !== id))
 
   // Keep a dismissed request closed when an unrelated inspector field changes.
-  for (const key of ["question", "permission", "websearch", "subagent"] as const) {
+  for (const key of ["permission", "websearch", "subagent"] as const) {
     createEffect(
       on(
         () => props[key],
@@ -89,18 +87,10 @@ function ComposerDocksPreview(props: DockArgs) {
   const replay = (id: string, label: string, run: () => void) =>
     onCleanup(motionTuning.action({ id: `docks.${id}`, label, group: "Composer", subsection: "Docks", run }))
 
-  replay("question", "Question", () => setState({ question: true, revision: state.revision + 1 }))
   replay("permission", "Permission", () => setState("permission", true))
   replay("websearch", "Web search", () => setState("websearch", true))
-  replay("stacked", "Question + permission", () =>
-    setState({ question: true, permission: true, revision: state.revision + 1 }),
-  )
-  replay("answer", "Answer", () => setState({ question: false, permission: false, websearch: false }))
-  replay("esc", "Esc", () =>
-    document
-      .querySelector('[data-component="dock-prompt"][data-kind="question"]')
-      ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })),
-  )
+  replay("stacked", "Web search + permission", () => setState({ websearch: true, permission: true }))
+  replay("answer", "Answer", () => setState({ permission: false, websearch: false }))
   replay("queue-add", "Queue +1", () => queueTo(state.rows.length + 1))
   replay("queue-remove", "Queue −1", () => queueTo(state.rows.length - 1))
   replay("subagent", "Subagent", () => setState("subagent", (value) => !value))
@@ -115,15 +105,10 @@ function ComposerDocksPreview(props: DockArgs) {
     onStop: () => undefined,
   })
 
-  const blocked = () => state.question || state.permission || state.websearch
-
-  // A permission decision also reports a response submit, so only a submit without a decision answers the question.
-  let deciding = false
+  const blocked = () => state.permission || state.websearch
 
   const region = {
     state: {
-      questionRequest: () =>
-        state.question ? { ...activeQuestionRequest, id: `${activeQuestionRequest.id}:${state.revision}` } : undefined,
       websearch: {
         request: () => (state.websearch ? websearchRequest : undefined),
         options: () =>
@@ -148,18 +133,11 @@ function ComposerDocksPreview(props: DockArgs) {
       elicitationRequest: () => undefined,
       permissionRequest: () => (state.permission ? activePermissionRequest : undefined),
       permissionResponding: () => props.responding,
-      decide: () => {
-        deciding = true
-        setState("permission", false)
-      },
+      decide: () => setState("permission", false),
       blocked,
     },
     centered: () => true,
-    onResponseSubmit: () =>
-      queueMicrotask(() => {
-        if (!deciding) setState("question", false)
-        deciding = false
-      }),
+    onResponseSubmit: () => undefined,
     setDockRef() {},
     child: () => state.subagent,
     showComposer: () => !blocked() || state.subagent,
@@ -235,7 +213,6 @@ export default {
     providers: { options: ["ready", "loading", "loadFailed", "empty"] },
   },
   args: {
-    question: false,
     permission: false,
     responding: false,
     websearch: false,
@@ -252,10 +229,6 @@ export const QueueOne = { args: { queue: 1 } }
 
 export const QueueThree = { args: { queue: 3 } }
 
-export const Question = { args: { question: true } }
-
-export const QuestionAndPermission = { args: { question: true, permission: true } }
-
 export const WebSearch = { args: { websearch: true } }
 
 export const WebSearchRetry = { args: { websearch: true, providers: "loadFailed" } }
@@ -263,22 +236,3 @@ export const WebSearchRetry = { args: { websearch: true, providers: "loadFailed"
 export const PermissionResponding = { args: { permission: true, responding: true } }
 
 export const Subagent = { args: { subagent: true } }
-
-// Opens a question, then picks an answer and dismisses it with ×: the close a reviewer should watch. The Lab doesn't run
-// `play`, so the steps run from the state itself, a moment after it mounts.
-export const AnsweredAndDismissed = {
-  args: { question: true, queue: 2 },
-  render: (args: DockArgs) => {
-    onMount(() => {
-      const timer = setTimeout(() => {
-        const dock = document.querySelector('[data-component="session-question-dock"]')
-        dock?.querySelector<HTMLElement>('[role="option"], [role="radio"]')?.click()
-        dock?.querySelector<HTMLButtonElement>('button[aria-keyshortcuts="Escape"]')?.click()
-      }, 800)
-
-      onCleanup(() => clearTimeout(timer))
-    })
-
-    return <ComposerDocksPreview {...args} />
-  },
-}

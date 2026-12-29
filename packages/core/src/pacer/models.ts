@@ -154,11 +154,6 @@ export interface Memory {
    */
   readonly orderRulings: boolean
   /**
-   * Whether the server says of a question that it states something the person can't refuse (`POST …/questions/check`,
-   * the workspace's task jrgxfc1hcpgm): openforge then asks before a question goes out (`MemoryQuestionCheck`).
-   */
-  readonly questionCheck: boolean
-  /**
    * Whether the server has the read-only routes of other projects, for a project the owner lets read them (workspace
    * spec `docs/specs/cpp-inspect-cli.md`): `PacerInspect` relays `openforge cpp` only then.
    */
@@ -229,7 +224,7 @@ export interface Memory {
   readonly handIn: boolean
   /**
    * Whether a top-level chat goes on while an order of its own can (workspace spec `docs/specs/keep-going.md`), there
-   * only while the server's switch is on: its question then holds no chat (`QuestionTool`), and the end of its turn is
+   * only while the server's switch is on: the end of its turn is then
    * checked against all its open orders (`TaskPlansPlugin`).
    */
   readonly keepGoing?: true
@@ -471,7 +466,6 @@ const MemoryBlock = Schema.Struct({
   step_items: Schema.optional(Schema.Unknown),
   review_owed: Schema.optional(Schema.Unknown),
   order_rulings: Schema.optional(Schema.Unknown),
-  question_check: Schema.optional(Schema.Unknown),
   inspect: Schema.optional(Schema.Unknown),
   identities: Schema.optional(Schema.Unknown),
   badges: Schema.optional(Schema.Unknown),
@@ -688,7 +682,6 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           stepItems: memory.step_items === true,
           reviewOwed: memory.review_owed === true,
           orderRulings: memory.order_rulings === true,
-          questionCheck: memory.question_check === true,
           inspect: memory.inspect === true,
           identities: memory.identities === true,
           badges: memory.badges === true,

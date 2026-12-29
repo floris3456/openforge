@@ -257,7 +257,7 @@ export type SessionInboxSyntheticPayload1 = {
   reminder?: boolean
 }
 
-export type PersonReplyKind = "done" | "look" | "decision" | "question" | "blocked"
+export type PersonReplyKind = "done" | "look" | "question" | "blocked"
 
 export type SessionMessageNative1 = { [x: string]: any }
 
@@ -543,7 +543,6 @@ export type AttentionPlayers = { sound: boolean; desktop: boolean; handled?: tru
 export type AttentionKind =
   | "done"
   | "look"
-  | "decision"
   | "blocked"
   | "reply"
   | "subagent_done"
@@ -644,20 +643,6 @@ export type PacerReviewRefs = {
     state: string
     parent?: { id: string; title: string }
     project?: { id: string; name: string }
-  }>
-}
-
-export type PacerReviewWaiting = {
-  items: Array<{
-    task: { id: string; title: string; parent?: { id: string; title: string } }
-    round?: number
-    since: number
-    newest?: number
-    items: number
-    waiting: number
-    questions?: number
-    steps?: number
-    step?: { id: string; title: string }
   }>
 }
 
@@ -834,6 +819,21 @@ export type PacerQuestions = {
     at: number
     messageID?: string
     review?: { task: string; item?: number }
+  }>
+}
+
+export type PacerReviewWaiting = {
+  items: Array<{
+    task: { id: string; title: string; parent?: { id: string; title: string } }
+    round?: number
+    since: number
+    newest?: number
+    items: number
+    waiting: number
+    questions?: number
+    steps?: number
+    step?: { id: string; title: string }
+    chat?: { sessionID: SessionID; title: string }
   }>
 }
 
@@ -3776,7 +3776,6 @@ export type ConfigEntry =
           keep?: { tokens?: number }
           buffer?: ConfigCompactionPercent | number
         }
-        question?: { wait?: "background" | "always"; main_chats?: boolean }
         running_work?: { max_items?: number; command_characters?: number }
         skills?: Array<string>
         commands?: {
@@ -4064,9 +4063,10 @@ export type PacerAccounts = { items: Array<PacerAccount>; asOf: number }
 export type SpacePage = SpaceSnapshot | SpaceDelta
 
 export type AttentionFollowEvent =
-  | { type: "following"; version: string }
+  | { type: "following"; version: string; stream?: string }
   | { type: "occurrence"; occurrence: AttentionOccurrence; test?: true }
   | { type: "clipboard"; id: string; ask: "where" | "content" }
+  | { type: "front"; at?: "phone" | "pc"; ago?: number; kinds?: Array<string> }
 
 export type PacerReview = {
   task: PacerReviewTask
@@ -6529,7 +6529,6 @@ export type ExperimentalAttentionOccurrenceInput = {
   readonly kind:
     | "done"
     | "look"
-    | "decision"
     | "blocked"
     | "reply"
     | "subagent_done"
@@ -6547,7 +6546,6 @@ export type ExperimentalAttentionOccurrenceInput = {
         readonly name:
           | "done"
           | "look"
-          | "decision"
           | "blocked"
           | "reply"
           | "subagent_done"
@@ -6625,6 +6623,16 @@ export type ExperimentalAttentionWatchInput = {
 
 export type ExperimentalAttentionWatchOutput = void
 
+export type ExperimentalAttentionFrontInput = {
+  readonly stream: string
+  readonly at: "phone" | "pc"
+  readonly front: boolean
+  readonly ago?: number | undefined
+  readonly kinds?: ReadonlyArray<string> | undefined
+}
+
+export type ExperimentalAttentionFrontOutput = void
+
 export type ExperimentalAttentionClaimInput = { readonly batch: string }
 
 export type ExperimentalAttentionClaimOutput = { data: boolean }["data"]
@@ -6644,16 +6652,7 @@ export type ExperimentalAttentionClipboardReplyInput = {
 export type ExperimentalAttentionClipboardReplyOutput = { data: boolean }["data"]
 
 export type ExperimentalAttentionTestInput = {
-  readonly kind:
-    | "done"
-    | "look"
-    | "decision"
-    | "blocked"
-    | "reply"
-    | "subagent_done"
-    | "question"
-    | "permission"
-    | "error"
+  readonly kind: "done" | "look" | "blocked" | "reply" | "subagent_done" | "question" | "permission" | "error"
 }
 
 export type ExperimentalAttentionTestOutput = { data: AttentionPlayers }["data"]
@@ -6735,7 +6734,7 @@ export type ExperimentalPacerQuestionsInput = { readonly sessionID: string }
 
 export type ExperimentalPacerQuestionsOutput = { data: PacerQuestions }["data"]
 
-export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string; readonly chats?: "all" | undefined }
+export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string }
 
 export type ExperimentalPacerReviewWaitingOutput = { data: PacerReviewWaiting }["data"]
 

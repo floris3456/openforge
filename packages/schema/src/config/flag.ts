@@ -50,7 +50,7 @@ export const registry = {
   review_links:
     "Show a reference to a review that an agent writes, review:<project>/<task>/round-2/item-3, and the lines the dashboard's copy key gives as a link with their names, which opens that round and item. Turned off by experimental.review_links: false or OPENCODE_FLAGS=-review_links; task ids are links either way.",
   replies_to_person:
-    "Let a top-level chat's reply in a project open with a header for the person, [person: done], look, decision, question or blocked: it shows as a label, and raises a notification of that kind once the turn ends, whatever still runs. Without it no reply is read for one. Read from global config alone, in force at once. Turned off by experimental.replies_to_person: false or OPENCODE_FLAGS=-replies_to_person.",
+    "Let a top-level chat's reply in a project open with a header for the person, [person: done], look, question or blocked: it shows as a label, and raises a notification of that kind once the turn ends, whatever still runs. Without it no reply is read for one. Read from global config alone, in force at once. Turned off by experimental.replies_to_person: false or OPENCODE_FLAGS=-replies_to_person.",
   browser_stream_tunnel:
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
   rich_media:

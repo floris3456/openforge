@@ -55,9 +55,6 @@ type Tool = {
 
 const INBOX_GRACE_MS = 2_000
 
-const QUESTION_CANCELLED_FEEDBACK =
-  "This non-interactive run cannot ask the user questions, so the question was cancelled. Continue without an answer; make reasonable assumptions and state them."
-
 const PERMISSION_REJECTED_FEEDBACK =
   "This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without this action."
 
@@ -117,7 +114,7 @@ export async function runNonInteractivePrompt(input: Input) {
       .catch(() => {})
   }
 
-  // A cancelled question lets the model continue; any other input request fails the run.
+  // A request for input fails the run.
   // MCP elicitations belong to the "global" sentinel rather than a session; on a shared server they
   // may belong to another client.
   const ownsForm = (form: Pick<FormInfo, "sessionID">, location: LocationRef | undefined) =>
@@ -125,11 +122,10 @@ export async function runNonInteractivePrompt(input: Input) {
       ? input.standalone && location?.directory === input.location.directory
       : ownsSession(form.sessionID)
 
-  const cancelForm = async (form: Pick<FormInfo, "id" | "sessionID" | "title" | "metadata">) => {
-    const question = form.metadata?.kind === "question"
+  const cancelForm = async (form: Pick<FormInfo, "id" | "sessionID" | "title">) => {
     await input.client.session.form
       .cancel(
-        { sessionID: form.sessionID, formID: form.id, ...(question ? { message: QUESTION_CANCELLED_FEEDBACK } : {}) },
+        { sessionID: form.sessionID, formID: form.id },
         // A global form is found through its location.
         ...(form.sessionID === "global"
           ? [{ headers: { "x-opencode-directory": encodeURIComponent(input.location.directory) } }]
@@ -138,11 +134,10 @@ export async function runNonInteractivePrompt(input: Input) {
       .catch((error) => {
         if (!formAlreadySettled(error)) throw error
       })
-    if (!question)
-      state.failure ??= {
-        type: "unknown",
-        message: `Cancelled a request for input this run cannot answer: ${form.title}`,
-      }
+    state.failure ??= {
+      type: "unknown",
+      message: `Cancelled a request for input this run cannot answer: ${form.title}`,
+    }
   }
 
   const consume = async () => {

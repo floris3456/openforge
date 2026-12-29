@@ -140,10 +140,6 @@ export function RunEntryContent(props: {
     if (status === "cancelled") return theme().block.faint
     return theme().block.muted
   }
-  const question_snapshot = createMemo(() => {
-    const next = structured()
-    return next?.kind === "question" ? next : undefined
-  })
 
   return (
     <Switch fallback={null}>
@@ -276,30 +272,6 @@ export function RunEntryContent(props: {
                 </text>
               </box>
             ))}
-          </box>
-        </box>
-      </Match>
-      <Match when={question_snapshot()}>
-        <box width="100%" flexDirection="column" gap={1}>
-          <text width="100%" wrapMode="word" fg={theme().block.muted}>
-            # Questions
-          </text>
-          <box width="100%" flexDirection="column" gap={1}>
-            {question_snapshot()!.items.map((item) => (
-              <box width="100%" flexDirection="column" gap={0}>
-                <text width="100%" wrapMode="word" fg={theme().block.muted}>
-                  {item.question}
-                </text>
-                <text width="100%" wrapMode="word" fg={theme().block.text}>
-                  {item.answer}
-                </text>
-              </box>
-            ))}
-            {question_snapshot()!.tail ? (
-              <text width="100%" wrapMode="word" fg={theme().block.muted}>
-                {question_snapshot()!.tail}
-              </text>
-            ) : null}
           </box>
         </box>
       </Match>

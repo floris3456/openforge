@@ -105,6 +105,8 @@ export interface Data {
   readonly formID?: string
   /** The session that asked, which replies name; it may be a subagent's. */
   readonly replySessionID?: string
+  /** For a turn of a subagent: the title of the top-level session it belongs to. */
+  readonly chatTitle?: string
   readonly action?: string
   readonly resources?: ReadonlyArray<string>
   /** How many resources the request has, when some were left out. */
@@ -139,6 +141,9 @@ export interface Data {
   readonly ref?: string
   /** Task ID for a `review` notification. */
   readonly task?: string
+  readonly taskTitle?: string
+  /** How many items of each kind wait in a `review` notification's round, by CLIProxyPacer's names for the kinds. */
+  readonly kinds?: Readonly<Record<string, number>>
   /** Round number for a `review` notification. */
   readonly round?: number
   /** First waiting item number for a `review` notification. */

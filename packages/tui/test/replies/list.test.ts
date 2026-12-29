@@ -42,11 +42,12 @@ test("a question is open until the person writes in the chat", () => {
     reply("q1", "[person: question] First?"),
     user("u1"),
     reply("q2", "[person: question] Second?"),
+    // A question under its older name.
     reply("d1", "[person: decision] A choice"),
     reply("q3", "[person: question] Third?"),
     reply("p1", "Went on"),
   ]
-  expect(ids(openQuestions(messages, top))).toEqual(["q3", "q2"])
+  expect(ids(openQuestions(messages, top))).toEqual(["q3", "d1", "q2"])
   expect(openQuestions([...messages, user("u2")], top)).toEqual([])
 })
 

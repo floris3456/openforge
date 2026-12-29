@@ -371,16 +371,6 @@ const groups: Group[] = [
         render: () => <TextInput value="Clearable" showClearButton clearLabel="Clear" />,
       },
       {
-        name: "Question progress segment",
-        source: "session-ui/src/components/question-prompt.css",
-        note: "Was a 1px offset; segments sit 2px apart, so an outset ring overlapped the next one. Now inset.",
-        render: () => (
-          <div data-component="dock-prompt" data-kind="question">
-            <button type="button" data-slot="question-progress-segment" aria-label="Question 1" />
-          </div>
-        ),
-      },
-      {
         name: "Tabs line (v2)",
         source: "ui/src/navigation/tabs/tabs-current.css",
         note: "Had no ring: :focus and :focus-visible both removed it. The ring goes on the whole tab, so it follows the tab's radius. Also covers the Settings navigation tabs.",
@@ -451,18 +441,6 @@ const groups: Group[] = [
                 <span class="text-[13px] font-[530]">opencode</span>
               </button>
             </div>
-          </div>
-        ),
-      },
-      {
-        name: "Question option",
-        source: "session-ui/src/components/question-prompt.css",
-        note: "Was 1px at a -1px offset.",
-        render: () => (
-          <div data-component="dock-prompt" data-kind="question" style={{ width: "220px" }}>
-            <button type="button" data-slot="question-option">
-              Option
-            </button>
           </div>
         ),
       },

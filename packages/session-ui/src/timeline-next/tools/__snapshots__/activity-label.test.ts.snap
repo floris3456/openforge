@@ -6,7 +6,7 @@ exports[`group labels the New timeline names a group by what it did 1`] = `
   "edits": "Edited 3 files · 1 read",
   "empty": "Updates",
   "failed calls": "Edited a.ts · 1 command, 1 read",
-  "mixed tools": "Ran 1 command · Questions, Browser, custom_tool, 1 read",
+  "mixed tools": "Ran 1 command · Browser, custom_tool, 1 read",
   "one edit": "Edited a.ts",
   "reads and searches": "Explored 2 files, 2 searches, 1 web search, 1 page",
   "shells with background outcomes": "Ran 1 command · finished 1 shell, started 1 shell, stopped 1 shell",

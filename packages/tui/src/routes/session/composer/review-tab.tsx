@@ -1,17 +1,17 @@
 import { TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, onCleanup, Show } from "solid-js"
-import { useTheme } from "../../../context/theme"
+import { useThemes } from "../../../context/theme"
 import { openReview } from "../../../review/open"
 import { lineOf, namesOf, SEPARATOR } from "../../../review/lines"
 import { handedIn, useReview, type Review } from "../../../review/store"
 import { useDialog } from "../../../ui/dialog"
 import { useAge } from "../../../util/age"
 import { clock } from "../../../component/place"
-import { replyColour } from "../reply-label"
+import { REPLY_COLOURS } from "../reply-header"
 import { useComposerTab } from "./context"
 import { ListTab, rowWeight } from "./list-tab"
 
-/** openforge: what waits for the person's review of this chat's work, while CLIProxyPacer serves reviews. */
+/** openforge: what waits for the person's review in this chat's project, while CLIProxyPacer serves reviews. */
 export function ReviewTab(props: { sessionID: string }) {
   const review = useReview()
   return (
@@ -22,7 +22,7 @@ export function ReviewTab(props: { sessionID: string }) {
 function Reviews(props: { review: Review; sessionID: string }) {
   const composer = useComposerTab()
   const dialog = useDialog()
-  const theme = useTheme()
+  const { mode } = useThemes()
   const age = useAge(() => composer.active("review"))
   createEffect(() => {
     if (composer.active("review")) onCleanup(props.review.watch(props.sessionID))
@@ -49,6 +49,7 @@ function Reviews(props: { review: Review; sessionID: string }) {
           title: names.name,
           help: [
             names.task ? `In ${names.task}` : names.steps,
+            entry.item.chat && `From ${entry.item.chat.title}`,
             entry.item.waiting === 0 ? "A note to read" : `${entry.item.waiting} to judge`,
             `Came in ${age(handedIn(entry.item))} ago`,
             held()?.failed ? `As of ${clock(held()!.asOf)}` : undefined,
@@ -69,11 +70,12 @@ function Reviews(props: { review: Review; sessionID: string }) {
               </text>
             </box>
             <text fg={ink.soft()} wrapMode="none" flexShrink={0}>
+              {line().chat ? line().chat + SEPARATOR : ""}
               <Show when={line().label}>
                 {(label) => (
                   <span
                     style={{
-                      fg: ink.active() ? ink.fg() : replyColour(theme, "question"),
+                      fg: ink.active() ? ink.fg() : REPLY_COLOURS[mode()].question,
                       attributes: TextAttributes.BOLD,
                     }}
                   >

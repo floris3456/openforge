@@ -330,9 +330,6 @@ export const dict = {
   "session.files.selectToOpen": "Нээх файлаа сонгоно уу",
   "session.messages.loading": "Мессежүүдийг ачаалж байна…",
   "session.messages.jumpToLatest": "Сүүлийнх рүү шилжих",
-  "session.question.progress": "{{total}} асуултын {{current}}",
-  "session.question.minimize": "Асуултыг багасгах",
-  "session.question.restore": "Асуултыг сэргээх",
   "session.new.project.new": "Шинэ төсөл",
   "session.new.project.search": "Төсөл хайх",
   "session.new.project.add": "Төсөл нэмэх",
@@ -1093,7 +1090,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Зарим өөрчлөлт хадгалагдахгүй байна",
   "toast.storage.writeFailed.description":
     "Хөтчийн санах ой дүүрсэн эсвэл боломжгүй тул дахин ачаалахад тохиргоо болон байрлалын өөрчлөлт алдагдаж магадгүй.",
-  "notification.question.title": "Асуултад хариулт шаардлагатай",
   "notification.elicitation.title": "Оролт хүсэж байна",
   "home.project.missing.title": "Төслийн хавтас олдсонгүй",
   "home.project.missing.description": "{{name}}-ийн хавтас байхгүй болсон.",
@@ -1191,7 +1187,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Дэд агентууд",
   "session.activity.section.shells": "Shell-үүд",
-  "session.question.title": "Асуулт",
   "session.elicitation.selectPlaceholder": "Сонголт хийнэ үү",
   "session.websearch.unavailable":
     "Тэр хайлтын үйлчилгээ үзүүлэгч боломжгүй болсон. Өөр үйлчилгээ үзүүлэгч сонгоно уу.",

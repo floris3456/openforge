@@ -1,13 +1,11 @@
 import {
   activePermissionRequest,
-  activeQuestionRequest,
   attachmentsAndCommentsDocument,
   compactionDocument,
   editThenTestDocument,
   emptySessionDocument,
   largeCompletedDocument,
   permissionPendingDocument,
-  questionPendingDocument,
   retryDocument,
   streamingDocument,
   LAB_TIME,
@@ -132,57 +130,12 @@ export const PermissionRequest = {
   ),
 }
 
-export const QuestionRequest = {
-  render: () => (
-    <SessionPreview
-      title="Add the Session review panel"
-      description={description}
-      document={questionPendingDocument}
-      request={{ type: "question", value: activeQuestionRequest }}
-    />
-  ),
-}
-
-export const QuestionAnswerCounts = {
-  render: () => (
-    <SessionPreview
-      title="Choose supporting surfaces"
-      description={description}
-      document={questionPendingDocument}
-      request={{
-        type: "question",
-        value: {
-          ...activeQuestionRequest,
-          fields: [
-            activeQuestionRequest.fields[0],
-            {
-              ...activeQuestionRequest.fields[1],
-              options: [...activeQuestionRequest.fields[1].options, { value: "diagnostics", label: "Diagnostics" }],
-            },
-          ],
-        },
-      }}
-    />
-  ),
-}
-
-export const QuestionMultiSelect = {
-  render: () => (
-    <SessionPreview
-      title="Choose supporting surfaces"
-      description={description}
-      document={questionPendingDocument}
-      request={{ type: "question", value: { ...activeQuestionRequest, fields: [activeQuestionRequest.fields[1]] } }}
-    />
-  ),
-}
-
 export const McpElicitationRequest = {
   render: () => (
     <SessionPreview
       title="Publish the release"
       description={description}
-      document={questionPendingDocument}
+      document={streamingDocument}
       request={{
         type: "elicitation",
         value: {
@@ -225,7 +178,7 @@ export const McpUrlElicitationRequest = {
     <SessionPreview
       title="Authorize the deployment"
       description={description}
-      document={questionPendingDocument}
+      document={streamingDocument}
       request={{
         type: "elicitation",
         value: {
@@ -245,7 +198,7 @@ export const WebSearchRequest = {
     <SessionPreview
       title="Search for current documentation"
       description={description}
-      document={questionPendingDocument}
+      document={streamingDocument}
       request={{
         type: "websearch",
         value: {

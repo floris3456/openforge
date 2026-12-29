@@ -221,7 +221,6 @@ describe("Agent", () => {
       expect(general?.mode).toBe("subagent")
       expect(explore?.mode).toBe("subagent")
       expect(Permission.evaluate("subagent", "*", general?.permissions ?? []).effect).toBe("deny")
-      expect(Permission.evaluate("question", "*", general?.permissions ?? []).effect).toBe("deny")
       expect(Permission.evaluate("subagent", "*", explore?.permissions ?? []).effect).toBe("deny")
     }),
   )

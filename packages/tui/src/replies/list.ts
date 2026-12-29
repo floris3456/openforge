@@ -1,5 +1,4 @@
 import type { SessionMessageInfo } from "@opencode/client"
-import type { PersonReply } from "@opencode/schema/person-reply"
 import { ReplyHeader } from "@opencode/util/reply-header"
 
 // openforge (the workspace's spec `docs/specs/toolbar.md`): a chat's replies that carry a label, and which of them wait
@@ -8,7 +7,7 @@ import { ReplyHeader } from "@opencode/util/reply-header"
 export type Reply = {
   /** The message that carries it. */
   readonly id: string
-  readonly kind: PersonReply.Kind
+  readonly kind: ReplyHeader.Label
   /** Its first line with words, without the header. */
   readonly line: string
   readonly text: string

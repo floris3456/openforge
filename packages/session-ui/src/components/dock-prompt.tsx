@@ -1,7 +1,7 @@
 import type { JSX } from "solid-js"
 
 export function DockPrompt(props: {
-  kind: "question" | "permission"
+  kind: "form" | "permission"
   header: JSX.Element
   children: JSX.Element
   footer: JSX.Element

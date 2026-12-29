@@ -374,9 +374,6 @@ export const dict = {
   "session.messages.loading": "Mesajlar yükleniyor…",
   "session.messages.jumpToLatest": "En sona atla",
 
-  "session.question.minimize": "Soruyu küçült",
-  "session.question.restore": "Soruyu geri yükle",
-
   "session.new.project.new": "Yeni proje",
   "session.new.project.search": "Proje ara",
   "session.new.project.add": "Proje ekle",
@@ -593,7 +590,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "Ortam değişkenlerinizden bağlandı",
 
   "dialog.server.add.passwordPlaceholder": "parola",
-  "session.question.progress": "{{total}} sorunun {{current}} tanesi",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "Dosya Gezgini",
   "session.header.open.fileManager": "Dosya Yöneticisi",
@@ -1159,7 +1155,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Bazı değişiklikler kaydedilmiyor",
   "toast.storage.writeFailed.description":
     "Tarayıcı depolama alanı dolu veya kullanılamıyor; bu nedenle sayfayı yenilediğinizde ayar ve düzen değişiklikleri kaybolabilir.",
-  "notification.question.title": "Yanıt bekleyen bir soru var",
   "notification.elicitation.title": "Girdi isteniyor",
   "home.project.missing.title": "Proje klasörü bulunamadı",
   "home.project.missing.description": "{{name}} klasörü artık mevcut değil.",
@@ -1257,7 +1252,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Alt ajanlar",
   "session.activity.section.shells": "Kabuklar",
-  "session.question.title": "Soru",
   "session.elicitation.selectPlaceholder": "Bir seçenek seçin",
   "session.websearch.unavailable": "Bu arama sağlayıcısı artık kullanılamıyor. Başka birini seçin.",
   "session.new.project.trigger.tooltip": "Proje seç",

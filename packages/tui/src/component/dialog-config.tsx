@@ -63,7 +63,6 @@ const eventRows = (
   [
     ["done", "Done", "a chat's final reply, when nothing it started still runs or it says it is done"],
     ["look", "Look", "a reply with something worth seeing now, while the chat's work may go on"],
-    ["decision", "Decision", "a reply with a choice only you can make"],
     ["question", "Question", "a question, form or permission that waits for you, or a reply that asks"],
     ["blocked", "Blocked", "a reply of a chat that can't go on without you"],
     ["reply", "Reply", "every final reply of a chat, also while its subagents or shells run"],
@@ -530,6 +529,19 @@ export const settings: Setting[] = [
     max: 1,
     format: (value) => `${Math.round(Number(value) * 100)}%`,
     keywords: ["sound volume", "audio volume"],
+  },
+  {
+    title: "Away after",
+    category: "Alerts",
+    path: ["attention", "away_after"],
+    description: "How long you count as being at this PC after you last used openforge",
+    help: "A reply makes one sound. While you are at this PC it plays here, and your phone shows the reply without one; while the app is open in front of you, it plays there and this PC stays silent; of the two, the one you used last counts. You are at this PC until this long after your last key, mouse or change of window in openforge. Away from both, each sounds as it is set.",
+    default: 3,
+    step: 0.5,
+    min: 0.5,
+    max: 60,
+    format: (value) => `${value} min`,
+    keywords: ["phone", "sound", "at the pc", "one sound", "quiet"],
   },
   {
     title: "Notification protocol",

@@ -115,7 +115,6 @@ bruker for tiden disse handlingene og ressursene:
 | `shell`              | Kommandostrengen skanneren finner. Sammensatte kommandoer kan gi flere.     |
 | `subagent`           | ID-en til agenten som skal startes                                         |
 | `skill`              | Skill-ID                                                                    |
-| `question`           | `*`                                                                         |
 | `webfetch`           | URL-en det bes om                                                         |
 | `websearch`          | Søkespørringen                                                              |
 | `generate_image` | Valgt bildemodell som `providerID/modelID`, pluss `#variant` når angitt |
@@ -230,9 +229,8 @@ De innebygde agentene legger til disse reglene:
 
 | Agent        | Tilleggspolicy                                                              |
 | ------------ | ------------------------------------------------------------------------------ |
-| `build`      | Tillater spørsmål                                                           |
-| `plan`       | Tillater spørsmål. Tillater bare redigering av filer under `~/.opencode/plan`. |
-| `general`    | Tillater verken å stille spørsmål eller å starte subagenter |
+| `plan`       | Tillater bare redigering av filer under `~/.opencode/plan` |
+| `general`    | Tillater ikke å starte subagenter |
 | `explore`    | Nekter alt unntatt terminalkommandoer, lesing, glob- og grep-søk, henting av nettinnhold, nettsøk og eksterne kataloger. Spør før lesing av `.env`. |
 | `title`      | Nekter alle handlinger                                                      |
 | `summary`    | Nekter alle handlinger                                                      |

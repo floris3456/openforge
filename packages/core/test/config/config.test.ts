@@ -1728,7 +1728,7 @@ describe("Config", () => {
       ["edit", "deny"],
     ])
     expect(decode("ask")).toEqual([["*", "ask"]])
-    for (const invalid of [["allow"], { bash: ["allow"] }, { question: { "*": "allow" } }, { read: null }])
+    for (const invalid of [["allow"], { bash: ["allow"] }, { websearch: { "*": "allow" } }, { read: null }])
       expect(() => decode(invalid)).toThrow()
   })
 

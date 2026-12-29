@@ -134,16 +134,6 @@ Autorisation : `generate_image` avec le modèle sélectionné comme ressource.
 
 ## Interaction
 
-### Question
-
-`question` met l’exécution en pause et présente une ou plusieurs questions à l’utilisateur. Chaque question a un en-tête court, un prompt et des choix ; `multiple` autorise plusieurs choix. Une réponse libre est toujours disponible.
-
-```text
-Before changing the API, ask me to choose between a breaking change and a compatibility layer.
-```
-
-Autorisation : `question` avec `*` comme ressource. Un client doit prendre en charge le formulaire interactif, et le fermer annule la question.
-
 ### Skill
 
 `skill` charge dans la conversation les instructions et les ressources fournies avec un ID de skill disponible.

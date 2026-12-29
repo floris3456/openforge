@@ -24,8 +24,9 @@ export const SessionRestTable = sqliteTable(
 )
 
 /**
- * Permission requests and questions a tool waits on, with the reply once one is given; and, of kind `question`, open
- * questions whose call returned without an answer (`message_id` is then the message their answer will be).
+ * Permission requests a tool waits on, with the reply once one is given; and what the question tool of an older release
+ * left (`LeftQuestions`): of kind `form` a question its call waited on, of kind `question` one left open after its call
+ * returned (`message_id` is then the message that tells its chat).
  */
 export const PendingRequestTable = sqliteTable(
   "pending_request",

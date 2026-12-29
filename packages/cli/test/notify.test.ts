@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test"
+import { createECDH } from "node:crypto"
 import { statSync, writeSync } from "node:fs"
 import { chmod, mkdir, readdir, readFile, rename, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { OpenCode } from "@opencode/client"
 import type { Attention } from "@opencode/schema/attention"
+import { Push } from "@opencode/schema/push"
 import { SessionID } from "@opencode/schema/session-id"
 import { ServerProcess } from "@opencode/server/process"
 import { Effect } from "effect"
@@ -11,6 +13,7 @@ import { HttpServer } from "effect/http"
 import { it } from "../../core/test/lib/effect"
 import { Desktop } from "../src/notify/desktop"
 import { Follow } from "../src/notify/follow"
+import { Front } from "../src/notify/front"
 import { Player } from "../src/notify/player"
 import { Relay } from "../src/notify/relay"
 import { Speaker } from "../src/notify/speaker"
@@ -755,6 +758,178 @@ describe("following", () => {
   )
 })
 
+// He types in a window of one service while a reply comes in the other: each service knows only its own clients.
+describe("where the person is, between the services of one computer", () => {
+  const until = async (what: string, done: () => boolean | Promise<boolean>) => {
+    const deadline = Date.now() + 10_000
+    while (!(await done())) {
+      if (Date.now() > deadline) throw new Error(`not within 10 s: ${what}`)
+      await Bun.sleep(20)
+    }
+  }
+
+  test("a player's word reaches the others, the latest counts, and one that ended without a word is forgotten", async () => {
+    await using dir = await tmpdir()
+    const folder = path.join(dir.path, "front")
+    const one = Front.shared(folder, "local", { beatMs: 50, goneMs: 400 })
+    const two = Front.shared(folder, "via-docker", { beatMs: 50, goneMs: 400 })
+    try {
+      expect(two.others()).toBeUndefined()
+      const now = Date.now()
+      one.heard({ at: "pc", time: now })
+      await until("the first's word", () => two.others() !== undefined)
+      expect(two.others()).toEqual({ at: "pc", time: now })
+      // Its own is no other's.
+      expect(one.others()).toBeUndefined()
+      // The same moment with other kinds is another word.
+      one.heard({ at: "phone", time: now, kinds: ["done"] })
+      await until("the kinds", () => two.others()?.kinds !== undefined)
+      expect(two.others()).toEqual({ at: "phone", time: now, kinds: ["done"] })
+      one.heard({ at: "phone", time: now, kinds: ["done", "look"] })
+      await until("the new kinds", () => two.others()?.kinds?.length === 2)
+      one.heard({ at: "pc", time: now })
+      await until("the first's word again", () => two.others()?.at === "pc")
+
+      await writeFile(
+        path.join(folder, "ssh-mac.1.json"),
+        JSON.stringify({ at: "phone", time: now + 1, said: Date.now() }),
+      )
+      await until("the later word", () => two.others()?.at === "phone")
+      // It is of a player that ended without taking it back: no beat follows.
+      await until("its end", () => two.others()?.at === "pc")
+      expect(await readdir(folder)).not.toContain("ssh-mac.1.json")
+
+      one.heard(undefined)
+      await until("no word", () => two.others() === undefined)
+      one.heard({ at: "pc", time: now })
+      await until("the word again", () => two.others() !== undefined)
+      one.dispose()
+      await until("the end of the player", () => two.others() === undefined)
+    } finally {
+      one.dispose()
+      two.dispose()
+    }
+  })
+
+  test("a word goes over the relay with how long ago it was, and none as none", () => {
+    const line = Relay.decode(Relay.front({ at: "pc", time: Date.now() - 1_000 }))
+    if (line?.type !== "front") throw new Error("not a word")
+    expect(Date.now() - Front.wordOf(line)!.time).toBeGreaterThanOrEqual(1_000)
+    expect(Front.wordOf(line)).not.toHaveProperty("kinds")
+    const app = Relay.decode(Relay.front({ at: "phone", time: Date.now(), kinds: ["done"] }))
+    if (app?.type !== "front") throw new Error("not a word")
+    expect(Front.wordOf(app)).toMatchObject({ at: "phone", kinds: ["done"] })
+    expect(Relay.decode(Relay.front(undefined))).toEqual({ type: "front" })
+    expect(Front.wordOf({})).toBeUndefined()
+  })
+
+  it.live("a window of one service in use counts in the other one too, until it is left", () =>
+    Effect.gen(function* () {
+      const service = Effect.map(
+        ServerProcess.start<never, never>({
+          hostname: "127.0.0.1",
+          port: 0,
+          password: "secret",
+          app: { version: "test-version" },
+          config: { content: JSON.stringify({ push: { relays: ["https://relay.example"] } }) },
+          database: { path: ":memory:" },
+        }),
+        (server) => {
+          const url = HttpServer.formatAddress(server.address)
+          return {
+            url,
+            api: OpenCode.make({ baseUrl: url, headers: { authorization: `Basic ${btoa("opencode:secret")}` } }),
+          }
+        },
+      )
+      const one = yield* service
+      const two = yield* service
+      yield* Effect.promise(async () => {
+        await using dir = await tmpdir()
+        const stop = new AbortController()
+        const following: string[] = []
+        const player = (name: string, url: string) => {
+          const fronts = Front.shared(path.join(dir.path, "front"), name)
+          return Follow.local(
+            {
+              desktop: false,
+              discover: async () => ({
+                endpoint: { url, auth: { type: "basic", username: "opencode", password: "secret" } },
+                state: "ready",
+              }),
+              registration: path.join(dir.path, name, "service.json"),
+              say: () => {},
+              debug: () => {},
+              following: () => following.push(name),
+              occurrence: () => {},
+              fronts,
+            },
+            stop.signal,
+          ).finally(() => fronts.dispose())
+        }
+        const players = [player("one", one.url), player("two", two.url)]
+        const client = async (api: typeof one.api, at: "pc" | "phone") => {
+          const feed = api.event.subscribe({ signal: stop.signal })[Symbol.asyncIterator]()
+          const connected = (await feed.next()).value
+          const stream = connected?.type === "server.connected" ? connected.data.stream : undefined
+          if (!stream) throw new Error("no stream ID")
+          return (front: boolean, kinds?: string[]) =>
+            api.experimental.attention.front({ stream, at, front, ...(kinds && { kinds }) })
+        }
+        const heard: { readonly sound?: unknown }[] = []
+        try {
+          await until("both players", () => following.length === 2)
+          const listener = two.api.experimental.attention.follow({ desktop: false }, { signal: stop.signal })
+          void (async () => {
+            for await (const event of listener) if (event.type === "occurrence") heard.push(event.occurrence)
+          })().catch(() => {})
+          /** Whether a reply in the second service makes a sound at the PC. */
+          const sounds = async () => {
+            const key = `ses_1/evt_${heard.length}`
+            const from = heard.length
+            await two.api.experimental.attention.occurrence(occurrence({ key }))
+            await until("the reply", () => heard.length > from)
+            return heard.at(-1)!.sound !== undefined
+          }
+          const app = await client(two.api, "phone")
+          const window = await client(one.api, "pc")
+          await until("the listener", async () => {
+            await two.api.experimental.attention.occurrence(occurrence({ key: `ses_1/first_${Date.now()}` }))
+            return heard.length > 0
+          })
+          await app(true)
+          expect(await sounds()).toBe(false)
+          await window(true)
+          await until("the window's word", sounds)
+          await window(false)
+          await until("the app's again", async () => !(await sounds()))
+          // The app in front of the other service, for its kinds alone; the occurrence is a Done.
+          await app(false)
+          const keys = createECDH("prime256v1")
+          keys.generateKeys()
+          await two.api.experimental.push.device.register({
+            deviceID: Push.DeviceID.make(crypto.randomUUID()),
+            callbackURL: "https://relay.example/v2/notify/phone",
+            expiresAt: Date.now() + 86_400_000,
+            publicKey: keys.getPublicKey("base64"),
+            platform: "android",
+            name: "Phone",
+          })
+          const other = await client(one.api, "phone")
+          await other(true, ["done"])
+          await until("the other's app", async () => !(await sounds()))
+          await other(true, ["look"])
+          await until("the other's app without this kind", sounds)
+        } finally {
+          stop.abort()
+          await Promise.all(players)
+        }
+        expect(await readdir(path.join(dir.path, "front"))).toEqual([])
+      })
+    }),
+  )
+})
+
 describe("the command", () => {
   const cli = path.join(import.meta.dir, "../src/index.ts")
   const decoder = new TextDecoder()
@@ -937,15 +1112,12 @@ describe("the command", () => {
             await writeFile(sound, `#!/bin/sh\necho played >> "${played}"\n`)
             await chmod(sound, 0o755)
 
-            const child = Bun.spawn(
-              [process.execPath, cli, "notify", "--desktop", "--sound-command", sound],
-              {
-                env: isolatedEnv(dir.path, { OPENCODE_DISABLE_AUTOUPDATE: "1" }),
-                stdin: "ignore",
-                stdout: "pipe",
-                stderr: "pipe",
-              },
-            )
+            const child = Bun.spawn([process.execPath, cli, "notify", "--desktop", "--sound-command", sound], {
+              env: isolatedEnv(dir.path, { OPENCODE_DISABLE_AUTOUPDATE: "1" }),
+              stdin: "ignore",
+              stdout: "pipe",
+              stderr: "pipe",
+            })
             const output = { text: "" }
             try {
               await within("following line", async () => {

@@ -368,8 +368,6 @@ export const dict = {
   "session.messages.loading": "กำลังโหลดข้อความ…",
   "session.messages.jumpToLatest": "ไปที่ล่าสุด",
 
-  "session.question.minimize": "ย่อคำถาม",
-  "session.question.restore": "คืนค่าคำถาม",
 
   "session.new.project.new": "โปรเจกต์ใหม่",
   "session.new.project.search": "ค้นหาโปรเจกต์",
@@ -632,7 +630,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "เชื่อมต่อจากตัวแปรสภาพแวดล้อมของคุณ",
 
   "dialog.server.add.passwordPlaceholder": "รหัสผ่าน",
-  "session.question.progress": "{{current}} จาก {{total}} คำถาม",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "File Explorer",
   "session.header.reveal.finder": "แสดงใน Finder",
@@ -1121,7 +1118,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "การเปลี่ยนแปลงบางส่วนไม่ได้รับการบันทึก",
   "toast.storage.writeFailed.description":
     "พื้นที่จัดเก็บของเบราว์เซอร์เต็มหรือใช้งานไม่ได้ การเปลี่ยนแปลงการตั้งค่าและเค้าโครงอาจหายไปเมื่อโหลดใหม่",
-  "notification.question.title": "มีคำถามที่ต้องตอบ",
   "notification.elicitation.title": "ต้องการข้อมูลเพิ่มเติม",
   "home.project.missing.title": "ไม่พบโฟลเดอร์โปรเจกต์",
   "home.project.missing.description": "โฟลเดอร์ของ {{name}} ไม่มีอยู่แล้ว",
@@ -1216,7 +1212,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "เอเจนต์ย่อย",
   "session.activity.section.shells": "เชลล์",
-  "session.question.title": "คำถาม",
   "session.elicitation.selectPlaceholder": "เลือกตัวเลือก",
   "session.websearch.unavailable": "ผู้ให้บริการค้นหานั้นไม่พร้อมใช้งานแล้ว เลือกผู้ให้บริการอื่น",
   "session.new.project.trigger.tooltip": "เลือกโปรเจกต์",

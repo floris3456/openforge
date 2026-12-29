@@ -46,11 +46,8 @@ import { ShellRunner } from "@opencode/core/shell/runner"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { CallID, durablePhases, Tool } from "@opencode/core/tool"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
-import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { Form } from "@opencode/core/form"
-import { MemoryQuestionCheck } from "@opencode/core/memory/question-check"
 import { PacerModels } from "@opencode/core/pacer/models"
-import { SessionOpenQuestions } from "@opencode/core/session/open-questions"
 import { App } from "@opencode/core/app"
 import { languageModel } from "../../ai/test/lib/model"
 import { service as admission, start as turn, type Asked } from "../../runner/test/fixture/admission"
@@ -74,7 +71,6 @@ const plugins = makeLocationNode({
       const select = yield* ShellSelect.Service
       yield* select.transform((editor) => editor.configure("sh"))
       yield* registerToolPlugin(ShellTool.Plugin)
-      yield* registerToolPlugin(QuestionTool.Plugin)
       yield* agents.transform((editor) =>
         editor.update(Agent.ID.make("build"), (agent) => {
           agent.mode = "primary"
@@ -94,8 +90,6 @@ const plugins = makeLocationNode({
     Form.node,
     Permission.node,
     Session.node,
-    SessionOpenQuestions.node,
-    MemoryQuestionCheck.node,
     Job.node,
     PacerModels.node,
     SessionArrivals.node,
@@ -496,57 +490,6 @@ describe("a persistent command across a stop", () => {
       expect(chat.command.runs()).toBe(1)
       chat.command.release()
     }),
-  )
-})
-
-// Questions don't block (the workspace's spec docs/specs/questions-dont-block.md, section 4), with a background command.
-describe("a question while the chat's background command runs", () => {
-  it.live(
-    "returns without an answer when the command ends; the next step sees its result, and the answer reaches the idle chat as a message",
-    () =>
-      Effect.gen(function* () {
-        const llm = yield* TestLLM.Test
-        const host = yield* machine
-        const generation = yield* start(host)
-        const chat = yield* setup(host, generation)
-        const question = {
-          questions: [{ question: "Continue?", header: "Continue", options: [{ label: "Yes", description: "Go on" }] }],
-        }
-        yield* llm.push(
-          TestLLM.toolCall("call_shell", "shell", { command: chat.command.command, background: true }),
-          TestLLM.toolCall("call_question", "question", question),
-          TestLLM.text("went on", "t3"),
-          TestLLM.text("read the answer", "t4"),
-        )
-        yield* generation.sessions.prompt({ sessionID: chat.session.id, text: "run it, then ask" })
-        const asked = yield* generation.events.waitFor(Form.Event.Created)
-        yield* eventually(() => chat.command.runs() === 1, "the command's start")
-        expect((yield* llm.requests()).length).toBe(2)
-
-        chat.command.release()
-        yield* succeeded(generation.events, chat.session.id)
-        const requests = (yield* llm.requests()).map((request) => JSON.stringify(request))
-        expect(requests).toHaveLength(3)
-        expect(requests[2]).toContain("No answer yet: the result of background command")
-        expect(requests[2]).toContain("arrived while your question waited")
-        expect(requests[2]).toContain('state=\\"completed\\"')
-        const form = yield* generation.form(chat.session.location)
-        expect((yield* form.list({ sessionID: chat.session.id })).map((item) => item.id)).toEqual([asked.data.form.id])
-        expect(generation.of(Form.Event.Created)).toHaveLength(1)
-
-        yield* form.reply({ id: asked.data.form.id, answer: { q0: "Yes" } })
-        yield* generation.events.waitFor(
-          SessionEvent.Execution.Succeeded,
-          (event) =>
-            event.data.sessionID === chat.session.id &&
-            generation.of(SessionEvent.Execution.Succeeded).filter((item) => item.data.sessionID === chat.session.id)
-              .length === 2,
-        )
-        const after = (yield* llm.requests()).map((request) => JSON.stringify(request))
-        expect(after).toHaveLength(4)
-        expect(after[3]).toContain('The person answered your question \\"Continue?\\": Yes')
-      }),
-    { timeout: 30_000 },
   )
 })
 

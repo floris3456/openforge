@@ -69,7 +69,6 @@ test("re-exports canonical contracts directly from Schema", () => {
     "PromptInput",
     "Provider",
     "Pty",
-    "Question",
     "Reference",
     "RelativePath",
     "Session",

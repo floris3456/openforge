@@ -571,7 +571,6 @@ describe("PacerModels", () => {
             stepItems: false,
             reviewOwed: false,
             orderRulings: false,
-            questionCheck: false,
             inspect: false,
             identities: false,
             badges: false,
@@ -655,11 +654,6 @@ describe("PacerModels", () => {
           reviewItems: false,
           reviewOwed: true,
           orderRulings: true,
-        })
-        // A server that checks a question before it goes out says so (task jrgxfc1hcpgm).
-        expect((yield* told({ ...block, embedding: null, question_check: true }))?.pacer?.memory).toMatchObject({
-          orderRulings: false,
-          questionCheck: true,
         })
         // A server whose switch for chats that keep going is on says so (workspace spec keep-going); any other says
         // nothing of it.

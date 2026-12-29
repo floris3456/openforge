@@ -7,7 +7,7 @@ import { useEvent } from "../context/event"
 import { usePacer } from "../context/pacer"
 import { useRoute } from "../context/route"
 import { openReview } from "../review/open"
-import { useReplyChat } from "../routes/session/reply-label"
+import { useReplyChat } from "../routes/session/reply-header"
 import { useDialog } from "../ui/dialog"
 import { openQuestions } from "./list"
 

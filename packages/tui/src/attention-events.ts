@@ -13,8 +13,8 @@ import type { AttentionEventSound, Resolved, ResolvedAttentionEvent } from "./co
 //   it or of its subagents.
 // - Reply: a top-level chat's turn succeeded while such work runs. A reply that is Done raises only Done; with Done
 //   off, it raises Reply.
-// - Look, Decision, Blocked, and Done and Question likewise: a top-level chat's reply that opens with a header for the
-//   person (`[person: decision]`; the service reads it) raises its own kind once its turn ends, whatever still runs. A
+// - Look, Blocked, and Done and Question likewise: a top-level chat's reply that opens with a header for the
+//   person (`[person: look]`; the service reads it) raises its own kind once its turn ends, whatever still runs. A
 //   turn that says nothing after a reply that was Done raises nothing.
 // - Subagent done: a subagent's turn succeeded, at most `levels` below its chat, by the same rule as Done.
 // - Question: a question, form or permission that waits, at any depth; a permission once it is still unanswered after

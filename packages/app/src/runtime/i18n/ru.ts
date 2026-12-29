@@ -360,11 +360,6 @@ export const dict = {
   "session.messages.loading": "Загрузка сообщений…",
   "session.messages.jumpToLatest": "Перейти к последнему",
 
-  "session.question.minimize": "Свернуть вопрос",
-  "session.question.restore": "Восстановить вопрос",
-  "session.question.pending.few": "{{count}} вопроса без ответа",
-  "session.question.pending.many": "{{count}} вопросов без ответа",
-
   "session.new.project.new": "Новый проект",
   "session.new.project.search": "Поиск проектов",
   "session.new.project.add": "Добавить проект",
@@ -580,7 +575,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "Подключено из ваших переменных окружения",
 
   "dialog.server.add.passwordPlaceholder": "пароль",
-  "session.question.progress": "{{current}} из {{total}} вопросов",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "Проводник",
   "session.header.reveal.finder": "Показать в Finder",
@@ -1179,7 +1173,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Некоторые изменения не сохраняются",
   "toast.storage.writeFailed.description":
     "Хранилище браузера заполнено или недоступно, поэтому изменения настроек и макета могут потеряться после перезагрузки.",
-  "notification.question.title": "Вопрос требует ответа",
   "notification.elicitation.title": "Требуется ввод",
   "home.project.missing.title": "Папка проекта не найдена",
   "home.project.missing.description": "Папка проекта {{name}} больше не существует.",
@@ -1286,7 +1279,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Субагенты",
   "session.activity.section.shells": "Оболочки",
-  "session.question.title": "Вопрос",
   "session.elicitation.selectPlaceholder": "Выберите вариант",
   "session.websearch.unavailable": "Этот поисковый провайдер больше недоступен. Выберите другой.",
   "session.new.project.trigger.tooltip": "Выбрать проект",

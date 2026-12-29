@@ -150,7 +150,6 @@ const source = {
   "ui.messagePart.title.write": "Write",
   "ui.messagePart.option.typeOwnAnswer": "Type your own answer",
   "ui.messagePart.review.title": "Review your answers",
-  "ui.messagePart.questions.dismissed": "Questions dismissed",
   "ui.messagePart.compaction": "Session compacted",
   "ui.messagePart.compaction.started": "Session compaction started",
   "ui.messagePart.compaction.queued": "Session compaction queued",
@@ -357,8 +356,6 @@ const source = {
   "ui.tool.execute.lines.one": "{{count}} line",
   "ui.tool.execute.lines.other": "{{count}} lines",
   "ui.tool.patch": "Patch",
-  "ui.tool.questions": "Questions",
-  "ui.tool.questions.numbered": "Questions {{number}}",
   "ui.tool.agent": "{{type}} Agent",
   "ui.tool.agent.default": "Agent",
   "ui.tool.agent.delegating": "Delegating agent…",
@@ -373,8 +370,6 @@ const source = {
   "ui.common.file.other": "files",
   "ui.common.fileCount.one": "{{count}} file",
   "ui.common.fileCount.other": "{{count}} files",
-  "ui.common.question.one": "question",
-  "ui.common.question.other": "questions",
 
   "ui.common.add": "Add",
   "ui.common.clear": "Clear",
@@ -489,15 +484,7 @@ const source = {
   "ui.patch.action.moved": "Moved",
   "ui.patch.action.patched": "Patched",
 
-  "ui.question.subtitle.answered": "{{count}} answered",
-  "ui.question.subtitle.returned": "Given back to the agent, nothing for you to answer",
-  "ui.question.answer.none": "(no answer)",
-  "ui.question.review.notAnswered": "(not answered)",
-  "ui.question.multiHint": "Pick any",
-  "ui.question.singleHint": "Select one answer",
-  "ui.question.classic.multiHint": "Select all answers that apply",
-  "ui.question.custom.placeholder": "Type your answer…",
-  "ui.question.custom.answerPlaceholder": "Type your own answer…",
+  "ui.form.custom.placeholder": "Type your answer…",
 } satisfies Record<string, string>
 
 export type Key = keyof typeof source

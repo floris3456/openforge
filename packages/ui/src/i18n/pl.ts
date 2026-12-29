@@ -92,7 +92,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "Zbieranie myśli",
   "ui.sessionTurn.status.consideringNextSteps": "Rozważanie kolejnych kroków",
 
-  "ui.messagePart.questions.dismissed": "Pytania odrzucone",
   "ui.messagePart.compaction": "Sesja skompaktowana",
   "ui.messagePart.context.read.one": "Liczba odczytów: {{count}}",
   "ui.messagePart.context.read.few": "Liczba odczytów: {{count}}",
@@ -157,15 +156,11 @@ export const dict = {
   "ui.tool.websearch.provider": "{{provider}} Wyszukiwanie w sieci",
   "ui.tool.shell": "Terminal",
   "ui.tool.patch": "Patch",
-  "ui.tool.questions": "Pytania",
-  "ui.tool.questions.numbered": "Pytania {{number}}",
   "ui.tool.agent": "Agent {{type}}",
   "ui.tool.agent.default": "Agent",
 
   "ui.common.file.one": "plik",
   "ui.common.file.other": "pliki",
-  "ui.common.question.one": "pytanie",
-  "ui.common.question.other": "pytania",
 
   "ui.common.add": "Dodaj",
   "ui.common.back": "Wstecz",
@@ -201,11 +196,7 @@ export const dict = {
   "ui.patch.action.moved": "Przeniesiono",
   "ui.patch.action.patched": "Załatano",
 
-  "ui.question.subtitle.answered": "Liczba odpowiedzi: {{count}}",
-  "ui.question.answer.none": "(brak odpowiedzi)",
-  "ui.question.review.notAnswered": "(bez odpowiedzi)",
-  "ui.question.multiHint": "Zaznacz wszystkie pasujące",
-  "ui.question.custom.placeholder": "Wpisz swoją odpowiedź…",
+  "ui.form.custom.placeholder": "Wpisz swoją odpowiedź…",
 
   "ui.fileSearch.placeholder": "Szukaj",
   "ui.fileSearch.previousMatch": "Poprzednie",
@@ -254,8 +245,6 @@ export const dict = {
   "ui.sessionTimeline.notice.modelSwitched": "Przełączono na {{model}}",
   "ui.common.file.few": "pliki",
   "ui.common.file.many": "plików",
-  "ui.common.question.few": "pytania",
-  "ui.common.question.many": "pytań",
   "ui.sessionTurn.retry.attemptLabel": "Próba {{attempt}}",
   "ui.sessionTurn.retry.attemptRetrying": "Próba {{attempt}} - {{line}}",
   "ui.messagePart.context.notice.one": "{{count}} powiadomienie",
@@ -490,7 +479,4 @@ export const dict = {
   "ui.sources.openFailed": "Nie udało się otworzyć strony",
   "ui.sessionTimeline.notice.variantSwitched": "Przełączono wariant na {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "Przełączono wariant na domyślny",
-  "ui.question.singleHint": "Wybierz jedną odpowiedź",
-  "ui.question.classic.multiHint": "Wybierz wszystkie pasujące odpowiedzi",
-  "ui.question.custom.answerPlaceholder": "Wpisz własną odpowiedź…",
 }

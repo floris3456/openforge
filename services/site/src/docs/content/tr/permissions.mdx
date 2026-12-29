@@ -115,7 +115,6 @@ kaynakları kullanır:
 | `shell`              | Kabuk tarayıcısının çıkardığı komut dizesi. Bileşik bir komuttan birden fazla dize çıkarılabilir. |
 | `subagent`           | Hedef agent kimliği                                                         |
 | `skill`              | Skill kimliği                                                               |
-| `question`           | `*`                                                                         |
 | `webfetch`           | İstenen URL                                                                 |
 | `websearch`          | Arama sorgusu                                                               |
 | `generate_image` | Seçilen görsel modelinin kimliği. Varyant ayarlanmışsa `#variant` ekiyle birlikte `providerID/modelID` biçiminde belirtilir. |
@@ -233,9 +232,8 @@ OpenCode ile gelen agent'lar şu politikaları ekler:
 
 | Agent        | Ek politika                                                                    |
 | ------------ | ------------------------------------------------------------------------------ |
-| `build`      | Sorulara izin verir                                                            |
-| `plan`       | Sorulara izin verir; `~/.opencode/plan` altındaki dosyalar dışındaki düzenlemeleri reddeder |
-| `general`    | Soruları ve subagent başlatmayı reddeder                                       |
+| `plan`       | `~/.opencode/plan` altındaki dosyalar dışındaki düzenlemeleri reddeder |
+| `general`    | Subagent başlatmayı reddeder                                                   |
 | `explore`    | Kabuk komutları, dosya okuma, glob, grep, web'den içerik alma, web araması ve dış dizinlere erişim dışında her şeyi reddeder. `.env` dosyalarını okumak için onay ister. |
 | `title`      | Tüm eylemleri reddeder                                                         |
 | `summary`    | Tüm eylemleri reddeder                                                         |

@@ -855,14 +855,13 @@ const ReviewEndpoints = [
   ),
   HttpApiEndpoint.get("pacer.review.waiting", "/api/experimental/pacer/chat/:sessionID/review/waiting", {
     params: ChatParams,
-    query: Schema.Struct({ chats: Schema.optional(Schema.Literal("all")) }),
     success: Schema.Struct({ data: Pacer.ReviewWaiting }),
     error: reviewErrors,
   }).annotateMerge(
     review(
       "waiting",
-      "List the reviews waiting for the person by a chat",
-      "The tasks and steps with items waiting for the person's review that the chat or a chat under it made or handed in, the one waiting longest first; with `chats=all` those of every chat of its project, where CLIProxyPacer can say (`memory.questions`).",
+      "List the reviews waiting for the person in a chat's project",
+      "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in.",
     ),
   ),
   HttpApiEndpoint.get("pacer.review.get", "/api/experimental/pacer/chat/:sessionID/review/task/:task", {

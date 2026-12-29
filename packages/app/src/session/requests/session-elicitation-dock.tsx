@@ -44,7 +44,7 @@ export function SessionElicitationDock(props: {
   return (
     <div data-component="session-elicitation-dock">
       <DockPrompt
-        kind="question"
+        kind="form"
         onKeyDown={(event) => {
           if (event.defaultPrevented) return
 
@@ -62,15 +62,15 @@ export function SessionElicitationDock(props: {
         }}
         header={
           <>
-            <div data-slot="question-header-top">
-              <div data-slot="question-header-title">
+            <div data-slot="form-header-top">
+              <div data-slot="form-header-title">
                 <bdi>{props.request.title}</bdi>
               </div>
             </div>
             <Show when={message()}>
               {(text) => (
-                <div data-slot="question-details">
-                  <div data-slot="question-text">
+                <div data-slot="form-details">
+                  <div data-slot="form-text">
                     <bdi>
                       <LinkedText text={text()} />
                     </bdi>
@@ -85,7 +85,7 @@ export function SessionElicitationDock(props: {
             <Button variant="ghost" size="large" disabled={dock.busy()} onClick={dock.dismiss}>
               {language.t("ui.common.dismiss")}
             </Button>
-            <div data-slot="question-footer-actions">
+            <div data-slot="form-footer-actions">
               <Button variant="submit" size="large" disabled={dock.busy()} onClick={dock.reply}>
                 {language.t("ui.common.submit")}
               </Button>

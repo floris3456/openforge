@@ -3,11 +3,11 @@ import { ReplyHeader } from "@opencode/util/reply-header"
 import { createMemo } from "solid-js"
 import { useData } from "../../../context/data"
 import { useRoute } from "../../../context/route"
-import { useTheme } from "../../../context/theme"
+import { useThemes } from "../../../context/theme"
 import { labelled } from "../../../replies/list"
 import { cut } from "../../../review/parts"
 import { useAge } from "../../../util/age"
-import { replyColour, useReplyChat } from "../reply-label"
+import { REPLY_COLOURS, useReplyChat } from "../reply-header"
 import { useComposerTab } from "./context"
 import { ListTab, rowWeight } from "./list-tab"
 
@@ -17,7 +17,7 @@ const WIDEST = Math.max(...Object.values(ReplyHeader.LABELS).map((label) => labe
 export function RepliesTab(props: { sessionID: string }) {
   const composer = useComposerTab()
   const data = useData()
-  const theme = useTheme()
+  const { mode } = useThemes()
   const navigate = useRoute().navigate
   const chat = useReplyChat(() => props.sessionID)
   const age = useAge(() => composer.active("replies"))
@@ -40,7 +40,7 @@ export function RepliesTab(props: { sessionID: string }) {
       {(reply, ink) => (
         <>
           <text
-            fg={ink.active() ? ink.fg() : replyColour(theme, reply.kind)}
+            fg={ink.active() ? ink.fg() : REPLY_COLOURS[mode()][reply.kind]}
             attributes={TextAttributes.BOLD}
             wrapMode="none"
             flexShrink={0}

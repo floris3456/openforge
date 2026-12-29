@@ -161,7 +161,6 @@ export const toolInput = Schema.decodeUnknownSync(
     content: optional(Schema.String),
     id: optional(Schema.String),
     name: optional(Schema.String),
-    questions: optional(Schema.Array(Schema.Unknown)),
   }).pipe(Schema.catchDecoding(() => Effect.succeed(Option.some({})))),
 )
 
@@ -180,8 +179,6 @@ export const toolMetadata = Schema.decodeUnknownSync(
     matches: optional(Schema.Finite),
     files: optional(Schema.Array(Schema.Unknown)),
     loaded: optional(Schema.Array(Schema.Unknown)),
-    answers: optional(Schema.Array(Schema.Unknown)),
-    returned: optional(Schema.Boolean),
     diagnostics: optional(Schema.Record(Schema.String, Schema.Array(Schema.Unknown))),
   }).pipe(Schema.catchDecoding(() => Effect.succeed(Option.some({})))),
 )
@@ -192,10 +189,6 @@ type ToolMetadata = ReturnType<typeof toolMetadata>
 
 const decodeString = Schema.decodeUnknownOption(Schema.String)
 
-const decodeQuestion = Schema.decodeUnknownOption(Schema.Struct({ question: Schema.String }))
-
-const decodeAnswer = Schema.decodeUnknownOption(Schema.Array(Schema.String))
-
 const decodeDiagnostic = Schema.decodeUnknownOption(
   Schema.Struct({
     range: Schema.Struct({ start: Schema.Struct({ line: Schema.Number, character: Schema.Number }) }),
@@ -205,10 +198,6 @@ const decodeDiagnostic = Schema.decodeUnknownOption(
 )
 
 type Diagnostic = Option.Option.Value<ReturnType<typeof decodeDiagnostic>>
-
-function questions(input: ToolInput) {
-  return (input.questions ?? []).flatMap((question) => Option.toArray(decodeQuestion(question)))
-}
 
 function getDiagnostics(diagnosticsByFile: ToolMetadata["diagnostics"], filePath: string | undefined) {
   if (!filePath) return []
@@ -1637,7 +1626,6 @@ export function ToolDisplay(
   const i18n = useI18n()
 
   if (props.tool === "todowrite") return null
-  const hideQuestion = () => props.tool === "question" && (props.status === "streaming" || props.status === "running")
 
   const taskId = createMemo(() => {
     if (props.tool !== "subagent") return undefined
@@ -1659,69 +1647,55 @@ export function ToolDisplay(
   const render = createMemo(() => ToolRegistry.render(props.tool) ?? GenericTool)
 
   return (
-    <Show when={!hideQuestion()}>
-      <div data-component="tool-part-wrapper" data-timeline-part-id={props.id}>
-        <Switch>
-          <Match when={stopped()}>
-            {(stopped) => (
-              <>
-                <Dynamic component={render()} {...props} output={stopped().output} />
-                <ToolErrorCard tool={props.tool} error={stopped().notice} subtitle={errorSubtitle()} />
-              </>
-            )}
-          </Match>
-          <Match when={error()}>
-            {(error) => {
-              const cleaned = error().replace("Error: ", "")
+    <div data-component="tool-part-wrapper" data-timeline-part-id={props.id}>
+      <Switch>
+        <Match when={stopped()}>
+          {(stopped) => (
+            <>
+              <Dynamic component={render()} {...props} output={stopped().output} />
+              <ToolErrorCard tool={props.tool} error={stopped().notice} subtitle={errorSubtitle()} />
+            </>
+          )}
+        </Match>
+        <Match when={error()}>
+          {(error) => {
+            return (
+              <ToolErrorCard
+                tool={props.tool}
+                error={error()}
+                title={
+                  props.tool === "websearch"
+                    ? webSearchProviderLabel(toolMetadata(props.metadata).provider, i18n)
+                    : undefined
+                }
+                defaultOpen={props.defaultOpen}
+                open={props.open}
+                onOpenChange={props.onOpenChange}
+                subtitle={taskSubtitle() ?? errorSubtitle()}
+                href={taskHref()}
+                onSubtitleClick={(event) => {
+                  if (!data.navigateToSession) return
 
-              if (props.tool === "question" && cleaned.includes("dismissed this question")) {
-                return (
-                  <div style="width: 100%; display: flex; justify-content: flex-end;">
-                    <span class="text-13-regular text-v2-text-text-faint cursor-default">
-                      {i18n.t("ui.messagePart.questions.dismissed")}
-                    </span>
-                  </div>
-                )
-              }
+                  if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+                  const id = taskId()
 
-              return (
-                <ToolErrorCard
-                  tool={props.tool}
-                  error={error()}
-                  title={
-                    props.tool === "websearch"
-                      ? webSearchProviderLabel(toolMetadata(props.metadata).provider, i18n)
-                      : undefined
-                  }
-                  defaultOpen={props.defaultOpen}
-                  open={props.open}
-                  onOpenChange={props.onOpenChange}
-                  subtitle={taskSubtitle() ?? errorSubtitle()}
-                  href={taskHref()}
-                  onSubtitleClick={(event) => {
-                    if (!data.navigateToSession) return
-
-                    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-                    const id = taskId()
-
-                    if (!id) return
-                    event.preventDefault()
-                    data.navigateToSession(id)
-                  }}
-                />
-              )
-            }}
-          </Match>
-          <Match when={true}>
-            <Dynamic component={render()} {...props} />
-          </Match>
-        </Switch>
-        <Show when={!props.grouped}>
-          <ToolMcpApp {...props} />
-        </Show>
-        <ToolResultImages images={props.images ?? []} onContentRendered={props.onContentRendered} />
-      </div>
-    </Show>
+                  if (!id) return
+                  event.preventDefault()
+                  data.navigateToSession(id)
+                }}
+              />
+            )
+          }}
+        </Match>
+        <Match when={true}>
+          <Dynamic component={render()} {...props} />
+        </Match>
+      </Switch>
+      <Show when={!props.grouped}>
+        <ToolMcpApp {...props} />
+      </Show>
+      <ToolResultImages images={props.images ?? []} onContentRendered={props.onContentRendered} />
+    </div>
   )
 }
 
@@ -1749,14 +1723,6 @@ export function toolErrorSubtitle(props: ToolProps, i18n: UiI18n) {
     if (count === 0) return undefined
 
     return `${count} ${i18n.plural("ui.common.file", count)}`
-  }
-
-  if (props.tool === "question") {
-    const count = questions(input).length
-
-    if (count === 0) return undefined
-
-    return `${count} ${i18n.plural("ui.common.question", count)}`
   }
 
   return undefined
@@ -2958,65 +2924,6 @@ ToolRegistry.register({
           </FileAccordionGroup>
         </Show>
       </div>
-    )
-  },
-})
-
-ToolRegistry.register({
-  name: "question",
-  render(props) {
-    const i18n = useI18n()
-
-    const items = createMemo(() => questions(toolInput(props.input)))
-
-    const answers = createMemo(() =>
-      (toolMetadata(props.metadata).answers ?? []).flatMap((answer) => Option.toArray(decodeAnswer(answer))),
-    )
-
-    const completed = createMemo(() => answers().length > 0)
-
-    const subtitle = createMemo(() => {
-      const count = items().length
-
-      if (count === 0) return ""
-
-      if (completed()) return i18n.t("ui.question.subtitle.answered", { count })
-
-      // openforge: it never reached the person, who must not think that he missed it.
-      if (toolMetadata(props.metadata).returned) return i18n.t("ui.question.subtitle.returned")
-
-      return `${count} ${i18n.plural("ui.common.question", count)}`
-    })
-
-    return (
-      <BasicTool
-        {...props}
-        defaultOpen={completed()}
-        icon="comment"
-        trigger={{
-          title: i18n.t("ui.tool.questions"),
-          subtitle: subtitle(),
-        }}
-      >
-        <Show when={completed()}>
-          <div data-component="question-answers">
-            <For each={items()}>
-              {(q, i) => {
-                const answer = () => answers()[i()] ?? []
-
-                return (
-                  <div data-slot="question-answer-item">
-                    <div data-slot="question-text">
-                      <LinkedText text={q.question} />
-                    </div>
-                    <div data-slot="answer-text">{answer().join(", ") || i18n.t("ui.question.answer.none")}</div>
-                  </div>
-                )
-              }}
-            </For>
-          </div>
-        </Show>
-      </BasicTool>
     )
   },
 })

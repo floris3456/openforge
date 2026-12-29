@@ -17,6 +17,7 @@ import { CHAT, NOW, pacerFake, renderPacer, status } from "../pacer/fixture"
 
 const TASK = "m08pfywx4es4"
 const ISSUE = "ekc3k89yxff9"
+const TWICE = "q7d2vk5m9xbt"
 const NONE = "zzzzzzzzzzzz"
 const OTHER = "ses_0123456789abcdefghijklmnop"
 const AWAY = "ses_abcdefghijklmnopqrstuvwxyz"
@@ -30,6 +31,7 @@ const issue: Known = { kind: "issue", word: "Issue", name: "Kerb ends open", id:
 const KNOWN: Record<string, Known> = {
   [TASK]: task,
   [ISSUE]: issue,
+  [TWICE]: { ...task, name: "Kerb stones", id: TWICE, item: 1, beside: true },
   [ADDRESS]: { kind: "goal", word: "Goal", name: "A town", id: "g1", url: ADDRESS },
   [OTHER]: { kind: "chat", word: "Chat", name: "Street lamps", chat: OTHER, url: page(`chat:${OTHER}`) },
   [AWAY]: { kind: "chat", word: "Chat", name: "On the laptop", chat: AWAY, url: page(`chat:${AWAY}`) },
@@ -100,6 +102,20 @@ async function mounted(
     task: { id: TASK, title: "Rear lamps", state: "review" },
     project: { id: "p", name: "Roads" },
     rounds: [{ round: 1, opened: NOW, items: [{ n: 1, kind: "text", name: "summary.md" }], notes: [] }],
+  }
+  fake.review.reviews[TWICE] = {
+    task: { id: TWICE, title: "Kerb stones", state: "review" },
+    project: { id: "p", name: "Roads" },
+    rounds: [
+      {
+        round: 1,
+        opened: NOW - 60_000,
+        closed: {},
+        items: [{ n: 1, kind: "text", name: "first.md" }],
+        notes: [],
+      },
+      { round: 2, opened: NOW, items: [{ n: 2, kind: "text", name: "second.md" }], notes: [] },
+    ],
   }
   const setup = await renderPacer({
     fake,
@@ -253,6 +269,14 @@ test("a click opens a task's review here and an issue in the browser; set to the
   await click("Task: Rear")
   await setup.frame((frame) => frame.includes("summary.md") && frame.includes("Deny"))
   expect(opened.urls).toHaveLength(2)
+})
+
+test("a click on a task with an item beside it opens the round the item stands in", async () => {
+  const { setup, plain, drawnUntil, click } = await mounted(() => <Reply text={`See ${TWICE}, item 1.`} />)
+  await using _ = setup
+  await drawnUntil(() => plain().includes("See Task: Kerb stones, item 1."))
+  await click("Task: Kerb")
+  await setup.frame((frame) => frame.includes("first.md") && !frame.includes("second.md"))
 })
 
 test("while CLIProxyPacer reads no names, no text is sent and the links are those from before", async () => {

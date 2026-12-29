@@ -29,7 +29,7 @@ const setup = Effect.fnUntraced(function* (names: boolean) {
                 {
                   ...{ start: 11, end: 23, kind: "review", word: "Review", name: "Draw the junction" },
                   ...{ id: "0dj92yc64ygb", project: { id: "p1", name: "Roads", identity: "proj_1" }, parent: null },
-                  ...{ round: null, item: { place: 7, name: "junction.png", kind: "picture" }, beside: true },
+                  ...{ round: null, item: { place: 7, name: "junction.png", kind: "picture", round: 2 }, beside: true },
                   ...{ chat: null, page: "#/projects?project=p1&p=review:p1~0dj92yc64ygb" },
                 },
               ],

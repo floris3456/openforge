@@ -139,7 +139,7 @@ export const Plugin = {
         if (!seen?.pictures.length)
           return { said: [`(${named.name}: CLIProxyPacer can't show its stills now.)`], file: [] }
         return {
-          said: [seen.marks],
+          said: [],
           file: seen.pictures.map((one) => shownFile(one, `${named.name}. ${one.name}`)),
         }
       }

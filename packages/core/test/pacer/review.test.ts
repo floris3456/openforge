@@ -809,7 +809,7 @@ describe("PacerReview", () => {
 })
 
 test("a video's and a sound's item say their length, a note on one its moment, and its spot is on no other frame", () => {
-  const file = (clip: object, size: object = {}) => ({ sha256: SHA, mime: "video/mp4", ...size, clip })
+  const file = (clip: { kind: string; ms: number }, size: { width?: number; height?: number } = {}) => ({ sha256: SHA, mime: "video/mp4", ...size, clip })
   const read = PacerReview.reviewOf({
     task: { id: TASK, title: "Clips", state: "review" },
     project: { id: "proj_1", name: "One" },

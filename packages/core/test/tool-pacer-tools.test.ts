@@ -948,7 +948,7 @@ describe("PacerToolsPlugin files", () => {
     }),
   )
 
-  it.live("shows a video an answer marks by its stills, each named by its moment, and says how a mark names one", () =>
+  it.live("shows a video an answer marks by its stills, each named by its moment", () =>
     Effect.gen(function* () {
       const h = yield* setup({ list: taskList })
       const clip = "c".repeat(64)
@@ -983,10 +983,7 @@ describe("PacerToolsPlugin files", () => {
         name: `task t1 item 1, clip.mp4. ${name}`,
       })
       expect((yield* h.run("task", { id: "t1", item: 1 })).content).toEqual([
-        {
-          type: "text",
-          text: "Task t1's item 1: a video.\nA mark names its moment with at, in seconds; a box or outline is in the pixels of its 1920×1080 frames, however large a still is shown.",
-        },
+        { type: "text", text: "Task t1's item 1: a video." },
         still("one", "Still 1 of 2, at 0:00.00 (frame 0)"),
         still("two", "Still 2 of 2, at 1:05.20 (frame 1630)"),
       ])

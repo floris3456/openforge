@@ -1,14 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Fiber } from "effect"
 import { ChildProcessSpawner } from "effect/process"
-import { Clip } from "../src/clip"
-import { CrossSpawnSpawner } from "../src/cross-spawn-spawner"
-import { LayerNode } from "../src/effect/layer-node"
-import { FileStore } from "../src/file-store"
-import { clipRoutes, ON, sha, standInFfmpeg } from "./fixture/clips"
+import { Clip } from "../src/clip.js"
+import { CrossSpawnSpawner } from "../src/cross-spawn-spawner.js"
+import { LayerNode } from "../src/effect/layer-node.js"
+import { FileStore } from "../src/file-store.js"
+import { clipRoutes, ON, sha, standInFfmpeg } from "./fixture/clips.js"
 
 // A video or a sound file on its way into a review: its parts made, laid in a store that checks each checksum, and
 // registered last; on this computer and on one whose files are reached from here.
@@ -172,7 +173,7 @@ describe("Clip.handIn", () => {
     delete process.env.STAND_IN_FFMPEG_WAITS
     expect(routes.state.clips.size).toBe(0)
     expect(await left()).toEqual([])
-    if (when === "ffmpeg") expect(() => process.kill(Number(require("node:fs").readFileSync(pid, "utf8")), 0)).toThrow()
+    if (when === "ffmpeg") expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow()
   })
 })
 

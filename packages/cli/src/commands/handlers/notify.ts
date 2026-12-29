@@ -48,6 +48,7 @@ export default Runtime.handler(
 
     const { Follow } = yield* Effect.promise(() => import("../../notify/follow"))
     const { Relay } = yield* Effect.promise(() => import("../../notify/relay"))
+    const { Front } = yield* Effect.promise(() => import("../../notify/front"))
     const run = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem>())
     const registration = (yield* ServiceConfig.options()).file
     // Found through its registration file and asked how it is, never started: following alone is no reason to run one.
@@ -72,10 +73,14 @@ export default Runtime.handler(
         // is there. OPENFORGE_RELAY_QUIET_MS shortens the wait for tests.
         const gone = new AbortController()
         const clipboard = Relay.clipboard(write)
+        const fronts = Front.held((word) => void process.stdout.write(Relay.front(word)))
         void Relay.playerGone(
           Bun.stdin.stream(),
           Number(process.env.OPENFORGE_RELAY_QUIET_MS) || Relay.PLAYER_QUIET_MS,
-          clipboard.said,
+          (line) => {
+            if (line.type === "front") return fronts.set(Relay.wordOf(line))
+            clipboard.said(line)
+          },
         ).then(() => gone.abort())
         process.stdout.on("error", () => gone.abort())
         const alive = setInterval(() => write({ type: "alive" }), Relay.ALIVE_MS)
@@ -94,6 +99,7 @@ export default Runtime.handler(
                 occurrence: (occurrence, isTest) =>
                   void send({ occurrence, ...(isTest ? { test: true as const } : {}) }),
                 clipboard: clipboard.control(),
+                fronts,
               },
               AbortSignal.any([signal, gone.signal]),
             ),
@@ -217,8 +223,10 @@ export default Runtime.handler(
             .catch(() => {})
         })
       : []
+    const fronts = Front.shared(path.join(global.state, "front"), Install.slug(installRoute))
     const events = {
       say,
+      fronts,
       debug,
       following: (url: string, version: string) => {
         if (input.standIn) void Handover.follows(handover)
@@ -298,6 +306,7 @@ export default Runtime.handler(
       Effect.ensuring(
         Effect.sync(() => {
           speaker.dispose()
+          fronts.dispose()
           configWatchers.forEach((watcher) => watcher?.close())
           clipboardState.active = false
           clipboardState.clipboard?.dispose()

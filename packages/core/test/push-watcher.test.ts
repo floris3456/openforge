@@ -198,6 +198,24 @@ beforeEach(() => {
 })
 
 describe("PushWatcher", () => {
+  it.live("the push of what made a sound at the PC says that it is quiet", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const key = yield* phone()
+      const watch = yield* PhoneAttention.Service
+      yield* watch.front({ stream: "tui-1", at: "pc", front: true })
+      yield* step(parentID)
+      const event = yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID })
+      yield* watch.sounded(`${parentID}/${event.id}`)
+      yield* waitUntil(Effect.sync(() => boxes.length === 1))
+      yield* watch.front({ stream: "tui-1", at: "pc", front: false })
+      yield* step(parentID)
+      yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID })
+      yield* waitUntil(Effect.sync(() => boxes.length === 2))
+      expect(boxes.map((box) => open(key, box).quiet)).toEqual([true, undefined])
+    }),
+  )
+
   it.live("pushes watched chats by the five rules with kind and key, and ignores unwatched chats", () =>
     Effect.gen(function* () {
       const bus = yield* Bus.Service

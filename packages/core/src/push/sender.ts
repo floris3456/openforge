@@ -29,6 +29,8 @@ export interface Notification {
   readonly data: Push.Data
   /** True when the notification needs the person. Phones at the `attention` level get only these. */
   readonly attention: boolean
+  /** The person sits at the PC, which tells them too: the phone shows it without a sound. */
+  readonly quiet?: true
 }
 
 /** What is asked of one notification reaches a phone in the order it was asked for. */
@@ -150,6 +152,7 @@ export const message = (notification: Notification) => {
       sessionID: notification.sessionID,
       directory,
       ...(notification.attention && { attention: true }),
+      ...(notification.quiet && { quiet: true }),
       ...(notification.kind && { kind: notification.kind }),
       ...(notification.key && { key: notification.key }),
       title: notification.title,

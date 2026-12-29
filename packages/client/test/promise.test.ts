@@ -99,6 +99,7 @@ test("exposes every standard HTTP API group", () => {
     "occurrence",
     "follow",
     "watch",
+    "front",
     "claim",
     "clipboard",
     "clipboardReply",

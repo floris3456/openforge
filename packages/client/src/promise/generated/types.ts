@@ -4033,9 +4033,10 @@ export type PacerAccounts = { items: Array<PacerAccount>; asOf: number }
 export type SpacePage = SpaceSnapshot | SpaceDelta
 
 export type AttentionFollowEvent =
-  | { type: "following"; version: string }
+  | { type: "following"; version: string; stream?: string }
   | { type: "occurrence"; occurrence: AttentionOccurrence; test?: true }
   | { type: "clipboard"; id: string; ask: "where" | "content" }
+  | { type: "front"; at?: "phone" | "pc"; ago?: number }
 
 export type PacerReview = {
   task: PacerReviewTask
@@ -6591,6 +6592,15 @@ export type ExperimentalAttentionWatchInput = {
 }
 
 export type ExperimentalAttentionWatchOutput = void
+
+export type ExperimentalAttentionFrontInput = {
+  readonly stream: string
+  readonly at: "phone" | "pc"
+  readonly front: boolean
+  readonly ago?: number | undefined
+}
+
+export type ExperimentalAttentionFrontOutput = void
 
 export type ExperimentalAttentionClaimInput = { readonly batch: string }
 

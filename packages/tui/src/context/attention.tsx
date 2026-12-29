@@ -3,6 +3,7 @@ import {
   createContext,
   createEffect,
   createSignal,
+  on,
   onCleanup,
   useContext,
   type Accessor,
@@ -10,6 +11,7 @@ import {
 } from "solid-js"
 import { createTuiAttention, type AttentionHost } from "../attention"
 import { createChatFilter } from "../attention-chats"
+import { createFront } from "../attention-front"
 import * as TuiAudio from "../audio"
 import { createReport } from "../attention-report"
 import { onScreen } from "../tmux-terminal"
@@ -40,8 +42,9 @@ export function AttentionProvider(props: ParentProps) {
     },
   }
   TuiAudio.logTo(log.warn)
+  const renderer = useRenderer()
   const attention = createTuiAttention({
-    renderer: useRenderer(),
+    renderer,
     config: config.data,
     report: createReport(() => client.api, log.debug),
     skip: createChatFilter({
@@ -59,6 +62,18 @@ export function AttentionProvider(props: ParentProps) {
     const shown = tabs.current()
     void client.api.experimental.attention.watch({ stream, sessionIDs: shown ? [shown] : [] }).catch(() => undefined)
   })
+  // Where the person is, for the service that tells the phone. One from before that has no such route.
+  const front = createFront({
+    renderer,
+    awayMs: () => config.data.attention.away_after * 60_000,
+    say: (front) => {
+      const stream = client.stream?.()
+      if (!stream) return
+      void client.api.experimental.attention.front({ stream, at: "pc", front }).catch(() => undefined)
+    },
+  })
+  createEffect(on(() => client.stream?.(), front.again))
+  onCleanup(front.dispose)
   onCleanup(() => attention.dispose())
   return (
     <AutoReplyContext.Provider value={autoReply}>

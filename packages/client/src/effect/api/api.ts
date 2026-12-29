@@ -3090,7 +3090,7 @@ export type ExperimentalAttentionFollowInput = {
   readonly clipboard?: string | undefined
 }
 export type ExperimentalAttentionFollowOutput =
-  | { readonly type: "following"; readonly version: string }
+  | { readonly type: "following"; readonly version: string; readonly stream?: string | undefined }
   | {
       readonly type: "occurrence"
       readonly occurrence: {
@@ -3181,6 +3181,7 @@ export type ExperimentalAttentionFollowOutput =
       readonly test?: true | undefined
     }
   | { readonly type: "clipboard"; readonly id: string; readonly ask: "where" | "content" }
+  | { readonly type: "front"; readonly at?: "phone" | "pc" | undefined; readonly ago?: number | undefined }
 export type ExperimentalAttentionFollowOperation<E = never> = (
   input?: ExperimentalAttentionFollowInput,
 ) => Stream.Stream<ExperimentalAttentionFollowOutput, E>
@@ -3194,6 +3195,17 @@ export type ExperimentalAttentionWatchOutput = void
 export type ExperimentalAttentionWatchOperation<E = never> = (
   input: ExperimentalAttentionWatchInput,
 ) => Effect.Effect<ExperimentalAttentionWatchOutput, E>
+
+export type ExperimentalAttentionFrontInput = {
+  readonly stream: string
+  readonly at: "phone" | "pc"
+  readonly front: boolean
+  readonly ago?: number | undefined
+}
+export type ExperimentalAttentionFrontOutput = void
+export type ExperimentalAttentionFrontOperation<E = never> = (
+  input: ExperimentalAttentionFrontInput,
+) => Effect.Effect<ExperimentalAttentionFrontOutput, E>
 
 export type ExperimentalAttentionClaimInput = { readonly batch: string }
 export type ExperimentalAttentionClaimOutput = boolean
@@ -3800,6 +3812,7 @@ export interface ExperimentalApi<E = never> {
     readonly occurrence: ExperimentalAttentionOccurrenceOperation<E>
     readonly follow: ExperimentalAttentionFollowOperation<E>
     readonly watch: ExperimentalAttentionWatchOperation<E>
+    readonly front: ExperimentalAttentionFrontOperation<E>
     readonly claim: ExperimentalAttentionClaimOperation<E>
     readonly clipboard: ExperimentalAttentionClipboardOperation<E>
     readonly clipboardReply: ExperimentalAttentionClipboardReplyOperation<E>

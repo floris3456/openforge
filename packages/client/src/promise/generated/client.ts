@@ -327,6 +327,8 @@ import type {
   ExperimentalAttentionFollowOutput,
   ExperimentalAttentionWatchInput,
   ExperimentalAttentionWatchOutput,
+  ExperimentalAttentionFrontInput,
+  ExperimentalAttentionFrontOutput,
   ExperimentalAttentionClaimInput,
   ExperimentalAttentionClaimOutput,
   ExperimentalAttentionClipboardInput,
@@ -2320,6 +2322,18 @@ export function make(options: ClientOptions) {
               method: "POST",
               path: `/api/experimental/attention/watch`,
               body: { stream: input["stream"], client: input["client"], sessionIDs: input["sessionIDs"] },
+              successStatus: 204,
+              declaredStatuses: [400, 401],
+              empty: true,
+            },
+            requestOptions,
+          ),
+        front: (input: ExperimentalAttentionFrontInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalAttentionFrontOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/attention/front`,
+              body: { stream: input["stream"], at: input["at"], front: input["front"], ago: input["ago"] },
               successStatus: 204,
               declaredStatuses: [400, 401],
               empty: true,

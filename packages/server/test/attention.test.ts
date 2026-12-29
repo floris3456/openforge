@@ -46,7 +46,11 @@ it.live("a report reaches every following player and says which kinds of player 
     const follow = (desktop: boolean) =>
       api.experimental.attention.follow({ desktop }, { signal: stop.signal })[Symbol.asyncIterator]()
     const quiet = follow(false)
-    expect((yield* Effect.promise(() => quiet.next())).value).toEqual({ type: "following", version: "test-version" })
+    expect((yield* Effect.promise(() => quiet.next())).value).toEqual({
+      type: "following",
+      version: "test-version",
+      stream: expect.any(String),
+    })
     const second = next()
     expect(yield* report(second)).toEqual({ sound: true, desktop: false })
     expect((yield* Effect.promise(() => quiet.next())).value).toEqual({ type: "occurrence", occurrence: second })
@@ -294,7 +298,11 @@ it.live("with a helper that offers no clipboard connected, notifications reach i
     yield* Effect.addFinalizer(() => Effect.sync(() => stop.abort()))
 
     const events = api.experimental.attention.follow({ desktop: true }, { signal: stop.signal })[Symbol.asyncIterator]()
-    expect((yield* Effect.promise(() => events.next())).value).toEqual({ type: "following", version: "test-version" })
+    expect((yield* Effect.promise(() => events.next())).value).toEqual({
+      type: "following",
+      version: "test-version",
+      stream: expect.any(String),
+    })
 
     const first = { ...occurrence, key: "ses_attention/no_clip_1" }
     expect(yield* Effect.promise(() => api.experimental.attention.occurrence(first))).toEqual({
@@ -316,6 +324,64 @@ it.live("with a helper that offers no clipboard connected, notifications reach i
       desktop: true,
     })
     expect((yield* Effect.promise(() => events.next())).value).toEqual({ type: "occurrence", occurrence: second })
+  }),
+)
+
+// The page of the one sound per reply (task fjc9tkekv053): in the app, the PC shows a reply and makes no sound for it.
+it.live("while the app is in front of the person, no TUI and no player plays a sound", () =>
+  Effect.gen(function* () {
+    const server = yield* start
+    const api = OpenCode.make({ baseUrl: HttpServer.formatAddress(server.address), headers: { authorization } })
+    let events = 0
+    const report = () =>
+      Effect.promise(() =>
+        api.experimental.attention.occurrence({ ...occurrence, key: `ses_attention/evt_front_${++events}` }),
+      )
+    const stop = new AbortController()
+    yield* Effect.addFinalizer(() => Effect.sync(() => stop.abort()))
+    const feed = api.event.subscribe()[Symbol.asyncIterator]()
+    const connected = (yield* Effect.promise(() => feed.next())).value
+    const stream = connected?.type === "server.connected" ? connected.data.stream : undefined
+    if (!stream) throw new Error("no stream ID")
+    const front = (front: boolean) =>
+      Effect.promise(() => api.experimental.attention.front({ stream, at: "phone", front }))
+
+    yield* front(true)
+    expect(yield* report()).toEqual({ sound: true, desktop: false })
+    const player = api.experimental.attention.follow({ desktop: true }, { signal: stop.signal })[Symbol.asyncIterator]()
+    const following = (yield* Effect.promise(() => player.next())).value
+    // The player learns where the person is, to tell the other services it knows of.
+    const next = Effect.promise(async () => (await player.next()).value)
+    expect(yield* next).toMatchObject({ type: "front", at: "phone", ago: expect.any(Number) })
+    expect(yield* report()).toEqual({ sound: true, desktop: true })
+    const told = (yield* Effect.promise(() => player.next())).value
+    expect(told).toMatchObject({ type: "occurrence", occurrence: { message: "Session done", notify: true } })
+    expect(told?.type === "occurrence" && told.occurrence.sound).toBeUndefined()
+
+    yield* front(false)
+    expect(yield* next).toEqual({ type: "front" })
+    yield* report()
+    expect((yield* Effect.promise(() => player.next())).value).toMatchObject({
+      occurrence: { sound: { name: "done" } },
+    })
+
+    // By another service's word, which the player passes on: this one has no phone to tell, so the PC still sounds.
+    const passed = following?.type === "following" ? following.stream : undefined
+    if (!passed) throw new Error("no stream ID")
+    yield* Effect.promise(() =>
+      api.experimental.attention.front({ stream: passed, at: "phone", front: true, ago: 100 }),
+    )
+    yield* report()
+    expect(yield* next).toMatchObject({ occurrence: { sound: { name: "done" } } })
+
+    // The app is gone: its word goes with its stream.
+    yield* front(true)
+    stop.abort()
+    yield* Effect.promise(async () => feed.return?.())
+    yield* report().pipe(
+      Effect.repeat({ until: (players) => !players.sound, schedule: Schedule.spaced("50 millis"), times: 100 }),
+    )
+    expect(yield* report()).toEqual({ sound: false, desktop: false })
   }),
 )
 

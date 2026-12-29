@@ -11,6 +11,7 @@ import { HttpServer } from "effect/http"
 import { it } from "../../core/test/lib/effect"
 import { Desktop } from "../src/notify/desktop"
 import { Follow } from "../src/notify/follow"
+import { Front } from "../src/notify/front"
 import { Player } from "../src/notify/player"
 import { Relay } from "../src/notify/relay"
 import { Speaker } from "../src/notify/speaker"
@@ -752,6 +753,147 @@ describe("following", () => {
         "Lost the connection to mac: no word from the relay for 0.2 s. Reconnecting in 1 s.",
       ])
     },
+  )
+})
+
+// He types in a window of one service while a reply comes in the other: each service knows only its own clients.
+describe("where the person is, between the services of one computer", () => {
+  const until = async (what: string, done: () => boolean | Promise<boolean>) => {
+    const deadline = Date.now() + 10_000
+    while (!(await done())) {
+      if (Date.now() > deadline) throw new Error(`not within 10 s: ${what}`)
+      await Bun.sleep(20)
+    }
+  }
+
+  test("a player's word reaches the others, the latest counts, and one that ended without a word is forgotten", async () => {
+    await using dir = await tmpdir()
+    const folder = path.join(dir.path, "front")
+    const one = Front.shared(folder, "local", { beatMs: 50, goneMs: 400 })
+    const two = Front.shared(folder, "via-docker", { beatMs: 50, goneMs: 400 })
+    try {
+      expect(two.others()).toBeUndefined()
+      const now = Date.now()
+      one.heard({ at: "pc", time: now })
+      await until("the first's word", () => two.others() !== undefined)
+      expect(two.others()).toEqual({ at: "pc", time: now })
+      // Its own is no other's.
+      expect(one.others()).toBeUndefined()
+
+      await writeFile(
+        path.join(folder, "ssh-mac.1.json"),
+        JSON.stringify({ at: "phone", time: now + 1, said: Date.now() }),
+      )
+      await until("the later word", () => two.others()?.at === "phone")
+      // It is of a player that ended without taking it back: no beat follows.
+      await until("its end", () => two.others()?.at === "pc")
+      expect(await readdir(folder)).not.toContain("ssh-mac.1.json")
+
+      one.heard(undefined)
+      await until("no word", () => two.others() === undefined)
+      one.heard({ at: "pc", time: now })
+      await until("the word again", () => two.others() !== undefined)
+      one.dispose()
+      await until("the end of the player", () => two.others() === undefined)
+    } finally {
+      one.dispose()
+      two.dispose()
+    }
+  })
+
+  test("a word goes over the relay with how long ago it was, and none as none", () => {
+    const line = Relay.decode(Relay.front({ at: "pc", time: Date.now() - 1_000 }))
+    if (line?.type !== "front") throw new Error("not a word")
+    expect(Date.now() - Relay.wordOf(line)!.time).toBeGreaterThanOrEqual(1_000)
+    expect(Relay.decode(Relay.front(undefined))).toEqual({ type: "front" })
+    expect(Relay.wordOf({ type: "front" })).toBeUndefined()
+  })
+
+  it.live("a window of one service in use counts in the other one too, until it is left", () =>
+    Effect.gen(function* () {
+      const service = Effect.map(
+        ServerProcess.start<never, never>({
+          hostname: "127.0.0.1",
+          port: 0,
+          password: "secret",
+          app: { version: "test-version" },
+          database: { path: ":memory:" },
+        }),
+        (server) => {
+          const url = HttpServer.formatAddress(server.address)
+          return {
+            url,
+            api: OpenCode.make({ baseUrl: url, headers: { authorization: `Basic ${btoa("opencode:secret")}` } }),
+          }
+        },
+      )
+      const one = yield* service
+      const two = yield* service
+      yield* Effect.promise(async () => {
+        await using dir = await tmpdir()
+        const stop = new AbortController()
+        const following: string[] = []
+        const player = (name: string, url: string) => {
+          const fronts = Front.shared(path.join(dir.path, "front"), name)
+          return Follow.local(
+            {
+              desktop: false,
+              discover: async () => ({
+                endpoint: { url, auth: { type: "basic", username: "opencode", password: "secret" } },
+                state: "ready",
+              }),
+              registration: path.join(dir.path, name, "service.json"),
+              say: () => {},
+              debug: () => {},
+              following: () => following.push(name),
+              occurrence: () => {},
+              fronts,
+            },
+            stop.signal,
+          ).finally(() => fronts.dispose())
+        }
+        const players = [player("one", one.url), player("two", two.url)]
+        const client = async (api: typeof one.api, at: "pc" | "phone") => {
+          const feed = api.event.subscribe({ signal: stop.signal })[Symbol.asyncIterator]()
+          const connected = (await feed.next()).value
+          const stream = connected?.type === "server.connected" ? connected.data.stream : undefined
+          if (!stream) throw new Error("no stream ID")
+          return (front: boolean) => api.experimental.attention.front({ stream, at, front })
+        }
+        const heard: { readonly sound?: unknown }[] = []
+        try {
+          await until("both players", () => following.length === 2)
+          const listener = two.api.experimental.attention.follow({ desktop: false }, { signal: stop.signal })
+          void (async () => {
+            for await (const event of listener) if (event.type === "occurrence") heard.push(event.occurrence)
+          })().catch(() => {})
+          /** Whether a reply in the second service makes a sound at the PC. */
+          const sounds = async () => {
+            const key = `ses_1/evt_${heard.length}`
+            const from = heard.length
+            await two.api.experimental.attention.occurrence(occurrence({ key }))
+            await until("the reply", () => heard.length > from)
+            return heard.at(-1)!.sound !== undefined
+          }
+          const app = await client(two.api, "phone")
+          const window = await client(one.api, "pc")
+          await until("the listener", async () => {
+            await two.api.experimental.attention.occurrence(occurrence({ key: `ses_1/first_${Date.now()}` }))
+            return heard.length > 0
+          })
+          await app(true)
+          expect(await sounds()).toBe(false)
+          await window(true)
+          await until("the window's word", sounds)
+          await window(false)
+          await until("the app's again", async () => !(await sounds()))
+        } finally {
+          stop.abort()
+          await Promise.all(players)
+        }
+        expect(await readdir(path.join(dir.path, "front"))).toEqual([])
+      })
+    }),
   )
 })
 

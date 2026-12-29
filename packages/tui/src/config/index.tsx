@@ -331,6 +331,10 @@ export const Info = Schema.Struct({
       sounds: Schema.optional(Schema.Record(AttentionSoundName, Schema.optionalKey(Schema.String))).annotate({
         description: "Sound file overrides by attention event",
       }),
+      away_after: Schema.optional(Schema.Finite.check(Schema.isBetween({ minimum: 0.5, maximum: 60 }))).annotate({
+        description:
+          "Minutes after the last key, mouse or change of focus in openforge that you still count as being at this PC, 0.5 to 60. While you are, your phone shows what this PC tells you too without a sound",
+      }),
       protocol: Schema.optional(AttentionProtocol).annotate({
         description:
           "Notification escape sequence: 'auto' detects it; osc99, osc777 or osc9 for a terminal that is not recognised through tmux or ssh. Read when the TUI starts",
@@ -559,6 +563,7 @@ export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader"
     notifications: boolean
     sound: boolean
     volume: number
+    away_after: number
     sound_pack: string
     sounds: AttentionSoundPaths
     protocol: AttentionProtocol
@@ -611,6 +616,7 @@ export function resolve(
       volume: input.attention?.volume ?? 0.4,
       sound_pack: input.attention?.sound_pack ?? "opencode.default",
       sounds: input.attention?.sounds ?? {},
+      away_after: input.attention?.away_after ?? 3,
       protocol: input.attention?.protocol ?? "auto",
       events: resolveEvents(input.attention),
     },

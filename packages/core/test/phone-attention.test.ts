@@ -307,6 +307,107 @@ describe("PhoneAttention", () => {
     }),
   )
 
+  // The page both sides hold to: `run/evidence/c4gvsdh5n03w/look-and-sound.md`, section 3 (task fjc9tkekv053).
+  it.effect(
+    "is quiet on the phone only while the person is at the PC last, and only for what makes a sound there",
+    () =>
+      Effect.gen(function* () {
+        const bus = yield* Bus.Service
+        const phone = yield* PhoneAttention.Service
+        yield* registerPhone(yield* PushList.Service)
+        const got: PhoneAttention.Notice[] = []
+        yield* phone.onNotice((notice) => Effect.sync(() => void got.push(notice)))
+        yield* phone.openStream("tui")
+        yield* phone.openStream("app")
+        yield* phone.watch({ stream: "tui", sessionIDs: [parentID] })
+        yield* phone.watch({ client: "phone-1", sessionIDs: [otherID] })
+        const end = (sessionID: Session.ID) =>
+          Effect.gen(function* () {
+            yield* step(bus, sessionID)
+            const event = yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+            yield* flush
+            return `${sessionID}/${event.id}`
+          })
+        /** A reply for which the PC makes its sound, as a TUI on a screen reports it. */
+        const quiet = (sessionID: Session.ID) =>
+          Effect.gen(function* () {
+            yield* phone.sounded(yield* end(sessionID))
+            yield* flush
+            return got.at(-1)?.quiet
+          })
+
+        // At neither.
+        expect(yield* phone.at).toBeUndefined()
+        expect(yield* quiet(parentID)).toBeUndefined()
+
+        yield* phone.front({ stream: "tui", at: "pc", front: true })
+        expect(yield* phone.at).toBe("pc")
+        expect(yield* quiet(parentID)).toBe(true)
+        // No TUI shows this chat, so the PC says nothing of it, and nothing is waited for.
+        yield* end(otherID)
+        expect(got).toHaveLength(3)
+        expect(got.at(-1)?.quiet).toBeUndefined()
+
+        // Both say so: the one used last counts.
+        yield* phone.front({ stream: "app", at: "phone", front: true })
+        expect(yield* phone.at).toBe("phone")
+        expect(yield* quiet(parentID)).toBeUndefined()
+        yield* phone.front({ stream: "tui", at: "pc", front: true })
+        expect(yield* quiet(parentID)).toBe(true)
+
+        // The chat is open only where nobody sees it, in a detached tmux: its TUI reports nothing, so the phone sounds.
+        yield* end(parentID)
+        expect(got).toHaveLength(5)
+        yield* TestClock.adjust(PhoneAttention.SOUND_MS)
+        yield* flush
+        expect(got).toHaveLength(6)
+        expect(got.at(-1)?.quiet).toBeUndefined()
+
+        // It ends when the client says so, and with its stream; a stream that is gone can't say it.
+        yield* phone.front({ stream: "tui", at: "pc", front: false })
+        expect(yield* phone.at).toBe("phone")
+        yield* phone.unwatchStream("app")
+        expect(yield* phone.at).toBeUndefined()
+        yield* phone.front({ stream: "app", at: "phone", front: true })
+        expect(yield* phone.at).toBeUndefined()
+        expect(got).toHaveLength(6)
+      }),
+  )
+
+  it.effect("what a player passes on of the other services counts by when it was said, and isn't told back", () =>
+    Effect.gen(function* () {
+      const phone = yield* PhoneAttention.Service
+      const own: (PhoneAttention.Word | undefined)[] = []
+      yield* phone.onOwn((word) => Effect.sync(() => void own.push(word)))
+      yield* phone.openStream("tui")
+      yield* phone.openPlayer("player")
+      yield* TestClock.adjust("1 minute")
+
+      yield* phone.front({ stream: "player", at: "pc", front: true, ago: 5_000 })
+      expect(yield* phone.at).toBe("pc")
+      expect(own).toEqual([])
+      yield* phone.front({ stream: "tui", at: "pc", front: true })
+      yield* TestClock.adjust("10 seconds")
+      expect(own).toEqual([{ at: "pc", time: 60_000 }])
+
+      // The app of another service: here no phone would tell of a reply, so the PC keeps its sound.
+      yield* phone.front({ stream: "player", at: "phone", front: true, ago: 1_000 })
+      expect(yield* phone.at).toBe("pc")
+      yield* registerPhone(yield* PushList.Service)
+      expect(yield* phone.at).toBe("phone")
+      // Said later, but of an earlier use.
+      yield* phone.front({ stream: "player", at: "phone", front: true, ago: 20_000 })
+      expect(yield* phone.at).toBe("pc")
+
+      yield* phone.front({ stream: "tui", at: "pc", front: false })
+      expect(own).toHaveLength(2)
+      expect(own.at(-1)).toBeUndefined()
+      expect(yield* phone.at).toBe("phone")
+      yield* phone.closePlayer("player")
+      expect(yield* phone.at).toBeUndefined()
+    }),
+  )
+
   it.effect("a client watch replaces that client's whole list and persists across restarts", () =>
     Effect.gen(function* () {
       const base = yield* Layer.build(

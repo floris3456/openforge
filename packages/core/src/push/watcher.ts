@@ -97,6 +97,7 @@ const layer = Layer.effectDiscard(
             time: notice.time,
             kind: notice.kind,
             key: notice.key,
+            quiet: notice.quiet,
             title: notice.title,
             body: notice.message,
             data: {
@@ -135,6 +136,7 @@ const layer = Layer.effectDiscard(
             time: notice.time,
             kind: notice.kind,
             key: notice.key,
+            quiet: notice.quiet,
             title: detail.root.title || Product.name,
             body: field?.description || field?.title || form.title || notice.message,
             data: {
@@ -177,6 +179,7 @@ const layer = Layer.effectDiscard(
             time: notice.time,
             kind: notice.kind,
             key: notice.key,
+            quiet: notice.quiet,
             title: detail.root.title || Product.name,
             body: `Needs permission: ${request.action}`,
             data: {
@@ -203,6 +206,7 @@ const layer = Layer.effectDiscard(
             time: notice.time,
             kind: notice.kind,
             key: notice.key,
+            quiet: notice.quiet,
             title: notice.title,
             body: notice.message,
             data: {
@@ -223,6 +227,7 @@ const layer = Layer.effectDiscard(
             time: notice.time,
             kind: notice.kind,
             key: waiting.key,
+            quiet: notice.quiet,
             title: notice.title,
             body: notice.message,
             data: {

@@ -9,11 +9,12 @@ import { json } from "./fixture/tui-client"
 // levels. A sound row that moves to a sound plays it once, through the same report as an event, so a connected player
 // plays it where you sit; never as a desktop notification.
 
-test("Alerts: the four switches, then each event's rows", () => {
+test("Alerts: the switches that hold for all, then each event's rows", () => {
   expect(settings.filter((setting) => setting.category === "Alerts").map((setting) => setting.title)).toEqual([
     "Notifications",
     "Sounds",
     "Volume",
+    "Away after",
     "Notification protocol",
     "Done: notification",
     "Done: sound",

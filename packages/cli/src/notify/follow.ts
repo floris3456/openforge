@@ -8,6 +8,7 @@ import { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
 import { Option, Schema } from "effect"
 import { errorMessage } from "../util/error"
+import type { Front } from "./front"
 import { Relay } from "./relay"
 
 // How `openforge notify` stays with one service: the one on this machine, followed over its attention stream, or one
@@ -36,6 +37,8 @@ export interface Events {
   readonly occurrence: (occurrence: Attention.Occurrence, test: boolean) => void
   /** The clipboard of the player's computer, when the player reads it: the computer's name, and its answers. */
   readonly clipboard?: ClipboardOf | ClipboardControl
+  /** Where the person is, between this service and the others this computer's players follow. */
+  readonly fronts?: Front.Fronts
   /** How long a connection may stay quiet before it counts as dead; IDLE_MS unless a test shortens it. */
   readonly idleMs?: number
   /** How often a player tells its relay it is there; Relay.ALIVE_MS unless a test shortens it. */
@@ -149,6 +152,25 @@ async function follow(
     replaced: boolean
   }
 
+  // What the other services say of where the person is, told to this one by the stream it is followed with.
+  const front = { stream: undefined as string | undefined, said: false, last: Promise.resolve() }
+  const sayFront = () => {
+    const stream = front.stream
+    const word = input.fronts?.others()
+    if (stream === undefined || (word === undefined && !front.said)) return
+    front.said = word !== undefined
+    front.last = front.last
+      .then(() =>
+        client.experimental.attention.front(
+          word === undefined
+            ? { stream, at: "pc", front: false }
+            : { stream, at: word.at, front: true, ago: Math.max(0, Date.now() - word.time) },
+          { signal },
+        ),
+      )
+      .catch((error: unknown) => input.debug(`Saying where the person is failed: ${errorMessage(error)}`))
+  }
+
   const startStream = (initial: ClipboardOf | undefined): StreamHandle => {
     const stop = new AbortController()
     const ready = Promise.withResolvers<boolean>()
@@ -179,7 +201,13 @@ async function follow(
             .catch((error: unknown) => input.debug(`Answering about the clipboard failed: ${errorMessage(error)}`))
           continue
         }
+        if (decoded.type === "front") {
+          input.fronts?.heard(decoded.at && { at: decoded.at, time: Date.now() - (decoded.ago ?? 0) })
+          continue
+        }
         ready.resolve(true)
+        front.stream = decoded.stream
+        sayFront()
         if (result.following) continue
         result.following = true
         input.following(endpoint.url, decoded.version)
@@ -225,8 +253,11 @@ async function follow(
       })
       .catch(() => {})
   })
+  const unwatchFronts = input.fronts?.onChange(sayFront)
   const reason = await done.promise
   unwatch()
+  unwatchFronts?.()
+  input.fronts?.heard(undefined)
   current.replaced = true
   current.stop.abort()
   clearTimeout(idle.timer)
@@ -323,6 +354,9 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
   beat()
   const beats = setInterval(beat, input.aliveMs ?? Relay.ALIVE_MS)
   const unwatch = clip.onChange(() => beat())
+  const sayFront = () => tell(Relay.front(input.fronts?.others()))
+  if (input.fronts?.others()) sayFront()
+  const unwatchFronts = input.fronts?.onChange(sayFront)
   const stop = () => child.kill()
   signal.addEventListener("abort", stop, { once: true })
   const state = { hello: false, following: false, at: 0, last: "", quiet: false, mismatch: "" }
@@ -363,6 +397,7 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
       state.following = true
       input.following(line.url, line.version)
     }
+    if (line.type === "front") input.fronts?.heard(Relay.wordOf(line))
     if (line.type === "clipboard") {
       const now = clip.get()
       const answer =
@@ -384,6 +419,8 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
   const code = await child.exited
   await stderr
   unwatch()
+  unwatchFronts?.()
+  input.fronts?.heard(undefined)
   clearTimeout(idle.timer)
   clearInterval(beats)
   signal.removeEventListener("abort", stop)

@@ -123,6 +123,7 @@ test("turns notifications and sounds on by default, and detects the notification
     volume: 0.4,
     sound_pack: "opencode.default",
     sounds: {},
+    away_after: 3,
     protocol: "auto",
   })
   expect(
@@ -133,10 +134,10 @@ test("turns notifications and sounds on by default, and detects the notification
     expect(decodeInfo({ attention: { protocol } })).toEqual({ attention: { protocol } })
   expect(() => decodeInfo({ attention: { protocol: "none" } })).toThrow()
   expect(
-    ["notifications", "sound", "protocol"].map(
+    ["notifications", "sound", "away_after", "protocol"].map(
       (key) => settings.find((setting) => setting.path.join(".") === `attention.${key}`)?.default,
     ),
-  ).toEqual([true, true, "auto"])
+  ).toEqual([true, true, 3, "auto"])
 })
 
 test("shows the new session location default in settings", () => {

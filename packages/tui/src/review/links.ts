@@ -5,11 +5,10 @@ import {
   type MarkdownInlineSpan,
   type MarkdownRenderable,
 } from "@opentui/core"
-import { useRenderer } from "@opentui/solid"
 import { createEffect, createMemo, on, untrack } from "solid-js"
 import { useRoute } from "../context/route"
+import { useNames } from "../names/context"
 import { useDialog } from "../ui/dialog"
-import { plainClick } from "../ui/link"
 import { mentions, type Mention } from "./ids"
 import { fitNames, holdHeight, namesOf, type LateNames } from "./names"
 import { openReview } from "./open"
@@ -58,9 +57,10 @@ function useOpen() {
   }
 }
 
+/** The links in a `<markdown>`: `show` adds them, `open` follows a click's target and says whether it was one. */
 export function useTaskLinks() {
   const review = useReview()
-  const renderer = useRenderer()
+  const byName = useNames()
   const { chat, open } = useOpen()
   const shown = new Set<{
     readonly renderable: MarkdownRenderable
@@ -111,7 +111,7 @@ export function useTaskLinks() {
     ),
   )
 
-  return (renderable: MarkdownRenderable) => {
+  const show = (renderable: MarkdownRenderable) => {
     if (!review) return
     const links = renderable.inlineHook
     const filter = renderable.inlineHookFilter
@@ -126,7 +126,8 @@ export function useTaskLinks() {
     }
     const linked: MarkdownInlineHook = (spans, context) => {
       const sessionID = chat()
-      if (!sessionID || !review.on()) return spans
+      // Where CPP reads the texts itself, every kind of thing shows by its name (`names/links.tsx`).
+      if (!sessionID || !review.on() || byName?.on()) return spans
       const style = context.syntaxStyle.mergeStyles("markup.link.url")
       const output = spans.flatMap((span): Drawing[] => {
         if (span.link || span.target) return [span]
@@ -182,14 +183,9 @@ export function useTaskLinks() {
     renderable.inlineHook = hook
     // Every block, while CPP serves reviews: a task id has no prefix to filter on.
     if (untrack(review.on)) renderable.inlineHookFilter = undefined
-    const clicked = renderable.onMouseUp
-    renderable.onMouseUp = function (event) {
-      if (plainClick(renderer, event) && open(renderable.targetAt(event.x, event.y))) return event.stopPropagation()
-      clicked?.call(this, event)
-    }
-
     shown.add({ renderable, drawn, filter })
   }
+  return { show, open }
 }
 
 /** A mention as last drawn: whether it was a link, so that one that became one draws again. */

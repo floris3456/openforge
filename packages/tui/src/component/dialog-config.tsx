@@ -249,6 +249,16 @@ export const settings: Setting[] = [
     keywords: ["syntax", "concealment", "rendering"],
   },
   {
+    title: "Open links in",
+    category: "Session",
+    path: ["links", "open"],
+    description: "Where a click on a task, a review, a chat or anything else a chat names opens it",
+    help: 'What a chat names by an id, a reference or an address of CLIProxyPacer\'s dashboard shows by its kind and name, and a click opens it. "openforge" opens it here, and in your browser only what openforge has no screen for; "browser" always opens its page on the dashboard.',
+    default: "openforge",
+    values: ["openforge", "browser"],
+    keywords: ["click", "dashboard", "task", "review", "chat", "browser"],
+  },
+  {
     title: "Tool grouping",
     category: "Session",
     path: ["session", "grouping"],

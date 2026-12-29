@@ -20,7 +20,7 @@ import { Keymap } from "../../context/keymap"
 import { useTheme } from "../../context/theme"
 import { EmptyBorder, SplitBorder } from "../../ui/border"
 import { useDialog } from "../../ui/dialog"
-import { useTextLinks } from "../../review/links"
+import { useTextNames } from "../../names/links"
 import { holdHeight } from "../../review/names"
 import { plainClick, urlRanges } from "../../ui/link"
 import { displayRanges, findRanges, offsetAt, offsetRow, paintChunks, type FindPart, type FindRange } from "./find"
@@ -327,7 +327,7 @@ export function FindText(props: { part: FindPart; fg: TextRenderable["fg"] }) {
     const match = ctx.find.current()
     return match?.messageID === props.part.messageID && match.partID === props.part.partID ? match.occurrence : -1
   })
-  const reviews = useTextLinks(
+  const reviews = useTextNames(
     () => props.part.text,
     () => node,
   )

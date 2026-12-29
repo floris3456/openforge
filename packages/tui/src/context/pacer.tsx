@@ -804,6 +804,10 @@ function createPacer(input: { clock: Clock }) {
      * `review_links`; without it task ids alone are.
      */
     reviewLinks: () => state() !== "unset" && store.features?.reviewLinks === true,
+    /** CPP reads what the chats' texts name (its CLIENT-GUIDE 4.14a): each then shows by its kind and name. */
+    names: () => state() !== "unset" && store.features?.names === true,
+    /** Counts up each time the service has a CPP again. */
+    epoch: () => store.epoch,
     /**
      * The chat's agent's badge (the workspace's spec `docs/specs/agent-badges.md`, section 3, item 3): undefined for a
      * chat without an identity, while it isn't known yet (it is asked for), and while CPP doesn't say `memory.badges`.

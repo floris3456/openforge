@@ -8,6 +8,7 @@ import type {
   PacerIdentities,
   PacerIdentityLinked,
   PacerModels,
+  PacerNames,
   PacerNotice,
   PacerPromptChange,
   PacerRequest,
@@ -264,7 +265,7 @@ export function pacerFake(input: { delay?: number } = {}) {
     /** The cache notices the service holds, newest first; a dismissal drops one. */
     notices: [] as PacerNotice[],
     /** What CPP offers the TUI's commands: without identities, no `/identity`; without badges, no coloured titles. */
-    features: { identities: false, badges: false, review: false, reviewLinks: false } as PacerFeatures,
+    features: { identities: false, badges: false, review: false, reviewLinks: false, names: false } as PacerFeatures,
     /**
      * Each chat's badge as the service knows it (workspace spec agent-badges, 3.3): `null` for a chat without an
      * identity; a chat not named here the service doesn't know yet, and leaves out of its answer.
@@ -296,6 +297,10 @@ export function pacerFake(input: { delay?: number } = {}) {
       /** Set, the round a verdict says it ended. */
       ended: undefined as number | undefined,
     },
+    /** What a text names, and when the read of texts may answer; set, `namesDown` refuses it, as while CPP is away. */
+    names: (_text: string): PacerNames["texts"][number] => [],
+    namesAnswered: Promise.resolve() as Promise<unknown>,
+    namesDown: false,
     /** Requests, prompts, settings and updates answer 503, as when the pacer is not on. */
     unavailable: false,
     /** Whether a list read takes `after` (task 2gxea2qs4gy6); an older service answers the first page. */
@@ -356,6 +361,11 @@ export function pacerFake(input: { delay?: number } = {}) {
       const linked = fake.link(call.body)
       return typeof linked === "string" ? refused(linked) : json({ data: linked })
     }
+    if (parts[0] === "chat" && parts[2] === "names") {
+      if (fake.namesDown) return refuse()
+      const { texts } = call.body as { texts: string[] }
+      return fake.namesAnswered.then(() => json({ data: { texts: texts.map((text) => fake.names(text)) } }))
+    }
     if (parts[0] === "chat" && parts[2] === "review") {
       if (parts[3] === "known" && call.method === "POST") {
         const ids = (call.body as { ids: string[] }).ids
@@ -386,9 +396,12 @@ export function pacerFake(input: { delay?: number } = {}) {
           return json({ _tag: "InvalidRequestError", message: fake.review.refuse, kind: "review" }, { status: 400 })
         const { withdrawn } = fake.review
         return json({
-          data: parts[5] === "verdict"
+          data:
+            parts[5] === "verdict"
               ? { state: "done", moved: true, ...(fake.review.ended === undefined ? {} : { round: fake.review.ended }) }
-              : withdrawn === undefined ? {} : { withdrawn },
+              : withdrawn === undefined
+                ? {}
+                : { withdrawn },
         })
       }
     }
@@ -525,6 +538,8 @@ export async function renderPacer(input: {
   clock?: ManualClock | "default"
   /** The TUI's config, which Settings change in memory, as a config file would be. */
   config?: Omit<Config.Info, "keybinds">
+  /** Answers what the fake CLIProxyPacer and the chats don't. */
+  fetch?: (url: URL, request: Request) => Promise<Response | undefined>
   /** Where images go: inside tmux through placeholders, or OpenTUI's own (none given). */
   imageTerminal?: ImageTerminal
 }) {
@@ -571,6 +586,7 @@ export async function renderPacer(input: {
       })
     }
     if (url.pathname === "/api/session" && url.searchParams.has("parentID")) return json({ data: [], cursor: {} })
+    return input.fetch?.(url, request)
   }, events)
   let pacer!: Pacer
   let route!: ReturnType<typeof useRoute>

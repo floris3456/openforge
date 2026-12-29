@@ -92,7 +92,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "Сбор мыслей",
   "ui.sessionTurn.status.consideringNextSteps": "Рассмотрение следующих шагов",
 
-  "ui.messagePart.questions.dismissed": "Вопросы отклонены",
   "ui.messagePart.compaction": "Сессия сжата",
   "ui.messagePart.context.read.one": "{{count}} чтение",
   "ui.messagePart.context.read.few": "{{count}} чтения",
@@ -156,15 +155,11 @@ export const dict = {
   "ui.tool.websearch.provider": "{{provider}} Веб-поиск",
   "ui.tool.shell": "Оболочка",
   "ui.tool.patch": "Патч",
-  "ui.tool.questions": "Вопросы",
-  "ui.tool.questions.numbered": "Вопросы {{number}}",
   "ui.tool.agent": "Агент {{type}}",
   "ui.tool.agent.default": "Агент",
 
   "ui.common.file.one": "файл",
   "ui.common.file.other": "файлов",
-  "ui.common.question.one": "вопрос",
-  "ui.common.question.other": "вопросов",
 
   "ui.common.add": "Добавить",
   "ui.common.back": "Назад",
@@ -200,11 +195,7 @@ export const dict = {
   "ui.patch.action.moved": "Перемещено",
   "ui.patch.action.patched": "Изменено",
 
-  "ui.question.subtitle.answered": "Получено ответов: {{count}}",
-  "ui.question.answer.none": "(нет ответа)",
-  "ui.question.review.notAnswered": "(не отвечено)",
-  "ui.question.multiHint": "Выберите все подходящие",
-  "ui.question.custom.placeholder": "Введите свой ответ…",
+  "ui.form.custom.placeholder": "Введите свой ответ…",
 
   "ui.fileSearch.placeholder": "Найти",
   "ui.fileSearch.previousMatch": "Предыдущее совпадение",
@@ -253,8 +244,6 @@ export const dict = {
   "ui.sessionTimeline.notice.modelSwitched": "Выбрана модель {{model}}",
   "ui.common.file.few": "файла",
   "ui.common.file.many": "файлов",
-  "ui.common.question.few": "вопроса",
-  "ui.common.question.many": "вопросов",
   "ui.sessionTurn.retry.attemptLabel": "Попытка {{attempt}}",
   "ui.sessionTurn.retry.attemptRetrying": "Попытка {{attempt}} - {{line}}",
   "ui.messagePart.context.notice.one": "{{count}} уведомление",
@@ -489,7 +478,4 @@ export const dict = {
   "ui.sources.openFailed": "Не удалось открыть страницу",
   "ui.sessionTimeline.notice.variantSwitched": "Вариант изменён на {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "Вариант изменён на «По умолчанию»",
-  "ui.question.singleHint": "Выберите один ответ",
-  "ui.question.classic.multiHint": "Выберите все подходящие ответы",
-  "ui.question.custom.answerPlaceholder": "Введите свой ответ…",
 }

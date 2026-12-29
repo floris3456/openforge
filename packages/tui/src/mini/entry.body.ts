@@ -96,14 +96,7 @@ function monoBody(body: RunEntryBody): RunEntryBody {
         .join("\n\n"),
     )
   }
-  if (snapshot.kind === "task") {
-    return textBody([snapshot.title, ...snapshot.rows, snapshot.tail].filter(Boolean).join("\n"))
-  }
-  return textBody(
-    ["# Questions", ...snapshot.items.flatMap((item) => [item.question, item.answer]), snapshot.tail]
-      .filter(Boolean)
-      .join("\n"),
-  )
+  return textBody([snapshot.title, ...snapshot.rows, snapshot.tail].filter(Boolean).join("\n"))
 }
 
 export function entryFlags(commit: StreamCommit): EntryFlags {

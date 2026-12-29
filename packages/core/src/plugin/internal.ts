@@ -64,7 +64,6 @@ import { MemoryClient } from "../memory/client.js"
 import { MemoryHandIn } from "../memory/hand-in.js"
 import { MemoryHeld } from "../memory/held.js"
 import { MemoryOrders } from "../memory/orders.js"
-import { MemoryQuestionCheck } from "../memory/question-check.js"
 import { MemoryPlans } from "../memory/plans.js"
 import { MemoryTask } from "../memory/task.js"
 import { SubagentEnded } from "../session/subagent-ended.js"
@@ -91,7 +90,6 @@ import { SessionPlaceInstructions } from "../session/place-instructions.js"
 import { SessionContext } from "../session/context.js"
 import { SessionInstructions } from "../session/instructions.js"
 import { SessionNamedModel } from "../session/runner/named-model.js"
-import { SessionOpenQuestions } from "../session/open-questions.js"
 import { SessionSearch } from "../session/search.js"
 import { SessionSearchBuild } from "../session/search-build.js"
 import { SessionStore } from "../session/store.js"
@@ -118,7 +116,6 @@ import { McpEventTools } from "../tool/plugin/mcp-events.js"
 import { McpResourceTools } from "../tool/plugin/mcp-resource.js"
 import { OpenCodeTools } from "../tool/plugin/opencode.js"
 import { PacerToolsPlugin } from "../tool/plugin/pacer-tools.js"
-import { QuestionTool } from "../tool/plugin/question.js"
 import { ReadTool } from "../tool/plugin/read.js"
 import { ArtifactTools } from "../tool/plugin/artifact.js"
 import { AutomationTools } from "../tool/plugin/automation.js"
@@ -224,7 +221,6 @@ const nodes = [
   MemoryHeld.node,
   MemoryOrders.node,
   MemoryPlans.node,
-  MemoryQuestionCheck.node,
   MemoryTask.node,
   Npm.node,
   PacerEndpoint.node,
@@ -251,7 +247,6 @@ const nodes = [
   SessionPlaceInstructions.node,
   SessionContinuity.node,
   SessionArrivals.node,
-  SessionOpenQuestions.node,
   SessionSearch.node,
   SessionSearchBuild.node,
   SessionStore.node,
@@ -312,7 +307,6 @@ const pre = [
   OpenCodeTools.Plugin,
   McpEventTools.Plugin,
   McpResourceTools.Plugin,
-  QuestionTool.Plugin,
   ReadTool.Plugin,
   ArtifactTools.Plugin,
   AutomationTools.Plugin,

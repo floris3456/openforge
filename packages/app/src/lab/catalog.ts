@@ -202,7 +202,7 @@ export function knobArgs(fields: { [key: string]: Field }, args: LabArgs) {
   )
 }
 
-// Storybook's name for an export: `QuestionAndPermission` reads "Question And Permission".
+// Storybook's name for an export: `WebSearchRetry` reads "Web Search Retry".
 function stateName(key: string) {
   return key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
 }

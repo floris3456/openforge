@@ -155,25 +155,22 @@ function placeFact(fact: Placeable, detail: TimelineDetail, timeline: TimelineKi
   if (!category) return { category, placement: "hidden", group: "part" }
 
   const setting = detail[category].placement
-  const settled = fact.status !== "streaming" && fact.status !== "running"
 
   if (timeline === "current") {
     // The current timeline reads a call's own name, so v1 commands and patches keep their old rows.
     const failed = fact.status === "error" || (fact.failed && fact.tool !== "bash")
-    const shows = failed || (fact.tool !== "todowrite" && (fact.tool === "question" ? settled : setting !== "hidden"))
+    const shows = failed || (fact.tool !== "todowrite" && setting !== "hidden")
 
     const group: PlaceGroup =
-      fact.tool === "question" && !failed
-        ? "part"
-        : setting === "grouped"
-          ? "context"
-          : fact.groupedRead
-            ? "read"
-            : failed
-              ? "part"
-              : ["patch", "edit", "write"].includes(fact.tool)
-                ? "file"
-                : "part"
+      setting === "grouped"
+        ? "context"
+        : fact.groupedRead
+          ? "read"
+          : failed
+            ? "part"
+            : ["patch", "edit", "write"].includes(fact.tool)
+              ? "file"
+              : "part"
 
     const opens =
       fact.tool === "execute" || (setting === "hidden" && failed)
@@ -188,10 +185,7 @@ function placeFact(fact: Placeable, detail: TimelineDetail, timeline: TimelineKi
   }
 
   // A call stopped before the model finished writing it did nothing.
-  const shows =
-    fact.name !== "todowrite" &&
-    !(fact.stopped && !fact.called) &&
-    (fact.name === "question" ? settled : setting !== "hidden")
+  const shows = fact.name !== "todowrite" && !(fact.stopped && !fact.called) && setting !== "hidden"
 
   const group: PlaceGroup =
     category === "subagents"
@@ -200,17 +194,15 @@ function placeFact(fact: Placeable, detail: TimelineDetail, timeline: TimelineKi
         ? setting === "grouped" && !fact.failed
           ? "context"
           : "events"
-        : fact.name === "question" && !fact.failed
-          ? "part"
-          : setting === "grouped"
-            ? "context"
-            : fact.groupedRead
-              ? "read"
-              : fact.failed
-                ? "part"
-                : fact.mode === "edit"
-                  ? "file"
-                  : "part"
+        : setting === "grouped"
+          ? "context"
+          : fact.groupedRead
+            ? "read"
+            : fact.failed
+              ? "part"
+              : fact.mode === "edit"
+                ? "file"
+                : "part"
 
   // A file shows its name and changes, closed; a stopped call shows as one that ran, so it opens as one would.
   const opens =

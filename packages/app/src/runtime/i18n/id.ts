@@ -382,10 +382,6 @@ export const dict = {
   "session.messages.loading": "Memuat pesan…",
   "session.messages.jumpToLatest": "Lompat ke pesan terbaru",
 
-  "session.question.progress": "{{current}} dari {{total}} pertanyaan",
-  "session.question.minimize": "Minimalkan pertanyaan",
-  "session.question.restore": "Pulihkan pertanyaan",
-
   "session.new.project.new": "Proyek baru",
   "session.new.project.search": "Cari proyek",
   "session.new.project.add": "Tambah proyek",
@@ -1151,7 +1147,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Beberapa perubahan tidak tersimpan",
   "toast.storage.writeFailed.description":
     "Penyimpanan peramban penuh atau tidak tersedia, sehingga perubahan pengaturan dan tata letak dapat hilang saat Anda memuat ulang.",
-  "notification.question.title": "Pertanyaan memerlukan jawaban",
   "notification.elicitation.title": "Masukan diminta",
   "home.project.missing.title": "Folder proyek tidak ditemukan",
   "home.project.missing.description": "Folder untuk {{name}} sudah tidak ada.",
@@ -1248,7 +1243,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Subagen",
   "session.activity.section.shells": "Shell",
-  "session.question.title": "Pertanyaan",
   "session.elicitation.selectPlaceholder": "Pilih opsi",
   "session.websearch.unavailable": "Penyedia pencarian tersebut tidak lagi tersedia. Pilih yang lain.",
   "session.new.project.trigger.tooltip": "Pilih proyek",

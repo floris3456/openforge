@@ -257,7 +257,7 @@ export function monoToolText(value: string, mono: boolean): string {
   const index = result.lastIndexOf(separator)
   if (index === -1) return result
   const head = result.slice(0, index)
-  if (!head.includes(" completed") && head !== "patch" && !/^\d+ questions$/.test(head)) return result
+  if (!head.includes(" completed") && head !== "patch") return result
   return result.slice(0, index) + " - " + result.slice(index + separator.length)
 }
 

@@ -310,8 +310,6 @@ const ResearchAcrossSteps = {
   ),
 }
 
-const questions = { questions: [{ header: "Stability", question: "Keep it stable?", options: [] }] }
-
 const CompleteAgentWorkflow = {
   render: () => (
     <CurrentSessionTimelineLab
@@ -357,8 +355,6 @@ const CompleteAgentWorkflow = {
           },
         ),
         labTool("tool_family_todo", "todowrite", "completed", { todos: [{ content: "Hidden", status: "pending" }] }),
-        labTool("tool_family_question", "question", "completed", questions, { metadata: { answers: [["Yes"]] } }),
-        labTool("tool_family_question_returned", "question", "completed", questions, { metadata: { returned: true } }),
         labTool("tool_family_skill", "skill", "completed", { name: "stability" }),
         labTool("tool_family_custom", "custom_mcp_tool", "completed", { target: "timeline" }),
       ])}
@@ -392,15 +388,9 @@ const RecoverFromToolFailures = {
     return (
       <CurrentSessionTimelineLab
         title="Recover from failed work"
-        description="Commands, edits, searches, and delegated work explain their failures while dismissed questions stay recognizable."
+        description="Commands, edits, searches, and delegated work explain their failures."
         document={labDocument([
           ...names.map((name) => labTool(`tool_error_${name}`, name, "error", input(name))),
-          labTool("tool_error_question_dismissed", "question", "error", questions, {
-            error: "The user dismissed this question",
-          }),
-          labTool("tool_error_question_transport", "question", "error", questions, {
-            error: "Question transport failed",
-          }),
           labTool("tool_error_todo", "todowrite", "error", { todos: [] }, { error: "Hidden todo failure" }),
         ])}
         width="860px"
@@ -409,7 +399,7 @@ const RecoverFromToolFailures = {
   },
 }
 
-function FailedCommandAndQuestionLab() {
+function FailedCommandLab() {
   const [state, setState] = createStore({ failed: false })
 
   const document = createMemo(() =>
@@ -424,9 +414,6 @@ function FailedCommandAndQuestionLab() {
             error: "Command exited 1",
           },
         ),
-        labTool("tool_transition_question", "question", state.failed ? "error" : "running", questions, {
-          error: "The user dismissed this question",
-        }),
       ],
       !state.failed,
     ),
@@ -444,7 +431,7 @@ function FailedCommandAndQuestionLab() {
   )
 }
 
-const FailedCommandAndQuestion = { render: () => <FailedCommandAndQuestionLab /> }
+const FailedCommand = { render: () => <FailedCommandLab /> }
 
 const DelegatingAnAgent = {
   render: () => (
@@ -488,7 +475,7 @@ const researchScenarios = {
   skills: LoadingSpecializedSkills,
   steps: ResearchAcrossSteps,
   failures: RecoverFromToolFailures,
-  transition: FailedCommandAndQuestion,
+  transition: FailedCommand,
   delegation: DelegatingAnAgent,
   background: StartingBackgroundWork,
 }

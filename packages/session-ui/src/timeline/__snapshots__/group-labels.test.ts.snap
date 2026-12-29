@@ -38,9 +38,9 @@ exports[`group labels the current timeline names a group by the tools it used 1`
     "after": "",
     "before": "Used",
     "between": "",
-    "count": 6,
-    "text": "Used 6 Questions, Browser, custom_tool, Shell, Read",
-    "title": "Questions, Browser, custom_tool, Shell, Read",
+    "count": 5,
+    "text": "Used 5 Browser, custom_tool, Shell, Read",
+    "title": "Browser, custom_tool, Shell, Read",
   },
   "one edit": {
     "after": "",

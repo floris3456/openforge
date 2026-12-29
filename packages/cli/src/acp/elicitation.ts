@@ -16,9 +16,8 @@ export type AskedForm = Omit<Form.Info, "id"> & { readonly id: string }
 type InputField = Exclude<Form.Field, Form.ExternalField>
 type SelectField = Form.StringField | Form.MultiselectField
 
-const QuestionKind = "question"
 // Form mode must not collect secrets; elicit only flows known to be credential-free.
-const ElicitedKind = Schema.Struct({ kind: Schema.Literals([QuestionKind, "websearch.provider"]) })
+const ElicitedKind = Schema.Struct({ kind: Schema.Literal("websearch.provider") })
 const Credential = /password|passphrase|secret|token|api[_ -]?key|credential|private[_ -]?key/i
 const ToolSource = Schema.Struct({ tool: Schema.Struct({ id: Schema.String }) })
 
@@ -32,11 +31,8 @@ type Input = {
   readonly toolCallSent: boolean
 }
 
-export const UnshownQuestionMessage =
-  "The question couldn't be shown to the user in this client. Continue without an answer: make reasonable assumptions and state them, or ask the user in your reply if you can't proceed."
-
-function cancel(client: OpenCodeClient, form: Form.Info, message?: string) {
-  return client.session.form.cancel({ sessionID: form.sessionID, formID: form.id, message }).pipe(
+function cancel(client: OpenCodeClient, form: Form.Info) {
+  return client.session.form.cancel({ sessionID: form.sessionID, formID: form.id }).pipe(
     Effect.catchTag(["FormAlreadySettledError", "FormNotFoundError"], () => Effect.void),
     Effect.catch(() =>
       ACPClient.decodeSessionID(form.sessionID).pipe(
@@ -65,11 +61,8 @@ export function requestedSchema(form: AskedForm, capabilities: Capabilities): El
   }
 }
 
-// The question tool returns the message to the model, so the turn continues instead of ending as interrupted.
 export function cancelUnshown(client: OpenCodeClient, form: Form.Info) {
-  return cancel(client, form, form.metadata?.kind === QuestionKind ? UnshownQuestionMessage : undefined).pipe(
-    Effect.uninterruptible,
-  )
+  return cancel(client, form).pipe(Effect.uninterruptible)
 }
 
 function answer(form: AskedForm, response: CreateElicitationResponse): Form.Answer | undefined {

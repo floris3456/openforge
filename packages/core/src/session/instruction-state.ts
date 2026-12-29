@@ -87,6 +87,18 @@ export const prepare = Effect.fn("InstructionState.prepare")(function* (
   yield* commit(db, bus, instructions, yield* observe(db, instructions, sessionID))
 })
 
+/** openforge: a source's value as the chat was last told it; "removed" where it was taken back, undefined where never. */
+export const told = Effect.fn("InstructionState.told")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  key: Instructions.Key,
+) {
+  const state = yield* row(db, sessionID)
+  const hash = state?.current_values[key] ?? state?.initial_values[key]
+  if (hash === undefined || hash === "removed") return hash
+  return requireBlob(yield* loadBlobs(db, [hash]), hash)
+})
+
 /**
  * openforge: `prepare` at a cold point, where the chat's start is recorded anew (`SessionPromptStart.Point`). The
  * instructions as they are now become its baseline, as a completed compaction makes them, so this step's system prompt

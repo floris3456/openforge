@@ -745,7 +745,6 @@ export const dict = {
   "error.chain.configInvalidWithMessage": "Config file at {{path}} is invalid: {{message}}",
 
   "notification.permission.title": "Permission required",
-  "notification.question.title": "Question requires an answer",
   "notification.elicitation.title": "Input requested",
 
   "notification.session.responseReady.title": "Response ready",
@@ -910,14 +909,6 @@ export const dict = {
   "session.activity.section.subagents": "Subagents",
   "session.activity.section.shells": "Shells",
 
-  "session.question.progress": "{{current}} of {{total}} questions",
-  "session.question.title": "Question",
-  "session.question.number": "Question {{number}}",
-  "session.question.problem.required": "Answer this question to continue",
-  "session.question.problem.min.one": "Choose at least {{count}} answer",
-  "session.question.problem.min.other": "Choose at least {{count}} answers",
-  "session.question.problem.max.one": "Choose at most {{count}} answer",
-  "session.question.problem.max.other": "Choose at most {{count}} answers",
   "session.elicitation.selectPlaceholder": "Select an option",
   "session.websearch.title": "Third-party web search",
   "session.websearch.description": "Select the search provider agents use to search the web",
@@ -930,8 +921,6 @@ export const dict = {
   "session.websearch.failed": "Could not save your choice. Please try again.",
   "session.websearch.unavailable": "That search provider is no longer available. Choose another.",
   "session.websearch.retry": "Retry",
-  "session.question.minimize": "Minimize question",
-  "session.question.restore": "Restore question",
 
   "session.new.project.new": "New project",
   "session.new.project.search": "Search projects",
@@ -1121,8 +1110,6 @@ export const dict = {
   "settings.experimental.row.modelPresets.title": "Model favorites",
   "settings.experimental.row.modelPresets.description":
     "Switch model, effort and speed from one menu of favorites, grouped by who you pay",
-  "settings.experimental.row.questionComposer.title": "New question UI",
-  "settings.experimental.row.questionComposer.description": "Answer with a click, a number key or by typing",
   "settings.experimental.row.mcpApps.title": "MCP Apps",
   "settings.experimental.row.mcpApps.description":
     "Show the interactive views MCP servers attach to their tools. Changing it reloads this computer's server.",
@@ -1612,9 +1599,6 @@ export const dict = {
     "Choose whether to queue follow-ups or steer the current turn. Use {{keybind}} to switch.",
   "settings.general.row.followUpBehavior.queue": "Queue",
   "settings.general.row.followUpBehavior.steer": "Steer",
-  "settings.general.row.questionSubmitKey.title": "Submit question answers with",
-  "settings.general.row.questionSubmitKey.description":
-    "The key that moves to the next question or submits. {{keybind}} selects an answer or starts a new line in your own answer.",
   "settings.general.row.pinchZoom.title": "Pinch to zoom",
   "settings.general.row.pinchZoom.description": "Allow trackpad pinch and Ctrl-scroll gestures to zoom",
   "settings.general.row.spellcheck.title": "Spellcheck",

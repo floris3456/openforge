@@ -38,7 +38,7 @@ afterAll(() => {
 // On the store thread a step answers its repeated reads once, while nothing they read from was written since
 // (`StepReads`, the lead's ruling of 20 Dec 2026 that replaced the "exact reads only" of 18 Dec): a write clears it at
 // once, and nothing carries from one step to the next.
-const TURN_STATEMENTS = 113
+const TURN_STATEMENTS = 112
 // On CLIProxyPacer's route, whose steps read more: a statement added there alone passed unnoticed in 0.0.161 (task
 // 7vj4w2mryg37). When this fails, a change added a statement to every turn on that route: take what it reads from what
 // the step has loaded already, or join it to a read the step makes. Raise the number only when neither works, with the
@@ -49,9 +49,9 @@ const TURN_STATEMENTS = 113
 const PACER_TURN_STATEMENTS = 115
 // On the store thread (a store file), the statements sent to it, each one hop and back: a transaction's BEGIN goes with
 // its first statement, and a step's repeated reads go once, so it takes fewer than TURN_STATEMENTS.
-const TURN_ROUND_TRIPS = 53
+const TURN_ROUND_TRIPS = 52
 // A turn that calls a tool and then answers: two steps.
-const TOOL_TURN_ROUND_TRIPS = 88
+const TOOL_TURN_ROUND_TRIPS = 86
 
 /** A model that streams a few words and stops, as an OpenAI-compatible server does. */
 const fakeModel = Effect.acquireRelease(

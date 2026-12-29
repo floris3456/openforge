@@ -12,7 +12,7 @@ import { PluginHooks } from "../plugin/hooks.js"
 import { Session } from "../session.js"
 import { PushSender } from "./sender.js"
 
-// The tool call a question form was asked from, as the question tool records it.
+// The tool call a form was asked from, as the asking tool records it.
 const Tool = Schema.Struct({ messageID: Schema.String, id: Schema.String })
 
 type HookableNotification = PushSender.Notification & { readonly type: PushSend["type"] }

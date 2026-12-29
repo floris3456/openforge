@@ -108,7 +108,6 @@ export const dict: Record<Keys, string> = {
   "ui.sessionTurn.status.gatheringThoughts": "Samler tanker",
   "ui.sessionTurn.status.consideringNextSteps": "Vurderer neste trinn",
 
-  "ui.messagePart.questions.dismissed": "Spørsmål avvist",
   "ui.messagePart.compaction": "Sesjon komprimert",
   "ui.messagePart.context.read.one": "{{count}} lest",
   "ui.messagePart.context.read.other": "{{count}} lest",
@@ -166,15 +165,11 @@ export const dict: Record<Keys, string> = {
   "ui.tool.websearch.provider": "{{provider}} Nettsøk",
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "Patch",
-  "ui.tool.questions": "Spørsmål",
-  "ui.tool.questions.numbered": "Spørsmål {{number}}",
   "ui.tool.agent": "{{type}}-agent",
   "ui.tool.agent.default": "Agent",
 
   "ui.common.file.one": "fil",
   "ui.common.file.other": "filer",
-  "ui.common.question.one": "spørsmål",
-  "ui.common.question.other": "spørsmål",
 
   "ui.common.add": "Legg til",
   "ui.common.back": "Tilbake",
@@ -210,11 +205,7 @@ export const dict: Record<Keys, string> = {
   "ui.patch.action.moved": "Flyttet",
   "ui.patch.action.patched": "Oppdatert",
 
-  "ui.question.subtitle.answered": "{{count}} besvart",
-  "ui.question.answer.none": "(ingen svar)",
-  "ui.question.review.notAnswered": "(ikke besvart)",
-  "ui.question.multiHint": "Velg alle som gjelder",
-  "ui.question.custom.placeholder": "Skriv svaret ditt…",
+  "ui.form.custom.placeholder": "Skriv svaret ditt…",
 
   "ui.fileSearch.placeholder": "Finn",
   "ui.fileSearch.previousMatch": "Forrige treff",
@@ -427,7 +418,4 @@ export const dict: Record<Keys, string> = {
   "ui.sources.openFailed": "Kunne ikke åpne siden",
   "ui.sessionTimeline.notice.variantSwitched": "Byttet variant til {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "Byttet variant til Standard",
-  "ui.question.singleHint": "Velg ett svar",
-  "ui.question.classic.multiHint": "Velg alle svar som passer",
-  "ui.question.custom.answerPlaceholder": "Skriv ditt eget svar …",
 }

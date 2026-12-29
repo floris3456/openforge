@@ -4,17 +4,14 @@ import { expect, test } from "../../lab/playwright/test"
 test("renders every admitted tool family and hides timeline-only exclusions", async ({ mount }) => {
   const timeline = await mount("current-session-research-agents--agent-research", { args: { scenario: "workflow" } })
 
-  const first = timeline.locator(
-    '[data-timeline-part-ids="tool_family_read,tool_family_glob,tool_family_grep,tool_family_list,tool_family_webfetch,tool_family_websearch,tool_family_subagent,tool_family_shell,tool_family_edit,tool_family_write,tool_family_write_extra,tool_family_patch"]',
+  const tools = timeline.locator(
+    '[data-timeline-part-ids="tool_family_read,tool_family_glob,tool_family_grep,tool_family_list,tool_family_webfetch,tool_family_websearch,tool_family_subagent,tool_family_shell,tool_family_edit,tool_family_write,tool_family_write_extra,tool_family_patch,tool_family_skill,tool_family_custom"]',
   )
 
-  const second = timeline.locator('[data-timeline-part-ids="tool_family_skill,tool_family_custom"]')
-  await expect(first).toBeVisible()
-  await expect(second).toBeVisible()
-  await first.getByRole("button").click()
-  await second.getByRole("button").click()
+  await expect(tools).toBeVisible()
+  await tools.getByRole("button").click()
 
-  for (const id of ["webfetch", "websearch", "subagent", "shell", "question", "skill", "custom"]) {
+  for (const id of ["webfetch", "websearch", "subagent", "shell", "skill", "custom"]) {
     await expect(timeline.locator(`[data-timeline-part-id="tool_family_${id}"]`), id).toBeVisible()
   }
 
@@ -38,10 +35,7 @@ test("renders every tool error outcome without leaking hidden tools", async ({ m
   const group = timeline.locator(`[data-timeline-part-ids="${names.map((name) => `tool_error_${name}`).join(",")}"]`)
   await expect(group.getByRole("button")).toHaveAccessibleName(/^Used 9 /)
   await group.getByRole("button").click()
-  await expect(timeline.locator('[data-kind="tool-error-card"]')).toHaveCount(names.length + 1)
-  const dismissed = timeline.locator('[data-timeline-part-id="tool_error_question_dismissed"]')
-  await expect(dismissed.getByText(/dismissed/i)).toBeVisible()
-  await expect(dismissed).toContainText(/dismissed/i)
+  await expect(timeline.locator('[data-kind="tool-error-card"]')).toHaveCount(names.length)
   await expect(timeline.locator('[data-timeline-part-id="tool_error_todo"]')).toHaveCount(0)
 
   for (const name of names) await expect(timeline.locator(`[data-timeline-part-id="tool_error_${name}"]`)).toBeVisible()
@@ -71,16 +65,13 @@ test("lists a failed execute's calls and keeps its error under the failed call",
 })
 
 // Moved from packages/app/e2e/regression/session-timeline-tool-projection.spec.ts
-test("transitions shell and question through running error outcomes", async ({ mount }) => {
+test("transitions a shell through running to its error outcome", async ({ mount }) => {
   const timeline = await mount("current-session-research-agents--agent-research", { args: { scenario: "transition" } })
   const shell = timeline.locator('[data-timeline-part-id="tool_transition_shell"]')
-  const question = timeline.locator('[data-timeline-part-id="tool_transition_question"]')
   await expect(shell).toBeVisible()
-  await expect(question).toHaveCount(0)
   await timeline.getByRole("button", { name: "Fail running tools" }).click()
   await expect(shell.locator('[data-kind="tool-error-card"]')).toBeVisible()
   await expect(shell).toContainText("Command exited 1")
-  await expect(question).toContainText(/dismissed/i)
 })
 
 // Moved from packages/app/e2e/regression/session-timeline-tool-projection.spec.ts

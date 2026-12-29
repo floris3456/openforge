@@ -51,7 +51,6 @@ describe("a short link that is only written or quoted", () => {
     expect(note("edit", { path: "a.ts", oldString: one, newString: two })).toBeUndefined()
     expect(note("patch", { patchText: `+const link = "${one}"` })).toBeUndefined()
     expect(note("grep", { pattern: one })).toBeUndefined()
-    expect(note("question", { questions: [{ question: `Is ${one} right?` }] })).toBeUndefined()
     expect(note("subagent", { prompt: `Look into ${one}` })).toBeUndefined()
   })
 

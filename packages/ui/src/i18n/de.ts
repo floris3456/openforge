@@ -133,7 +133,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "Gedanken werden gesammelt",
   "ui.sessionTurn.status.consideringNextSteps": "Nächste Schritte werden erwogen",
 
-  "ui.messagePart.questions.dismissed": "Fragen verworfen",
   "ui.messagePart.compaction": "Sitzung komprimiert",
   "ui.messagePart.context.read.one": "{{count}} Lesevorgang",
   "ui.messagePart.context.read.other": "{{count}} Lesevorgänge",
@@ -172,15 +171,11 @@ export const dict = {
   "ui.tool.websearch.provider": "{{provider}} Web-Suche",
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "Patch",
-  "ui.tool.questions": "Fragen",
-  "ui.tool.questions.numbered": "Fragen {{number}}",
   "ui.tool.agent": "{{type}}-Agent",
   "ui.tool.agent.default": "Agent",
 
   "ui.common.file.one": "Datei",
   "ui.common.file.other": "Dateien",
-  "ui.common.question.one": "Frage",
-  "ui.common.question.other": "Fragen",
 
   "ui.common.add": "Hinzufügen",
   "ui.common.clear": "Leeren",
@@ -216,11 +211,7 @@ export const dict = {
   "ui.patch.action.moved": "Verschoben",
   "ui.patch.action.patched": "Gepatched",
 
-  "ui.question.subtitle.answered": "{{count}} beantwortet",
-  "ui.question.answer.none": "(keine Antwort)",
-  "ui.question.review.notAnswered": "(nicht beantwortet)",
-  "ui.question.multiHint": "Alle zutreffenden auswählen",
-  "ui.question.custom.placeholder": "Eigene Antwort eingeben…",
+  "ui.form.custom.placeholder": "Eigene Antwort eingeben…",
 
   "ui.fileSearch.placeholder": "Suchen",
   "ui.fileSearch.previousMatch": "Vorheriges Ergebnis",
@@ -428,7 +419,4 @@ export const dict = {
   "ui.sources.openFailed": "Seite konnte nicht geöffnet werden",
   "ui.sessionTimeline.notice.variantSwitched": "Variante zu {{variant}} gewechselt",
   "ui.sessionTimeline.notice.variantDefault": "Variante zu Standard gewechselt",
-  "ui.question.singleHint": "Wählen Sie eine Antwort",
-  "ui.question.classic.multiHint": "Wählen Sie alle zutreffenden Antworten",
-  "ui.question.custom.answerPlaceholder": "Eigene Antwort eingeben…",
 } satisfies Partial<Record<Keys, string>>

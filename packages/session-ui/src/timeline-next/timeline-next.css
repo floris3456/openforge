@@ -529,22 +529,6 @@
     }
   }
 
-  /* Answers are spaced by the row gaps and trimmed to their text, as the agent's text is. */
-  [data-component="question-answers"] {
-    gap: var(--timeline-gap-s);
-    padding: 0;
-    line-height: var(--line-height-base);
-
-    [data-slot="question-answer-item"] {
-      gap: 4px;
-    }
-
-    [data-slot="question-text"],
-    [data-slot="answer-text"] {
-      text-box: trim-both text;
-    }
-  }
-
   /* A row's action is as tall as its line, so its button never makes the row taller. It sits at the top, on the line
      of text, because an open header also holds the gap below it. */
   [data-slot="basic-tool-action"] {

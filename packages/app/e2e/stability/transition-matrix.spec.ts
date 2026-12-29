@@ -66,50 +66,6 @@ test("streams text through growth, canonical replacement, and completion", async
   )
 })
 
-test("inserts a completed question between stable rows", async ({ page }, testInfo) => {
-  const firstID = "prt_question_01_first"
-  const questionID = "prt_question_02_hidden"
-  const lastID = "prt_question_03_last"
-  const input = { questions: [{ header: "Choice", question: "Keep stable?", options: [] }] }
-
-  const timeline = await setupTimeline(page, {
-    messages: [
-      userMessage(),
-      assistantMessage(
-        [
-          textPart(firstID, "Before question"),
-          toolPart(questionID, "question", "running", input),
-          textPart(lastID, "After question"),
-        ],
-        { completed: false },
-      ),
-    ],
-    cpuRate: 4,
-  })
-
-  await expect(page.locator(`[data-timeline-part-id="${renderedPartID(questionID)}"]`)).toHaveCount(0)
-
-  const regions = defineVisualRegions({
-    first: {
-      selector: `[data-timeline-part-id="${renderedPartID(firstID)}"]`,
-      closest: '[data-timeline-row="AssistantPart"]',
-    },
-    last: {
-      selector: `[data-timeline-part-id="${renderedPartID(lastID)}"]`,
-      closest: '[data-timeline-row="AssistantPart"]',
-    },
-  })
-
-  await startVisualProbe(page, regions)
-  await timeline.send(
-    partUpdated(toolPart(questionID, "question", "completed", input, { metadata: { answers: [["Yes"]] } })),
-    600,
-  )
-  await expect(page.locator(`[data-timeline-part-id="${renderedPartID(questionID)}"]`)).toBeVisible()
-  const trace = await stopVisualProbe<keyof typeof regions>(page)
-  await reportVisualStability(testInfo, "question-insert", trace, stablePairPlan(regions, 0))
-})
-
 test("replaces thinking with an assistant error without a blank turn", async ({ page }, testInfo) => {
   const assistant = assistantMessage([], { completed: false })
   const timeline = await setupTimeline(page, { messages: [userMessage(), assistant], cpuRate: 4 })

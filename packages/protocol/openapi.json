@@ -290,7 +290,7 @@
             }
           }
         },
-        "description": "Shut down and rebuild every loaded location. Pending permissions and forms are cancelled, except questions a session left open after their call returned, which are shown again with the same ID; running sessions continue with fresh services at the next step boundary. Emits location.shutdown for client recovery and responds once all replacement builds settle.",
+        "description": "Shut down and rebuild every loaded location. Pending permissions and forms are cancelled; running sessions continue with fresh services at the next step boundary. Emits location.shutdown for client recovery and responds once all replacement builds settle.",
         "summary": "Reload configuration"
       }
     },
@@ -24565,7 +24565,7 @@
             }
           }
         },
-        "description": "Retrieve the pending forms of sessions in every location the service holds now, its sessions' own instances included, in one list; a location's own forms (session `global`) are not in it. Builds no location: a stored open question is shown again where its session is, which holds that location. Experimental: may change without compatibility guarantees.",
+        "description": "Retrieve the pending forms of sessions in every location the service holds now, its sessions' own instances included, in one list; a location's own forms (session `global`) are not in it. Builds no location: a form waits only in one the service holds. Experimental: may change without compatibility guarantees.",
         "summary": "List pending forms of every location"
       }
     },
@@ -31655,19 +31655,6 @@
                     "maximum": 9007199254740991
                   }
                 ]
-              }
-            },
-            "additionalProperties": false
-          },
-          "question": {
-            "type": "object",
-            "properties": {
-              "wait": {
-                "type": "string",
-                "enum": ["background", "always"]
-              },
-              "main_chats": {
-                "type": "boolean"
               }
             },
             "additionalProperties": false

@@ -31,7 +31,6 @@ type NotificationTabs = Pick<ReturnType<typeof useTabs>, "addSessionTab" | "reme
 
 const requestTitles = {
   permission: "notification.permission.title",
-  question: "notification.question.title",
   "mcp-elicitation": "notification.elicitation.title",
   "websearch.provider": "notification.permission.title",
 } as const
@@ -416,7 +415,7 @@ export function createServerNotificationState(input: {
 
     if (!sessionIDHasOpenTab(tabs.store, input.key, target)) return
 
-    const category = kind === "question" || kind === "mcp-elicitation" ? "questions" : "permissions"
+    const category = kind === "mcp-elicitation" ? "questions" : "permissions"
 
     const pending = () => {
       if (disposed.value || input.muted(sessionID) || input.muted(input.data.session.root(sessionID))) return false
@@ -478,7 +477,7 @@ export function createServerNotificationState(input: {
     if (event.type === "form.created") {
       const kind = event.data.form.metadata?.kind
 
-      if (kind === "question" || kind === "mcp-elicitation" || kind === "websearch.provider") {
+      if (kind === "mcp-elicitation" || kind === "websearch.provider") {
         void handleRequest(kind, event.data.form.sessionID, event.data.form.id)
       }
 

@@ -234,21 +234,11 @@ type ToolTodoSnapshot = {
   items: Todo[]
 }
 
-type ToolQuestionSnapshot = {
-  kind: "question"
-  items: Array<{
-    question: string
-    answer: string
-  }>
-  tail: string
-}
-
 export type ToolSnapshot =
   | ToolCodeSnapshot
   | ToolDiffSnapshot
   | ToolTaskSnapshot
   | ToolTodoSnapshot
-  | ToolQuestionSnapshot
 
 type MiniToolState =
   | {

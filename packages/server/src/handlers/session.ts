@@ -856,8 +856,8 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.form.reply",
         Effect.fnUntraced(function* (ctx) {
-          // Ownership is checked by the reply itself, which also takes the answer to a question asked before a
-          // restart whose tool has not asked it again yet, as an answer resent through a release switch is.
+          // Ownership is checked by the reply itself, which also takes the answer to a question an older
+          // release left stored, as an answer resent through a release switch is.
           const form = yield* Form.Service
           yield* form
             .reply({ id: ctx.params.formID, answer: ctx.payload.answer, sessionID: ctx.params.sessionID })
@@ -876,8 +876,8 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.form.cancel",
         Effect.fnUntraced(function* (ctx) {
-          // As with a reply, the cancel checks ownership itself and also takes the dismissal of a question asked
-          // before a restart whose tool has not asked it again yet.
+          // As with a reply, the cancel checks ownership itself and also takes the dismissal of a question
+          // an older release left stored.
           const form = yield* Form.Service
           yield* form.cancel(ctx.params.formID, { message: ctx.query.message, sessionID: ctx.params.sessionID }).pipe(
             Effect.catchTags({

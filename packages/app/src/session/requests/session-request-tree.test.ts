@@ -17,12 +17,12 @@ const permission = (id: string, sessionID: string) =>
   }) as PermissionRequest
 
 // SAFETY: the request tree reads only a form's id, sessionID, and metadata kind.
-const question = (id: string, sessionID: string) =>
+const form = (id: string, sessionID: string) =>
   ({
     id,
     sessionID,
-    title: "Questions",
-    metadata: { kind: "question" },
+    title: "release is requesting input",
+    metadata: { kind: "mcp-elicitation" },
     fields: [{ key: "q0", type: "string" }],
   }) as FormInfo
 
@@ -50,7 +50,7 @@ const tree = [
 ]
 
 const search = (id: string, sessionID: string) => ({
-  ...question(id, sessionID),
+  ...form(id, sessionID),
   metadata: { kind: "websearch.provider" },
 })
 
@@ -111,31 +111,23 @@ describe("sessionPermissionRequest", () => {
 describe("sessionFormRequest", () => {
   test.each([
     [
-      "prefers the current session question",
-      { root: [question("q-root", "root")], child: [question("q-child", "child")] },
+      "prefers the current session form",
+      { root: [form("q-root", "root")], child: [form("q-child", "child")] },
       "q-root",
     ],
-    ["returns a nested child question", { grand: [question("q-grand", "grand")] }, "q-grand"],
-    [
-      "skips unsupported forms",
-      { root: [{ ...question("form", "root"), metadata: { kind: "integration" } }] },
-      undefined,
-    ],
+    ["returns a nested child form", { grand: [form("q-grand", "grand")] }, "q-grand"],
+    ["skips unsupported forms", { root: [{ ...form("form", "root"), metadata: { kind: "integration" } }] }, undefined],
     ["finds web search consent in a nested child session", { child: [search("search", "child")] }, "search"],
     [
       "finds an MCP elicitation in the current session",
-      { root: [{ ...question("mcp", "root"), metadata: { kind: "mcp-elicitation", server: "release" } }] },
+      { root: [{ ...form("mcp", "root"), metadata: { kind: "mcp-elicitation", server: "release" } }] },
       "mcp",
     ],
+    ["keeps web search ahead of a later form", { root: [search("search", "root"), form("q", "root")] }, "search"],
+    ["keeps a form ahead of a later web search", { root: [form("q", "root"), search("search", "root")] }, "q"],
     [
-      "keeps web search ahead of a later question",
-      { root: [search("search", "root"), question("q", "root")] },
-      "search",
-    ],
-    ["keeps a question ahead of a later web search", { root: [question("q", "root"), search("search", "root")] }, "q"],
-    [
-      "keeps the current session ahead of a child question",
-      { root: [search("search", "root")], child: [question("q", "child")] },
+      "keeps the current session ahead of a child form",
+      { root: [search("search", "root")], child: [form("q", "child")] },
       "search",
     ],
   ])("%s", (_name, forms, id) => {

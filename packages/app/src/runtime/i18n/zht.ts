@@ -364,8 +364,6 @@ export const dict = {
   "session.messages.loading": "正在載入訊息…",
 
   "session.messages.jumpToLatest": "跳到最新",
-  "session.question.minimize": "最小化問題",
-  "session.question.restore": "還原問題",
 
   "session.new.project.new": "新專案",
   "session.new.project.search": "搜尋專案",
@@ -571,7 +569,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "已從環境變數連線",
 
   "dialog.server.add.passwordPlaceholder": "密碼",
-  "session.question.progress": "{{current}}/{{total}} 個問題",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "檔案總管",
   "session.header.reveal.finder": "在 Finder 中顯示",
@@ -1095,7 +1092,6 @@ export const dict = {
   "toast.session.import.pending": "正在匯入工作階段…",
   "toast.storage.writeFailed.title": "部分變更未儲存",
   "toast.storage.writeFailed.description": "瀏覽器儲存空間已滿或無法使用，重新載入後設定和版面配置的變更可能會遺失。",
-  "notification.question.title": "有問題需要回答",
   "notification.elicitation.title": "需要輸入",
   "home.project.missing.title": "找不到專案資料夾",
   "home.project.missing.description": "{{name}} 的資料夾已不存在。",
@@ -1188,7 +1184,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "子代理程式",
   "session.activity.section.shells": "Shell",
-  "session.question.title": "問題",
   "session.elicitation.selectPlaceholder": "選取一個選項",
   "session.websearch.unavailable": "該搜尋提供者已無法使用。請選擇其他提供者。",
   "session.new.project.trigger.tooltip": "選擇專案",

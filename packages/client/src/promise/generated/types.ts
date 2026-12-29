@@ -3745,7 +3745,6 @@ export type ConfigEntry =
           keep?: { tokens?: number }
           buffer?: ConfigCompactionPercent | number
         }
-        question?: { wait?: "background" | "always"; main_chats?: boolean }
         running_work?: { max_items?: number; command_characters?: number }
         skills?: Array<string>
         commands?: {

@@ -46,7 +46,6 @@ const toolDisplays = new Set([
   "execute",
   "patch",
   "todowrite",
-  "question",
   "skill",
   ...WEB_TOOLS,
 ])

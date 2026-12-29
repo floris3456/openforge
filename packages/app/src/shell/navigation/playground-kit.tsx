@@ -356,7 +356,7 @@ export function playgroundFetch(fixtures: Fixture[], colors: ProjectColors): typ
                   id: `frm_${record.fixture.id}`,
                   sessionID: record.info.id,
                   title: "Which port should the dev server use?",
-                  metadata: { kind: "question" },
+                  metadata: { kind: "mcp-elicitation" },
                   fields: [{ key: "port", type: "string" }],
                 },
               ]

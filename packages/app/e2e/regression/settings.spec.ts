@@ -241,7 +241,7 @@ test("request events use real Questions settings without disabling Permissions a
   await expect(questions).toBeChecked()
 
   const event = (
-    kind: "question" | "mcp-elicitation" | "websearch.provider" | "permission",
+    kind: "mcp-elicitation" | "websearch.provider" | "permission",
     index: number,
   ): OpenCodeEvent => {
     const base = {
@@ -278,10 +278,10 @@ test("request events use real Questions settings without disabling Permissions a
     }
   }
 
-  await transport.send(event("question", 1))
+  await transport.send(event("mcp-elicitation", 1))
   await expect
     .poll(() => recorded.notifications)
-    .toEqual([{ title: "Question requires an answer", body: "Request notifications" }])
+    .toEqual([{ title: "Input requested", body: "Request notifications" }])
   await expect.poll(() => recorded.sounds).toEqual([expect.stringContaining("alert-02")])
 
   await settings.locator('[data-action="settings-sounds-questions"]').click()
@@ -292,14 +292,14 @@ test("request events use real Questions settings without disabling Permissions a
   await transport.send(event("mcp-elicitation", 2))
   await expect
     .poll(() => recorded.notifications.map((item) => item.title))
-    .toEqual(["Question requires an answer", "Input requested"])
+    .toEqual(["Input requested", "Input requested"])
 
   await questions.locator("..").locator('[data-slot="switch-control"]').click()
   await expect(questions).not.toBeChecked()
-  await transport.burst([event("question", 3), event("permission", 4), event("websearch.provider", 5)])
+  await transport.burst([event("mcp-elicitation", 3), event("permission", 4), event("websearch.provider", 5)])
   await expect
     .poll(() => recorded.notifications.map((item) => item.title))
-    .toEqual(["Question requires an answer", "Input requested", "Permission required", "Permission required"])
+    .toEqual(["Input requested", "Input requested", "Permission required", "Permission required"])
   await expect
     .poll(() => recorded.sounds)
     .toEqual([...previews, expect.stringContaining("alert-01"), expect.stringContaining("alert-01")])

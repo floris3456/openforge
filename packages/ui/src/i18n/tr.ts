@@ -97,7 +97,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "Düşünceler toplanıyor",
   "ui.sessionTurn.status.consideringNextSteps": "Sonraki adımlar değerlendiriliyor",
 
-  "ui.messagePart.questions.dismissed": "Sorular kapatıldı",
   "ui.messagePart.compaction": "Oturum sıkıştırıldı",
   "ui.messagePart.context.read.one": "{{count}} okuma",
   "ui.messagePart.context.read.other": "{{count}} okuma",
@@ -160,16 +159,12 @@ export const dict = {
   "ui.tool.shell": "Kabuk",
   "ui.tool.shell.writingCommand": "Komut yazılıyor...",
   "ui.tool.patch": "Yama",
-  "ui.tool.questions": "Sorular",
-  "ui.tool.questions.numbered": "Sorular {{number}}",
   "ui.tool.agent": "{{type}} ajanı",
   "ui.tool.agent.default": "Ajan",
   "ui.tool.agent.delegating": "Ajan görevlendiriliyor...",
 
   "ui.common.file.one": "dosya",
   "ui.common.file.other": "dosya",
-  "ui.common.question.one": "soru",
-  "ui.common.question.other": "soru",
 
   "ui.common.add": "Ekle",
   "ui.common.clear": "Temizle",
@@ -215,11 +210,7 @@ export const dict = {
   "ui.patch.action.moved": "Taşındı",
   "ui.patch.action.patched": "Yamalandı",
 
-  "ui.question.subtitle.answered": "{{count}} yanıtlandı",
-  "ui.question.answer.none": "(yanıt yok)",
-  "ui.question.review.notAnswered": "(yanıtlanmadı)",
-  "ui.question.multiHint": "Uygun olan tüm yanıtları seçin",
-  "ui.question.custom.placeholder": "Yanıtınızı yazın…",
+  "ui.form.custom.placeholder": "Yanıtınızı yazın…",
 
   "ui.fileSearch.placeholder": "Bul",
   "ui.fileSearch.previousMatch": "Önceki eşleşme",
@@ -426,7 +417,4 @@ export const dict = {
   "ui.sources.openFailed": "Sayfa açılamadı",
   "ui.sessionTimeline.notice.variantSwitched": "Varyant {{variant}} olarak değiştirildi",
   "ui.sessionTimeline.notice.variantDefault": "Varyant Varsayılan olarak değiştirildi",
-  "ui.question.singleHint": "Bir yanıt seçin",
-  "ui.question.classic.multiHint": "Uygun olan tüm yanıtları seçin",
-  "ui.question.custom.answerPlaceholder": "Kendi yanıtınızı yazın…",
 } satisfies Partial<Record<Keys, string>>

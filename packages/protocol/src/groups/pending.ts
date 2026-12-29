@@ -33,7 +33,7 @@ export const PendingEndpoints = [
     annotations(
       "form.list",
       "List pending forms of every location",
-      "Retrieve the pending forms of sessions in every location the service holds now, its sessions' own instances included, in one list; a location's own forms (session `global`) are not in it. Builds no location: a stored open question is shown again where its session is, which holds that location.",
+      "Retrieve the pending forms of sessions in every location the service holds now, its sessions' own instances included, in one list; a location's own forms (session `global`) are not in it. Builds no location: a form waits only in one the service holds.",
     ),
   ),
 ] as const

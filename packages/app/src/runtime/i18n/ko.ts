@@ -405,7 +405,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "환경 변수에서 연결됨",
 
   "dialog.server.add.passwordPlaceholder": "비밀번호",
-  "session.question.progress": "질문 {{current}}/{{total}}",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "파일 탐색기",
   "session.header.reveal.finder": "Finder에서 보기",
@@ -467,8 +466,6 @@ export const dict = {
   "session.error.notFound": "이 세션을 찾을 수 없습니다",
   "session.error.notFound.description": "이 탭은 이 서버에 더 이상 존재하지 않는 세션을 가리킵니다.",
   "session.error.notFound.closeTab": "탭 닫기",
-  "session.question.minimize": "질문 최소화",
-  "session.question.restore": "질문 복원",
   "session.new.project.new": "새 프로젝트",
   "session.new.project.search": "프로젝트 검색",
   "session.new.project.add": "프로젝트 추가",
@@ -1080,7 +1077,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "일부 변경 사항이 저장되지 않고 있습니다",
   "toast.storage.writeFailed.description":
     "브라우저 저장소가 가득 찼거나 사용할 수 없어 새로 고치면 설정과 레이아웃 변경 사항이 사라질 수 있습니다.",
-  "notification.question.title": "답변이 필요한 질문",
   "notification.elicitation.title": "입력 요청됨",
   "home.project.missing.title": "프로젝트 폴더를 찾을 수 없음",
   "home.project.missing.description": "{{name}}의 폴더가 더 이상 존재하지 않습니다.",
@@ -1178,7 +1174,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "서브에이전트",
   "session.activity.section.shells": "Shell",
-  "session.question.title": "질문",
   "session.elicitation.selectPlaceholder": "옵션 선택",
   "session.websearch.unavailable": "해당 검색 프로바이더를 더 이상 사용할 수 없습니다. 다른 프로바이더를 선택하세요.",
   "session.new.project.trigger.tooltip": "프로젝트 선택",

@@ -1936,28 +1936,6 @@
   }
 }
 
-[data-component="question-answers"] {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 8px 0;
-
-  [data-slot="question-answer-item"] {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: 13px;
-
-    [data-slot="question-text"] {
-      color: var(--v2-text-text-muted);
-    }
-
-    [data-slot="answer-text"] {
-      color: var(--v2-text-text-base);
-    }
-  }
-}
-
 [data-component="edit-tool"],
 [data-component="write-tool"],
 [data-component="apply-patch-tool"] {

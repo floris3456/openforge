@@ -97,7 +97,6 @@ export const dict = {
   "ui.messagePart.title.write": "Tulis",
   "ui.messagePart.option.typeOwnAnswer": "Ketik jawaban Anda sendiri",
   "ui.messagePart.review.title": "Tinjau jawaban Anda",
-  "ui.messagePart.questions.dismissed": "Pertanyaan ditutup",
   "ui.messagePart.compaction": "Sesi diringkas",
   "ui.messagePart.context.read.one": "{{count}} pembacaan",
   "ui.messagePart.context.read.other": "{{count}} pembacaan",
@@ -161,8 +160,6 @@ export const dict = {
   "ui.tool.shell": "Shell",
   "ui.tool.execute": "Jalankan",
   "ui.tool.patch": "Patch",
-  "ui.tool.questions": "Pertanyaan",
-  "ui.tool.questions.numbered": "Pertanyaan {{number}}",
   "ui.tool.agent": "Agen {{type}}",
   "ui.tool.agent.default": "Agen",
   "ui.tool.skill": "Keahlian",
@@ -173,8 +170,6 @@ export const dict = {
 
   "ui.common.file.one": "berkas",
   "ui.common.file.other": "berkas",
-  "ui.common.question.one": "pertanyaan",
-  "ui.common.question.other": "pertanyaan",
 
   "ui.common.add": "Tambah",
   "ui.common.clear": "Bersihkan",
@@ -212,11 +207,7 @@ export const dict = {
   "ui.patch.action.moved": "Dipindahkan",
   "ui.patch.action.patched": "Ditambal",
 
-  "ui.question.subtitle.answered": "{{count}} dijawab",
-  "ui.question.answer.none": "(tidak ada jawaban)",
-  "ui.question.review.notAnswered": "(belum dijawab)",
-  "ui.question.multiHint": "Pilih semua jawaban yang sesuai",
-  "ui.question.custom.placeholder": "Ketik jawaban Anda…",
+  "ui.form.custom.placeholder": "Ketik jawaban Anda…",
   "ui.tool.loadedFile": "Memuat {{path}}",
   "ui.tool.loadedSkill": "Memuat keahlian {{name}}",
   "ui.tool.shell.writingCommand": "Menulis perintah...",
@@ -425,7 +416,4 @@ export const dict = {
   "ui.sources.openFailed": "Tidak dapat membuka halaman",
   "ui.sessionTimeline.notice.variantSwitched": "Varian diganti menjadi {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "Varian diganti menjadi Bawaan",
-  "ui.question.singleHint": "Pilih satu jawaban",
-  "ui.question.classic.multiHint": "Pilih semua jawaban yang sesuai",
-  "ui.question.custom.answerPlaceholder": "Ketik jawaban Anda sendiri…",
 }

@@ -123,15 +123,8 @@ export function createSessionRequestModel() {
     events: serverSDK.event,
   })
 
-  const questionRequest = createMemo(() => {
-    if (websearch.request()) return
-    const form = formRequest()
-
-    return form?.metadata?.kind === "question" ? form : undefined
-  })
-
   const elicitationRequest = createMemo(() => {
-    if (websearch.request() || questionRequest()) return
+    if (websearch.request()) return
     const form = formRequest()
 
     if (form?.metadata?.kind === "mcp-elicitation") return form
@@ -166,7 +159,7 @@ export function createSessionRequestModel() {
 
     if (!id) return false
 
-    return !!permissionRequest() || !!questionRequest() || !!elicitationRequest() || !!websearch.request()
+    return !!permissionRequest() || !!elicitationRequest() || !!websearch.request()
   })
 
   const primary = () => {
@@ -324,7 +317,6 @@ export function createSessionRequestModel() {
 
   return {
     blocked,
-    questionRequest,
     elicitationRequest,
     websearch,
     permissionRequest,

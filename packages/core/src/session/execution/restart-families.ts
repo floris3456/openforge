@@ -53,7 +53,7 @@ export interface Deps {
   readonly runner: Pick<ShellRunner.Interface, "runners" | "runsFor">
   /** The `!` commands a stop left running. */
   readonly shells: Effect.Effect<ReadonlyArray<Command>>
-  /** Chats with a question left open for the person. */
+  /** openforge: chats an older release left a question open in. */
   readonly asked: Effect.Effect<ReadonlyArray<SessionSchema.ID>>
   /** Looks again whether a chat that kept its report for work below it can give it. */
   readonly recheck: Effect.Effect<void>

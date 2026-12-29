@@ -182,7 +182,10 @@ export const Current = Context.Reference<Activity | undefined>("@opencode/Sessio
 export interface PendingRequest {
   readonly id: string
   readonly sessionID: SessionSchema.ID
-  /** `question`: an open question, whose call returned without an answer (`messageID` is its answer's message). */
+  /**
+   * openforge: `form` and `question` are what the question tool of an older release left (`LeftQuestions`): the question
+   * its call waited on, and one left open after its call returned, whose `messageID` is the message that tells its chat.
+   */
   readonly kind: "permission" | "form" | "question"
   readonly messageID: string
   readonly callID: string
@@ -260,7 +263,7 @@ export interface Interface {
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E, R>
   /**
-   * A wait inside a tool call that survives a stop: a permission or question, a subagent, a runner command. The call
+   * A wait inside a tool call that survives a stop: a permission, a subagent, a runner command. The call
    * stops counting as busy, and its checkpoint `data` is stored for the next process. Plain `effect` for calls that
    * cannot be continued.
    */
@@ -288,7 +291,7 @@ export interface Interface {
   readonly rested: Effect.Effect<boolean>
   /** The restart sweep is done with that stop. A pause of this process that ended meanwhile keeps its own mark. */
   readonly settleRested: Effect.Effect<void>
-  /** Permission requests and questions a surviving wait asked, kept for the rerun of the call after a restart. */
+  /** Permission requests a surviving wait asked, kept for the rerun of the call after a restart. */
   readonly requests: {
     readonly add: (request: PendingRequest) => Effect.Effect<void>
     readonly reply: (id: string, reply: unknown) => Effect.Effect<void>
@@ -296,12 +299,7 @@ export interface Interface {
     readonly get: (id: string) => Effect.Effect<PendingRequest | undefined>
     /** What a tool call asked before the restart. */
     readonly find: (kind: PendingRequest["kind"], source: RequestSource) => Effect.Effect<PendingRequest | undefined>
-    /**
-     * openforge: a question whose call returned without an answer stays open, past its step and its turn, until the
-     * person answers it; `messageID` is the message its answer will be.
-     */
-    readonly open: (id: string, messageID: SessionMessage.ID) => Effect.Effect<void>
-    /** Every open question, of every Session. */
+    /** openforge: every question an older release left open, of every Session. */
     readonly opened: Effect.Effect<ReadonlyArray<PendingRequest>>
   }
 }
@@ -677,13 +675,6 @@ export const layer = (options: Options = {}) =>
               Effect.orDie,
               Effect.map((row) => (row === undefined ? undefined : pendingRequest(row))),
             ),
-        open: (id, messageID) =>
-          db
-            .update(PendingRequestTable)
-            .set({ kind: "question", message_id: messageID, time_updated: Date.now() })
-            .where(eq(PendingRequestTable.id, id))
-            .run()
-            .pipe(Effect.orDie, Effect.asVoid),
         opened: db
           .select()
           .from(PendingRequestTable)
@@ -816,7 +807,6 @@ export const noopLayer = Layer.sync(Service, () => {
       remove: () => Effect.void,
       get: () => Effect.undefined,
       find: () => Effect.undefined,
-      open: () => Effect.void,
       opened: Effect.succeed([]),
     },
   })

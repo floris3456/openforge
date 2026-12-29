@@ -127,7 +127,6 @@ beforeEach(() => {
 
 const requests = [
   { kind: "permission", category: "permissions", title: "notification.permission.title" },
-  { kind: "question", category: "questions", title: "notification.question.title" },
   { kind: "mcp-elicitation", category: "questions", title: "notification.elicitation.title" },
   { kind: "websearch.provider", category: "permissions", title: "notification.permission.title" },
 ] as const

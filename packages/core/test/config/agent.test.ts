@@ -164,6 +164,17 @@ permissions:
     }),
   )
 
+  // Workspace task wtv7d4xxn6t3: an agent file may still name a permission for the question tool older releases had.
+  it.live("loads Markdown agents that still name the question tool", () =>
+    Effect.gen(function* () {
+      for (const named of [
+        "permission:\n  question: allow",
+        'permissions: [{ action: question, resource: "*", effect: allow }]',
+      ])
+        expect((yield* loadMarkdownAgent(`${named}\nmode: subagent`)).mode).toBe("subagent")
+    }),
+  )
+
   it.live("loads Markdown agents with flow collections alongside unquoted-colon descriptions", () =>
     Effect.gen(function* () {
       const agent = yield* loadMarkdownAgent(
@@ -283,7 +294,6 @@ permissions: [{ action: edit, resource: "*", effect: deny }]`,
       const mcpAuth = path.join(global.home, ".local", "share", "opencode", "mcp-auth.json")
       expect(build.permissions).toEqual([
         ...defaultPermissions,
-        { action: "question", resource: "*", effect: "allow" },
         { action: "shell", resource: "*", effect: "ask" },
         { action: "edit", resource: "*", effect: "ask" },
         { action: "webfetch", resource: "*", effect: "ask" },
@@ -420,7 +430,6 @@ permissions: [{ action: edit, resource: "*", effect: deny }]`,
 
       const general = yield* rules("general")
       expect(Permission.evaluate("subagent", "general", general).effect).toBe("deny")
-      expect(Permission.evaluate("question", "*", general).effect).toBe("deny")
       expect(Permission.evaluate("edit", "src/index.ts", general).effect).toBe("allow")
       const explore = yield* rules("explore")
       expect(Permission.evaluate("edit", "src/index.ts", explore).effect).toBe("deny")

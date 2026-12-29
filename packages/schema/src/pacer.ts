@@ -536,6 +536,8 @@ export const ReviewWaiting = Schema.Struct({
       round: Schema.Finite.pipe(optional),
       /** When it started waiting. */
       since: Instant,
+      /** When the newest of its items that wait was handed in; absent from a CPP that doesn't say. */
+      newest: Instant.pipe(optional),
       /** Its round's items, and how many of them wait for the person: none where a note alone waits. */
       items: NonNegativeInt,
       waiting: NonNegativeInt,

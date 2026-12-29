@@ -644,6 +644,7 @@ export type PacerReviewWaiting = {
     task: { id: string; title: string; parent?: { id: string; title: string } }
     round?: number
     since: number
+    newest?: number
     items: number
     waiting: number
     steps?: number

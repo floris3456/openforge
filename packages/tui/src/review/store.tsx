@@ -29,6 +29,9 @@ export const AHEAD_AGAIN_MS = 10 * 60_000
 /** After a step of a chat's tree ends, what waits is read again this much later, once for steps close together. */
 export const AFTER_STEP_MS = 2_000
 
+/** The time a review that waits is known by: its newest item's, though another in it may have waited longer. */
+export const handedIn = (item: PacerReviewWaiting["items"][number]) => item.newest ?? item.since
+
 export function createReview(input: { readonly pacer: Pacer; readonly clock: Clock }) {
   const client = useClient()
   const data = useData()
@@ -113,7 +116,7 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     void client.api.experimental.pacer.review.waiting({ sessionID }).then(
       (read) => {
         // CPP gives the one waiting longest first, as its other clients show them: here the newest stands on top.
-        const list = { ...read, items: read.items.toReversed() }
+        const list = { ...read, items: read.items.toReversed().toSorted((a, b) => handedIn(b) - handedIn(a)) }
         setWaiting(sessionID, reconcile({ list, asOf: input.clock.now(), failed: false }))
         setUnread(sessionID, false)
         list.items.slice(0, AHEAD).forEach((item) => readAhead(sessionID, item.task.id))

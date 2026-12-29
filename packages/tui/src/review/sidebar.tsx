@@ -8,7 +8,7 @@ import { useRoute } from "../context/route"
 import { useDialog } from "../ui/dialog"
 import { openReview } from "./open"
 import { cut } from "./parts"
-import { useReview } from "./store"
+import { handedIn, useReview } from "./store"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, section 3): the sidebar's Review section, under
 // the usage bars: the tasks and steps waiting for the person's review that this chat or the chats under it made or handed
@@ -107,7 +107,7 @@ export function SidebarReview(props: { sessionID: string; width: number }) {
               let row: BoxRenderable | undefined
               // The card with the whole names lies over the lines below, which stay theirs: it goes once he is on them.
               const mine = (event: MouseEvent) => event.y === row?.screenY
-              const line = createMemo(() => lineOf(item, waited(item.since, review?.now() ?? Date.now()), room()))
+              const line = createMemo(() => lineOf(item, waited(handedIn(item), review?.now() ?? Date.now()), room()))
               // Read anew: the list's rows stay as it changes, so another review can come to stand in this one.
               const names = createMemo(() => namesOf(item))
               return (

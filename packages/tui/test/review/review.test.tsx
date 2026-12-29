@@ -2419,6 +2419,22 @@ describe("the sidebar's Review section", () => {
     expect(row(frame, "Its own round")).toMatch(/^Its own round +1 · 2h$/)
   })
 
+  test("a review stands by its newest item that waits, and tells that one's age, though another waited longer", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    fake.review.waiting[CHAT] = [
+      entry("t1", "Rear lamps", { since: NOW - 74 * HOUR, newest: NOW - 2 * HOUR, items: 3, waiting: 3 }),
+      entry("t2", "Road signs", { since: NOW - 26 * HOUR, newest: NOW - 26 * HOUR }),
+      entry("t3", "Kerb stones", { since: NOW - 5 * HOUR }),
+      entry("t4", "Front cap", { since: NOW - 3 * HOUR, newest: NOW - 1 * HOUR }),
+    ]
+    const frame = await setup.frame((frame) => frame.includes("Review 4 waiting"))
+    const names = /Rear lamps|Road signs|Kerb stones|Front cap/g
+    expect(frame.match(names)).toEqual(["Front cap", "Rear lamps", "Kerb stones", "Road signs"])
+    expect(row(frame, "Rear lamps")).toMatch(/3 · 2h$/)
+    expect(row(frame, "Kerb stones")).toMatch(/1 · 5h$/)
+  })
+
   test("in a narrow line the task gives way first, then the name is cut; the count, the steps and the age stay whole", async () => {
     const { lineOf } = await import("../../src/review/sidebar")
     const step = entry("t1", "Ambulances on call", { step: { id: "s1", title: "Front cap" }, steps: 1 })

@@ -105,7 +105,8 @@ export interface Measured {
   readonly sound: boolean
 }
 
-const NEEDS_FFMPEG = "This computer needs ffmpeg to hand in a video or a sound file."
+const needsFfmpeg = (computer: Computer) =>
+  `${computer.local ? "This computer" : "The computer it is on"} needs ffmpeg to hand in a video or a sound file.`
 
 /** Whether a file with these first bytes can be a clip at all: no text by its name, and neither a picture nor markup. */
 export function possible(written: string, head: Uint8Array) {
@@ -135,7 +136,7 @@ export const handIn = Effect.fn("Clip.handIn")(function* (
   if (measured === "no ffmpeg") {
     if (!asked.on) return undefined
     return yield* new Refused({
-      message: `${file.written} is not a picture or a text (.md, .txt). ${NEEDS_FFMPEG}`,
+      message: `${file.written} is not a picture or a text (.md, .txt). ${needsFfmpeg(computer)}`,
       again: false,
     })
   }
@@ -405,7 +406,7 @@ const ffmpeg = Effect.fnUntraced(function* (
   progress?: (ms: number) => Effect.Effect<void>,
 ) {
   const done = yield* run(computer, "ffmpeg", args, folder, progress)
-  if (done === "missing") return yield* Effect.fail(NEEDS_FFMPEG)
+  if (done === "missing") return yield* Effect.fail(needsFfmpeg(computer))
   if (done.code !== 0)
     return yield* Effect.fail(`ffmpeg couldn't read it: ${done.stderr.trim().split("\n").at(-1) || `exit ${done.code}`}`)
 })

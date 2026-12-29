@@ -87,7 +87,7 @@ describe("a video or a sound file on another machine", () => {
     Effect.gen(function* () {
       process.env.PATH = path.join(root, "nowhere")
       const refused = yield* handIn(NAME).pipe(Effect.flip)
-      expect(refused.message).toContain("needs ffmpeg to hand in a video or a sound file")
+      expect(refused.message).toContain("The computer it is on needs ffmpeg to hand in a video or a sound file.")
     }).pipe(Effect.scoped),
   )
 

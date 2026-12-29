@@ -141,7 +141,6 @@ export type AttentionEventSound = Schema.Schema.Type<typeof AttentionEventSound>
 export const AttentionEvent = [
   "done",
   "look",
-  "decision",
   "question",
   "blocked",
   "reply",
@@ -163,7 +162,6 @@ export const AttentionEvents = Schema.Struct({
     ),
   ),
   look: Schema.optional(lenient(Schema.Struct(eventFields("a reply with something worth seeing now")))),
-  decision: Schema.optional(lenient(Schema.Struct(eventFields("a reply with a choice only you can make")))),
   blocked: Schema.optional(lenient(Schema.Struct(eventFields("a reply of a chat that can't go on without you")))),
   reply: Schema.optional(lenient(Schema.Struct(eventFields("every final reply of a chat")))),
   subagent_done: Schema.optional(
@@ -193,7 +191,6 @@ export type ResolvedAttentionEvents = Record<AttentionEvent, ResolvedAttentionEv
 export const attentionEventDefaults: Record<AttentionEvent, ResolvedAttentionEvent> = {
   done: { notification: true, sound: "bip-bop-01" },
   look: { notification: true, sound: "bip-bop-05" },
-  decision: { notification: true, sound: "bip-bop-04" },
   blocked: { notification: true, sound: "alert-02" },
   reply: { notification: false, sound: "off" },
   subagent_done: { notification: false, sound: "off" },
@@ -341,7 +338,7 @@ export const Info = Schema.Struct({
       }),
       events: Schema.optional(lenient(AttentionEvents)).annotate({
         description:
-          "Each event's notification and sound: done, look, decision, question, blocked, reply, subagent_done, error and pacer (CLIProxyPacer: something new needs your attention). A value that is not valid counts as unset",
+          "Each event's notification and sound: done, look, question, blocked, reply, subagent_done, error and pacer (CLIProxyPacer: something new needs your attention). A value that is not valid counts as unset",
       }),
     }),
   ).annotate({ description: "System notification and sound settings" }),
@@ -659,7 +656,6 @@ function resolveEvents(attention: Info["attention"]): ResolvedAttentionEvents {
   return {
     done: event("done", legacy.done),
     look: event("look", undefined),
-    decision: event("decision", undefined),
     blocked: event("blocked", undefined),
     reply: event("reply", undefined),
     subagent_done: { ...event("subagent_done", legacy.subagent_done), levels: events?.subagent_done?.levels ?? 1 },

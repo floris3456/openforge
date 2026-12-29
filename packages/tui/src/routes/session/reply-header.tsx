@@ -1,6 +1,5 @@
 import { RGBA, TextAttributes, type MarkdownInlineHook, type MarkdownRenderable } from "@opentui/core"
 import type { SessionMessageAssistant, SessionMessageAssistantText } from "@opencode/client"
-import type { PersonReply } from "@opencode/schema/person-reply"
 import { contrast } from "@opencode/theme/tui"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { createEffect, createMemo, on, Show, type Accessor } from "solid-js"
@@ -38,14 +37,14 @@ export function replyShown(
   message: SessionMessageAssistant,
   part: SessionMessageAssistantText,
   chat: ReplyChat | undefined,
-): { readonly label?: PersonReply.Kind; readonly text: string } {
+): { readonly label?: ReplyHeader.Label; readonly text: string } {
   const first = message.content.find((item) => item.type === "text" && item.text.trim() !== "")
   if (!chat || first !== part) return { text: part.text.trim() }
   return ReplyHeader.shown(part.text, { top: chat.top, writing: message.time.completed === undefined })
 }
 
 /** Each kind's colour, whatever the theme: the ones the phone app draws it in, on a dark and on a light ground. */
-export const REPLY_COLOURS: Record<"dark" | "light", Record<PersonReply.Kind, RGBA>> = {
+export const REPLY_COLOURS: Record<"dark" | "light", Record<ReplyHeader.Label, RGBA>> = {
   dark: {
     done: RGBA.fromHex("#9ee77a"),
     look: RGBA.fromHex("#7699fe"),
@@ -106,7 +105,7 @@ function useReplyInk(ink: Accessor<RGBA>) {
  * its title.
  */
 export function ReplyHeaderBar(props: {
-  kind: PersonReply.Kind
+  kind: ReplyHeader.Label
   title: string | undefined
   /** The reply goes on under it. */
   spaced: boolean

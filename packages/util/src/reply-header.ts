@@ -11,9 +11,11 @@ export const PARENT = ["done", "blocked", "decision", "question"] as const
 export type ParentKind = (typeof PARENT)[number]
 
 type PersonKind = PersonReply.Kind
+/** Either side's kinds: a view labels a top-level chat's reply by the person's, a subagent's by its parent's. */
+export type Label = PersonKind | ParentKind
 
 /** What a label says, in the views and in notifications. */
-export const LABELS: Record<PersonKind, string> = {
+export const LABELS: Record<Label, string> = {
   done: "Done",
   look: "Look",
   decision: "Decision",
@@ -22,7 +24,7 @@ export const LABELS: Record<PersonKind, string> = {
 }
 
 /** A kind's sign beside its label: one cell wide, and in every terminal's font. */
-export const SYMBOLS: Record<PersonKind, string> = {
+export const SYMBOLS: Record<Label, string> = {
   done: "✓",
   look: "◉",
   decision: "◆",
@@ -30,7 +32,10 @@ export const SYMBOLS: Record<PersonKind, string> = {
   blocked: "!",
 }
 
-const KINDS = { parent: PARENT, person: PersonReply.KINDS }
+// For the person a decision is a question under its older name: earlier replies have it, and a chat that was told of it
+// writes it until its next compaction.
+const OLDER = "decision"
+const KINDS = { parent: PARENT, person: [...PersonReply.KINDS, OLDER] }
 type Side = keyof typeof KINDS
 
 const header = (side: Side) => new RegExp(`^[ \\t]*\\[${side}:[ \\t]*(${KINDS[side].join("|")})[ \\t]*\\][ \\t]*`, "i")
@@ -48,8 +53,13 @@ function parse(side: Side, reply: string) {
 export const parent = (reply: string) => parse("parent", reply) as { readonly kind?: ParentKind; readonly text: string }
 
 /** A top-level chat's reply: its header for the person, if its first line opens with one, and the reply without it. */
-export const person = (reply: string) =>
-  parse("person", reply.replace(/^\s*\n/, "")) as { readonly kind?: PersonKind; readonly text: string }
+export function person(reply: string) {
+  const said = parse("person", reply.replace(/^\s*\n/, ""))
+  return (said.kind === OLDER ? { ...said, kind: "question" } : said) as {
+    readonly kind?: PersonKind
+    readonly text: string
+  }
+}
 
 // A line that belongs to more than itself: a list, code, a quote, a table, a rule, a picture.
 const BLOCK = /^( {4}|\t|[-*+]\s|\d+[.)]\s|>|```|~~~|\||<|\$\$|!\[|([-*_] ?){3,}$)/
@@ -100,7 +110,7 @@ function unfinished(text: string) {
 export function shown(
   reply: string,
   chat: { readonly top: boolean; readonly writing: boolean },
-): { readonly label?: PersonKind; readonly text: string } {
+): { readonly label?: Label; readonly text: string } {
   const text = reply.trim()
   const said = person(text)
   if (said.kind) return { ...(chat.top && { label: said.kind }), text: said.text.trim() }

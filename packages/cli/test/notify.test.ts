@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test"
+import { createECDH } from "node:crypto"
 import { statSync, writeSync } from "node:fs"
 import { chmod, mkdir, readdir, readFile, rename, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { OpenCode } from "@opencode/client"
 import type { Attention } from "@opencode/schema/attention"
+import { Push } from "@opencode/schema/push"
 import { SessionID } from "@opencode/schema/session-id"
 import { ServerProcess } from "@opencode/server/process"
 import { Effect } from "effect"
@@ -779,6 +781,14 @@ describe("where the person is, between the services of one computer", () => {
       expect(two.others()).toEqual({ at: "pc", time: now })
       // Its own is no other's.
       expect(one.others()).toBeUndefined()
+      // The same moment with other kinds is another word.
+      one.heard({ at: "phone", time: now, kinds: ["done"] })
+      await until("the kinds", () => two.others()?.kinds !== undefined)
+      expect(two.others()).toEqual({ at: "phone", time: now, kinds: ["done"] })
+      one.heard({ at: "phone", time: now, kinds: ["done", "look"] })
+      await until("the new kinds", () => two.others()?.kinds?.length === 2)
+      one.heard({ at: "pc", time: now })
+      await until("the first's word again", () => two.others()?.at === "pc")
 
       await writeFile(
         path.join(folder, "ssh-mac.1.json"),
@@ -804,9 +814,13 @@ describe("where the person is, between the services of one computer", () => {
   test("a word goes over the relay with how long ago it was, and none as none", () => {
     const line = Relay.decode(Relay.front({ at: "pc", time: Date.now() - 1_000 }))
     if (line?.type !== "front") throw new Error("not a word")
-    expect(Date.now() - Relay.wordOf(line)!.time).toBeGreaterThanOrEqual(1_000)
+    expect(Date.now() - Front.wordOf(line)!.time).toBeGreaterThanOrEqual(1_000)
+    expect(Front.wordOf(line)).not.toHaveProperty("kinds")
+    const app = Relay.decode(Relay.front({ at: "phone", time: Date.now(), kinds: ["done"] }))
+    if (app?.type !== "front") throw new Error("not a word")
+    expect(Front.wordOf(app)).toMatchObject({ at: "phone", kinds: ["done"] })
     expect(Relay.decode(Relay.front(undefined))).toEqual({ type: "front" })
-    expect(Relay.wordOf({ type: "front" })).toBeUndefined()
+    expect(Front.wordOf({})).toBeUndefined()
   })
 
   it.live("a window of one service in use counts in the other one too, until it is left", () =>
@@ -817,6 +831,7 @@ describe("where the person is, between the services of one computer", () => {
           port: 0,
           password: "secret",
           app: { version: "test-version" },
+          config: { content: JSON.stringify({ push: { relays: ["https://relay.example"] } }) },
           database: { path: ":memory:" },
         }),
         (server) => {
@@ -858,7 +873,8 @@ describe("where the person is, between the services of one computer", () => {
           const connected = (await feed.next()).value
           const stream = connected?.type === "server.connected" ? connected.data.stream : undefined
           if (!stream) throw new Error("no stream ID")
-          return (front: boolean) => api.experimental.attention.front({ stream, at, front })
+          return (front: boolean, kinds?: string[]) =>
+            api.experimental.attention.front({ stream, at, front, ...(kinds && { kinds }) })
         }
         const heard: { readonly sound?: unknown }[] = []
         try {
@@ -887,6 +903,23 @@ describe("where the person is, between the services of one computer", () => {
           await until("the window's word", sounds)
           await window(false)
           await until("the app's again", async () => !(await sounds()))
+          // The app in front of the other service, for its kinds alone; the occurrence is a Done.
+          await app(false)
+          const keys = createECDH("prime256v1")
+          keys.generateKeys()
+          await two.api.experimental.push.device.register({
+            deviceID: Push.DeviceID.make(crypto.randomUUID()),
+            callbackURL: "https://relay.example/v2/notify/phone",
+            expiresAt: Date.now() + 86_400_000,
+            publicKey: keys.getPublicKey("base64"),
+            platform: "android",
+            name: "Phone",
+          })
+          const other = await client(one.api, "phone")
+          await other(true, ["done"])
+          await until("the other's app", async () => !(await sounds()))
+          await other(true, ["look"])
+          await until("the other's app without this kind", sounds)
         } finally {
           stop.abort()
           await Promise.all(players)
@@ -1079,15 +1112,12 @@ describe("the command", () => {
             await writeFile(sound, `#!/bin/sh\necho played >> "${played}"\n`)
             await chmod(sound, 0o755)
 
-            const child = Bun.spawn(
-              [process.execPath, cli, "notify", "--desktop", "--sound-command", sound],
-              {
-                env: isolatedEnv(dir.path, { OPENCODE_DISABLE_AUTOUPDATE: "1" }),
-                stdin: "ignore",
-                stdout: "pipe",
-                stderr: "pipe",
-              },
-            )
+            const child = Bun.spawn([process.execPath, cli, "notify", "--desktop", "--sound-command", sound], {
+              env: isolatedEnv(dir.path, { OPENCODE_DISABLE_AUTOUPDATE: "1" }),
+              stdin: "ignore",
+              stdout: "pipe",
+              stderr: "pipe",
+            })
             const output = { text: "" }
             try {
               await within("following line", async () => {

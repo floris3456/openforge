@@ -28,7 +28,6 @@ const CONTENT_MS = 30_000
 const TEST_MESSAGES: Record<Attention.TestKind, string> = {
   done: "A chat is done",
   look: "A chat has something to see",
-  decision: "A chat has a decision for you",
   blocked: "A chat can't go on without you",
   reply: "A chat replied",
   subagent_done: "A subagent is done",
@@ -81,7 +80,7 @@ export const makeAttention = Effect.gen(function* () {
   // before 2026-11-19 knows no other kind for it).
   yield* pacer.unclaimed((raised) =>
     Effect.gen(function* () {
-      const silent = (yield* phone.at) === "phone"
+      const silent = (yield* phone.at("pacer")) === "phone"
       deliver({
         type: "occurrence",
         occurrence: {
@@ -101,7 +100,10 @@ export const makeAttention = Effect.gen(function* () {
   const front = (word: PhoneAttention.Word | undefined) =>
     Effect.map(
       Clock.currentTimeMillis,
-      (now): Attention.FollowEvent => ({ type: "front", ...(word && { at: word.at, ago: now - word.time }) }),
+      (now): Attention.FollowEvent => ({
+        type: "front",
+        ...(word && { at: word.at, ago: now - word.time, ...(word.kinds && { kinds: word.kinds }) }),
+      }),
     )
   yield* phone.onOwn((word) => Effect.map(front(word), deliver))
 
@@ -140,7 +142,9 @@ export const makeAttention = Effect.gen(function* () {
         // `sound` and `desktop` say so to a TUI that knows no `handled` too.
         if (!mine) return { data: { sound: true, desktop: !shows, handled: true as const } }
         // The app in front of the person tells it: here it makes no sound, as if a player played it.
-        const silent = occurrence.sound !== undefined && (yield* phone.at) === "phone"
+        // CLIProxyPacer's have a kind of their own on the phone only.
+        const kind = occurrence.key?.startsWith("pacer/") ? "pacer" : occurrence.kind
+        const silent = occurrence.sound !== undefined && (yield* phone.at(kind)) === "phone"
         if (!silent && occurrence.sound !== undefined && occurrence.key !== undefined)
           yield* phone.sounded(occurrence.key)
         deliver({ type: "occurrence", occurrence: silent ? { ...occurrence, sound: undefined } : occurrence })

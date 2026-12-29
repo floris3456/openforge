@@ -11,7 +11,6 @@ import { SessionID } from "./session-id.js"
 export const Kind = Schema.Literals([
   "done",
   "look",
-  "decision",
   "blocked",
   "reply",
   "subagent_done",
@@ -28,7 +27,6 @@ export type Kind = typeof Kind.Type
 export const testKinds = [
   "done",
   "look",
-  "decision",
   "blocked",
   "reply",
   "subagent_done",
@@ -93,7 +91,6 @@ export type SoundID = typeof SoundID.Type
 export const kindSounds: Record<Kind, SoundID> = {
   done: "bip-bop-01",
   look: "bip-bop-05",
-  decision: "bip-bop-04",
   blocked: "alert-02",
   reply: "bip-bop-01",
   default: "bip-bop-01",
@@ -244,6 +241,8 @@ export const FollowEvent = Schema.Union([
     type: Schema.Literal("front"),
     at: Schema.Literals(["phone", "pc"]).pipe(optional),
     ago: Schema.Finite.pipe(optional),
+    /** As that client said (`Front`). */
+    kinds: Schema.Array(Schema.String).pipe(optional),
   }),
 ]).annotate({ identifier: "Attention.FollowEvent" })
 export type FollowEvent = typeof FollowEvent.Type
@@ -272,4 +271,9 @@ export const Front = Schema.Struct({
   front: Schema.Boolean,
   /** How long ago the client was used, in ms, where another passes it on; now without it. */
   ago: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(optional),
+  /**
+   * The kinds of notification the app makes a sound for, by the names a phone gets them under: the PC keeps its sound
+   * for every other one. Without it the app tells of all.
+   */
+  kinds: Schema.Array(Schema.String).pipe(optional),
 }).annotate({ identifier: "Attention.Front" })

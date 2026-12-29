@@ -10,7 +10,7 @@ import { directory, json, worktree } from "./fixture/tui-client"
 // The workspace's spec `docs/specs/replies-to-person.md`: a reply shows without the marker its first line opens with; a
 // top-level chat's for the person has a header there, in its kind's colour, also while it is written.
 
-const kinds = ["done", "look", "decision", "question", "blocked"] as const
+const kinds = ["done", "look", "question", "blocked"] as const
 
 const reply = (id: string, text: string, completed = true) => ({
   id,
@@ -137,7 +137,7 @@ describe("a reply for the person", () => {
     const long = shown.findIndex((line) => line.startsWith("◉  LOOK   word word"))
     expect(shown[long + 1]).toStartWith("word")
     expect(shown[long + 2]).toEndWith("end")
-    expect(shown).toContain("◆  DECISION   Two ways")
+    expect(shown).toContain("?  QUESTION   Two ways")
     expect(shown).toContain("I'd take the first.")
     const list = shown.indexOf("✓  DONE")
     expect(shown.slice(list, list + 3)).toEqual(["✓  DONE", "- first", "- second"])
@@ -148,13 +148,18 @@ describe("a reply for the person", () => {
     await using view = await open({
       flag: true,
       parentID: "ses_parent",
-      messages: [reply("msg_1", "[parent: done] The doors are in."), reply("msg_2", "[person: look] The windows too.")],
+      messages: [
+        reply("msg_1", "[parent: done] The doors are in."),
+        reply("msg_2", "[person: look] The windows too."),
+        reply("msg_3", "[parent: decision] Oak or ash."),
+      ],
     })
     const shown = lines(
-      await waitForHighlightedFrame(view.setup, (frame) => frame.includes("doors") && frame.includes("windows")),
+      await waitForHighlightedFrame(view.setup, (frame) => frame.includes("doors") && frame.includes("Oak or ash")),
     )
     expect(shown).toContain("✓  DONE   The doors are in.")
     expect(shown).toContain("The windows too.")
+    expect(shown).toContain("◆  DECISION   Oak or ash.")
   })
 
   test("with the flag off a reply shows as it was written", async () => {
@@ -173,8 +178,8 @@ describe("the text of a reply as it shows", () => {
     const seen = Array.from({ length: text.length }, (_, end) => of(reply("msg_1", text.slice(0, end + 1), false)))
     const marker = text.indexOf("]")
     for (const one of seen.slice(0, marker)) expect(one).toEqual({ text: "" })
-    for (const one of seen.slice(marker)) expect(one?.label).toBe("decision")
-    expect(seen.at(-1)).toEqual({ label: "decision", text: "Two ways." })
+    for (const one of seen.slice(marker)) expect(one?.label).toBe("question")
+    expect(seen.at(-1)).toEqual({ label: "question", text: "Two ways." })
   })
 
   test("only the reply's first text can open with one", () => {
@@ -187,8 +192,9 @@ describe("the text of a reply as it shows", () => {
 
   test("what stands on each kind's colour can be read, and no two kinds look alike", () => {
     for (const colours of Object.values(REPLY_COLOURS)) {
-      for (const kind of kinds) expect(contrast(replyInk(colours[kind]), colours[kind])).toBeGreaterThanOrEqual(4.5)
-      expect(new Set(kinds.map((kind) => colours[kind].toString())).size).toBe(kinds.length)
+      const all = Object.values(colours)
+      for (const colour of all) expect(contrast(replyInk(colour), colour)).toBeGreaterThanOrEqual(4.5)
+      expect(new Set(all.map(String)).size).toBe(all.length)
     }
   })
 })

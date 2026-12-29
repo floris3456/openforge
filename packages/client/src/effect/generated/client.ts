@@ -2225,7 +2225,13 @@ const EndpointExperimentalAttentionFront =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalAttentionFrontInput) =>
     preserveEffect<ExperimentalAttentionFrontOutput>()(
       raw["attention.front"]({
-        payload: { stream: input["stream"], at: input["at"], front: input["front"], ago: input["ago"] },
+        payload: {
+          stream: input["stream"],
+          at: input["at"],
+          front: input["front"],
+          ago: input["ago"],
+          kinds: input["kinds"],
+        },
       }).pipe(Effect.mapError(mapClientError)),
     )
 

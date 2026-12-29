@@ -34,8 +34,7 @@ export default Runtime.handler(
       return yield* Effect.fail(new Error("Give an ssh target or --via, not both"))
     if (input.relay && (target !== undefined || via !== undefined))
       return yield* Effect.fail(new Error("--relay follows this machine's service; it takes no ssh target or --via"))
-    if (input.clipboard && !input.install)
-      return yield* Effect.fail(new Error("--clipboard goes with --install"))
+    if (input.clipboard && !input.install) return yield* Effect.fail(new Error("--clipboard goes with --install"))
     if (input.clipboard && input.noClipboard)
       return yield* Effect.fail(new Error("Give --clipboard or --no-clipboard, not both"))
     if (Option.isSome(input.find)) {
@@ -78,7 +77,7 @@ export default Runtime.handler(
           Bun.stdin.stream(),
           Number(process.env.OPENFORGE_RELAY_QUIET_MS) || Relay.PLAYER_QUIET_MS,
           (line) => {
-            if (line.type === "front") return fronts.set(Relay.wordOf(line))
+            if (line.type === "front") return fronts.set(Front.wordOf(line))
             clipboard.said(line)
           },
         ).then(() => gone.abort())
@@ -202,8 +201,7 @@ export default Runtime.handler(
       notifyClipboard(clipboardState.clipboard)
       debug("Clipboard paste turned on in cli.json.")
     }
-    if (mayPaste && pastesFromElsewhere(yield* config.get()))
-      yield* Effect.promise(() => applyClipboard(true))
+    if (mayPaste && pastesFromElsewhere(yield* config.get())) yield* Effect.promise(() => applyClipboard(true))
     const clipboardControl: Follow.ClipboardControl | undefined = mayPaste
       ? {
           get: () => clipboardState.clipboard,

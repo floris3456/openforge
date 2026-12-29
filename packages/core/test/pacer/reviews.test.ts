@@ -56,6 +56,7 @@ describe("PacerReviews", () => {
           ref: "review:QuettaForge/np9qsz1eh6j2/round-2/item-3",
           task: "np9qsz1eh6j2",
           title: "Review waiting",
+          taskTitle: "Task np9qsz1eh6j2",
           body: "Task np9qsz1eh6j2 · 1 item",
           round: 2,
           item: 3,

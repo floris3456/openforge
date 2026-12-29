@@ -119,7 +119,6 @@ describe("a reply for the person", () => {
     for (const [kind, sound] of [
       ["done", "bip-bop-01"],
       ["look", "bip-bop-05"],
-      ["decision", "bip-bop-04"],
       ["question", "bip-bop-03"],
       ["blocked", "alert-02"],
     ] as const) {
@@ -136,8 +135,8 @@ describe("a reply for the person", () => {
   })
 
   test("each kind has its own switch and sound, and only the chat this TUI shows raises it", async () => {
-    const off = setup({ events: { decision: { notification: false, sound: "off" }, look: { notification: false } } })
-    await end(off, { reply: reply("decision") })
+    const off = setup({ events: { question: { notification: false, sound: "off" }, look: { notification: false } } })
+    await end(off, { reply: reply("question") })
     await end(off, { reply: reply("look") })
     await end(off, { reply: reply("blocked") }, "other")
     expect(off.seen()).toEqual(["look:chat - bip-bop-05"])

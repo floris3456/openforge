@@ -119,6 +119,8 @@ export type ClearListener = (clear: Clear) => Effect.Effect<void>
 export interface Word {
   readonly at: Attention.Front["at"]
   readonly time: number
+  /** The kinds of notification the app makes a sound for; without it all. */
+  readonly kinds?: ReadonlyArray<string>
 }
 
 export interface Interface {
@@ -127,10 +129,11 @@ export interface Interface {
   /** Notes whether the person is at the client of an open stream, or what a player's stream passes on; else ignored. */
   readonly front: (input: Attention.Front) => Effect.Effect<void>
   /**
-   * Where the person is: at the client used last. Undefined when none says so. The app of another service counts only
-   * where this one has a phone to tell: elsewhere it would be told nowhere.
+   * Where the person is for a notification of this kind: at the client used last. Undefined when none says so. An app
+   * that makes no sound for the kind doesn't count, nor does the app of another service where this one has no phone to
+   * tell: either would leave it unheard.
    */
-  readonly at: Effect.Effect<Attention.Front["at"] | undefined>
+  readonly at: (kind: string) => Effect.Effect<Attention.Front["at"] | undefined>
   /** The word of this service's own clients, without what players pass on. */
   readonly own: Effect.Effect<Word | undefined>
   /** Subscribes to each word of this service's own clients; undefined when none has the person any more. */
@@ -255,7 +258,9 @@ const layer = Layer.effect(
       const now = yield* Clock.currentTimeMillis
       if (!first.take(notice.key, now)) return
       const told: Notice =
-        onPC(notice) && (yield* at) === "pc" && (yield* sounds(sound, ms)) ? { ...notice, quiet: true } : notice
+        onPC(notice) && (yield* at(notice.kind)) === "pc" && (yield* sounds(sound, ms))
+          ? { ...notice, quiet: true }
+          : notice
       for (const listener of listeners) {
         yield* listener(told).pipe(Effect.ignoreCause({ log: "Warn", message: "PhoneAttention listener failed" }))
       }
@@ -314,14 +319,20 @@ const layer = Layer.effect(
     const front = Effect.fn("PhoneAttention.front")(function* (input: Attention.Front) {
       const had = fronts.delete(input.stream)
       const says = input.front && (streams.has(input.stream) || players.has(input.stream))
-      if (says) fronts.set(input.stream, { at: input.at, time: (yield* Clock.currentTimeMillis) - (input.ago ?? 0) })
+      if (says)
+        fronts.set(input.stream, {
+          at: input.at,
+          time: (yield* Clock.currentTimeMillis) - (input.ago ?? 0),
+          ...(input.kinds && { kinds: input.kinds }),
+        })
       if ((had || says) && !players.has(input.stream)) yield* tellOwn
     })
 
-    const at = Effect.gen(function* () {
-      const word = latest(() => true)
+    const at = Effect.fnUntraced(function* (kind: string) {
+      const tells = (word: Word) => word.at === "pc" || word.kinds === undefined || word.kinds.includes(kind)
+      const word = latest((_, word) => tells(word))
       if (word?.at !== "phone" || (yield* pushList.hasDevices())) return word?.at
-      return latest((stream, word) => word.at === "pc" || !players.has(stream))?.at
+      return latest((stream, word) => tells(word) && (word.at === "pc" || !players.has(stream)))?.at
     })
 
     const onOwn = (listener: (word: Word | undefined) => Effect.Effect<void>) =>

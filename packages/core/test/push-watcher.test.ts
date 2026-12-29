@@ -281,6 +281,7 @@ describe("PushWatcher", () => {
           data: {
             outcome: "succeeded",
             replySessionID: childID,
+            chatTitle: "Fix the login bug",
             messageID,
             idleMessageID: SessionMessage.ID.fromEvent(subagent.id),
             text: "Fixed the login bug.",
@@ -317,7 +318,7 @@ describe("PushWatcher", () => {
         yield* step(parentID)
         return { reply, end: yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: parentID, reply }) }
       })
-      const first = yield* say("decision", "Two ways, I'd take the first")
+      const first = yield* say("question", "Two ways, I'd take the first")
       yield* waitUntil(Effect.sync(() => boxes.length === 1))
       const second = yield* say("look", "")
       yield* waitUntil(Effect.sync(() => boxes.length === 2))
@@ -333,13 +334,13 @@ describe("PushWatcher", () => {
         time: first.end.created,
         sessionID: parentID,
         directory: "/tmp/push",
-        kind: "decision",
+        kind: "question",
         key: `${parentID}/${first.reply.messageID}`,
         title: "Fix the login bug",
         body: "Two ways, I'd take the first",
         attention: true,
         data: {
-          label: "decision",
+          label: "question",
           outcome: "succeeded",
           messageID: first.reply.messageID,
           idleMessageID: SessionMessage.ID.fromEvent(first.end.id),
@@ -689,6 +690,7 @@ describe("PushWatcher", () => {
           round: 2,
           items: 3,
           waiting: 3,
+          kinds: { picture: 2, video: 1, text: 1 },
           first_item: 1,
           since: 1_798_200_035_000,
         },
@@ -714,6 +716,8 @@ describe("PushWatcher", () => {
         data: {
           ref: "review:QuettaForge/revtask12345/round-2/item-1",
           task: "revtask12345",
+          taskTitle: "Fix login redirect",
+          kinds: { picture: 2, video: 1, text: 1 },
           round: 2,
           item: 1,
         },

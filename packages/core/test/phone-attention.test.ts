@@ -337,11 +337,11 @@ describe("PhoneAttention", () => {
           })
 
         // At neither.
-        expect(yield* phone.at).toBeUndefined()
+        expect(yield* phone.at("done")).toBeUndefined()
         expect(yield* quiet(parentID)).toBeUndefined()
 
         yield* phone.front({ stream: "tui", at: "pc", front: true })
-        expect(yield* phone.at).toBe("pc")
+        expect(yield* phone.at("done")).toBe("pc")
         expect(yield* quiet(parentID)).toBe(true)
         // No TUI shows this chat, so the PC says nothing of it, and nothing is waited for.
         yield* end(otherID)
@@ -350,7 +350,7 @@ describe("PhoneAttention", () => {
 
         // Both say so: the one used last counts.
         yield* phone.front({ stream: "app", at: "phone", front: true })
-        expect(yield* phone.at).toBe("phone")
+        expect(yield* phone.at("done")).toBe("phone")
         expect(yield* quiet(parentID)).toBeUndefined()
         yield* phone.front({ stream: "tui", at: "pc", front: true })
         expect(yield* quiet(parentID)).toBe(true)
@@ -365,13 +365,36 @@ describe("PhoneAttention", () => {
 
         // It ends when the client says so, and with its stream; a stream that is gone can't say it.
         yield* phone.front({ stream: "tui", at: "pc", front: false })
-        expect(yield* phone.at).toBe("phone")
+        expect(yield* phone.at("done")).toBe("phone")
         yield* phone.unwatchStream("app")
-        expect(yield* phone.at).toBeUndefined()
+        expect(yield* phone.at("done")).toBeUndefined()
         yield* phone.front({ stream: "app", at: "phone", front: true })
-        expect(yield* phone.at).toBeUndefined()
+        expect(yield* phone.at("done")).toBeUndefined()
         expect(got).toHaveLength(6)
       }),
+  )
+
+  // Workspace task b0y9pzga7bvz: a kind the app makes no sound for would otherwise be heard nowhere.
+  it.effect("the app in front counts for the kinds it makes a sound for, for all when it names none", () =>
+    Effect.gen(function* () {
+      const phone = yield* PhoneAttention.Service
+      const own: (PhoneAttention.Word | undefined)[] = []
+      yield* phone.onOwn((word) => Effect.sync(() => void own.push(word)))
+      yield* phone.openStream("tui")
+      yield* phone.openStream("app")
+      yield* phone.front({ stream: "app", at: "phone", front: true, kinds: ["question", "of-a-later-app"] })
+      expect(yield* phone.at("question")).toBe("phone")
+      expect(yield* phone.at("reply")).toBeUndefined()
+      // The other services hear the kinds too.
+      expect(own.at(-1)).toMatchObject({ at: "phone", kinds: ["question", "of-a-later-app"] })
+
+      yield* phone.front({ stream: "tui", at: "pc", front: true, ago: 1_000 })
+      expect(yield* phone.at("question")).toBe("phone")
+      expect(yield* phone.at("reply")).toBe("pc")
+
+      yield* phone.front({ stream: "app", at: "phone", front: true })
+      expect(yield* phone.at("reply")).toBe("phone")
+    }),
   )
 
   it.effect("what a player passes on of the other services counts by when it was said, and isn't told back", () =>
@@ -384,7 +407,7 @@ describe("PhoneAttention", () => {
       yield* TestClock.adjust("1 minute")
 
       yield* phone.front({ stream: "player", at: "pc", front: true, ago: 5_000 })
-      expect(yield* phone.at).toBe("pc")
+      expect(yield* phone.at("done")).toBe("pc")
       expect(own).toEqual([])
       yield* phone.front({ stream: "tui", at: "pc", front: true })
       yield* TestClock.adjust("10 seconds")
@@ -392,19 +415,19 @@ describe("PhoneAttention", () => {
 
       // The app of another service: here no phone would tell of a reply, so the PC keeps its sound.
       yield* phone.front({ stream: "player", at: "phone", front: true, ago: 1_000 })
-      expect(yield* phone.at).toBe("pc")
+      expect(yield* phone.at("done")).toBe("pc")
       yield* registerPhone(yield* PushList.Service)
-      expect(yield* phone.at).toBe("phone")
+      expect(yield* phone.at("done")).toBe("phone")
       // Said later, but of an earlier use.
       yield* phone.front({ stream: "player", at: "phone", front: true, ago: 20_000 })
-      expect(yield* phone.at).toBe("pc")
+      expect(yield* phone.at("done")).toBe("pc")
 
       yield* phone.front({ stream: "tui", at: "pc", front: false })
       expect(own).toHaveLength(2)
       expect(own.at(-1)).toBeUndefined()
-      expect(yield* phone.at).toBe("phone")
+      expect(yield* phone.at("done")).toBe("phone")
       yield* phone.closePlayer("player")
-      expect(yield* phone.at).toBeUndefined()
+      expect(yield* phone.at("done")).toBeUndefined()
     }),
   )
 

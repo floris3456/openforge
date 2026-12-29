@@ -2,6 +2,7 @@ export * as Front from "./front"
 
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "node:fs"
 import path from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import type { Attention } from "@opencode/schema/attention"
 
 // Where the person is, across the services this computer's players follow, so that a reply makes one sound whichever of
@@ -12,7 +13,18 @@ import type { Attention } from "@opencode/schema/attention"
 export interface Word {
   readonly at: Attention.Front["at"]
   readonly time: number
+  /** The kinds of notification the app makes a sound for; without it all. */
+  readonly kinds?: ReadonlyArray<string>
 }
+
+/** The word a service or a relay says, `ago` ms old, and how it is said. */
+export const wordOf = (said: Pick<Attention.Front, "ago" | "kinds"> & { readonly at?: Word["at"] }): Word | undefined =>
+  said.at && { at: said.at, time: Date.now() - (said.ago ?? 0), ...(said.kinds && { kinds: said.kinds }) }
+export const sayOf = (word: Word) => ({
+  at: word.at,
+  ago: Math.max(0, Date.now() - word.time),
+  ...(word.kinds && { kinds: word.kinds }),
+})
 
 export interface Fronts {
   /** The word of the service this one follows; undefined when none of its clients has the person, or it is gone. */
@@ -39,7 +51,7 @@ export function held(heard: Fronts["heard"]) {
       return () => void listeners.delete(listener)
     },
     set(word: Word | undefined) {
-      if (word?.at === state.word?.at && word?.time === state.word?.time) return
+      if (isDeepStrictEqual(word, state.word)) return
       state.word = word
       for (const listener of listeners) listener()
     },
@@ -78,7 +90,7 @@ export function shared(
       .flatMap((other) => {
         const found = parse(path.join(folder, other))
         if (found === undefined) return []
-        if (Date.now() - found.said < goneMs) return [{ at: found.at, time: found.time }]
+        if (Date.now() - found.said < goneMs) return [found.word]
         rmSync(path.join(folder, other), { force: true })
         return []
       })
@@ -116,10 +128,16 @@ function names(folder: string) {
 
 function parse(file: string) {
   try {
-    const found = JSON.parse(readFileSync(file, "utf8")) as { at?: unknown; time?: unknown; said?: unknown }
+    const found = JSON.parse(readFileSync(file, "utf8")) as {
+      at?: unknown
+      time?: unknown
+      said?: unknown
+      kinds?: unknown
+    }
     if ((found.at !== "phone" && found.at !== "pc") || typeof found.time !== "number" || typeof found.said !== "number")
       return undefined
-    return { at: found.at, time: found.time, said: found.said } as const
+    const kinds = Array.isArray(found.kinds) && found.kinds.filter((kind) => typeof kind === "string")
+    return { word: { at: found.at, time: found.time, ...(kinds && { kinds }) }, said: found.said } as const
   } catch {
     return undefined
   }

@@ -8,7 +8,7 @@ import { Attention } from "@opencode/schema/attention"
 import { Product } from "@opencode/schema/product"
 import { Option, Schema } from "effect"
 import { errorMessage } from "../util/error"
-import type { Front } from "./front"
+import { Front } from "./front"
 import { Relay } from "./relay"
 
 // How `openforge notify` stays with one service: the one on this machine, followed over its attention stream, or one
@@ -162,9 +162,7 @@ async function follow(
     front.last = front.last
       .then(() =>
         client.experimental.attention.front(
-          word === undefined
-            ? { stream, at: "pc", front: false }
-            : { stream, at: word.at, front: true, ago: Math.max(0, Date.now() - word.time) },
+          word === undefined ? { stream, at: "pc", front: false } : { stream, front: true, ...Front.sayOf(word) },
           { signal },
         ),
       )
@@ -202,7 +200,7 @@ async function follow(
           continue
         }
         if (decoded.type === "front") {
-          input.fronts?.heard(decoded.at && { at: decoded.at, time: Date.now() - (decoded.ago ?? 0) })
+          input.fronts?.heard(Front.wordOf(decoded))
           continue
         }
         ready.resolve(true)
@@ -397,13 +395,11 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
       state.following = true
       input.following(line.url, line.version)
     }
-    if (line.type === "front") input.fronts?.heard(Relay.wordOf(line))
+    if (line.type === "front") input.fronts?.heard(Front.wordOf(line))
     if (line.type === "clipboard") {
       const now = clip.get()
       const answer =
-        now === undefined
-          ? Promise.resolve({ type: "where" as const, here: false, terminals: 0 })
-          : now.asked(line)
+        now === undefined ? Promise.resolve({ type: "where" as const, here: false, terminals: 0 }) : now.asked(line)
       void answer
         .then((reply) => tell(Relay.encode({ type: "clipboard_reply", id: line.id, reply })))
         .catch((error: unknown) => input.debug(`Answering about the clipboard failed: ${errorMessage(error)}`))

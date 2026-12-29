@@ -257,7 +257,7 @@ export type SessionInboxSyntheticPayload1 = {
   reminder?: boolean
 }
 
-export type PersonReplyKind = "done" | "look" | "decision" | "question" | "blocked"
+export type PersonReplyKind = "done" | "look" | "question" | "blocked"
 
 export type SessionMessageNative1 = { [x: string]: any }
 
@@ -541,7 +541,6 @@ export type AttentionPlayers = { sound: boolean; desktop: boolean; handled?: tru
 export type AttentionKind =
   | "done"
   | "look"
-  | "decision"
   | "blocked"
   | "reply"
   | "subagent_done"
@@ -4035,7 +4034,7 @@ export type AttentionFollowEvent =
   | { type: "following"; version: string; stream?: string }
   | { type: "occurrence"; occurrence: AttentionOccurrence; test?: true }
   | { type: "clipboard"; id: string; ask: "where" | "content" }
-  | { type: "front"; at?: "phone" | "pc"; ago?: number }
+  | { type: "front"; at?: "phone" | "pc"; ago?: number; kinds?: Array<string> }
 
 export type PacerReview = {
   task: PacerReviewTask
@@ -6496,7 +6495,6 @@ export type ExperimentalAttentionOccurrenceInput = {
   readonly kind:
     | "done"
     | "look"
-    | "decision"
     | "blocked"
     | "reply"
     | "subagent_done"
@@ -6514,7 +6512,6 @@ export type ExperimentalAttentionOccurrenceInput = {
         readonly name:
           | "done"
           | "look"
-          | "decision"
           | "blocked"
           | "reply"
           | "subagent_done"
@@ -6597,6 +6594,7 @@ export type ExperimentalAttentionFrontInput = {
   readonly at: "phone" | "pc"
   readonly front: boolean
   readonly ago?: number | undefined
+  readonly kinds?: ReadonlyArray<string> | undefined
 }
 
 export type ExperimentalAttentionFrontOutput = void
@@ -6620,16 +6618,7 @@ export type ExperimentalAttentionClipboardReplyInput = {
 export type ExperimentalAttentionClipboardReplyOutput = { data: boolean }["data"]
 
 export type ExperimentalAttentionTestInput = {
-  readonly kind:
-    | "done"
-    | "look"
-    | "decision"
-    | "blocked"
-    | "reply"
-    | "subagent_done"
-    | "question"
-    | "permission"
-    | "error"
+  readonly kind: "done" | "look" | "blocked" | "reply" | "subagent_done" | "question" | "permission" | "error"
 }
 
 export type ExperimentalAttentionTestOutput = { data: AttentionPlayers }["data"]

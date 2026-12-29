@@ -2333,7 +2333,13 @@ export function make(options: ClientOptions) {
             {
               method: "POST",
               path: `/api/experimental/attention/front`,
-              body: { stream: input["stream"], at: input["at"], front: input["front"], ago: input["ago"] },
+              body: {
+                stream: input["stream"],
+                at: input["at"],
+                front: input["front"],
+                ago: input["ago"],
+                kinds: input["kinds"],
+              },
               successStatus: 204,
               declaredStatuses: [400, 401],
               empty: true,

@@ -29819,6 +29819,12 @@
               },
               "ago": {
                 "type": "number"
+              },
+              "kinds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": ["type"],
@@ -29851,6 +29857,12 @@
           "ago": {
             "type": "number",
             "minimum": 0
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": ["stream", "at", "front"],
@@ -29858,18 +29870,7 @@
       },
       "Attention.Kind": {
         "type": "string",
-        "enum": [
-          "done",
-          "look",
-          "decision",
-          "blocked",
-          "reply",
-          "subagent_done",
-          "question",
-          "permission",
-          "error",
-          "default"
-        ]
+        "enum": ["done", "look", "blocked", "reply", "subagent_done", "question", "permission", "error", "default"]
       },
       "Attention.Occurrence": {
         "type": "object",
@@ -29997,7 +29998,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["done", "look", "decision", "blocked", "reply", "subagent_done", "question", "permission", "error"]
+            "enum": ["done", "look", "blocked", "reply", "subagent_done", "question", "permission", "error"]
           }
         },
         "required": ["kind"],
@@ -39649,7 +39650,7 @@
       },
       "PersonReply.Kind": {
         "type": "string",
-        "enum": ["done", "look", "decision", "question", "blocked"]
+        "enum": ["done", "look", "question", "blocked"]
       },
       "Plugin.Features": {
         "type": "object",

@@ -357,7 +357,21 @@ describe("PushSender", () => {
       expect(Buffer.byteLength(failed, "utf8")).toBeLessThanOrEqual(2600)
       expect(JSON.parse(failed).data).toEqual({
         outcome: "failed",
+        text: "a".repeat(500),
         error: { ...error, message: expect.stringMatching(/^e+…$/) },
+        truncated: true,
+      })
+      // The text goes last, and only as much of it as has to.
+      const long = JSON.parse(
+        PushSender.message({
+          ...finished,
+          body: "é".repeat(200),
+          data: { outcome: "succeeded", text: "漢".repeat(900) },
+        }),
+      )
+      expect(long.data).toEqual({
+        outcome: "succeeded",
+        text: expect.stringMatching(/^漢{500,}…$/),
         truncated: true,
       })
       expect(PushSender.message(question)).toBe(

@@ -60,6 +60,7 @@ export const Line = Schema.Union([
     type: Schema.Literal("front"),
     at: Schema.optionalKey(Schema.Literals(["phone", "pc"])),
     ago: Schema.optionalKey(Schema.Number),
+    kinds: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   Schema.Struct({ type: Schema.Literal("clipboard_reply"), id: Schema.String, reply: Attention.ClipboardReply }),
   Schema.Struct({
@@ -88,11 +89,8 @@ export const playerAlive = (clipboard?: string) =>
   encode({ type: "alive", ...(clipboard === undefined ? {} : { clipboard }) })
 export const PLAYER_ALIVE = playerAlive()
 
-/** The line that says where the person is, and the word such a line says. */
-export const front = (word: Front.Word | undefined) =>
-  encode({ type: "front", ...(word && { at: word.at, ago: Math.max(0, Date.now() - word.time) }) })
-export const wordOf = (line: Extract<Line, { readonly type: "front" }>): Front.Word | undefined =>
-  line.at && { at: line.at, time: Date.now() - (line.ago ?? 0) }
+/** The line that says where the person is. */
+export const front = (word: Front.Word | undefined) => encode({ type: "front", ...(word && Front.sayOf(word)) })
 
 /** How long a relay waits for its player's first line, which says whether the player reads a clipboard. */
 const FIRST_LINE_MS = 1_000

@@ -1332,7 +1332,7 @@ describe("SessionPromptStart: the headers of a reply for the person", () => {
       ),
     )
   const all = (request: LLMRequest | undefined) => JSON.stringify([request?.system, request?.messages])
-  const told = (request: LLMRequest | undefined) => startOf(request).includes("[person: look]")
+  const told = (request: LLMRequest | undefined) => startOf(request).includes("[person: question]")
 
   it.live(
     "are in a new chat's start, and in none of a subagent's, a chat outside a project or with the switch off",
@@ -1394,7 +1394,7 @@ describe("SessionPromptStart: the headers of a reply for the person", () => {
         const { db } = yield* Database.Service
         yield* h.prompt("one")
         // As a release from before the options were numbered told it and recorded its start.
-        const added = " Number the options you offer: they answer with a number or in their own words."
+        const added = ", the options numbered"
         const older = PersonHeaders.text.replace(added, "")
         const hash = Instructions.hash(older)
         yield* db.insert(InstructionBlobTable).values({ hash, value: older }).run()

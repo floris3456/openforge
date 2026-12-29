@@ -20,8 +20,6 @@ test("Alerts: the switches that hold for all, then each event's rows", () => {
     "Done: sound",
     "Look: notification",
     "Look: sound",
-    "Decision: notification",
-    "Decision: sound",
     "Question: notification",
     "Question: sound",
     "Blocked: notification",

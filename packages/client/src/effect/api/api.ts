@@ -1000,7 +1000,7 @@ export type ExperimentalSessionLogOutput =
             readonly sessionID: Session.ID
             readonly reply?:
               | {
-                  readonly kind: "done" | "look" | "decision" | "question" | "blocked"
+                  readonly kind: "done" | "look" | "question" | "blocked"
                   readonly messageID: SessionMessage.ID
                   readonly line: string
                 }
@@ -2995,7 +2995,6 @@ export type ExperimentalAttentionOccurrenceInput = {
   readonly kind:
     | "done"
     | "look"
-    | "decision"
     | "blocked"
     | "reply"
     | "subagent_done"
@@ -3013,7 +3012,6 @@ export type ExperimentalAttentionOccurrenceInput = {
         readonly name:
           | "done"
           | "look"
-          | "decision"
           | "blocked"
           | "reply"
           | "subagent_done"
@@ -3097,7 +3095,6 @@ export type ExperimentalAttentionFollowOutput =
         readonly kind:
           | "done"
           | "look"
-          | "decision"
           | "blocked"
           | "reply"
           | "subagent_done"
@@ -3115,7 +3112,6 @@ export type ExperimentalAttentionFollowOutput =
               readonly name:
                 | "done"
                 | "look"
-                | "decision"
                 | "blocked"
                 | "reply"
                 | "subagent_done"
@@ -3181,7 +3177,12 @@ export type ExperimentalAttentionFollowOutput =
       readonly test?: true | undefined
     }
   | { readonly type: "clipboard"; readonly id: string; readonly ask: "where" | "content" }
-  | { readonly type: "front"; readonly at?: "phone" | "pc" | undefined; readonly ago?: number | undefined }
+  | {
+      readonly type: "front"
+      readonly at?: "phone" | "pc" | undefined
+      readonly ago?: number | undefined
+      readonly kinds?: ReadonlyArray<string> | undefined
+    }
 export type ExperimentalAttentionFollowOperation<E = never> = (
   input?: ExperimentalAttentionFollowInput,
 ) => Stream.Stream<ExperimentalAttentionFollowOutput, E>
@@ -3201,6 +3202,7 @@ export type ExperimentalAttentionFrontInput = {
   readonly at: "phone" | "pc"
   readonly front: boolean
   readonly ago?: number | undefined
+  readonly kinds?: ReadonlyArray<string> | undefined
 }
 export type ExperimentalAttentionFrontOutput = void
 export type ExperimentalAttentionFrontOperation<E = never> = (
@@ -3249,16 +3251,7 @@ export type ExperimentalAttentionClipboardReplyOperation<E = never> = (
 ) => Effect.Effect<ExperimentalAttentionClipboardReplyOutput, E>
 
 export type ExperimentalAttentionTestInput = {
-  readonly kind:
-    | "done"
-    | "look"
-    | "decision"
-    | "blocked"
-    | "reply"
-    | "subagent_done"
-    | "question"
-    | "permission"
-    | "error"
+  readonly kind: "done" | "look" | "blocked" | "reply" | "subagent_done" | "question" | "permission" | "error"
 }
 export type ExperimentalAttentionTestOutput = {
   readonly sound: boolean

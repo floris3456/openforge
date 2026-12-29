@@ -32,10 +32,7 @@ const layer = Layer.effectDiscard(
     // sends it. A hook runs on its own fiber, so a slow one doesn't hold up other notifications, and keeps the Location
     // borrowed until it returns, like any other hook. A clear that comes while the hook runs stops the send. Without a
     // hook the send stays inline, so a clear that follows still finds what was sent.
-    const sendThroughHooks = Effect.fnUntraced(function* (
-      location: Location.Ref,
-      notification: HookableNotification,
-    ) {
+    const sendThroughHooks = Effect.fnUntraced(function* (location: Location.Ref, notification: HookableNotification) {
       const borrow = yield* Scope.make()
       const services = yield* locations.contextEffectOption(location).pipe(
         Scope.provide(borrow),
@@ -86,7 +83,7 @@ const layer = Layer.effectDiscard(
             .join("\n")
             .trim()
           const text = Array.from(detail.reply ? ReplyHeader.person(words).text.trim() || detail.reply.line : words)
-            .slice(-500)
+            .slice(0, PushSender.TEXT_CHARS)
             .join("")
           yield* sendThroughHooks(detail.root.location, {
             // A reply for the person is one of its own: a later one doesn't replace a question that still waits.
@@ -102,7 +99,10 @@ const layer = Layer.effectDiscard(
             body: notice.message,
             data: {
               outcome: detail.outcome,
-              ...(detail.session.id !== detail.root.id && { replySessionID: detail.session.id }),
+              ...(detail.session.id !== detail.root.id && {
+                replySessionID: detail.session.id,
+                chatTitle: detail.root.title || Product.name,
+              }),
               ...(last && { messageID: last.id }),
               ...(detail.reply && { label, messageID: detail.reply.messageID }),
               idleMessageID: detail.idleMessageID,
@@ -117,7 +117,7 @@ const layer = Layer.effectDiscard(
               }),
               ...(detail.running.length > 0 && { background }),
             },
-            attention: label === "decision" || label === "question" || label === "blocked",
+            attention: label === "question" || label === "blocked",
           })
           return
         }
@@ -233,6 +233,8 @@ const layer = Layer.effectDiscard(
             data: {
               ref: waiting.ref,
               task: waiting.task,
+              taskTitle: waiting.taskTitle,
+              ...(waiting.kinds && { kinds: waiting.kinds }),
               ...(waiting.round !== undefined && { round: waiting.round }),
               ...(waiting.item !== undefined && { item: waiting.item }),
             },

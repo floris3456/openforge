@@ -370,11 +370,10 @@ describe("attention.events", () => {
   const events = (attention: unknown) =>
     resolve(decodeInfo({ attention }), { terminalSuspend: true, environment: {} }).attention.events
 
-  test("defaults: Done, Look, Decision, Blocked, Question, Error and CLIProxyPacer on with their sounds; Reply and Subagent done off, levels 1", () => {
+  test("defaults: Done, Look, Blocked, Question, Error and CLIProxyPacer on with their sounds; Reply and Subagent done off, levels 1", () => {
     expect(events(undefined)).toEqual({
       done: { notification: true, sound: "bip-bop-01" },
       look: { notification: true, sound: "bip-bop-05" },
-      decision: { notification: true, sound: "bip-bop-04" },
       blocked: { notification: true, sound: "alert-02" },
       reply: { notification: false, sound: "off" },
       subagent_done: { notification: false, sound: "off", levels: 1 },
@@ -421,7 +420,6 @@ describe("attention.events", () => {
     expect(resolve(info, { terminalSuspend: true, environment: {} }).attention.events).toEqual({
       done: { notification: true, sound: "bip-bop-01" },
       look: { notification: true, sound: "bip-bop-05" },
-      decision: { notification: true, sound: "bip-bop-04" },
       blocked: { notification: true, sound: "alert-02" },
       reply: { notification: true, sound: "off" },
       subagent_done: { notification: true, sound: "off", levels: 1 },

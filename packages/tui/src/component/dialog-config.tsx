@@ -62,7 +62,6 @@ const eventRows = (
   [
     ["done", "Done", "a chat's final reply, when nothing it started still runs or it says it is done"],
     ["look", "Look", "a reply with something worth seeing now, while the chat's work may go on"],
-    ["decision", "Decision", "a reply with a choice only you can make"],
     ["question", "Question", "a question, form or permission that waits for you, or a reply that asks"],
     ["blocked", "Blocked", "a reply of a chat that can't go on without you"],
     ["reply", "Reply", "every final reply of a chat, also while its subagents or shells run"],

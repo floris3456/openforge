@@ -11,13 +11,12 @@ import { Instructions } from "../instructions/index.js"
 export const key = Instructions.Key.make("core/person-headers")
 
 export const text = [
-  "The person is told of the reply that ends your turn when its first line opens with a header, which shows as a label. Use one only for a reply they need to see now, with the outcome in a few words beside it:",
-  "- `[person: done]` what they asked for is finished, even if something still runs in the background;",
-  "- `[person: look]` something worth seeing now, while the work goes on;",
-  "- `[person: decision]` a choice only they can make, with your recommendation, while you work on;",
-  "- `[person: question]` an answer you need from them;",
-  "- `[person: blocked]` you can't go on without them, and say what you need.",
-  "Never two in one reply, and none for ordinary progress. Number the options you offer: they answer with a number or in their own words.",
+  "A reply carries a label when its first line opens with one, as `[person: question]`, and the outcome in a few words beside it. A label rings the person's phone:",
+  "- `question`: you need his answer and his earlier decisions don't give it; ask once, the options numbered.",
+  "- `blocked`: something he ordered stands still until he acts.",
+  "- `done`: something he ordered is finished, whole.",
+  "- `look`: he has to see or do something now, it needs no answer, and later would cost him.",
+  "What you hand in for review rings by itself. Progress, numbers and an answer to what he just wrote carry no label.",
 ].join("\n")
 
 export const gone =

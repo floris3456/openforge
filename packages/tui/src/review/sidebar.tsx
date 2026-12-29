@@ -12,7 +12,7 @@ import { useReview } from "./store"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, section 3): the sidebar's Review section, under
 // the usage bars: the tasks and steps waiting for the person's review that this chat or the chats under it made or handed
-// in, with or without items, the one waiting longest first. A click opens one; Ctrl+X Shift+R the first. No section while
+// in, with or without items, the newest first. A click opens one; Ctrl+X Shift+R the first. No section while
 // none waits; while CLIProxyPacer doesn't answer, the last list dimmed with its time, or a line that it couldn't be read.
 
 type Item = PacerReviewWaiting["items"][number]
@@ -158,7 +158,7 @@ export function SidebarReview(props: { sessionID: string; width: number }) {
 }
 
 /**
- * Ctrl+X Shift+R: opens the review waiting longest for the shown chat's tree, while CLIProxyPacer serves reviews and
+ * Ctrl+X Shift+R: opens the newest review waiting for the shown chat's tree, while CLIProxyPacer serves reviews and
  * nothing else is open over the chat. Mounted once, in App.
  */
 export function ReviewKeys() {
@@ -178,7 +178,7 @@ export function ReviewKeys() {
     commands: [
       {
         id: "pacer.review.open",
-        title: "Open the review waiting longest for this chat",
+        title: "Open this chat's newest review",
         group: "CLIProxyPacer",
         enabled: review?.on() === true && chat() !== undefined && dialog.stack.length === 0,
         run() {

@@ -7,13 +7,10 @@ import { readFileSync } from "fs"
 import { writeFile } from "fs/promises"
 import path from "path"
 import { createEffect, Show } from "solid-js"
-import { createStore } from "solid-js/store"
 import { DialogConfig, settings } from "../../src/component/dialog-config"
 import { Keymap } from "../../src/context/keymap"
 import { useRoute } from "../../src/context/route"
-import { usePacerSession } from "../../src/pacer/jump"
 import { noticeSettings, PacerNotices, visibleNotices } from "../../src/pacer/notices"
-import { Composer } from "../../src/routes/session/composer"
 import { Toast } from "../../src/ui/toast"
 import { until } from "../fixture/wait"
 import {
@@ -33,32 +30,7 @@ import {
 } from "./fixture"
 
 // Written from spec cliproxypacer-cache-notices, sections 3 and 4: the cards in the corner of every TUI, their texts
-// and stacking, opening one at its request in the Requests tab, dismissing them, and this TUI's six settings.
-
-/** The session route's part a notice opens: the transcript's place and the composer with its Requests tab. */
-function Session(props: { sessionID: string }) {
-  const [composer, setComposer] = createStore({ open: false, tab: undefined as string | undefined })
-  usePacerSession({
-    sessionID: props.sessionID,
-    ready: () => true,
-    open: () => setComposer({ open: true, tab: "requests" }),
-    jump: () => {},
-    bottom: () => {},
-  })
-  return (
-    <box flexDirection="column" width="100%" height="100%">
-      <box flexGrow={1}>
-        <text>transcript of {props.sessionID}</text>
-      </box>
-      <Composer
-        sessionID={props.sessionID}
-        open={composer.open}
-        defaultTab={composer.tab}
-        onClose={() => setComposer("open", false)}
-      />
-    </box>
-  )
-}
+// and stacking, opening one on what changed in its request, dismissing them, and this TUI's six settings.
 
 async function cards(
   input: {
@@ -68,8 +40,8 @@ async function cards(
     width?: number
     height?: number
     config?: Parameters<typeof renderPacer>[0]["config"]
-    /** The chat's requests, newest first; request 3 is a miss by default, with what changed in it. */
-    requests?: PacerRequest[]
+    /** The request with what changed in it, `req_3`: a miss by default. */
+    request?: PacerRequest
     models?: PacerModels
   } = {},
 ) {
@@ -77,9 +49,7 @@ async function cards(
   fake.status = status(input.state ?? "on")
   fake.notices = input.notices ?? [notice(0)]
   fake.chats[CHAT] = chat()
-  fake.requests[CHAT] =
-    input.requests ?? Array.from({ length: 8 }, (_, index) => (index === 3 ? miss(3) : request(index)))
-  fake.prompts.req_3 = promptChange(fake.requests[CHAT].find((item) => item.id === "req_3") ?? miss(3))
+  fake.prompts.req_3 = promptChange(input.request ?? miss(3))
   fake.models = input.models ?? null
   let commands: readonly KeymapCommand[] = []
   function Commands() {
@@ -104,7 +74,7 @@ async function cards(
         <box width="100%" height="100%">
           <Commands />
           <Show when={route.data.type === "session" ? route.data.sessionID : undefined} keyed>
-            {(sessionID) => <Session sessionID={sessionID} />}
+            {(sessionID) => <text>transcript of {sessionID}</text>}
           </Show>
           <PacerNotices />
           <Toast />
@@ -137,28 +107,6 @@ async function click(setup: Setup, text: string, offset = 0) {
   const row = lines.findIndex((line) => line.includes(text))
   if (row < 0) throw new Error(`"${text}" is not on screen:\n${lines.join("\n")}`)
   await setup.app.mockMouse.click(lines[row]!.indexOf(text) + offset, row)
-}
-
-/** The time of the request row drawn bold: the one under the cursor. */
-function selectedRow(setup: Setup) {
-  let spans: ReturnType<Setup["app"]["captureSpans"]>
-  try {
-    spans = setup.app.captureSpans()
-  } catch (error) {
-    // Read while the renderer draws.
-    if (error instanceof Error && error.message.includes("OutputBusy")) return undefined
-    throw error
-  }
-  return spans.lines
-    .find((line) => line.spans.some((span) => /\d\d:\d\d:\d\d {2}step/.test(span.text) && span.attributes & 1))
-    ?.spans.map((span) => span.text)
-    .join("")
-    .match(/(\d\d:\d\d:\d\d) {2}step/)?.[1]
-}
-
-const time = (index: number) => {
-  const date = new Date(NOW - index * 1000)
-  return [date.getHours(), date.getMinutes(), date.getSeconds()].map((part) => String(part).padStart(2, "0")).join(":")
 }
 
 describe("the cards (section 3)", () => {
@@ -306,7 +254,7 @@ describe("the cards (section 3)", () => {
 })
 
 describe("open and dismiss (section 3)", () => {
-  test("a click opens the notice: its chat, the Requests tab on its request with what changed, the notice dismissed", async () => {
+  test("a click opens the notice: its chat, over it what changed in its request, the notice dismissed", async () => {
     await using setup = await cards({ route: OTHER, notices: [notice(3), notice(5)] })
     await setup.frame((frame) => frame.includes("transcript of ses_other") && frame.includes(TITLE))
     await click(setup, TITLE)
@@ -317,11 +265,13 @@ describe("open and dismiss (section 3)", () => {
     expect(frame).toContain("98.1K tokens written again · the miss cost $0.41")
     await until(() => dismissals(setup).length === 1, 5_000, "the dismissal")
     expect(dismissals(setup)).toEqual(["notices/req_3/dismiss"])
-    // The other notice stays.
-    expect(count(frame, TITLE)).toBe(1)
-    // Back from what changed, the cursor is on the request's row.
+    expect(frame).toContain("Fix the flaky test · build · claude-opus-4-5")
+    expect(frame).toContain("changed  system     messages[0].content[0]")
+    // Closed again, the chat it went to stays, and the other notice.
     setup.app.mockInput.pressEscape()
-    await setup.frame(() => selectedRow(setup) === time(3))
+    const back = await setup.frame((frame) => !frame.includes("compared with req_prev"))
+    expect(back).toContain("transcript of ses_chat")
+    expect(count(back, TITLE)).toBe(1)
   })
 
   test("<leader>o opens the newest notice", async () => {
@@ -337,8 +287,6 @@ describe("open and dismiss (section 3)", () => {
 
   test("a subagent's notice opens the subagent's chat, the one that sent the request", async () => {
     await using setup = await cards({ notices: [notice(3, { sessionID: SUBAGENT, rootID: CHAT })] })
-    setup.fake.chats[SUBAGENT] = chat({ sessionID: SUBAGENT })
-    setup.fake.requests[SUBAGENT] = [miss(3, { sessionID: SUBAGENT })]
     await setup.frame((frame) => frame.includes(TITLE))
     await click(setup, TITLE)
     await setup.frame(
@@ -347,15 +295,49 @@ describe("open and dismiss (section 3)", () => {
     expect(setup.route.data).toEqual({ type: "session", sessionID: SUBAGENT })
   })
 
-  test("the composer open on another tab comes to Requests", async () => {
-    await using setup = await cards({ notices: [notice(3)] })
-    await setup.frame((frame) => frame.includes(TITLE))
-    setup.pacer.openRequests(CHAT)
-    await setup.frame((frame) => frame.includes("read/write"))
-    setup.app.mockInput.pressArrow("left")
-    await setup.frame((frame) => !frame.includes("read/write"))
+  test("until what changed is read it says why the cache was lost; no record and a failed read say so", async () => {
+    await using setup = await cards({ notices: [notice(3), notice(5)] })
+    await setup.frame((frame) => count(frame, TITLE) === 2)
+    setup.fake.delay = 200
     await click(setup, TITLE)
+    const reading = await setup.frame((frame) => frame.includes("Reading what changed…"))
+    expect(reading).toContain("The system prompt changed since the step before.")
     await setup.frame((frame) => frame.includes("compared with req_prev"))
+    setup.fake.delay = 0
+    setup.app.mockInput.pressEscape()
+    await setup.frame((frame) => !frame.includes("compared with") && count(frame, TITLE) === 1)
+    await click(setup, TITLE)
+    await setup.frame((frame) => frame.includes("CLIProxyPacer has no record of this request"))
+    setup.app.mockInput.pressEscape()
+    setup.fake.unavailable = true
+    setup.emit({ type: "pacer.notice.added", data: { notice: notice(3) } })
+    await setup.frame((frame) => count(frame, TITLE) === 1 && !frame.includes("no record"))
+    await click(setup, TITLE)
+    await setup.frame((frame) => frame.includes("What changed couldn't be read: CLIProxyPacer can't answer"))
+  })
+
+  test("a longer list of what changed scrolls, in a window of 24 rows", async () => {
+    await using setup = await cards({ notices: [notice(3)], height: 24 })
+    setup.fake.prompts.req_3 = promptChange(miss(3), {
+      items: Array.from({ length: 30 }, (_, index) => ({
+        path: `messages[${index}]`,
+        kind: "prompt" as const,
+        summary: `part ${index}.`,
+        chars: 10,
+        change: "new" as const,
+        error: false,
+      })),
+    })
+    await setup.frame((frame) => frame.includes(TITLE))
+    await click(setup, TITLE)
+    const first = await setup.frame((frame) => frame.includes("part 0.") && frame.includes("scroll ↑/↓"))
+    expect(first).not.toContain("part 29.")
+    for (let press = 0; press < 40; press++) setup.app.mockInput.pressArrow("down")
+    const end = await setup.frame((frame) => frame.includes("45 unchanged"))
+    expect(end).toContain("part 29.")
+    expect(end).toContain("compared with req_prev")
+    setup.app.mockInput.pressArrow("up")
+    await setup.frame((frame) => !frame.includes("45 unchanged") && frame.includes("part 29."))
   })
 
   test("× dismisses it in every TUI", async () => {
@@ -365,8 +347,7 @@ describe("open and dismiss (section 3)", () => {
     await setup.frame((frame) => count(frame, TITLE) === 1)
     expect(dismissals(setup)).toEqual(["notices/req_3/dismiss"])
     // Nothing opened.
-    expect(setup.app.captureCharFrame()).not.toContain("read/write")
-    expect(setup.pacer.reveal()).toBeUndefined()
+    expect(setup.app.captureCharFrame()).not.toContain("compared with")
   })
 
   test("the palette's Dismiss cache notices dismisses all of them, and shows only while cards do", async () => {
@@ -605,7 +586,7 @@ describe("settings (section 4)", () => {
     await setup.frame((frame) => count(frame, TITLE) === 1)
     // Opened, the other one goes too.
     await click(setup, TITLE)
-    await setup.frame((frame) => frame.includes("compared with req_prev") && !frame.includes("Cache miss"))
+    await setup.frame((frame) => frame.includes("compared with req_prev") && !frame.includes("just now"))
     const kept = () => Object.keys(JSON.parse(readFileSync(file, "utf8")).dismissed).toSorted()
     await until(() => kept().length === 3, 5_000, "both kept")
     expect(kept()).toEqual(["req_3", "req_5", "req_young"])
@@ -686,10 +667,10 @@ describe("muted models (section 4)", () => {
     expect(count(frame, "Cache miss")).toBe(2)
   })
 
-  test("in the Requests tab the mute key mutes the model of the request a card opened at; again, it unmutes it", async () => {
+  test("in an opened notice the mute key mutes its model; again, it unmutes it", async () => {
     await using setup = await cards({
       route: OTHER,
-      requests: Array.from({ length: 8 }, (_, index) => (index === 3 ? flashMiss(3) : request(index))),
+      request: flashMiss(3),
       notices: [
         flash(3, { title: "Lost by the provider" }),
         flash(5, { title: "Lost again" }),
@@ -702,44 +683,20 @@ describe("muted models (section 4)", () => {
     await setup.frame((frame) => frame.includes(`Cache miss. ${PROVIDER_LOSS}`) && frame.includes("mute model m"))
     setup.app.mockInput.pressKey("m")
     await setup.frame((frame) => frame.includes("unmute model m") && frame.includes("Muted Command Code"))
-    // The toast's text, wrapped on its two lines.
-    expect(setup.app.captureCharFrame()).toContain("Muted Command Code deepseek-v4.1-flash: a cache")
-    expect(setup.app.captureCharFrame()).toContain("miss the provider caused shows no card")
     expect(muted(setup)).toEqual([FLASH])
+    setup.app.mockInput.pressKey("m")
+    await setup.frame((frame) => frame.includes("Unmuted Command Code") && !frame.includes("unmute model"))
+    expect(muted(setup)).toEqual([])
+    // Muted and closed, the provider's other loss shows no card, and openforge's own still does.
+    setup.app.mockInput.pressKey("m")
+    await until(() => muted(setup)?.length === 1, 5_000, "muted again")
+    setup.app.mockInput.pressEscape()
+    await setup.frame((frame) => !frame.includes("mute model"))
     // The toast lies over the cards until it is clicked away.
     await click(setup, "Muted Command Code")
     const frame = await setup.frame((frame) => !frame.includes("Muted Command Code") && frame.includes("Cache miss"))
     expect(frame).not.toContain("Lost again")
     expect(frame).toContain("Changed by openforge")
-    // The tab still lists the request, with its cause; the key there unmutes it, and the card is back.
-    setup.app.mockInput.pressEscape()
-    await setup.frame((frame) => frame.includes("provider's fault") && selectedRow(setup) === time(3))
-    setup.app.mockInput.pressKey("m")
-    await setup.frame((frame) => frame.includes("Unmuted Command Code deepseek-v4.1-flash: its cache"))
-    expect(muted(setup)).toEqual([])
-    await click(setup, "Unmuted Command Code")
-    await setup.frame((frame) => frame.includes("Lost again") && frame.includes("mute model m"))
-    expect(setup.app.captureCharFrame()).not.toContain("unmute model")
-  })
-
-  test("the key shows in the tab's hints on a request with a provider, and mutes the row under the cursor", async () => {
-    await using setup = await cards({
-      notices: [],
-      requests: [flashMiss(0), request(1)],
-    })
-    setup.pacer.openRequests(CHAT)
-    await setup.frame((frame) => frame.includes("read/write"))
-    const hints = await setup.frame((frame) => frame.includes("help ?"))
-    expect(hints).toContain("go to enter  what changed ctrl+enter  show misses ctrl+a  mute model m  help ?")
-    setup.app.mockInput.pressKey("m")
-    await until(() => muted(setup)?.length === 1, 5_000, "muted")
-    expect(muted(setup)).toEqual([FLASH])
-    // The next row is another model's.
-    setup.app.mockInput.pressArrow("down")
-    await setup.frame(() => selectedRow(setup) === time(1))
-    setup.app.mockInput.pressKey("m")
-    await until(() => muted(setup)?.length === 2, 5_000, "both muted")
-    expect(muted(setup)).toEqual([FLASH, { provider: "claude", model: "claude-opus-4-5" }])
   })
 
   test("Settings › CLIProxyPacer › Muted models lists the muted ones to unmute, and the models CLIProxyPacer serves to mute", async () => {

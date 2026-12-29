@@ -1,0 +1,29 @@
+import type { PacerReviewWaiting } from "@opencode/client"
+import { cut } from "./parts"
+
+// openforge (the workspace's spec `docs/specs/review-in-openforge.md`, section 3): a review that waits as one line of the
+// toolbar's Review tab.
+
+type Item = PacerReviewWaiting["items"][number]
+
+/** What names a line, the loudest first: the step that alone waits, else the task with how many of its steps do. */
+export function namesOf(item: Item): { readonly name: string; readonly steps?: string; readonly task?: string } {
+  const step = item.step ?? (item.task.parent ? item.task : undefined)
+  if (step) return { name: step.title, task: item.step ? item.task.title : item.task.parent!.title }
+  return { name: item.task.title, ...((item.steps ?? 0) > 1 ? { steps: `${item.steps} steps` } : {}) }
+}
+
+/** The fewest columns a step's task is worth being named in. */
+const TASK_COLUMNS = 6
+
+/** A line in `width` columns: its age, and its count or that there is a note to read, always whole; the task goes first. */
+export function lineOf(item: Item, age: string, width: number) {
+  const { name, steps, task } = namesOf(item)
+  const tail = ` ${item.waiting === 0 ? "note" : item.waiting} · ${age}`
+  const beside = steps ? ` ${steps}` : ""
+  const room = Math.max(1, width - tail.length - beside.length)
+  const shown = cut(name, room)
+  const left = room - shown.length - 1
+  const parent = task && shown === name && left >= Math.min(TASK_COLUMNS, task.length) ? ` ${cut(task, left)}` : ""
+  return { name: shown, soft: `${beside}${parent}`, tail, whole: shown === name && (!task || parent === ` ${task}`) }
+}

@@ -4618,7 +4618,7 @@ describe("PacerConnection cache notices", () => {
       h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { session_id: 7 }))
       const listed = yield* h.connection.requests(id, { filter: "all" })
       const copy = { id: "req-1", at: listed.items.find((item) => item.id === "req-1")!.at }
-      expect(added[0]?.cause).toBe(Pacer.causeWords({ cause: "provider", copy }).full)
+      expect(added[0]?.cause).toBe(Pacer.causeWords({ cause: "provider", copy }))
       expect(added[0]?.cause).toStartWith("The provider read an older copy of the chat, from ")
     }),
   )

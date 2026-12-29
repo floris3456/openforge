@@ -265,17 +265,6 @@ describe("the cache item", () => {
       expect(setup.fake.calls.filter((call) => call.path.startsWith("chat"))).toEqual([])
     }
   })
-
-  test("clicking it opens the footer at the Requests tab", async () => {
-    await using setup = await toolbar({})
-    await setup.app.waitForFrame((frame) => frame.includes("warm 23:41"))
-    const opened: string[] = []
-    const detach = setup.pacer.attach(CHAT, { open: () => opened.push(CHAT) })
-    const column = line(setup).indexOf("warm 23:41")
-    await setup.app.mockMouse.click(column + 2, 0)
-    expect(opened).toEqual([CHAT])
-    detach()
-  })
 })
 
 describe("a narrow window", () => {

@@ -629,7 +629,7 @@ export const settings: Setting[] = [
     category: "CLIProxyPacer",
     path: ["cliproxypacer", "notices", "muted"],
     description: "Models of a provider whose cache misses show no card when the provider caused them",
-    help: "A muted model of a provider shows no cache notice for a loss the provider caused: nothing openforge sent changed, yet the provider didn't reuse its cache, or CLIProxyPacer couldn't tell why. A loss openforge, CLIProxyPacer or the chat caused (a changed prompt, another account or model) still shows a card, and the Requests tab still lists every request. Enter opens the list: the muted models first, then every model CLIProxyPacer serves, under its provider; Enter mutes or unmutes one. In a chat's Requests tab, \"mute model\" mutes the model of the request under the cursor.",
+    help: "A muted model of a provider shows no cache notice for a loss the provider caused: nothing openforge sent changed, yet the provider didn't reuse its cache, or CLIProxyPacer couldn't tell why. A loss openforge, CLIProxyPacer or the chat caused (a changed prompt, another account or model) still shows a card. Enter opens the list: the muted models first, then every model CLIProxyPacer serves, under its provider; Enter mutes or unmutes one. In an opened cache notice, \"mute model\" mutes its model.",
     default: [],
     format: (value) => mutedSummary(value as readonly MutedModel[]),
     keywords: ["cache miss", "notices", "mute", "provider", "model", "hide"],

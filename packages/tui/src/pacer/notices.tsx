@@ -17,13 +17,14 @@ import { errorMessage } from "../util/error"
 import { Locale } from "../util/locale"
 import { stringWidth } from "../util/string-width"
 import { noticeAge, noticesMore, noticesShown, noticeSubject, noticeTitle } from "./format"
+import { openNotice } from "./notice-dialog"
 import { isMuted, providerCaused, type MutedModel } from "./muted"
 
 // Cache notices (spec cliproxypacer-cache-notices, sections 3 and 4): each miss or partial reuse of a chat's step on
 // CLIProxyPacer, as OpenCodePlus's cards stacked in the top-right corner of every TUI, over whatever is there and
 // under any dialog. The store holds the service's notices; this TUI shows those its own settings (Settings ›
-// CLIProxyPacer) let through. Opening one goes to the chat that sent the request, opens its Requests tab on that
-// request with what changed, and dismisses it. The ages count on the store's countdown clock while cards show; nothing
+// CLIProxyPacer) let through. Opening one goes to the chat that sent the request, says over it what changed, and
+// dismisses it. The ages count on the store's countdown clock while cards show; nothing
 // ticks while none do.
 
 /** The widest a card is. */
@@ -142,9 +143,9 @@ function Notices(props: { pacer: Pacer }) {
     )
   }
   const open = (notice: PacerNotice) => {
-    props.pacer.showRequest({ sessionID: notice.sessionID, requestID: notice.requestID })
     if (route.data.type !== "session" || route.data.sessionID !== notice.sessionID)
       route.navigate({ type: "session", sessionID: notice.sessionID })
+    openNotice(dialog, props.pacer, notice)
     dismiss([notice])
   }
 

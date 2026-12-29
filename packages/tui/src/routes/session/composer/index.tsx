@@ -8,7 +8,9 @@ import { SubagentsTab } from "./subagents-tab"
 import { ShellTab } from "./shell-tab"
 import { JobsTab } from "./jobs-tab"
 import { TerminalsTab } from "./terminals-tab"
-import { RequestsTab } from "./requests-tab"
+import { RepliesTab } from "./replies-tab"
+import { ReviewTab } from "./review-tab"
+import { createToolbarHeight } from "./height"
 import { ComposerContext } from "./context"
 import { createComposerTabs } from "./tabs"
 import { ActiveTab, COMPOSER_FRAME, composerBar } from "./bar"
@@ -32,6 +34,7 @@ export function Composer(props: ComposerProps) {
 
   const tabs = createComposerTabs({ open: () => props.open, defaultTab: () => props.defaultTab })
   const tabList = tabs.list
+  const height = createToolbarHeight(() => props.open)
   const activeTab = createMemo(() => tabList().find((t) => t.id === tabs.active()))
   const footerHints = createMemo(() => activeTab()?.hints?.() ?? [])
   const session = useContext(sessionContext)
@@ -60,7 +63,7 @@ export function Composer(props: ComposerProps) {
     active(id: string) {
       return props.open && tabs.active() === id
     },
-    select: tabs.setActive,
+    rows: height.list,
     close,
   }
 
@@ -92,7 +95,7 @@ export function Composer(props: ComposerProps) {
 
   return (
     <ComposerContext.Provider value={ctx}>
-      <box flexShrink={0} visible={props.open}>
+      <box flexShrink={0} height={height.rows()} visible={props.open}>
         <box
           {...SplitBorder}
           border={["left"]}
@@ -101,10 +104,10 @@ export function Composer(props: ComposerProps) {
           paddingLeft={1}
           paddingRight={2}
           paddingTop={1}
-          paddingBottom={1}
+          height="100%"
         >
-          <box gap={1}>
-            <box flexDirection="row" justifyContent="space-between" paddingLeft={1}>
+          <box height="100%">
+            <box flexDirection="row" justifyContent="space-between" paddingLeft={1} height={1} flexShrink={0}>
               <Show
                 when={tabList().length > 1 && bar().all}
                 fallback={
@@ -132,14 +135,17 @@ export function Composer(props: ComposerProps) {
                 esc
               </text>
             </box>
-            <SubagentsTab sessionID={props.sessionID} />
-            <ShellTab sessionID={props.sessionID} />
-            <JobsTab sessionID={props.sessionID} />
-            <Show when={props.terminals}>
-              <TerminalsTab sessionID={props.sessionID} visibleTerminalID={props.visibleTerminalID} />
-            </Show>
-            <RequestsTab sessionID={props.sessionID} />
-            <box flexDirection="row" gap={2} paddingLeft={1} flexShrink={0}>
+            <box height={height.list()} flexShrink={0}>
+              <SubagentsTab sessionID={props.sessionID} />
+              <RepliesTab sessionID={props.sessionID} />
+              <ShellTab sessionID={props.sessionID} />
+              <JobsTab sessionID={props.sessionID} />
+              <Show when={props.terminals}>
+                <TerminalsTab sessionID={props.sessionID} visibleTerminalID={props.visibleTerminalID} />
+              </Show>
+              <ReviewTab sessionID={props.sessionID} />
+            </box>
+            <box flexDirection="row" gap={2} paddingLeft={1} height={1} flexShrink={0}>
               <Show when={sidebarResizing()}>
                 <SidebarResizeHint />
               </Show>

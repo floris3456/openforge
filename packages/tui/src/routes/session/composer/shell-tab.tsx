@@ -6,6 +6,7 @@ import { useClient } from "../../../context/client"
 import { useTheme } from "../../../context/theme"
 import { Keymap } from "../../../context/keymap"
 import { useComposerTab } from "./context"
+import { followCursor } from "./follow"
 import { useDialog } from "../../../ui/dialog"
 import { DialogShellOutput } from "../../../component/dialog-shell-output"
 import { openRowHelp } from "../../../ui/row-help"
@@ -36,15 +37,10 @@ export function ShellTab(props: { sessionID: string }) {
     if (store.selected >= entries().length) setStore("selected", Math.max(0, entries().length - 1))
   })
 
-  createEffect(() => {
-    if (!scroll) return
-    const target = scroll.getChildren()[store.selected]
-    if (!target) return
-    const y = target.y - scroll.y
-    if (y >= scroll.height || y < 0) {
-      const center = Math.floor(scroll.height / 2)
-      scroll.scrollBy(y - center)
-    }
+  followCursor({
+    active: () => composer.active("shell"),
+    selected: () => store.selected,
+    scroll: () => scroll,
   })
 
   onMount(() => {
@@ -122,7 +118,7 @@ export function ShellTab(props: { sessionID: string }) {
 
   return (
     <Show when={composer.active("shell")}>
-      <scrollbox scrollbarOptions={{ visible: false }} maxHeight={5} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
+      <scrollbox scrollbarOptions={{ visible: false }} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
         <Show when={entries().length > 0} fallback={<text fg={theme.text.muted}> No shell commands</text>}>
           <For each={entries()}>
             {(shell, index) => {

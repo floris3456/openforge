@@ -779,39 +779,29 @@ export const Request = Schema.Struct({
 }).annotate({ identifier: "Pacer.Request" })
 
 /**
- * Why a request missed the cache, in words: the one wording of every screen that shows a miss's cause. `short` follows
- * the verdict in the Requests tab's column (`partial: new system prompt`), at most 19 cells, so that it fits the 28 the
- * column keeps; `full` is a sentence of at most 60 cells, the room of a cache notice's card, for the card, a row's help
- * and the head of what changed. A message is named by its place in the prompt as sent to the provider, counting from 1:
- * message 4 is `messages[3]`. A cause openforge doesn't know shows as CPP sent it.
+ * Why a request missed the cache, in words: the one wording of every screen that shows a miss's cause, a sentence of at
+ * most 60 cells, the room of a cache notice's card, for the card and the head of what changed. A message is named by its
+ * place in the prompt as sent to the provider, counting from 1: message 4 is `messages[3]`. A cause openforge doesn't
+ * know shows as CPP sent it.
  */
 export function causeWords(request: Pick<Request, "cause" | "changedPart" | "changedBy" | "copy">) {
   const cause = causeCode(request)
-  if (cause === undefined) return { short: "cause unknown", full: "CLIProxyPacer didn't say why." }
+  if (cause === undefined) return "CLIProxyPacer didn't say why."
   if (cause === "prefix-changed") return changeWords(request.changedPart, request.changedBy)
   if (cause === "server-layout") {
     const message = messageNumber(request.changedPart)
-    return {
-      short: "proxy's layout",
-      full:
-        message === undefined
-          ? "CLIProxyPacer's layout of the prompt broke the cache."
-          : `CLIProxyPacer's layout of message ${message} broke the cache.`,
-    }
+    return message === undefined
+      ? "CLIProxyPacer's layout of the prompt broke the cache."
+      : `CLIProxyPacer's layout of message ${message} broke the cache.`
   }
   if (cause === "provider")
     return request.copy
-      ? {
-          short: "provider's old copy",
-          full: `The provider read an older copy of the chat, from ${clockSeconds(request.copy.at)}.`,
-        }
-      : { short: "provider's fault", full: "Nothing sent changed; the provider didn't reuse its cache." }
-  const fixed = CAUSES.get(cause)
-  if (fixed) return fixed
-  return {
-    short: [cause, request.changedPart].filter(Boolean).join(" · "),
-    full: `CLIProxyPacer gave the cause ${cause}${request.changedPart ? `, at ${request.changedPart}` : ""}.`,
-  }
+      ? `The provider read an older copy of the chat, from ${clockSeconds(request.copy.at)}.`
+      : "Nothing sent changed; the provider didn't reuse its cache."
+  return (
+    CAUSES.get(cause) ??
+    `CLIProxyPacer gave the cause ${cause}${request.changedPart ? `, at ${request.changedPart}` : ""}.`
+  )
 }
 
 /**
@@ -823,30 +813,21 @@ export function causeCode(request: Pick<Request, "cause" | "changedPart">) {
 }
 
 const CAUSES = new Map([
-  ["expired", { short: "cache expired", full: "The chat was idle longer than its cache lasts." }],
-  ["compaction", { short: "chat compacted", full: "The chat was compacted: a summary replaced its history." }],
-  ["summary-request", { short: "summary mismatch", full: "CLIProxyPacer's summary request didn't match the cache." }],
-  [
-    "account-changed",
-    { short: "another account", full: "It went to another account, which had no cache of this chat." },
-  ],
-  ["model-changed", { short: "model switched", full: "Another model ran in between; each model has its own cache." }],
-  [
-    "lifetime-changed",
-    { short: "cache length raised", full: "The cache length was raised, so it was all written again." },
-  ],
-  ["unknown", { short: "cause unknown", full: "CLIProxyPacer couldn't tell why: one prompt wasn't kept." }],
+  ["expired", "The chat was idle longer than its cache lasts."],
+  ["compaction", "The chat was compacted: a summary replaced its history."],
+  ["summary-request", "CLIProxyPacer's summary request didn't match the cache."],
+  ["account-changed", "It went to another account, which had no cache of this chat."],
+  ["model-changed", "Another model ran in between; each model has its own cache."],
+  ["lifetime-changed", "The cache length was raised, so it was all written again."],
+  ["unknown", "CLIProxyPacer couldn't tell why: one prompt wasn't kept."],
 ])
 
 /** A `prefix-changed` miss: the part that changed, and who changed it when CPP could tell. */
 function changeWords(changedPart: string | undefined, by: Request["changedBy"]) {
   const part = partWords(changedPart)
-  if (by === "openforge") return { short: part.short, full: `openforge changed ${part.noun}.` }
-  if (by === "cliproxypacer") return { short: part.short, full: `CLIProxyPacer changed ${part.noun}.` }
-  return {
-    short: part.short,
-    full: `${part.noun[0]!.toUpperCase()}${part.noun.slice(1)} changed since the step before.`,
-  }
+  if (by === "openforge") return `openforge changed ${part}.`
+  if (by === "cliproxypacer") return `CLIProxyPacer changed ${part}.`
+  return `${part[0]!.toUpperCase()}${part.slice(1)} changed since the step before.`
 }
 
 /**
@@ -855,19 +836,19 @@ function changeWords(changedPart: string | undefined, by: Request["changedBy"]) 
  * request), or the first envelope member that differs (`system` as a string, `instructions`, `model`, …).
  */
 function partWords(changedPart: string | undefined) {
-  if (!changedPart) return { short: "prompt changed", noun: "the prompt" }
+  if (!changedPart) return "the prompt"
   const message = messageNumber(changedPart)
-  if (message !== undefined) return { short: `message ${message} changed`, noun: `message ${message} of the prompt` }
+  if (message !== undefined) return `message ${message} of the prompt`
   const name = changedPart.replace(/^request\./, "").replace(/\[\d+\]$/, "")
   if (["system", "instructions", "systemInstruction", "system_instruction"].includes(name))
-    return { short: "new system prompt", noun: "the system prompt" }
-  if (name === "tools") return { short: "new tool list", noun: "the tool list" }
-  if (["messages", "input", "contents"].includes(name)) return { short: "messages changed", noun: "the messages" }
-  if (name === "model") return { short: "model name changed", noun: "the model's name" }
-  if (name === "prompt_cache_key") return { short: "new cache key", noun: "the cache key" }
+    return "the system prompt"
+  if (name === "tools") return "the tool list"
+  if (["messages", "input", "contents"].includes(name)) return "the messages"
+  if (name === "model") return "the model's name"
+  if (name === "prompt_cache_key") return "the cache key"
   if (["thinking", "reasoning", "reasoning_effort"].includes(name))
-    return { short: "thinking changed", noun: "the thinking setting" }
-  return { short: "setting changed", noun: `the setting ${name}` }
+    return "the thinking setting"
+  return `the setting ${name}`
 }
 
 /** The message a part names, counting from 1: 4 for `messages[3]`, `input[3]` or `request.contents[3]`. */
@@ -876,7 +857,7 @@ function messageNumber(changedPart: string | undefined) {
   return found ? Number(found[1]) + 1 : undefined
 }
 
-/** 14:02:13 on this machine's clock, as the Requests tab writes a request's time. */
+/** 14:02:13 on this machine's clock. */
 function clockSeconds(at: number) {
   const date = new Date(at)
   return [date.getHours(), date.getMinutes(), date.getSeconds()].map((part) => String(part).padStart(2, "0")).join(":")
@@ -956,7 +937,7 @@ export const PromptChange = Schema.Struct({
  */
 export interface Notice extends Schema.Schema.Type<typeof Notice> {}
 export const Notice = Schema.Struct({
-  /** The request's `Request.id`, by which the Requests tab and what changed find it. */
+  /** The request's `Request.id`, by which what changed finds it. */
   requestID: Schema.String,
   /** The chat that sent it: the subagent's own for a subagent's request. */
   sessionID: SessionID,
@@ -973,7 +954,7 @@ export const Notice = Schema.Struct({
   verdict: Schema.Literals(["miss", "partial"]),
   /** The tokens not reused (`Request.rewritten`); absent when CPP didn't count them. */
   tokens: NonNegativeInt.pipe(optional),
-  /** Why, in a sentence: {@link causeWords}' `full`, as a row's help and what changed say it. */
+  /** Why, in a sentence: {@link causeWords}, as what changed says it. */
   cause: Schema.String,
   /**
    * CPP's cause as it sent it ({@link causeCode}): `prefix-changed`, `provider`, `unknown`, …; absent when CPP gave

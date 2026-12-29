@@ -13,7 +13,6 @@ import {
   OTHER,
   pacerFake,
   promptChange,
-  request,
   sessionInfo,
   status,
 } from "./fixture"
@@ -24,7 +23,7 @@ beforeEach(() => setSystemTime(NOW))
 afterEach(() => setSystemTime())
 
 // The whole TUI with CLIProxyPacer's screens mounted where they show: the toolbar's cache item in the prompt's
-// footer, the Usage section where Context was, the Requests tab in the composer, and Enter moving the transcript.
+// footer, the Usage section where Context was, and an opened cache notice.
 
 function messages(providerID: string): SessionMessageInfo[] {
   const step = (id: string, created: number, text: string, proxyRequestID: string) =>
@@ -62,8 +61,6 @@ async function app(input: { state: Parameters<typeof status>[0]; providerID: str
   fake.chats[CHAT] = chat()
   fake.chats[OTHER] = chat({ sessionID: OTHER })
   fake.accounts = accounts()
-  fake.requests[CHAT] = [request(0, { id: "req_0", at: NOW - 10_000 }), request(1, { id: "req_1", at: NOW - 50_000 })]
-  fake.requests[OTHER] = [request(2, { id: "req_other", sessionID: OTHER, at: NOW - 5_000 })]
   const transcript = messages(input.providerID)
   const other = [
     { type: "user", id: "msg_o1", text: "Other question", time: { created: NOW - 8_000 } },
@@ -96,8 +93,8 @@ async function app(input: { state: Parameters<typeof status>[0]; providerID: str
   return { setup, fake }
 }
 
-test("on CPP: the cache item in the toolbar, Usage where Context was, and the Requests tab moving the chat", async () => {
-  const { setup, fake } = await app({ state: "on", providerID: "cliproxypacer" })
+test("on CPP: the cache item in the toolbar, Usage where Context was", async () => {
+  const { setup } = await app({ state: "on", providerID: "cliproxypacer" })
   await using _ = setup
   await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply") && frame.includes("Claude Max"))
   const frame = await waitForHighlightedFrame(setup, (frame) => /\$1\.23 · warm \d+:\d\d/.test(frame))
@@ -107,58 +104,9 @@ test("on CPP: the cache item in the toolbar, Usage where Context was, and the Re
   expect(frame).toContain("●  62%      1h 20m   80%      ~3d 4h")
   expect(frame).not.toMatch(/^\s*Context\s*$/m)
   expect(frame).not.toContain("spent")
-  // A click on the cache item opens the footer at the Requests tab; Enter on the long step's row moves the
-  // transcript to that step's end.
-  const lines = frame.split("\n")
-  const row = lines.findIndex((line) => /warm \d+:\d\d/.test(line))
-  await setup.mockMouse.click(lines[row]!.search(/warm \d/) + 2, row)
-  await setup.waitForFrame((frame) => frame.includes("Requests") && frame.includes("read/write"))
-  expect(fake.calls.filter((call) => call.path.includes("requests")).length).toBe(2)
-  setup.mockInput.pressArrow("down")
-  setup.mockInput.pressEnter()
-  const moved = await waitForHighlightedFrame(
-    setup,
-    (frame) => frame.includes("Long reply end") && !frame.includes("Latest reply"),
-  )
-  expect(moved).not.toContain("Long reply start")
 })
 
-test("a reply's end a request moved to stays in view when the view's height changes, unless the reader scrolled on", async () => {
-  const { setup } = await app({ state: "on", providerID: "cliproxypacer" })
-  await using _ = setup
-  await waitForHighlightedFrame(setup, (frame) => frame.includes("Latest reply") && /warm \d+:\d\d/.test(frame))
-  const lines = setup.captureCharFrame().split("\n")
-  const row = lines.findIndex((line) => /warm \d+:\d\d/.test(line))
-  await setup.mockMouse.click(lines[row]!.search(/warm \d/) + 2, row)
-  await setup.waitForFrame((frame) => frame.includes("Requests") && frame.includes("read/write"))
-  setup.mockInput.pressArrow("down")
-  setup.mockInput.pressEnter()
-  const ends = (frame: string) => frame.includes("Long reply end") && !frame.includes("Latest reply")
-  await waitForHighlightedFrame(setup, ends)
-  setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => !frame.includes("read/write"))
-  await setup.waitForVisualIdle({ quietFrames: 3 })
-  expect(setup.captureCharFrame()).toContain("Long reply end")
-  const grow = async (line: string) => {
-    setup.mockInput.pressKey("j", { ctrl: true })
-    await setup.mockInput.typeText(line)
-    await setup.waitForFrame((frame) => frame.includes(line))
-    await setup.waitForVisualIdle({ quietFrames: 3 })
-  }
-  // Each line the prompt grows by is one less for the transcript.
-  for (let line = 1; line <= 8; line++) await grow(`prompt line ${line}`)
-  expect(setup.captureCharFrame()).toContain("Long reply end")
-
-  for (let tick = 0; tick < 3; tick++) await setup.mockMouse.scroll(20, 5, "up")
-  await setup.waitForFrame((frame) => !frame.includes("Long reply end"))
-  await setup.waitForVisualIdle({ quietFrames: 3 })
-  const top = setup.captureCharFrame().split("\n")[2]
-  await grow("prompt line 9")
-  expect(setup.captureCharFrame()).not.toContain("Long reply end")
-  expect(setup.captureCharFrame().split("\n")[2]).toBe(top)
-})
-
-test("moved to another provider: the cache item and Usage go, the Requests tab stays", async () => {
+test("moved to another provider: the cache item and Usage go", async () => {
   const { setup } = await app({ state: "on", providerID: "cliproxypacer" })
   await using _ = setup
   await waitForHighlightedFrame(setup, (frame) => /\$1\.23 · warm \d+:\d\d/.test(frame) && frame.includes("Claude Max"))
@@ -172,12 +120,9 @@ test("moved to another provider: the cache item and Usage go, the Requests tab s
   const frame = await waitForHighlightedFrame(setup, (frame) => frame.includes("$1.23") && !frame.includes("warm"))
   expect(frame).not.toMatch(/(^| )Usage( {2,}\S.*)? *$/m)
   expect(frame).not.toContain("Claude Max")
-  // Its requests went through CPP: they still show.
-  setup.mockInput.pressArrow("down")
-  await setup.waitForFrame((frame) => frame.includes("Subagents") && frame.includes("Requests"))
 })
 
-test("without CPP: no cache item, no Usage, no Requests tab, and no Context either", async () => {
+test("without CPP: no cache item, no Usage, and no Context either", async () => {
   const { setup, fake } = await app({ state: "unset", providerID: "anthropic" })
   await using _ = setup
   const frame = await waitForHighlightedFrame(
@@ -187,9 +132,6 @@ test("without CPP: no cache item, no Usage, no Requests tab, and no Context eith
   expect(frame).not.toContain("warm")
   expect(frame).not.toMatch(/(^| )Usage( {2,}\S.*)? *$/m)
   expect(frame).not.toMatch(/^\s*Context\s*$/m)
-  setup.mockInput.pressArrow("down")
-  await setup.waitForFrame((frame) => frame.includes("Subagents"))
-  expect(setup.captureCharFrame()).not.toContain("Requests")
   expect(fake.calls.map((call) => call.path)).toEqual(["status"])
 })
 
@@ -239,16 +181,14 @@ test("a cache notice shows in the corner over the chat, waits behind a dialog, a
   setup.mockInput.pressKey("o")
   const opened = await setup.waitForFrame((frame) => frame.includes("compared with req_prev"))
   expect(opened).toContain("Cache miss. The system prompt changed since the step before.")
-  expect(opened).not.toContain("Cache miss · 152K")
+  // The card is gone: its age stands on no line.
+  expect(opened).not.toContain("just now")
   expect(
     fake.calls.filter((call) => call.method === "POST" && call.path.startsWith("notices/")).map((call) => call.path),
   ).toEqual(["notices/req_1/dismiss"])
 })
 
-test("a cache notice of another chat, opened by key or by click, opens that chat's Requests tab on its request with what changed", async () => {
-  // Found in the pilotty run of cpp-next (tui-1): the TUI moved to the chat, but the session route mounted for it
-  // closed the composer its notice had just opened. By key the route was also mounted twice, and the copy left alive
-  // off screen took the notice's request.
+test("a cache notice of another chat, opened by key or by click, opens that chat with what changed over it", async () => {
   for (const way of ["key", "click"] as const) {
     const { setup, fake } = await app({ state: "on", providerID: "cliproxypacer", shown: OTHER })
     await using _ = setup
@@ -269,8 +209,8 @@ test("a cache notice of another chat, opened by key or by click, opens that chat
       const row = lines.findIndex((line) => line.includes("Cache miss"))
       await setup.mockMouse.click(lines[row]!.indexOf("Cache miss"), row)
     }
-    // The chat's transcript and, under it, its Requests tab showing what changed in the notice's request; above it both
-    // chats' tabs, each there once its file is written: the first is gone back to below.
+    // The chat's transcript under what changed in the notice's request; above it both chats' tabs, each there once its
+    // file is written.
     const opened = await setup.waitForFrame(
       (frame) =>
         frame.includes("Latest reply") &&
@@ -279,15 +219,9 @@ test("a cache notice of another chat, opened by key or by click, opens that chat
     )
     expect(opened).toContain("Cache miss. The system prompt changed since the step before.")
     expect(opened).not.toContain("Other chat's reply")
-    expect(opened).not.toContain("Cache miss · 152K")
+    expect(opened).not.toContain("just now")
     expect(
       fake.calls.filter((call) => call.method === "POST" && call.path.startsWith("notices/")).map((call) => call.path),
     ).toEqual(["notices/req_1/dismiss"])
-    // Leaving the chat still closes the composer: back on the first chat's tab, none is open.
-    setup.mockInput.pressKey("x", { ctrl: true })
-    setup.mockInput.pressKey("1")
-    const back = await waitForHighlightedFrame(setup, (frame) => frame.includes("Other chat's reply"))
-    expect(back).not.toContain("Requests")
-    expect(back).not.toContain("compared with req_prev")
   }
 })

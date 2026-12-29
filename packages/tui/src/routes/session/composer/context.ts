@@ -9,15 +9,13 @@ export interface ComposerTab {
   id: string
   label: string
   hints?: () => ComposerHint[]
-  /** Tabs show by order, then as they registered: one registered later still shows after one of a lower order. */
-  order?: number
 }
 
 export const ComposerContext = createContext<{
   register: (tab: ComposerTab) => () => void
   active: (id: string) => boolean
-  /** Makes a tab the active one, as ←/→ do: a tab asked for from outside the composer (a cache notice opened). */
-  select: (id: string) => void
+  /** The rows a tab's list has, the same on every tab while the composer is open. */
+  rows: () => number
   close: () => void
 }>()
 

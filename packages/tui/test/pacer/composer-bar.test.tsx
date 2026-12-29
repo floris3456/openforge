@@ -1,17 +1,15 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test"
-import { createStore } from "solid-js/store"
-import { usePacerSession } from "../../src/pacer/jump"
 import { Composer } from "../../src/routes/session/composer"
 import { composerBar } from "../../src/routes/session/composer/bar"
 import { recordFrames, type RecordedFrame } from "../fixture/frames"
 import { until } from "../fixture/wait"
-import { CHAT, chat, pacerFake, renderPacer, request, status } from "./fixture"
+import { CHAT, chat, pacerFake, renderPacer, status } from "./fixture"
 
-// The composer's tab bar and hint line stay one line each in a narrow window: CLIProxyPacer's Requests tab is a
-// fourth tab (spec cliproxypacer-step-1, section 7), which made both wrap label by label at 45 columns.
+// The composer's tab bar and hint line stay one line each in a narrow window, where more tabs than fit made both wrap
+// label by label.
 
-const labels = ["Subagents", "Shell", "Terminals", "Requests"]
+const labels = ["Subagents", "Shell", "Terminals", "Schedule"]
 const hints = [
   { label: "go to", shortcut: "enter" },
   { label: "what changed", shortcut: "ctrl+enter" },
@@ -29,7 +27,7 @@ describe("composerBar", () => {
     expect(composerBar({ width: 36, labels, hints })).toEqual({ all: false, hints: hints.slice(0, 2), tabs: false })
     // 36 columns leave 27.
     expect(composerBar({ width: 27, labels, hints })).toEqual({ all: false, hints: hints.slice(0, 1), tabs: false })
-    // The three tabs before the Requests tab fit at 45, as they did.
+    // Three tabs fit at 45.
     const subagents = [{ label: "show inactive", shortcut: "ctrl+a" }]
     expect(composerBar({ width: 36, labels: labels.slice(0, 3), hints: subagents })).toEqual({
       all: true,
@@ -41,31 +39,7 @@ describe("composerBar", () => {
   })
 })
 
-function Session(props: { sessionID: string }) {
-  const [composer, setComposer] = createStore({ open: false, tab: undefined as string | undefined })
-  usePacerSession({
-    sessionID: props.sessionID,
-    ready: () => true,
-    open: () => setComposer({ open: true, tab: "requests" }),
-    jump: () => {},
-    bottom: () => {},
-  })
-  return (
-    <box flexDirection="column" width="100%" height="100%">
-      <box flexGrow={1}>
-        <text>transcript</text>
-      </box>
-      <Composer
-        sessionID={props.sessionID}
-        open={composer.open}
-        defaultTab={composer.tab}
-        onClose={() => setComposer("open", false)}
-      />
-    </box>
-  )
-}
-
-/** The composer's lines in a frame: between its top padding and its bottom one, inside its border. */
+/** The composer's lines in a frame: inside its border, from the row over the bar to the hints. */
 function composerLines(text: string) {
   return text
     .split("\n")
@@ -74,48 +48,45 @@ function composerLines(text: string) {
 }
 
 describe("the composer in a narrow window", () => {
-  test("draws the bar and the hints on one line each at 45 and 36 columns, in every frame of the resizes", async () => {
+  test("draws the bar and the hints on one line each, at one height, in every frame of the resizes", async () => {
     const fake = pacerFake()
     fake.status = status("on")
+    fake.features = { ...fake.features, review: true }
     fake.chats[CHAT] = chat()
-    fake.requests[CHAT] = Array.from({ length: 3 }, (_, index) => request(index))
     await using setup = await renderPacer({
       fake,
       width: 120,
       height: 20,
-      content: () => <Session sessionID={CHAT} />,
+      content: () => (
+        <box flexDirection="column" width="100%" height="100%">
+          <box flexGrow={1}>
+            <text>transcript</text>
+          </box>
+          <Composer sessionID={CHAT} open defaultTab="subagents" />
+        </box>
+      ),
     })
-    await until(() => setup.pacer.page(CHAT, "all") !== undefined, 5_000, "the first page held")
-    setup.pacer.openRequests(CHAT)
-    await setup.frame((frame) => frame.includes("tabs ←/→") && frame.includes("show misses"))
+    await setup.frame((frame) => frame.includes("tabs ←/→") && frame.includes("Review"))
 
-    // What each width shows, from the bar to the hints (the bar, the list's header, the rows, the hints).
     const expected: Record<number, { bar: RegExp; hints: string }> = {
-      120: {
-        bar: /^Subagents {2}Shell {2}Requests +esc$/,
-        hints: "go to enter  what changed ctrl+enter  show misses ctrl+a  mute model m  help ?  tabs ←/→",
-      },
-      45: { bar: /^Subagents {2}Shell {2}Requests +esc$/, hints: "go to enter  what changed ctrl+enter" },
-      36: { bar: /^Requests ←\/→ +esc$/, hints: "go to enter" },
+      120: { bar: /^Subagents {2}Replies {2}Shell {2}Review +esc$/, hints: "show inactive ctrl+a  tabs ←/→" },
+      45: { bar: /^Subagents ←\/→ +esc$/, hints: "show inactive ctrl+a" },
+      25: { bar: /^Subagents ←\/→ +esc$/, hints: "" },
     }
     const check = (frame: RecordedFrame, width: number) => {
       const lines = composerLines(frame.text)
-      const want = expected[width]!
-      const bar = lines.findIndex((line) => line.endsWith("esc"))
-      expect(lines[bar]).toMatch(want.bar)
-      // Under the bar its gap, then the list; under the hints the composer's bottom padding.
-      expect(lines[bar + 1]).toBe("")
-      const hint = lines.findIndex((line) => line.startsWith("go to"))
-      expect(lines[hint]).toBe(want.hints)
-      expect(lines.slice(hint + 1).every((line) => line === "")).toBe(true)
+      expect(lines).toHaveLength(6)
+      expect(lines[1]).toMatch(expected[width]!.bar)
+      expect(lines[2]).toBe("No subagents")
+      expect(lines[5]).toBe(expected[width]!.hints)
     }
     check({ text: setup.app.captureCharFrame() } as RecordedFrame, 120)
 
     using recorder = recordFrames(setup.app)
-    for (const width of [45, 36, 45, 120, 36]) {
+    for (const width of [45, 25, 45, 120, 25]) {
       const mark = recorder.mark()
       setup.app.resize(width, 20)
-      await setup.frame((frame) => frame.split("\n")[0]!.length === width && frame.includes("go to enter"))
+      await setup.frame((frame) => frame.split("\n")[0]!.length === width && frame.includes("No subagents"))
       await until(() => mark().length > 0, 5_000, `a frame at ${width}`)
       for (const frame of mark()) check(frame, frame.text.split("\n")[0]!.length)
     }

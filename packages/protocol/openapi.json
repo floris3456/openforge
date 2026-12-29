@@ -18481,7 +18481,7 @@
             }
           }
         },
-        "description": "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`. Never waits on CPP. Experimental: may change without compatibility guarantees.",
+        "description": "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`; `names`, whether it reads what a chat's texts name. Never waits on CPP. Experimental: may change without compatibility guarantees.",
         "summary": "Get what CLIProxyPacer offers the TUI's commands"
       }
     },
@@ -18731,6 +18731,108 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Pacer.IdentityLink"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/chat/{sessionID}/names": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.names",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.Names"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError | LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Where each of the texts holds an id, a reference or an address of something CLIProxyPacer knows, with its kind, its name, its project when that isn't the chat's own, and its page on the dashboard. The texts are sent as written, Markdown included. Unavailable when CPP can't be asked or its capabilities don't say `memory.names`. Experimental: may change without compatibility guarantees.",
+        "summary": "What a chat's texts name",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pacer.NamesQuery"
               }
             }
           },
@@ -38012,9 +38114,12 @@
           },
           "reviewLinks": {
             "type": "boolean"
+          },
+          "names": {
+            "type": "boolean"
           }
         },
-        "required": ["identities", "badges", "review", "reviewLinks"],
+        "required": ["identities", "badges", "review", "reviewLinks", "names"],
         "additionalProperties": false
       },
       "Pacer.Filter": {
@@ -38201,6 +38306,92 @@
           }
         },
         "required": ["items"],
+        "additionalProperties": false
+      },
+      "Pacer.NamedPlace": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "kind": {
+            "type": "string"
+          },
+          "word": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"],
+            "additionalProperties": false
+          },
+          "round": {
+            "type": "number"
+          },
+          "item": {
+            "type": "number"
+          },
+          "beside": {
+            "type": "boolean"
+          },
+          "chat": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": ["start", "end", "kind", "word", "name"],
+        "additionalProperties": false
+      },
+      "Pacer.Names": {
+        "type": "object",
+        "properties": {
+          "texts": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Pacer.NamedPlace"
+              }
+            }
+          }
+        },
+        "required": ["texts"],
+        "additionalProperties": false
+      },
+      "Pacer.NamesQuery": {
+        "type": "object",
+        "properties": {
+          "texts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["texts"],
         "additionalProperties": false
       },
       "Pacer.NextUse": {

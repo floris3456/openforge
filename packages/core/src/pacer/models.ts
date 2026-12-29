@@ -179,6 +179,11 @@ export interface Memory {
    */
   readonly reviewRefs: boolean
   /**
+   * Whether the server finds in a text what its ids and addresses name (CLIENT-GUIDE 4.14a): the TUI then shows each by
+   * its kind and name (`PacerNames`).
+   */
+  readonly names: boolean
+  /**
    * Whether the server keeps blocker news for the chats to tell (workspace spec `docs/specs/blocker-tasks.md`): the
    * connection then claims the news of the chats this install holds and wakes them with it (`PacerNews`).
    */
@@ -463,6 +468,7 @@ const MemoryBlock = Schema.Struct({
   badges: Schema.optional(Schema.Unknown),
   person_review: Schema.optional(Schema.Unknown),
   review_refs: Schema.optional(Schema.Unknown),
+  names: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
   news_held: Schema.optional(Schema.Unknown),
   news_steps: Schema.optional(Schema.Unknown),
@@ -678,6 +684,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           badges: memory.badges === true,
           personReview: memory.person_review === true,
           reviewRefs: memory.person_review === true && memory.review_refs === true,
+          names: memory.names === true,
           news: memory.news === true,
           newsHeld: memory.news === true && memory.news_held === true,
           newsSteps: memory.news === true && memory.news_steps === true,

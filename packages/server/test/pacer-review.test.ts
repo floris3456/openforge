@@ -148,7 +148,7 @@ it.live("reads a task's review and writes the person's answer with the chat's pr
     })
     const svc = yield* service(stand.origin, true)
     expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
-      data: { identities: false, badges: false, review: true, reviewLinks: true },
+      data: { identities: false, badges: false, review: true, reviewLinks: true, names: false },
     })
     const chat = yield* svc.session(repo)
     const read = yield* svc.call("GET", `/api/experimental/pacer/chat/${chat}/review/task/${TASK}`)
@@ -192,7 +192,7 @@ it.live("links from references to reviews are on until the service's flag takes 
     ] as const) {
       const svc = yield* service(stand.origin, true).pipe(Effect.provideService(Flag.Overrides, overrides))
       expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
-        data: { identities: false, badges: false, review: true, reviewLinks },
+        data: { identities: false, badges: false, review: true, reviewLinks, names: false },
       })
     }
   }),
@@ -212,7 +212,7 @@ it.live("reading pacer features reads review_links from global config without bo
     ] as const) {
       const svc = yield* service(stand.origin, true, { directory }).pipe(Effect.provideService(Flag.Overrides, undefined))
       expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
-        data: { identities: false, badges: false, review: true, reviewLinks: expected },
+        data: { identities: false, badges: false, review: true, reviewLinks: expected, names: false },
       })
       expect(yield* svc.locations.keys).toEqual([])
     }

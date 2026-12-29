@@ -120,6 +120,7 @@ test("exposes every standard HTTP API group", () => {
     "settings",
     "features",
     "badges",
+    "names",
     "review",
     "notices",
   ])

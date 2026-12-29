@@ -576,6 +576,7 @@ describe("PacerModels", () => {
             badges: false,
             personReview: false,
             reviewRefs: false,
+            names: false,
             news: false,
             newsHeld: false,
             newsSteps: false,

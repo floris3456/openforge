@@ -814,6 +814,18 @@ const written = Schema.Struct({ data: Pacer.ReviewWritten })
 
 /** The person's review in the TUI, read from and written to CLIProxyPacer with the chat's project and headers. */
 const ReviewEndpoints = [
+  HttpApiEndpoint.post("pacer.names", "/api/experimental/pacer/chat/:sessionID/names", {
+    params: ChatParams,
+    payload: Pacer.NamesQuery,
+    success: Schema.Struct({ data: Pacer.Names }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "names",
+      "What a chat's texts name",
+      "Where each of the texts holds an id, a reference or an address of something CLIProxyPacer knows, with its kind, its name, its project when that isn't the chat's own, and its page on the dashboard. The texts are sent as written, Markdown included. Unavailable when CPP can't be asked or its capabilities don't say `memory.names`.",
+    ),
+  ),
   HttpApiEndpoint.post("pacer.review.known", "/api/experimental/pacer/chat/:sessionID/review/known", {
     params: ChatParams,
     payload: Pacer.ReviewKnownQuery,
@@ -1036,7 +1048,7 @@ export const PacerEndpoints = [
     annotations(
       "features",
       "Get what CLIProxyPacer offers the TUI's commands",
-      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`. Never waits on CPP.",
+      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`; `names`, whether it reads what a chat's texts name. Never waits on CPP.",
     ),
   ),
   HttpApiEndpoint.post("pacer.badges", "/api/experimental/pacer/badges", {

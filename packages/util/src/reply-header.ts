@@ -21,6 +21,15 @@ export const LABELS: Record<PersonKind, string> = {
   blocked: "Blocked",
 }
 
+/** A kind's sign beside its label: one cell wide, and in every terminal's font. */
+export const SYMBOLS: Record<PersonKind, string> = {
+  done: "✓",
+  look: "◉",
+  decision: "◆",
+  question: "?",
+  blocked: "!",
+}
+
 const KINDS = { parent: PARENT, person: PersonReply.KINDS }
 type Side = keyof typeof KINDS
 
@@ -41,6 +50,28 @@ export const parent = (reply: string) => parse("parent", reply) as { readonly ki
 /** A top-level chat's reply: its header for the person, if its first line opens with one, and the reply without it. */
 export const person = (reply: string) =>
   parse("person", reply.replace(/^\s*\n/, "")) as { readonly kind?: PersonKind; readonly text: string }
+
+// A line that belongs to more than itself: a list, code, a quote, a table, a rule, a picture.
+const BLOCK = /^( {4}|\t|[-*+]\s|\d+[.)]\s|>|```|~~~|\||<|\$\$|!\[|([-*_] ?){3,}$)/
+
+/**
+ * A labelled reply's title, its first line with words, and the text under it, which doesn't say it again. A reply that
+ * begins with a list, code or the like has no title, as taking its first line would break it.
+ */
+export function titled(text: string): { readonly title?: string; readonly text: string } {
+  const lines = text.split("\n")
+  const at = lines.findIndex((line) => line.trim() !== "")
+  const first = lines[at]
+  if (first === undefined || BLOCK.test(first)) return { text }
+  const title = first.trim().replace(/^#{1,6}\s+/, "")
+  return {
+    title,
+    text: lines
+      .slice(at + 1)
+      .join("\n")
+      .trim(),
+  }
+}
 
 /** The first line with words, at most `max` characters. */
 export function line(text: string, max: number) {

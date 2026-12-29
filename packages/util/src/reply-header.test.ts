@@ -57,4 +57,20 @@ describe("ReplyHeader", () => {
     // A finished reply shows what it is, however much it looks like the start of one.
     expect(ReplyHeader.shown("[person: do", top).text).toBe("[person: do")
   })
+
+  test("a title is the first line with words, and isn't said again under it", () => {
+    expect(ReplyHeader.titled("The outcome.\n\nMore.\n- a")).toEqual({ title: "The outcome.", text: "More.\n- a" })
+    expect(ReplyHeader.titled("\n\n## Two ways\nThe first.")).toEqual({ title: "Two ways", text: "The first." })
+    expect(ReplyHeader.titled("Only this.")).toEqual({ title: "Only this.", text: "" })
+    for (const text of [
+      "",
+      "- first\n- second",
+      "1. one",
+      "```ts\na\n```",
+      "| a | b |\n|---|---|",
+      "> said",
+      "![](a.png)",
+    ])
+      expect(ReplyHeader.titled(text)).toEqual({ text })
+  })
 })

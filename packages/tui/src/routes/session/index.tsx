@@ -185,7 +185,7 @@ import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
 import { useRetryWait } from "../../util/retry-wait"
 import { findMatches, findParts, findPattern, sameFindMatch, type FindMatch } from "./find"
 import { FindBar, FindText, useFindHighlight } from "./find-view"
-import { replyShown, useReplyChat } from "./reply-label"
+import { replyShown, useReplyChat } from "./reply-header"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
 

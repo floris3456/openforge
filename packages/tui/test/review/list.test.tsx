@@ -132,7 +132,9 @@ describe("the toolbar's Review tab", () => {
     const task = { id: "s1", title, parent: { id: "t1", title: "Tools for drawing" } }
     const { setup } = await tab([entry("s1", "", { task, items: 0, waiting: 0 })], 44)
     await using _ = setup
-    expect(await setup.frame((frame) => frame.includes("Reference"))).not.toContain("every file")
+    const cut = await setup.frame((frame) => frame.includes("Reference"))
+    expect(cut).not.toContain("every file")
+    expect(row(cut, "Reference")).toMatch(/^Reference viewers[^…]*… +note · 2h$/)
     setup.app.mockInput.pressKey("?")
     const help = await setup.frame((frame) => frame.includes("In Tools for drawing"))
     expect(help.replace(/\s+/g, " ")).toContain("every file")

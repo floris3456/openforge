@@ -72,7 +72,8 @@ export function ListTab<Entry extends { readonly id: string }>(props: {
   followCursor({ active, selected: index, scroll: () => scroll })
   const session = useContext(sessionContext)
   const dimensions = useTerminalDimensions()
-  const width = () => (session?.width ?? dimensions().width - 4) - COMPOSER_FRAME
+  // The frame has the row's indent; its last column stays free.
+  const width = () => (session?.width ?? dimensions().width - 4) - COMPOSER_FRAME - 1
 
   Keymap.createLayer(() => ({
     mode: "composer",

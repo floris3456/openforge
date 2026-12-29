@@ -2646,7 +2646,6 @@ export function make(options: ClientOptions) {
               {
                 method: "GET",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/waiting`,
-                query: { chats: input["chats"] },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 404, 503],
                 empty: false,

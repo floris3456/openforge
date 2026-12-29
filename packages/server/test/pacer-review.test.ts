@@ -221,6 +221,27 @@ it.live("reading pacer features reads review_links from global config without bo
   }),
 )
 
+it.live("a review that waits from another main chat comes with that chat's name", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const chats: string[] = []
+    const entry = { task: { id: TASK, title: "Draw the counter" }, round: 1, since: 1_000, items: 1, waiting: 1 }
+    const stand = yield* cpp(() =>
+      Response.json({ items: chats.map((chat) => ({ ...entry, by: { person: "floris", role: "build", chat } })) }),
+    )
+    const svc = yield* service(stand.origin, true)
+    chats.push(yield* svc.session(repo), yield* svc.session(repo), "ses_gone")
+    const read = yield* svc.call("GET", `/api/experimental/pacer/chat/${chats[0]}/review/waiting`)
+    expect(read.status).toBe(200)
+    expect(read.body.data.items.map((item: { chat?: unknown }) => item.chat)).toEqual([
+      undefined,
+      { sessionID: chats[1], title: "Review" },
+      undefined,
+    ])
+  }),
+)
+
 it.live("without person_review in CPP's capabilities the review routes ask CPP nothing", () =>
   Effect.gen(function* () {
     const repo = (yield* tmpdirScoped("opencode-review-repo-")).path

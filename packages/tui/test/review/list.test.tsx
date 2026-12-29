@@ -116,19 +116,42 @@ describe("the toolbar's Review tab", () => {
     })
   })
 
+  test("another main chat's says whose it is, softly; its name goes after the task's, and ? says it whole", async () => {
+    const chat = { sessionID: "ses_floors", title: "Floors and stairs" }
+    const step = entry("t1", "Caps", { step: { id: "s1", title: "Front cap" }, steps: 1, questions: 1, chat })
+    const { setup } = await tab([step, entry("t2", "Kerb stones")])
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("Front cap"))
+    expect(row(frame, "Front cap")).toMatch(/^Front cap Caps +Floors and stairs · Question · 1 · 2h$/)
+    expect(row(frame, "Kerb stones")).toMatch(/^Kerb stones +1 · 2h$/)
+    const parts = (width: number) => {
+      const line = lineOf(step, "2h", width)
+      const said = [line.name + line.soft, line.chat, line.label].filter(Boolean).join(" · ") + line.tail
+      expect(said.length).toBeLessThanOrEqual(width)
+      return [line.name + line.soft, line.chat]
+    }
+    expect(parts(52)).toEqual(["Front cap Caps", "Floors and stairs"])
+    expect(parts(47)).toEqual(["Front cap", "Floors and stairs"])
+    expect(parts(40)).toEqual(["Front cap", "Floors an…"])
+    expect(parts(34)).toEqual(["Front cap Caps", undefined])
+    setup.app.mockInput.pressArrow("down")
+    setup.app.mockInput.pressKey("?")
+    await setup.frame((frame) => frame.includes("From Floors and stairs"))
+  })
+
   test("in a narrow line the task gives way first, then the name is cut; the count, the steps and the age stay whole", async () => {
     const step = entry("t1", "Ambulances on call", { step: { id: "s1", title: "Front cap" }, steps: 1 })
     const text = (line: ReturnType<typeof lineOf>, width: number) => {
       const said = line.name + line.soft
       expect(said.length + line.tail.length).toBeLessThanOrEqual(width)
-      return [said, line.tail, line.whole]
+      return [said, line.tail]
     }
-    expect(text(lineOf(step, "2h", 40), 40)).toEqual(["Front cap Ambulances on call", " 1 · 2h", true])
-    expect(text(lineOf(step, "2h", 27), 27)).toEqual(["Front cap Ambulance…", " 1 · 2h", false])
-    expect(text(lineOf(step, "2h", 22), 22)).toEqual(["Front cap", " 1 · 2h", false])
-    expect(text(lineOf(step, "2h", 14), 14)).toEqual(["Front …", " 1 · 2h", false])
+    expect(text(lineOf(step, "2h", 40), 40)).toEqual(["Front cap Ambulances on call", " 1 · 2h"])
+    expect(text(lineOf(step, "2h", 27), 27)).toEqual(["Front cap Ambulance…", " 1 · 2h"])
+    expect(text(lineOf(step, "2h", 22), 22)).toEqual(["Front cap", " 1 · 2h"])
+    expect(text(lineOf(step, "2h", 14), 14)).toEqual(["Front …", " 1 · 2h"])
     const steps = entry("t2", "Signs along the road", { steps: 12, waiting: 34 })
-    expect(text(lineOf(steps, "11d", 28), 28)).toEqual(["Signs alo… 12 steps", " 34 · 11d", false])
+    expect(text(lineOf(steps, "11d", 28), 28)).toEqual(["Signs alo… 12 steps", " 34 · 11d"])
   })
 
   test("Enter opens the one under the cursor and a click the one it is on, each with the others after it", async () => {

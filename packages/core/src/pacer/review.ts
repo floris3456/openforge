@@ -269,6 +269,7 @@ const WireWaiting = Schema.Struct({
       // Both 0 on one with nothing attached.
       items: Schema.Finite,
       waiting: Schema.Finite,
+      kinds: Schema.optional(Schema.NullOr(Schema.Struct({ decision: Schema.Finite }))),
       steps: Schema.optional(Schema.NullOr(Schema.Finite)),
       step: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
     }),
@@ -483,7 +484,10 @@ export const layer = Layer.effect(
         yield* refuseUnoffered
         // One with nothing attached comes only to who asks, as an older openforge has no answer to give on it.
         const answer = yield* http
-          .get(`${base(chat.project)}/review/waiting?include=unattached`, WireWaiting, { headers: headers(chat), failover: true })
+          .get(`${base(chat.project)}/review/waiting?include=unattached`, WireWaiting, {
+            headers: headers(chat),
+            failover: true,
+          })
           .pipe(Effect.mapError(failure))
         const skew = skewOf(answer.offset)
         return {
@@ -498,6 +502,7 @@ export const layer = Layer.effect(
             ...(item.newest == null ? {} : { newest: item.newest - skew }),
             items: Math.max(0, Math.floor(item.items)),
             waiting: Math.max(0, Math.floor(item.waiting)),
+            ...(item.kinds ? { questions: Math.max(0, Math.floor(item.kinds.decision)) } : {}),
             ...(item.steps ? { steps: Math.max(0, Math.floor(item.steps)) } : {}),
             ...(item.step ? { step: item.step } : {}),
           })),

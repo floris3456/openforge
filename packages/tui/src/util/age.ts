@@ -12,8 +12,8 @@ export function ageOf(since: number, now: number) {
   return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`
 }
 
-/** The age of a time as it is now, kept current while `shown`. */
-export function useAge(shown: Accessor<boolean> = () => true) {
+/** The time as it is now, kept current while `shown`. */
+export function useNow(shown: Accessor<boolean> = () => true) {
   const clock = useReview()?.clock ?? new WallClock()
   const [now, setNow] = createSignal(clock.now())
   createEffect(() => {
@@ -22,5 +22,11 @@ export function useAge(shown: Accessor<boolean> = () => true) {
     const timer = clock.setInterval(() => setNow(clock.now()), AGAIN_MS)
     onCleanup(() => clock.clearInterval(timer))
   })
+  return now
+}
+
+/** The age of a time as it is now, kept current while `shown`. */
+export function useAge(shown?: Accessor<boolean>) {
+  const now = useNow(shown)
   return (since: number) => ageOf(since, now())
 }

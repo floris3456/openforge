@@ -37495,6 +37495,12 @@
             "items": {
               "$ref": "#/components/schemas/Pacer.Window"
             }
+          },
+          "resets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Pacer.UsageReset"
+            }
           }
         },
         "required": ["alias", "provider", "windows"],
@@ -38826,6 +38832,11 @@
                   "minimum": 0,
                   "maximum": 9007199254740991
                 },
+                "questions": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
                 "steps": {
                   "type": "integer",
                   "minimum": 0,
@@ -39003,6 +39014,40 @@
           }
         },
         "required": ["input", "output", "reasoning", "cacheRead", "cacheWrite"],
+        "additionalProperties": false
+      },
+      "Pacer.UsageReset": {
+        "type": "object",
+        "properties": {
+          "refills": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "type": "string"
+                },
+                "seconds": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["scope"],
+              "additionalProperties": false
+            }
+          },
+          "left": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "endsAt": {
+            "type": "number",
+            "description": "Milliseconds since the Unix epoch, on the service's clock"
+          }
+        },
+        "required": ["refills", "left"],
         "additionalProperties": false
       },
       "Pacer.Window": {

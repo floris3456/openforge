@@ -79,6 +79,17 @@ export const Window = Schema.Struct({
   staleAt: Instant.pipe(optional),
 }).annotate({ identifier: "Pacer.Window" })
 
+/** A usage reset an account has unused: used, it refills its windows at once. Only the person uses one. */
+export interface UsageReset extends Schema.Schema.Type<typeof UsageReset> {}
+export const UsageReset = Schema.Struct({
+  /** The windows it refills, as `Window` names them; one CPP names otherwise by that name, without a length. */
+  refills: Schema.Array(Schema.Struct({ scope: Schema.String, seconds: NonNegativeInt.pipe(optional) })),
+  /** How many of them the account has. */
+  left: NonNegativeInt,
+  /** Until when it can be used: of several, the first to end; absent while unknown. */
+  endsAt: Instant.pipe(optional),
+}).annotate({ identifier: "Pacer.UsageReset" })
+
 /** An account CPP spreads chats over. */
 export interface Account extends Schema.Schema.Type<typeof Account> {}
 export const Account = Schema.Struct({
@@ -97,6 +108,8 @@ export const Account = Schema.Struct({
   planName: Schema.String.pipe(optional),
   /** Its quota windows; those that don't apply to it are left out. */
   windows: Schema.Array(Window),
+  /** Its unused usage resets; absent without one, and while CPP doesn't know of any. */
+  resets: Schema.Array(UsageReset).pipe(optional),
 }).annotate({ identifier: "Pacer.Account" })
 
 /** Every account the key sees, as last read. */
@@ -541,6 +554,8 @@ export const ReviewWaiting = Schema.Struct({
       /** Its round's items, and how many of them wait for the person: none where a note alone waits. */
       items: NonNegativeInt,
       waiting: NonNegativeInt,
+      /** How many of its items ask the person something; absent from a CPP that doesn't say. */
+      questions: NonNegativeInt.pipe(optional),
       /** A task's: how many of its steps have items waiting; and the step, when its items are all that waits. */
       steps: NonNegativeInt.pipe(optional),
       step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),

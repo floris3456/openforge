@@ -292,6 +292,81 @@ function planIDName(plan: string) {
   return (words || plan).replace(/\b([a-z])/g, (letter) => letter.toUpperCase())
 }
 
+/** Percent of a window left, at or under which it is nearly used up. */
+const LOW = 20
+const WEEK_S = 604_800
+const DAY_MS = 86_400_000
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/** A part of a usage reset's line; `out`: it is why the reset stands out. */
+export type ResetPart = { readonly text: string; readonly out: boolean }
+export type ResetLine = { readonly account: string; readonly refills: ResetPart; readonly until?: ResetPart }
+
+/**
+ * The accounts' unused usage resets (the workspace's spec `docs/specs/usage-resets.md`), a line each: the account, what
+ * it refills, until when. One stands out that refills a week, or a longer window, that is nearly used up, or that ends
+ * within `soonDays`; those come first, then the first to end.
+ */
+export function resetLines(input: {
+  readonly accounts: readonly PacerAccount[]
+  readonly now: number
+  readonly soonDays: number
+}): ResetLine[] {
+  return input.accounts
+    .flatMap((account) =>
+      (account.resets ?? [])
+        .filter((reset) => reset.endsAt === undefined || reset.endsAt > input.now)
+        .map((reset) => {
+          const low = reset.refills.some((refill) =>
+            account.windows.some(
+              (window) =>
+                window.scope === refill.scope &&
+                window.seconds === refill.seconds &&
+                window.seconds >= WEEK_S &&
+                window.left !== undefined &&
+                window.left <= LOW &&
+                !windowStale(window, input.now),
+            ),
+          )
+          const soon = reset.endsAt !== undefined && reset.endsAt - input.now <= input.soonDays * DAY_MS
+          const windows = reset.refills
+            .map((refill) =>
+              refill.seconds === undefined
+                ? refill.scope.replaceAll("_", " ")
+                : refill.scope === "all"
+                  ? windowLength(refill.seconds)
+                  : `${refill.scope} ${windowLength(refill.seconds)}`,
+            )
+            .join(" + ")
+          return {
+            endsAt: reset.endsAt ?? Infinity,
+            line: {
+              account: account.alias,
+              refills: { text: `${reset.left > 1 ? `${reset.left}× ` : ""}${windows || "unknown"}`, out: low },
+              ...(reset.endsAt === undefined
+                ? {}
+                : { until: { text: `until ${untilTime(reset.endsAt, input.now)}`, out: soon } }),
+            },
+            out: low || soon,
+          }
+        }),
+    )
+    .toSorted(
+      (a, b) =>
+        Number(b.out) - Number(a.out) ||
+        (a.endsAt === b.endsAt ? 0 : a.endsAt - b.endsAt) ||
+        a.line.account.localeCompare(b.line.account),
+    )
+    .map((item) => item.line)
+}
+
+/** `14:05` today, else `9 Mar`. */
+function untilTime(at: number, now: number) {
+  const date = new Date(at)
+  if (date.toDateString() === new Date(now).toDateString()) return clockTime(at)
+  return `${date.getDate()} ${MONTHS[date.getMonth()]}`
+}
+
 /** A window's length in its largest whole unit: 18000 s → `5h`, 604800 s → `7d`, 2592000 s → `30d`. */
 export function windowLength(seconds: number) {
   const unit = (
@@ -629,7 +704,7 @@ function strip(
   const tone = ((): MeterTone => {
     if (input.greyed || !current) return "muted"
     if (left <= 10) return "error"
-    if (left <= 20) return "warning"
+    if (left <= LOW) return "warning"
     return "success"
   })()
   const filled = left === undefined ? 0 : left >= 100 ? input.width : Math.round((left / 100) * input.width)

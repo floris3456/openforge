@@ -9,6 +9,7 @@ import { usePacer } from "../context/pacer"
 import { useRichMedia } from "../config/flag"
 import { useThemes } from "../context/theme"
 import { DialogMuted, mutedSummary, type MutedModel } from "../pacer/muted"
+import { RESET_SOON_DAYS } from "../pacer/resets"
 import { AGENT_THEME, themeLabel } from "../theme/agent"
 import { useDialog, type DialogContext } from "../ui/dialog"
 import { DialogSelect, DialogSelectChoice } from "../ui/dialog-select"
@@ -622,6 +623,17 @@ export const settings: Setting[] = [
     values: ["every-tui", "this-tui"],
     labels: ["in every TUI", "only in this TUI"],
     keywords: ["cache miss", "notices", "dismiss", "every tui"],
+  },
+  {
+    title: "Usage reset ends soon",
+    category: "CLIProxyPacer",
+    path: ["cliproxypacer", "resets", "soon_days"],
+    description: "How long before its end an unused usage reset stands out in the sidebar",
+    help: "The sidebar lists the usage resets your accounts have unused. One stands out when it ends within this time, or when it refills a week that is nearly used up.",
+    default: RESET_SOON_DAYS,
+    values: [1, 3, 7, 14, 30],
+    labels: ["1 day", "3 days", "7 days", "14 days", "30 days"],
+    keywords: ["usage", "reset", "quota", "limit", "refill", "expires"],
   },
   // openforge (2026-11-21): muted models, a list that Enter opens in its own picker.
   {

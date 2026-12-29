@@ -1,10 +1,13 @@
+import { TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, onCleanup, Show } from "solid-js"
+import { useTheme } from "../../../context/theme"
 import { openReview } from "../../../review/open"
 import { lineOf, namesOf } from "../../../review/lines"
 import { handedIn, useReview, type Review } from "../../../review/store"
 import { useDialog } from "../../../ui/dialog"
 import { useAge } from "../../../util/age"
 import { clock } from "../../../component/place"
+import { replyColour } from "../reply-label"
 import { useComposerTab } from "./context"
 import { ListTab, rowWeight } from "./list-tab"
 
@@ -19,6 +22,7 @@ export function ReviewTab(props: { sessionID: string }) {
 function Reviews(props: { review: Review; sessionID: string }) {
   const composer = useComposerTab()
   const dialog = useDialog()
+  const theme = useTheme()
   const age = useAge(() => composer.active("review"))
   createEffect(() => {
     if (composer.active("review")) onCleanup(props.review.watch(props.sessionID))
@@ -65,6 +69,18 @@ function Reviews(props: { review: Review; sessionID: string }) {
               </text>
             </box>
             <text fg={ink.soft()} wrapMode="none" flexShrink={0}>
+              <Show when={line().label}>
+                {(label) => (
+                  <span
+                    style={{
+                      fg: ink.active() ? ink.fg() : replyColour(theme, "question"),
+                      attributes: TextAttributes.BOLD,
+                    }}
+                  >
+                    {label()}{" "}
+                  </span>
+                )}
+              </Show>
               {line().tail.trimStart()}
             </text>
           </>

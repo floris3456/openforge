@@ -117,6 +117,22 @@ Usage             ● last used  › next
 - It polls nothing: the meters come with CLIProxyPacer's change stream, as they are read. A chat's view is read once
   more on its first step, to mark the account in use.
 
+## Usage resets
+
+While an account has a usage reset it hasn't used, the sidebar has a **Usage resets** section under **Usage**, whatever
+model the chat has. Each line names the account, what the reset refills, and until when it can be used:
+
+```text
+Usage resets
+max-2             7d · until 31 Dec
+max-1       fable 7d · until 9 Mar
+```
+
+- A reset stands out, and comes first, when it refills a week with at most 20% left, or when it ends within
+  [**Usage reset ends soon**](/cli/config#cliproxypacer), 7 days by default.
+- `2× 7d` says the account has two of them.
+- The TUI only shows them. Use one on CLIProxyPacer's **Usage** page.
+
 ## Cache notices
 
 When a step or a summary of one of your chats misses CLIProxyPacer's prompt cache, or reuses only part of it, for a

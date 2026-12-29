@@ -655,7 +655,7 @@ describe("PacerReview", () => {
               newest: 9_000,
               by: null,
               items: 4,
-              kinds: { picture: 4, decision: 0, text: 0 },
+              kinds: { picture: 1, decision: 3, text: 0 },
               first: null,
               notes: 0,
               marked: 0,
@@ -671,6 +671,7 @@ describe("PacerReview", () => {
       expect(waiting.items).toHaveLength(1)
       expect(waiting.items[0]?.task).toEqual({ id: TASK, title: "Draw", parent: { id: "t0", title: "Badges" } })
       expect(waiting.items[0]?.waiting).toBe(2)
+      expect(waiting.items[0]?.questions).toBe(3)
       expect(waiting.items[0]!.newest! - waiting.items[0]!.since).toBe(4_000)
     }),
   )
@@ -811,7 +812,12 @@ describe("PacerReview", () => {
 })
 
 test("a video's and a sound's item say their length, a note on one its moment, and its spot is on no other frame", () => {
-  const file = (clip: { kind: string; ms: number }, size: { width?: number; height?: number } = {}) => ({ sha256: SHA, mime: "video/mp4", ...size, clip })
+  const file = (clip: { kind: string; ms: number }, size: { width?: number; height?: number } = {}) => ({
+    sha256: SHA,
+    mime: "video/mp4",
+    ...size,
+    clip,
+  })
   const read = PacerReview.reviewOf({
     task: { id: TASK, title: "Clips", state: "review" },
     project: { id: "proj_1", name: "One" },

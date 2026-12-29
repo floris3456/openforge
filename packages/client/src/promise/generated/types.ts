@@ -449,6 +449,8 @@ export type PacerState = "unset" | "unreachable" | "no-pacer" | "on"
 
 export type PacerWindowState = "current" | "estimated" | "partial" | "unknown" | "dormant" | "awaiting-confirmation"
 
+export type PacerUsageReset = { refills: Array<{ scope: string; seconds?: number }>; left: number; endsAt?: number }
+
 export type PacerModel = { id: string; providers: Array<string>; partial?: Array<string> }
 
 export type PacerPings = {
@@ -647,6 +649,7 @@ export type PacerReviewWaiting = {
     newest?: number
     items: number
     waiting: number
+    questions?: number
     steps?: number
     step?: { id: string; title: string }
   }>
@@ -3344,6 +3347,7 @@ export type PacerAccount = {
   plan?: string
   planName?: string
   windows: Array<PacerWindow>
+  resets?: Array<PacerUsageReset>
 }
 
 export type PacerModelsUpdated = {

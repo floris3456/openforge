@@ -10,6 +10,7 @@ import { TextAttributes } from "@opentui/core"
 import "../../component/title-shimmer"
 
 import { getScrollAcceleration } from "../../util/scroll"
+import { PacerResets } from "../../pacer/resets"
 import { PacerUsage } from "../../pacer/usage"
 import { SidebarQuestions } from "../../replies/sidebar"
 import { SidebarReview } from "../../review/sidebar"
@@ -117,6 +118,7 @@ export function Sidebar(props: { sessionID: string; width: number }) {
           <box flexShrink={0} gap={1} paddingRight={1}>
             <SnoozeLines sessionID={props.sessionID} />
             <PacerUsage sessionID={props.sessionID} model={pacerModel()} />
+            <PacerResets />
             <box>
               <SidebarReview sessionID={props.sessionID} />
               <SidebarQuestions sessionID={props.sessionID} />

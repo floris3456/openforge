@@ -124,15 +124,17 @@ test("↓ opens on Subagents though shells run, then Replies, Shell, Terminals a
   await eachTab(setup, () => {})
 })
 
-test("it opens as high as the message box and stays so on every tab, so the transcript never moves", async () => {
+test("over an empty message box it opens with room for five rows, and stays so on every tab", async () => {
   await using setup = await app()
   const closed = last(setup.captureCharFrame())
   setup.mockInput.pressArrow("down")
   await setup.waitForFrame((frame) => bar(frame) > 0)
   const at = bar(setup.captureCharFrame())
+  const opened = last(setup.captureCharFrame())
   await eachTab(setup, (frame, tab) => {
-    expect(last(frame), tab).toBe(closed)
+    expect(last(frame), tab).toBe(opened)
     expect(bar(frame), tab).toBe(at)
+    if (tab === "Shell") expect(frame.match(/sleep \d/g)).toHaveLength(5)
   })
   setup.mockInput.pressArrow("up")
   await setup.waitForFrame((frame) => bar(frame) < 0)

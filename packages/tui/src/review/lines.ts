@@ -1,4 +1,5 @@
 import type { PacerReviewWaiting } from "@opencode/client"
+import { ReplyHeader } from "@opencode/util/reply-header"
 import { cut } from "./parts"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, section 3): a review that waits as one line of the
@@ -16,14 +17,27 @@ export function namesOf(item: Item): { readonly name: string; readonly steps?: s
 /** The fewest columns a step's task is worth being named in. */
 const TASK_COLUMNS = 6
 
-/** A line in `width` columns: its age, and its count or that there is a note to read, always whole; the task goes first. */
+/** Said on a line whose review asks the person something, as on a reply that does. */
+const QUESTION = ReplyHeader.LABELS.question
+
+/**
+ * A line in `width` columns: its age, its count or that there is a note to read, and that it asks something, always whole;
+ * the task goes first.
+ */
 export function lineOf(item: Item, age: string, width: number) {
   const { name, steps, task } = namesOf(item)
   const tail = ` ${item.waiting === 0 ? "note" : item.waiting} · ${age}`
+  const label = item.waiting > 0 && (item.questions ?? 0) > 0 ? QUESTION : undefined
   const beside = steps ? ` ${steps}` : ""
-  const room = Math.max(1, width - tail.length - beside.length)
+  const room = Math.max(1, width - tail.length - beside.length - (label ? label.length + 1 : 0))
   const shown = cut(name, room)
   const left = room - shown.length - 1
   const parent = task && shown === name && left >= Math.min(TASK_COLUMNS, task.length) ? ` ${cut(task, left)}` : ""
-  return { name: shown, soft: `${beside}${parent}`, tail, whole: shown === name && (!task || parent === ` ${task}`) }
+  return {
+    name: shown,
+    soft: `${beside}${parent}`,
+    label,
+    tail,
+    whole: shown === name && (!task || parent === ` ${task}`),
+  }
 }

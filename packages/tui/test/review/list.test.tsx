@@ -87,13 +87,33 @@ describe("the toolbar's Review tab", () => {
     const { setup } = await tab([
       entry("t1", "Caps", { step: { id: "s1", title: "Front cap" }, steps: 1, items: 2, waiting: 2 }),
       entry("t2", "Signs along the road", { steps: 3, items: 5, waiting: 5 }),
-      entry("s3", "", { task: { id: "s3", title: "Labels", parent: { id: "t3", title: "Tools" } }, items: 0, waiting: 0 }),
+      entry("s3", "", {
+        task: { id: "s3", title: "Labels", parent: { id: "t3", title: "Tools" } },
+        items: 0,
+        waiting: 0,
+      }),
     ])
     await using _ = setup
     const frame = await setup.frame((frame) => frame.includes("Front cap"))
     expect(row(frame, "Front cap")).toMatch(/^Front cap Caps +2 · 2h$/)
     expect(row(frame, "Signs")).toMatch(/^Signs along the road 3 steps +5 · 2h$/)
     expect(row(frame, "Labels")).toMatch(/^Labels Tools +note · 2h$/)
+  })
+
+  test("one that asks something says so, its label whole in a narrow line", async () => {
+    const { setup } = await tab([
+      entry("t1", "Front cap", { items: 3, waiting: 2, questions: 1 }),
+      entry("t2", "Kerb stones", { questions: 0 }),
+    ])
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("Front cap"))
+    expect(row(frame, "Front cap")).toMatch(/^Front cap +Question 2 · 2h$/)
+    expect(row(frame, "Kerb stones")).toMatch(/^Kerb stones +1 · 2h$/)
+    expect(lineOf(entry("t1", "Front cap", { questions: 1 }), "2h", 24)).toMatchObject({
+      name: "Front c…",
+      label: "Question",
+      tail: " 1 · 2h",
+    })
   })
 
   test("in a narrow line the task gives way first, then the name is cut; the count, the steps and the age stay whole", async () => {

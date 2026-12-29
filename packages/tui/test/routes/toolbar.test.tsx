@@ -130,7 +130,7 @@ test("it opens as high as the message box and stays so on every tab, so the tran
     expect(last(frame), tab).toBe(closed)
     expect(bar(frame), tab).toBe(at)
   })
-  setup.mockInput.pressEscape()
+  setup.mockInput.pressArrow("up")
   await setup.waitForFrame((frame) => bar(frame) < 0)
   expect(last(setup.captureCharFrame())).toBe(closed)
 })

@@ -284,10 +284,10 @@ export function SubagentsTab(props: { sessionID: string }) {
       },
     ],
   }))
-  // Escape in the list does what Backspace does; in the top chat, with nothing above it, the composer's own closes it.
+  // Escape in the list does what Backspace does, before the composer's own Escape closes it.
   Keymap.createLayer(() => ({
     mode: "composer",
-    enabled: () => composer.active("subagents") && session()?.parentID !== undefined,
+    enabled: () => composer.active("subagents"),
     priority: 2,
     commands: [{ bind: "escape", title: "Go up to the parent's subagent list", group: "Composer", run: up }],
   }))

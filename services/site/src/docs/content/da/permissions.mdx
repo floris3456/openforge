@@ -114,7 +114,6 @@ bruger i øjeblikket disse handlinger og ressourcer:
 | `shell`                | Kommandostreng fra shellscanneren; sammensatte kommandoer kan give flere     |
 | `subagent`             | ID'et på den agent, der skal startes                                         |
 | `skill`                | Skill-ID                                                                     |
-| `question`             | `*`                                                                          |
 | `webfetch`             | Den ønskede URL                                                              |
 | `websearch`            | Søgeforespørgsel                                                             |
 | `generate_image`       | Den valgte billedmodel som `providerID/modelID` plus `#variant`, når den er angivet |
@@ -228,9 +227,8 @@ Medfølgende agenter tilføjer disse politikker:
 
 | Agent        | Ekstra politik                                                                 |
 | ------------ | ------------------------------------------------------------------------------- |
-| `build`      | Tillader spørgsmål                                                              |
-| `plan`       | Tillader spørgsmål. Tillader kun at redigere filer under `~/.opencode/plan`. |
-| `general`    | Afviser spørgsmål og start af subagenter                                        |
+| `plan`       | Tillader kun at redigere filer under `~/.opencode/plan` |
+| `general`    | Afviser start af subagenter                                                     |
 | `explore`    | Afviser alt undtagen shellkommandoer, fillæsning, globs, grep, hentning fra nettet, websøgning og adgang til eksterne mapper. Spørger før læsning af `.env`. |
 | `title`      | Afviser alle handlinger                                                         |
 | `summary`    | Afviser alle handlinger                                                         |

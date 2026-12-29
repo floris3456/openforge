@@ -115,7 +115,6 @@ Aktionen und Ressourcen:
 | `shell`              | Befehlstext aus dem Scanner. Bei zusammengesetzten Befehlen kann der Scanner mehrere Texte liefern. |
 | `subagent`           | ID des Zielagenten                                                           |
 | `skill`              | Skill-ID                                                                     |
-| `question`           | `*`                                                                          |
 | `webfetch`           | Angeforderte URL                                                             |
 | `websearch`          | Suchabfrage                                                                  |
 | `generate_image` | Gewähltes Bildmodell als `providerID/modelID`, plus `#variant`, wenn gesetzt |
@@ -239,9 +238,8 @@ Bei den mitgelieferten Agenten kommen danach diese Regeln hinzu:
 
 | Agent        | Zusätzliche Policy                                                             |
 | ------------ | ------------------------------------------------------------------------------ |
-| `build`      | Erlaubt Fragen                                                                 |
-| `plan`       | Erlaubt Fragen; sperrt Änderungen an Dateien außerhalb von `~/.opencode/plan` |
-| `general`    | Verweigert Fragen und das Starten von Subagenten                               |
+| `plan`       | Sperrt Änderungen an Dateien außerhalb von `~/.opencode/plan` |
+| `general`    | Verweigert das Starten von Subagenten                                          |
 | `explore`    | Erlaubt nur Shell, Dateizugriffe zum Lesen, Glob- und Grep-Suchen, Webabrufe, Websuche und externe Verzeichnisse; fragt beim Lesen von `.env` nach |
 | `title`      | Verweigert alle Aktionen                                                       |
 | `summary`    | Verweigert alle Aktionen                                                       |

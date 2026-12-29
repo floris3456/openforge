@@ -113,7 +113,6 @@ attualmente queste azioni e risorse:
 | `shell`              | Stringa di comando prodotta dallo scanner; i comandi composti possono produrne diverse |
 | `subagent`           | ID dell'agente di destinazione                                              |
 | `skill`              | ID della skill                                                              |
-| `question`           | `*`                                                                         |
 | `webfetch`           | URL richiesto                                                               |
 | `websearch`          | Query di ricerca                                                            |
 | `generate_image` | Modello immagine selezionato come `providerID/modelID`, più `#variant` quando impostato |
@@ -232,9 +231,8 @@ Gli agenti forniti aggiungono queste policy:
 
 | Agente       | Policy aggiuntiva                                                              |
 | ------------ | ------------------------------------------------------------------------------ |
-| `build`      | Consente le domande                                                            |
-| `plan`       | Consente le domande; nega le modifiche tranne i file sotto `~/.opencode/plan`   |
-| `general`    | Nega le domande e l'avvio di subagenti                                          |
+| `plan`       | Nega le modifiche tranne i file sotto `~/.opencode/plan`                        |
+| `general`    | Nega l'avvio di subagenti                                                       |
 | `explore`    | Nega tutto tranne shell, letture, glob, grep, webfetch, ricerche web e directory esterne; chiede per le letture di `.env` |
 | `title`      | Nega tutte le azioni                                                            |
 | `summary`    | Nega tutte le azioni                                                            |

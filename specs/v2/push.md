@@ -83,7 +83,6 @@ A request's `metadata`, such as the diff of an edit, is never in the message. An
   "data": {
     "formID": "frm_1",
     "replySessionID": "ses_child",
-    "kind": "question",
     "fieldCount": 1,
     "inlineReply": true,
     "source": { "type": "tool", "messageID": "msg_1", "id": "call_1" },
@@ -104,7 +103,7 @@ A request's `metadata`, such as the diff of an edit, is never in the message. An
 }
 ```
 
-A form is something the session asks the person to fill in. Today only forms whose `metadata.kind` is `"question"`, as the question tool's are, send a push. `fields` holds the form's first field; the others are only counted. An app reads `fields` as a list, since later servers may send more of them.
+A form is something the session asks the person to fill in. `fields` holds the form's first field; the others are only counted. An app reads `fields` as a list, since later servers may send more of them.
 
 A field uses the same names as the form the server returns from `GET`, and carries only these keys:
 
@@ -112,7 +111,7 @@ A field uses the same names as the form the server returns from `GET`, and carri
 | ---------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `formID`               | always                                             | The form to reply to.                                                                                              |
 | `replySessionID`       | always                                             | The session that owns the form, which may be a subagent's.                                                         |
-| `kind`                 | when the form has one                              | What the form is for. `"question"` is the question tool's.                                                         |
+| `kind`                 | when the form has one                              | What the form is for, such as `"websearch.provider"`.                                                              |
 | `fieldCount`           | always                                             | How many fields the form has.                                                                                      |
 | `inlineReply`          | when a reply can be built from this message alone  | `true`. See [Replying](#replying-from-a-notification).                                                             |
 | `source`               | when a tool call asked                             | The call: `type` `"tool"`, the `messageID` of its assistant message, its `id`.                                     |

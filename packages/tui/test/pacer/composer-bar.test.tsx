@@ -75,10 +75,10 @@ describe("the composer in a narrow window", () => {
     }
     const check = (frame: RecordedFrame, width: number) => {
       const lines = composerLines(frame.text)
-      expect(lines).toHaveLength(6)
+      expect(lines).toHaveLength(8)
       expect(lines[1]).toMatch(expected[width]!.bar)
       expect(lines[2]).toBe("No subagents")
-      expect(lines[5]).toBe(expected[width]!.hints)
+      expect(lines[7]).toBe(expected[width]!.hints)
     }
     check({ text: setup.app.captureCharFrame() } as RecordedFrame, 120)
 

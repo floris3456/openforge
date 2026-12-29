@@ -144,7 +144,6 @@ export const layer = Layer.effect(
     const machines = Option.getOrUndefined(yield* Effect.serviceOption(MachineCommand.Service))
     const limits = yield* SubagentListed.limits
     const personReplies = yield* PersonReplies.make(db, {
-      session: store.get,
       inProject: Option.isSome(project) ? project.value.holds : undefined,
     })
     const logLifecycle = <A>(sessionID: SessionSchema.ID, effect: Effect.Effect<A>) =>

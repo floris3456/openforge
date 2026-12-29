@@ -23,6 +23,13 @@ const REMEMBERED = 1_000
 const WHERE_MS = 1_000
 // How long the one computer may take to send what its clipboard holds: a large picture over a slow line.
 const CONTENT_MS = 30_000
+// How long it may take to say whether its browser got an address.
+const OPEN_MS = 5_000
+
+type Reply = Attention.ClipboardReply | Attention.BrowserReply
+type Question =
+  | { readonly type: "clipboard"; readonly ask: "where" | "content" }
+  | { readonly type: "browser"; readonly url?: string }
 
 // A test reads as one: its title is "openforge test".
 const TEST_MESSAGES: Record<Attention.TestKind, string> = {
@@ -51,21 +58,58 @@ export const makeAttention = Effect.gen(function* () {
   // Whose the notification is: a player's that shows them, else the first TUI's that can show one. A TUI in tmux
   // without its terminal's sequence can't, and must not take it from one in a terminal that can.
   const shown = createFirsts()
-  // Each player's queue, whether it shows desktop notifications, and the computer whose clipboard it can read.
-  const players = new Map<Queue.Queue<string>, { readonly desktop: boolean; readonly clipboard?: string }>()
-  // What players were asked about their clipboard, until they answer.
-  const asked = new Map<string, Deferred.Deferred<Attention.ClipboardReply>>()
-  const ask = (player: Queue.Queue<string>, question: "where" | "content", ms: number) =>
+  // Each player's queue, whether it shows desktop notifications, and the computer whose clipboard it can read or on
+  // which it can open an address.
+  const players = new Map<
+    Queue.Queue<string>,
+    { readonly desktop: boolean; readonly clipboard?: string; readonly browser?: string }
+  >()
+  // What players were asked about their computer, until they answer.
+  const asked = new Map<string, Deferred.Deferred<Reply>>()
+  const ask = (player: Queue.Queue<string>, question: Question, ms: number) =>
     Effect.gen(function* () {
       const id = crypto.randomUUID()
-      const reply = yield* Deferred.make<Attention.ClipboardReply>()
+      const reply = yield* Deferred.make<Reply>()
       asked.set(id, reply)
-      Queue.offerUnsafe(player, frame({ type: "clipboard", id, ask: question }))
+      Queue.offerUnsafe(player, frame({ ...question, id }))
       return yield* Deferred.await(reply).pipe(
         Effect.timeoutOption(ms),
         Effect.ensuring(Effect.sync(() => asked.delete(id))),
       )
     })
+  /** The one computer of those that `can` at which the person just pressed a key; none when it isn't sure which. */
+  const sitsAt = Effect.fnUntraced(function* (can: "clipboard" | "browser", question: Question, terminals: number) {
+    const able = [...players].flatMap(([queue, player]) => {
+      const computer = player[can]
+      return computer === undefined ? [] : [{ queue, computer }]
+    })
+    const replies = yield* Effect.forEach(
+      able,
+      (player) =>
+        ask(player.queue, question, WHERE_MS).pipe(
+          Effect.map((reply) =>
+            Option.isSome(reply) && reply.value.type === "where" ? [{ ...player, ...reply.value }] : [],
+          ),
+        ),
+      { concurrency: "unbounded" },
+    )
+    const told = replies.flat()
+    const here = told.filter((reply) => reply.here)
+    // Two players of one computer are one computer.
+    const computers = [...new Set(here.map((player) => player.computer))]
+    const each = new Map<string, number>()
+    for (const reply of told) each.set(reply.computer, Math.max(reply.terminals, each.get(reply.computer) ?? 0))
+    const unseen = [...each.values()].reduce((sum, count) => sum + count, 0) < terminals
+    const one = here[0]
+    if (one !== undefined && computers.length === 1 && !unseen) return one
+    yield* Effect.logDebug(`${can} asked for, no single computer`, { players: able.length, computers, unseen })
+    return {
+      type: "unknown" as const,
+      computers,
+      players: able.length,
+      ...(unseen && computers.length > 0 ? { unseen: true as const } : {}),
+    }
+  })
   const connected = (): Attention.Players => ({
     sound: players.size > 0,
     desktop: Array.from(players.values()).some((player) => player.desktop),
@@ -149,44 +193,10 @@ export const makeAttention = Effect.gen(function* () {
       }),
     clipboard: (terminals: number) =>
       Effect.gen(function* () {
-        const readers = [...players].flatMap(([queue, player]) =>
-          player.clipboard === undefined ? [] : [{ queue, computer: player.clipboard }],
-        )
-        const replies = yield* Effect.forEach(
-          readers,
-          (reader) =>
-            ask(reader.queue, "where", WHERE_MS).pipe(
-              Effect.map((reply) =>
-                Option.isSome(reply) && reply.value.type === "where" ? [{ ...reader, ...reply.value }] : [],
-              ),
-            ),
-          { concurrency: "unbounded" },
-        )
-        const told = replies.flat()
-        const here = told.filter((reply) => reply.here)
-        // Two players of one computer are one computer.
-        const computers = [...new Set(here.map((reader) => reader.computer))]
-        const each = new Map<string, number>()
-        for (const reply of told) each.set(reply.computer, Math.max(reply.terminals, each.get(reply.computer) ?? 0))
-        const unseen = [...each.values()].reduce((sum, count) => sum + count, 0) < terminals
-        const reader = here[0]
-        if (reader === undefined || computers.length !== 1 || unseen) {
-          yield* Effect.logDebug("clipboard asked for, no single computer", {
-            players: readers.length,
-            computers,
-            unseen,
-          })
-          return {
-            data: {
-              type: "unknown" as const,
-              computers,
-              players: readers.length,
-              ...(unseen && computers.length > 0 ? { unseen: true as const } : {}),
-            },
-          }
-        }
-        const { computer } = reader
-        const reply = yield* ask(reader.queue, "content", CONTENT_MS)
+        const found = yield* sitsAt("clipboard", { type: "clipboard", ask: "where" }, terminals)
+        if (found.type === "unknown") return { data: found }
+        const { computer } = found
+        const reply = yield* ask(found.queue, { type: "clipboard", ask: "content" }, CONTENT_MS)
         const answer = Option.getOrUndefined(reply)
         // Never what it holds.
         yield* Effect.logDebug("clipboard asked for", { computer, answer: answer?.type ?? "timed_out" })
@@ -194,18 +204,33 @@ export const makeAttention = Effect.gen(function* () {
         const why = answer === undefined ? "timed_out" : answer.type === "nothing" ? answer.why : "failed"
         return { data: { type: "nothing" as const, computer, why } }
       }),
-    clipboardReply: (id: string, reply: Attention.ClipboardReply) =>
+    browser: (input: Attention.BrowserAsk) =>
+      Effect.gen(function* () {
+        const found = yield* sitsAt("browser", { type: "browser" }, input.terminals)
+        if (found.type === "unknown") return { data: found }
+        const { computer } = found
+        const reply = yield* ask(found.queue, { type: "browser", url: input.url }, OPEN_MS)
+        const opened = Option.isSome(reply) && reply.value.type === "opened"
+        // Never the address.
+        yield* Effect.logDebug("browser asked for", { computer, opened })
+        return { data: { type: opened ? ("opened" as const) : ("failed" as const), computer } }
+      }),
+    reply: (id: string, reply: Reply) =>
       Effect.gen(function* () {
         const waiting = asked.get(id)
         return { data: waiting !== undefined && (yield* Deferred.succeed(waiting, reply)) }
       }),
-    follow: (desktop: boolean, clipboard?: string) =>
+    follow: (desktop: boolean, computer: { readonly clipboard?: string; readonly browser?: string }) =>
       Effect.gen(function* () {
         const info = yield* ServerInfo.Service
         const events = Stream.unwrap(
           Effect.acquireRelease(
             Queue.dropping<string>(PLAYER_BACKLOG).pipe(
-              Effect.tap((queue) => Effect.sync(() => players.set(queue, { desktop, clipboard }))),
+              Effect.tap((queue) =>
+                Effect.sync(() =>
+                  players.set(queue, { desktop, clipboard: computer.clipboard, browser: computer.browser }),
+                ),
+              ),
             ),
             (queue) =>
               Effect.sync(() => players.delete(queue)).pipe(Effect.andThen(Queue.shutdown(queue)), Effect.asVoid),

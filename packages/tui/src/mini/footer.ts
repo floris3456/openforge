@@ -24,6 +24,7 @@
 // Ctrl-c clears a live prompt draft first; otherwise interrupt and exit use a
 // two-press pattern where the first press shows a hint and the second press
 // within 5 seconds actually fires the action.
+import type { AskBrowser } from "../browser-elsewhere"
 import type { AskClipboard } from "../clipboard-elsewhere"
 import type { Config } from "../config"
 import { CliRenderEvents, type CliRenderer, type CliRendererExternalOutputEvent } from "@opentui/core"
@@ -84,6 +85,8 @@ type RunFooterOptions = {
   readFile?: ReadPicture
   /** The clipboard of the computer the person sits at, through the service. */
   askClipboard?: AskClipboard
+  /** Opens an address on the computer the person sits at, through the service. */
+  askBrowser?: AskBrowser
   config?: Partial<Pick<Config.Interface, "path" | "get" | "onProblem">>
   agents: RunAgent[]
   references: RunReference[]
@@ -374,6 +377,7 @@ export class RunFooter implements FooterApi {
               queuedPrompts: footer.queuedPrompts,
               findFiles: options.findFiles,
               askClipboard: options.askClipboard,
+              askBrowser: options.askBrowser,
               config: options.config,
               agents: footer.agents,
               references: footer.references,

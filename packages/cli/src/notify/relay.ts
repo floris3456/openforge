@@ -43,8 +43,12 @@ export const Line = Schema.Union([
   Schema.Struct({ type: Schema.Literal("debug"), text: Schema.String }),
   /** The relay follows its service. */
   Schema.Struct({ type: Schema.Literal("following"), url: Schema.String, version: Schema.String }),
-  /** From a player also with `clipboard`: the name of its computer, whose clipboard it can read. */
-  Schema.Struct({ type: Schema.Literal("alive"), clipboard: Schema.optionalKey(Schema.String) }),
+  /** From a player also with the name of its computer: `clipboard` when it can read that one's, `browser` when it can open an address there. */
+  Schema.Struct({
+    type: Schema.Literal("alive"),
+    clipboard: Schema.optionalKey(Schema.String),
+    browser: Schema.optionalKey(Schema.String),
+  }),
   /** The service asks about the clipboard of the player's computer, and the player answers on its relay's stdin. */
   Schema.Struct({
     type: Schema.Literal("clipboard"),
@@ -52,6 +56,9 @@ export const Line = Schema.Union([
     ask: Schema.Literals(["where", "content"]),
   }),
   Schema.Struct({ type: Schema.Literal("clipboard_reply"), id: Schema.String, reply: Attention.ClipboardReply }),
+  /** The same for its browser: without `url` whether the person is there, with it to open it. */
+  Schema.Struct({ type: Schema.Literal("browser"), id: Schema.String, url: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ type: Schema.Literal("browser_reply"), id: Schema.String, reply: Attention.BrowserReply }),
   Schema.Struct({
     type: Schema.Literal("occurrence"),
     occurrence: Attention.Occurrence,
@@ -73,22 +80,28 @@ export function decode(text: string) {
   return Option.getOrUndefined(decodeLine(text))
 }
 
-/** What a player writes on its relay's stdin every ALIVE_MS, from the start; `clipboard`: its computer's name. */
-export const playerAlive = (clipboard?: string) =>
-  encode({ type: "alive", ...(clipboard === undefined ? {} : { clipboard }) })
+/** What a player writes on its relay's stdin every ALIVE_MS, from the start, with its computer's name for each thing it can do there. */
+export const playerAlive = (clipboard?: string, browser?: string) =>
+  encode({
+    type: "alive",
+    ...(clipboard === undefined ? {} : { clipboard }),
+    ...(browser === undefined ? {} : { browser }),
+  })
 export const PLAYER_ALIVE = playerAlive()
 
 /** How long a relay waits for its player's first line, which says whether the player reads a clipboard. */
 const FIRST_LINE_MS = 1_000
 
 /**
- * The relay's side of its player's clipboard: `said` takes the player's lines, `player` answers once the first one is
- * there (or a second passed) with the clipboard to follow the service with, whose questions go to the player.
+ * The relay's side of its player's clipboard and browser: `said` takes the player's lines, `player` answers once the
+ * first one is there (or a second passed) with the clipboard to follow the service with, whose questions go to the
+ * player; `browser` then has its browser.
  */
 export function clipboard(write: (line: Encoded) => void) {
   const first = Promise.withResolvers<string | undefined>()
-  const state = { ready: false, computer: undefined as string | undefined }
+  const state = { ready: false, computer: undefined as string | undefined, browser: undefined as string | undefined }
   const waiting = new Map<string, (reply: Attention.ClipboardReply) => void>()
+  const opening = new Map<string, (reply: Attention.BrowserReply) => void>()
   const listeners = new Set<(next: { readonly computer: string; readonly asked: typeof asked } | undefined) => void>()
   const asked = (ask: Extract<Attention.FollowEvent, { readonly type: "clipboard" }>) => {
     if (state.computer === undefined) return Promise.resolve({ type: "where" as const, here: false, terminals: 0 })
@@ -105,6 +118,7 @@ export function clipboard(write: (line: Encoded) => void) {
         if (!state.ready) {
           state.ready = true
           state.computer = next
+          state.browser = line.browser
           first.resolve(next)
           return
         }
@@ -116,6 +130,11 @@ export function clipboard(write: (line: Encoded) => void) {
         }
         const value = current()
         for (const listener of listeners) listener(value)
+        return
+      }
+      if (line.type === "browser_reply") {
+        opening.get(line.id)?.(line.reply)
+        opening.delete(line.id)
         return
       }
       if (line.type !== "clipboard_reply") return
@@ -131,6 +150,18 @@ export function clipboard(write: (line: Encoded) => void) {
       await first.promise
       clearTimeout(timer)
       return current()
+    },
+    browser() {
+      const computer = state.browser
+      if (computer === undefined) return undefined
+      return {
+        computer,
+        asked: (ask: Extract<Attention.FollowEvent, { readonly type: "browser" }>) =>
+          new Promise<Attention.BrowserReply>((resolve) => {
+            opening.set(ask.id, resolve)
+            write(ask)
+          }),
+      }
     },
     control() {
       return {

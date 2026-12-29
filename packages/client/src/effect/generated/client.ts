@@ -329,6 +329,10 @@ import type {
   ExperimentalAttentionClipboardOutput,
   ExperimentalAttentionClipboardReplyInput,
   ExperimentalAttentionClipboardReplyOutput,
+  ExperimentalAttentionBrowserInput,
+  ExperimentalAttentionBrowserOutput,
+  ExperimentalAttentionBrowserReplyInput,
+  ExperimentalAttentionBrowserReplyOutput,
   ExperimentalAttentionTestInput,
   ExperimentalAttentionTestOutput,
   ExperimentalPacerStatusOutput,
@@ -2204,7 +2208,9 @@ const EndpointExperimentalAttentionFollow =
   (raw: RawClient["server.experimental"]) => (input?: ExperimentalAttentionFollowInput) =>
     preserveStream<ExperimentalAttentionFollowOutput>()(
       Stream.unwrap(
-        raw["attention.follow"]({ query: { desktop: input?.["desktop"], clipboard: input?.["clipboard"] } }).pipe(
+        raw["attention.follow"]({
+          query: { desktop: input?.["desktop"], clipboard: input?.["clipboard"], browser: input?.["browser"] },
+        }).pipe(
           Effect.mapError(mapClientError),
           Effect.map((stream) => stream.pipe(Stream.mapError(mapClientError))),
         ),
@@ -2241,6 +2247,24 @@ const EndpointExperimentalAttentionClipboardReply =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalAttentionClipboardReplyInput) =>
     preserveEffect<ExperimentalAttentionClipboardReplyOutput>()(
       raw["attention.clipboardReply"]({ payload: { id: input["id"], reply: input["reply"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalAttentionBrowser =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalAttentionBrowserInput) =>
+    preserveEffect<ExperimentalAttentionBrowserOutput>()(
+      raw["attention.browser"]({ payload: { url: input["url"], terminals: input["terminals"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalAttentionBrowserReply =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalAttentionBrowserReplyInput) =>
+    preserveEffect<ExperimentalAttentionBrowserReplyOutput>()(
+      raw["attention.browserReply"]({ payload: { id: input["id"], reply: input["reply"] } }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
       ),
@@ -2824,6 +2848,8 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     claim: EndpointExperimentalAttentionClaim(raw),
     clipboard: EndpointExperimentalAttentionClipboard(raw),
     clipboardReply: EndpointExperimentalAttentionClipboardReply(raw),
+    browser: EndpointExperimentalAttentionBrowser(raw),
+    browserReply: EndpointExperimentalAttentionBrowserReply(raw),
     test: EndpointExperimentalAttentionTest(raw),
   },
   pacer: {

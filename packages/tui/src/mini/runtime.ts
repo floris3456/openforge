@@ -245,6 +245,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         .catch(() => []),
     readFile: (location) => state.sdk.file.read({ path: location.path, location: { directory: location.directory } }),
     askClipboard: (ask, signal) => state.sdk.experimental.attention.clipboard(ask, { signal }),
+    askBrowser: (ask) => state.sdk.experimental.attention.browser(ask),
     config,
     agents: [],
     references: [],

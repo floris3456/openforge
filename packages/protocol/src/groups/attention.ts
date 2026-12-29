@@ -24,6 +24,8 @@ const FollowQuery = Schema.Struct({
   desktop: BooleanFromString.pipe(Schema.optional),
   /** The player can read the clipboard of the computer it runs on: that computer's name. */
   clipboard: Schema.String.check(Schema.isMaxLength(200)).pipe(Schema.optional),
+  /** The player can open a web address on the computer it runs on: that computer's name. */
+  browser: Schema.String.check(Schema.isMaxLength(200)).pipe(Schema.optional),
 }).annotate({ identifier: "Attention.FollowQuery" })
 
 const TestPayload = Schema.Struct({ kind: Schema.Literals(Attention.testKinds) }).annotate({
@@ -34,6 +36,10 @@ const ClaimPayload = Schema.Struct({ batch: Schema.String }).annotate({ identifi
 
 const ClipboardReplyPayload = Schema.Struct({ id: Schema.String, reply: Attention.ClipboardReply }).annotate({
   identifier: "Attention.ClipboardReplyPayload",
+})
+
+const BrowserReplyPayload = Schema.Struct({ id: Schema.String, reply: Attention.BrowserReply }).annotate({
+  identifier: "Attention.BrowserReplyPayload",
 })
 
 /** Lives in the `server.experimental` group (see `groups/experimental.ts`). */
@@ -97,6 +103,26 @@ export const AttentionEndpoints = [
       "clipboardReply",
       "Answer about a clipboard",
       "A player answers what the service asked it about its computer's clipboard; false when nobody waits for the answer any more.",
+    ),
+  ),
+  HttpApiEndpoint.post("attention.browser", "/api/experimental/attention/browser", {
+    payload: Attention.BrowserAsk,
+    success: Schema.Struct({ data: Attention.Browser }),
+  }).annotateMerge(
+    annotations(
+      "browser",
+      "Open an address where the person sits",
+      "A TUI whose person opened an http or https address asks for it to be opened on the computer they sit at. The service asks each connected player that can whether a key was just pressed at its computer in a terminal that leads here, and only the one computer that says so gets the address. It is neither stored nor logged.",
+    ),
+  ),
+  HttpApiEndpoint.post("attention.browserReply", "/api/experimental/attention/browser/reply", {
+    payload: BrowserReplyPayload,
+    success: Schema.Struct({ data: Schema.Boolean }),
+  }).annotateMerge(
+    annotations(
+      "browserReply",
+      "Answer about an address",
+      "A player answers what the service asked it about an address to open; false when nobody waits for the answer any more.",
     ),
   ),
   HttpApiEndpoint.post("attention.test", "/api/experimental/attention/test", {

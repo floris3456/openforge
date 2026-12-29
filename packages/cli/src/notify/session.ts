@@ -21,7 +21,7 @@ export interface Where {
 export async function changed(where: Where, service: boolean): Promise<Record<string, string>> {
   // Run by hand in a terminal, it is told by that.
   if (!service && (where.env.WAYLAND_DISPLAY || where.env.DISPLAY)) return {}
-  const told = parse((await where.manager()) ?? "")
+  const told = parse((await where.manager()) ?? "", NAMES)
   const found =
     told.WAYLAND_DISPLAY || told.DISPLAY || where.env.WAYLAND_DISPLAY || where.env.DISPLAY ? told : one(where)
   return Object.fromEntries(Object.entries(found).filter(([name, value]) => where.env[name] !== value))
@@ -34,14 +34,19 @@ function one(where: Where): Record<string, string> {
   return found.length === 1 ? { WAYLAND_DISPLAY: found[0]! } : {}
 }
 
-/** `systemctl --user show-environment`: a line for each, whose value is quoted where it holds more than plain letters. */
-export function parse(text: string): Record<string, string> {
+/**
+ * `systemctl --user show-environment`, all of it or these `names`: a line for each, whose value is quoted where it holds
+ * more than plain letters.
+ */
+export function parse(text: string, names?: readonly string[]): Record<string, string> {
   return Object.fromEntries(
     text.split("\n").flatMap((line) => {
       const at = line.indexOf("=")
       const name = line.slice(0, at)
       const value = line.slice(at + 1)
-      return NAMES.some((one) => one === name) && value !== "" && !value.startsWith("$'") ? [[name, value]] : []
+      return at > 0 && (names === undefined || names.includes(name)) && value !== "" && !value.startsWith("$'")
+        ? [[name, value]]
+        : []
     }),
   )
 }
@@ -57,6 +62,16 @@ export async function refresh(service: boolean) {
     process.env[name] = values[name]
     libc?.setenv(Libc.text(name), Libc.text(values[name]!), 1)
   }
+}
+
+/**
+ * What the service manager tells the programs of the person's desktop now, by which a system's command knows that desktop
+ * and its browser; undefined where there is no systemd.
+ */
+export async function environment() {
+  if (process.platform !== "linux") return undefined
+  const text = await manager()
+  return text === undefined ? undefined : parse(text)
 }
 
 async function manager() {

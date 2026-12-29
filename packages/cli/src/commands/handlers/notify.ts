@@ -13,6 +13,7 @@ import { ServiceConfig } from "../../services/service-config"
 import { errorMessage } from "../../util/error"
 import { Install } from "../../notify/install"
 import type { Follow } from "../../notify/follow"
+import type { Keys } from "../../notify/keys"
 import { Global } from "@opencode/util/global"
 import { OomRank } from "@opencode/util/oom-rank"
 
@@ -34,8 +35,7 @@ export default Runtime.handler(
       return yield* Effect.fail(new Error("Give an ssh target or --via, not both"))
     if (input.relay && (target !== undefined || via !== undefined))
       return yield* Effect.fail(new Error("--relay follows this machine's service; it takes no ssh target or --via"))
-    if (input.clipboard && !input.install)
-      return yield* Effect.fail(new Error("--clipboard goes with --install"))
+    if (input.clipboard && !input.install) return yield* Effect.fail(new Error("--clipboard goes with --install"))
     if (input.clipboard && input.noClipboard)
       return yield* Effect.fail(new Error("Give --clipboard or --no-clipboard, not both"))
     if (Option.isSome(input.find)) {
@@ -94,6 +94,7 @@ export default Runtime.handler(
                 occurrence: (occurrence, isTest) =>
                   void send({ occurrence, ...(isTest ? { test: true as const } : {}) }),
                 clipboard: clipboard.control(),
+                browser: clipboard.browser(),
               },
               AbortSignal.any([signal, gone.signal]),
             ),
@@ -159,7 +160,7 @@ export default Runtime.handler(
     const mayPaste = input.desktop && !input.noClipboard
     const clipboardState = {
       active: false,
-      keys: undefined as { readonly close: () => void } | undefined,
+      keys: undefined as Keys.Watch | undefined,
       clipboard: undefined as (Follow.ClipboardOf & { readonly dispose: () => void }) | undefined,
     }
     const listeners = new Set<(next: Follow.ClipboardOf | undefined) => void>()
@@ -196,8 +197,7 @@ export default Runtime.handler(
       notifyClipboard(clipboardState.clipboard)
       debug("Clipboard paste turned on in cli.json.")
     }
-    if (mayPaste && pastesFromElsewhere(yield* config.get()))
-      yield* Effect.promise(() => applyClipboard(true))
+    if (mayPaste && pastesFromElsewhere(yield* config.get())) yield* Effect.promise(() => applyClipboard(true))
     const clipboardControl: Follow.ClipboardControl | undefined = mayPaste
       ? {
           get: () => clipboardState.clipboard,
@@ -217,6 +217,8 @@ export default Runtime.handler(
             .catch(() => {})
         })
       : []
+    const { PlayerBrowser } = yield* Effect.promise(() => import("../../notify/browser"))
+    const { PlayerClipboard } = yield* Effect.promise(() => import("../../notify/clipboard"))
     const events = {
       say,
       debug,
@@ -230,6 +232,14 @@ export default Runtime.handler(
       },
       occurrence: (occurrence: Attention.Occurrence, isTest: boolean) => player.receive(occurrence, isTest),
       ...(clipboardControl === undefined ? {} : { clipboard: clipboardControl }),
+      ...(input.desktop
+        ? {
+            browser: PlayerBrowser.create({
+              pressed: () => PlayerClipboard.pressedHere(route, clipboardState.keys),
+              open: (url) => PlayerBrowser.open(url, input.installed || input.standIn),
+            }),
+          }
+        : {}),
     }
     if (route !== undefined) say(`Connecting to ${label}...`)
     const updater = yield* Updater.Service

@@ -3088,6 +3088,7 @@ export type ExperimentalAttentionOccurrenceOperation<E = never> = (
 export type ExperimentalAttentionFollowInput = {
   readonly desktop?: boolean | undefined
   readonly clipboard?: string | undefined
+  readonly browser?: string | undefined
 }
 export type ExperimentalAttentionFollowOutput =
   | { readonly type: "following"; readonly version: string }
@@ -3181,6 +3182,7 @@ export type ExperimentalAttentionFollowOutput =
       readonly test?: true | undefined
     }
   | { readonly type: "clipboard"; readonly id: string; readonly ask: "where" | "content" }
+  | { readonly type: "browser"; readonly id: string; readonly url?: string | undefined }
 export type ExperimentalAttentionFollowOperation<E = never> = (
   input?: ExperimentalAttentionFollowInput,
 ) => Stream.Stream<ExperimentalAttentionFollowOutput, E>
@@ -3235,6 +3237,32 @@ export type ExperimentalAttentionClipboardReplyOutput = boolean
 export type ExperimentalAttentionClipboardReplyOperation<E = never> = (
   input: ExperimentalAttentionClipboardReplyInput,
 ) => Effect.Effect<ExperimentalAttentionClipboardReplyOutput, E>
+
+export type ExperimentalAttentionBrowserInput = { readonly url: string; readonly terminals: number }
+export type ExperimentalAttentionBrowserOutput =
+  | { readonly type: "opened"; readonly computer: string }
+  | { readonly type: "failed"; readonly computer: string }
+  | {
+      readonly type: "unknown"
+      readonly computers: ReadonlyArray<string>
+      readonly players: number
+      readonly unseen?: true | undefined
+    }
+export type ExperimentalAttentionBrowserOperation<E = never> = (
+  input: ExperimentalAttentionBrowserInput,
+) => Effect.Effect<ExperimentalAttentionBrowserOutput, E>
+
+export type ExperimentalAttentionBrowserReplyInput = {
+  readonly id: string
+  readonly reply:
+    | { readonly type: "where"; readonly here: boolean; readonly terminals: number }
+    | { readonly type: "opened" }
+    | { readonly type: "failed" }
+}
+export type ExperimentalAttentionBrowserReplyOutput = boolean
+export type ExperimentalAttentionBrowserReplyOperation<E = never> = (
+  input: ExperimentalAttentionBrowserReplyInput,
+) => Effect.Effect<ExperimentalAttentionBrowserReplyOutput, E>
 
 export type ExperimentalAttentionTestInput = {
   readonly kind:
@@ -3803,6 +3831,8 @@ export interface ExperimentalApi<E = never> {
     readonly claim: ExperimentalAttentionClaimOperation<E>
     readonly clipboard: ExperimentalAttentionClipboardOperation<E>
     readonly clipboardReply: ExperimentalAttentionClipboardReplyOperation<E>
+    readonly browser: ExperimentalAttentionBrowserOperation<E>
+    readonly browserReply: ExperimentalAttentionBrowserReplyOperation<E>
     readonly test: ExperimentalAttentionTestOperation<E>
   }
   readonly pacer: {

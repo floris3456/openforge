@@ -10,10 +10,10 @@ import { ChildProcess } from "effect/process"
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { FileStore } from "./file-store.js"
 
-// A video or a sound file handed in for review (the workspace's `docs/specs/review-clips.md`), for the task tool's items
-// and `openforge cpp hand-in`'s alike. The computer the file lies on makes a small version to play, stills, a sound's
-// wave and the speech with ffmpeg; they and the original go to the project's file store, and last the clip is registered
-// with CLIProxyPacer. From then on its checksum is handed in as a picture's is. Until then nobody knows of it: a hand-in
+// A video or a sound file handed in for review (CLIProxyPacer's `docs/pacer/MEMORY.md`, "A video or a sound file"), for
+// the task tool's items and `openforge cpp hand-in`'s alike. The computer the file lies on makes a small version to play,
+// stills, a sound's wave and the speech with ffmpeg; they and the original go to the project's file store, and last the
+// clip is registered with CLIProxyPacer. From then on its checksum is handed in as a picture's is. Until then nobody knows of it: a hand-in
 // that is ended leaves at most files in the store that nothing names, which it lets go of by itself.
 
 /** The most ffmpeg may say of an error. */

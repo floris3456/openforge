@@ -6,6 +6,7 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { VideoGeneration } from "@opencode/core/video-generation"
 import { Context, Effect, Fiber, Layer } from "effect"
+import { OwnThread } from "@opencode/core/database/own-thread"
 import { serveRoutes } from "./routes"
 
 // A service on the store of `directory` that ends itself at one point of a prompt's way to the model, or, without a
@@ -43,6 +44,7 @@ const killing = (bus: Bus.Interface): Bus.Interface => ({
       : bus.publish(definition, data, options),
 })
 
+if (import.meta.main) OwnThread.usual.on = process.env.TEST_OWN_THREAD === "1"
 if (import.meta.main)
   await Effect.runPromise(
     Effect.gen(function* () {

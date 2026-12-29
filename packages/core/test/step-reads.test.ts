@@ -1,22 +1,18 @@
 import path from "node:path"
-import { afterAll, beforeAll, expect } from "bun:test"
+import { expect } from "bun:test"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { sqliteLayer } from "#sqlite"
 import { StepReads } from "@opencode/core/database/step-reads"
-import { StoreThread } from "@opencode/core/database/store-thread"
+import { StoreSwitch } from "@opencode/core/database/store-switch"
 import { tmpdirScoped } from "./fixture/tmpdir"
+import { useOwnThread } from "./fixture/own-thread"
 import { it } from "./lib/effect"
 
 // Within one step a read the store thread answered is answered again without a round trip, while nothing it read from
 // was written since; nothing carries from one step to the next.
 
-const switched = { before: process.env.OPENFORGE_STORE_THREAD }
-beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
-afterAll(() => {
-  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
-  else process.env.OPENFORGE_STORE_THREAD = switched.before
-})
+useOwnThread(true)
 
 type Store = Effect.Success<typeof open>
 
@@ -27,7 +23,7 @@ const open = Effect.gen(function* () {
   yield* client`CREATE TABLE credential (id TEXT PRIMARY KEY, value TEXT)`
   yield* client`INSERT INTO chat VALUES ('c1', '/here')`
   yield* client`INSERT INTO credential VALUES ('k1', 'one')`
-  const thread = (client as StoreThread.Client).thread
+  const thread = (client as StoreSwitch.Client).thread!
   const post = thread.postMessage
   const sent = { count: 0 }
   thread.postMessage = (...args: Parameters<typeof post>) => {

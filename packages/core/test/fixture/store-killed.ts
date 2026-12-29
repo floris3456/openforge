@@ -3,6 +3,7 @@ import path from "node:path"
 import { Effect } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
+import { OwnThread } from "@opencode/core/database/own-thread"
 import { StepReads } from "@opencode/core/database/step-reads"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Project } from "@opencode/core/project"
@@ -17,7 +18,10 @@ import { eq } from "drizzle-orm"
 
 // Runs turns on a store file with its thread and tells the number of each event it was answered, until it kills itself
 // while the next ones are under way (store-events.test.ts).
+OwnThread.usual.on = true
 const directory = process.argv[2]!
+// With "switching" its store moves between its own thread and this one all the while.
+const switching = process.argv[3] === "switching"
 const sessionID = Session.ID.make("ses_store_events")
 
 await Effect.runPromise(
@@ -40,6 +44,16 @@ await Effect.runPromise(
       })
       .run()
     const read = db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get()
+    const store = OwnThread.of(db.$client)!
+    if (switching)
+      yield* Effect.forkChild(
+        Effect.gen(function* () {
+          while (true) {
+            yield* store.use(!store.on())
+            writeSync(1, `on ${store.on()}\n`)
+          }
+        }),
+      )
     for (let turn = 0; ; turn++) {
       const [, last] = yield* StepReads.during(
         sessionID,
@@ -52,7 +66,7 @@ await Effect.runPromise(
       )
       // The log goes to the same output.
       writeSync(1, `told ${last.durable.seq}\n`)
-      if (turn === 0) setTimeout(() => process.kill(process.pid, "SIGKILL"), 300)
+      if (turn === 0) setTimeout(() => process.kill(process.pid, "SIGKILL"), switching ? 1_500 : 300)
       // The timer that kills it gets its turn.
       yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
     }

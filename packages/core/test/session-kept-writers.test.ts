@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect } from "bun:test"
+import { describe, expect } from "bun:test"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
@@ -27,6 +27,7 @@ import { TestClock } from "effect/testing"
 import path from "node:path"
 import { promptLocationNode } from "./fixture/prompt-location"
 import { tmpdirScoped } from "./fixture/tmpdir"
+import { useOwnThread } from "./fixture/own-thread"
 import { it } from "./lib/effect"
 import { waitUntil } from "./lib/eventually"
 import { KeptHistory } from "./lib/kept-history"
@@ -87,15 +88,7 @@ const besideSteps = <A, E, R>(
 
 for (const store of ["the main thread", "the store thread"])
   describe(`events written on ${store}`, () => {
-    const before = process.env.OPENFORGE_STORE_THREAD
-    beforeAll(() => {
-      if (store === "the store thread") process.env.OPENFORGE_STORE_THREAD = "1"
-      else delete process.env.OPENFORGE_STORE_THREAD
-    })
-    afterAll(() => {
-      if (before === undefined) delete process.env.OPENFORGE_STORE_THREAD
-      else process.env.OPENFORGE_STORE_THREAD = before
-    })
+    useOwnThread(store === "the store thread")
 
     it.live("each kind of change", () =>
       onFile(

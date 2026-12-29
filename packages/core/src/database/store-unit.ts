@@ -1,6 +1,7 @@
 export * as StoreUnit from "./store-unit.js"
 
-import { Effect } from "effect"
+import { Context, Effect } from "effect"
+import { isSqlError } from "effect/sql/SqlError"
 import type { Database } from "./database.js"
 
 // openforge (task hwhy5dzpn3xr): a piece of store work that only reads, by name, run whole on a store's own thread: one
@@ -60,12 +61,26 @@ export const define = <A extends ReadonlyArray<unknown>, R, E>(
     Effect.gen(function* () {
       const runner = (db.$client as { [key]?: Runner })[key]
       const sent = runner && (yield* runner.available) ? yield* runner.run({ name, args }) : undefined
-      return sent ? (sent.value as R) : yield* body(db, ...args)
+      if (sent) return sent.value as R
+      if (!(yield* AtOneMoment)) return yield* body(db, ...args)
+      return yield* db.transaction(() => body(db, ...args)).pipe(Effect.catchIf(isSqlError, Effect.die))
     })
 }
 
-/** Whether the store runs units on a thread of its own. */
-export const offered = (db: Db) => (db.$client as { [key]?: Runner })[key] !== undefined
+/** Whether a unit that runs here is to read one moment of the store too. */
+const AtOneMoment = Context.Reference<boolean>("@opencode/StoreUnit/AtOneMoment", { defaultValue: () => false })
+
+/**
+ * Runs `read`, whose units must each read one moment of the store, and which else reads only what never changes: with a
+ * thread to run units, as it is, a unit the thread doesn't run in a transaction of its own; without, in one transaction.
+ */
+export const atOneMoment = <A, E, R>(db: Db, read: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const runner = (db.$client as { [key]?: Runner })[key]
+    return runner && (yield* runner.available)
+      ? yield* Effect.provideService(read, AtOneMoment, true)
+      : yield* db.transaction(() => read)
+  })
 
 export const bodyOf = (name: string) => bodies.get(name)
 

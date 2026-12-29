@@ -16,6 +16,7 @@ import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
 import { ConfigProvider } from "@opencode/schema/config/provider"
+import { ConfigDatabase } from "@opencode/schema/config/database"
 import { ConfigRunningWork } from "@opencode/schema/config/running-work"
 import { ConfigReference } from "@opencode/schema/config/reference"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
@@ -218,7 +219,8 @@ export function normalize(input: unknown): Result {
   normalizePolicies(input, encoded, diagnostics)
   normalizeExperimental(input, encoded, diagnostics)
   normalizeWatcher(input, encoded, diagnostics)
-  normalizeRunningWork(input, encoded, diagnostics)
+  normalizeFields("running_work", ConfigRunningWork.Info.fields, input, encoded, diagnostics)
+  normalizeFields("database", ConfigDatabase.Info.fields, input, encoded, diagnostics)
   normalizeSelection("formatter", input, encoded, diagnostics)
   normalizeSelection("lsp", input, encoded, diagnostics)
 
@@ -266,24 +268,26 @@ export function normalize(input: unknown): Result {
   return { type: "normalized", encoded, diagnostics }
 }
 
-// openforge: each number by itself, so that a wrong one leaves the other in force, and with the reason: a number is no
-// secret, as a value elsewhere may be.
-function normalizeRunningWork(
+// openforge: each key by itself, so that a wrong one leaves the others in force, and with the reason: a number or a
+// switch is no secret, as a value elsewhere may be.
+function normalizeFields(
+  name: string,
+  fields: Readonly<Record<string, Schema.Codec<unknown, unknown>>>,
   input: Record<string, unknown>,
   encoded: Record<string, unknown>,
   diagnostics: Diagnostic[],
 ) {
-  if (!own(input, "running_work")) return
-  const value = input.running_work
-  if (!isRecord(value)) return invalid(["running_work"], diagnostics)
-  encoded.running_work = Object.fromEntries(
-    Object.entries(ConfigRunningWork.Info.fields).flatMap(([key, schema]) => {
+  if (!own(input, name)) return
+  const value = input[name]
+  if (!isRecord(value)) return invalid([name], diagnostics)
+  encoded[name] = Object.fromEntries(
+    Object.entries(fields).flatMap(([key, schema]) => {
       if (!own(value, key)) return []
       const decoded = Schema.decodeUnknownResult(schema)(value[key])
       if (Decoded.isSuccess(decoded)) return [[key, decoded.success]]
       diagnostics.push({
         kind: "invalid",
-        path: ["running_work", key],
+        path: [name, key],
         message: `refused: ${decoded.failure.message.replace(/\s+/g, " ")}`,
       })
       return []

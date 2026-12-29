@@ -1,6 +1,7 @@
-import type { AutoUpdateStatus, PacerSettings } from "@opencode/client"
+import type { AutoUpdateStatus, ConfigEntry, ExperimentalConfigUpdateInput, PacerSettings } from "@opencode/client"
 import { Attention } from "@opencode/schema/attention"
 import { Schema } from "effect"
+import { mapValues } from "remeda"
 import { createEffect, createMemo, createSignal, on, useContext } from "solid-js"
 import { attentionEventDefaults, copyMode, useConfig, useNewDesigns, type AttentionEvent } from "../config"
 import { useOptionalAttention } from "../context/attention"
@@ -52,7 +53,7 @@ type Setting = {
    * openforge (spec images): a key of the service's global config, which the service reads, instead of the
    * TUI config: read from the service when Settings opens and written to it. Shown once the service answered.
    */
-  service?: true
+  service?: ServiceKey
   /** openforge: the longer explanation a row's help shows. */
   help?: string
 }
@@ -274,7 +275,7 @@ export const settings: Setting[] = [
     title: "Optimize images",
     category: "Session",
     path: ["media", "image", "optimize"],
-    service: true,
+    service: "optimize",
     description: "Fit images to the model, keep the originals, and let the model zoom and recall them",
     help: [
       "Every image that reaches the chat (pasted, attached, or read by a tool) is converted once, on this machine, to the largest size the model reads without shrinking it itself, as WebP at the highest quality within the model's bytes per image. The full-resolution original is kept with the chat.",
@@ -652,6 +653,19 @@ export const settings: Setting[] = [
     keywords: ["upgrade", "update", "release", "auto update", "version"],
   },
   {
+    title: "Database on its own thread",
+    category: "Service",
+    path: ["database", "own_thread"],
+    service: "ownThread",
+    description:
+      "Whether the background service works on its database apart from the chats, so that no slow read or write holds them all up",
+    help: "The background service keeps all chats in one database. Off (the default), it reads and writes that database on the thread that runs every chat, so one slow read or write makes all of them stand still. On, a thread of its own does it, and only the chat that needs that read or write waits; the service takes some more memory. A change is in force at once, both ways: nothing restarts, running chats go on, and nothing stored is lost. Kept in the service's global config, so each machine has its own.",
+    default: false,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["storage", "sqlite", "freeze", "standstill", "performance", "thread"],
+  },
+  {
     title: "Window title",
     category: "Terminal",
     path: ["terminal", "title"],
@@ -767,12 +781,15 @@ export function useShownSettings() {
   const readServiceConfig = () =>
     client?.api.config.get().then(
       (entries) =>
-        setServiceConfig({
-          optimize:
-            entries
-              .flatMap((entry) => (entry.type === "document" ? [entry.info.media?.image?.optimize] : []))
-              .findLast((value) => value !== undefined) ?? false,
-        }),
+        setServiceConfig(
+          mapValues(
+            SERVICE_KEYS,
+            (key) =>
+              entries
+                .flatMap((entry) => (entry.type === "document" ? [key.read(entry.info)] : []))
+                .findLast((value) => value !== undefined) ?? false,
+          ),
+        ),
       () => setServiceConfig(null),
     )
   void readServiceConfig()
@@ -813,7 +830,27 @@ export function useShownSettings() {
   }
 }
 
-type ServiceConfig = { readonly optimize: boolean }
+type ConfigInfo = Extract<ConfigEntry, { type: "document" }>["info"]
+type ServiceKey = "optimize" | "ownThread"
+type ServiceConfig = Readonly<Record<ServiceKey, boolean>>
+
+/** The keys of the service's global config that Settings shows: where each is read, and how it is written. */
+const SERVICE_KEYS: Record<
+  ServiceKey,
+  {
+    readonly read: (info: ConfigInfo) => boolean | undefined
+    readonly write: (value: boolean) => ExperimentalConfigUpdateInput
+  }
+> = {
+  optimize: {
+    read: (info) => info.media?.image?.optimize,
+    write: (optimize) => ({ media: { image: { optimize } } }),
+  },
+  ownThread: {
+    read: (info) => info.database?.own_thread,
+    write: (own_thread) => ({ database: { own_thread } }),
+  },
+}
 
 export function DialogConfig(props: { current?: string }) {
   const config = useConfig()
@@ -858,7 +895,7 @@ export function DialogConfig(props: { current?: string }) {
     if (theme) return theme === "global" ? themes.global : (themes.own ?? themes.global)
     if (setting.pacer) return pacerValues()?.[setting.pacer] ?? setting.default
     if (setting.update) return updateStatus()?.enabled ?? setting.default
-    if (setting.service) return serviceConfig()?.optimize ?? setting.default
+    if (setting.service) return serviceConfig()?.[setting.service] ?? setting.default
     const current = setting.path.reduce<unknown>((result, key) => {
       if (!result || typeof result !== "object") return undefined
       return (result as Record<string, unknown>)[key]
@@ -936,7 +973,7 @@ export function DialogConfig(props: { current?: string }) {
     }
     if (setting.service) {
       await client!.api.experimental.config
-        .update({ media: { image: { optimize: next === true } } })
+        .update(SERVICE_KEYS[setting.service].write(next === true))
         .then(readServiceConfig)
         .catch(toast.error)
         .finally(() => setSaving(false))

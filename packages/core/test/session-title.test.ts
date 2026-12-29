@@ -2,13 +2,13 @@ import { TestAI } from "@opencode/ai/testing"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { afterAll, beforeAll, beforeEach, expect } from "bun:test"
+import { beforeEach, expect } from "bun:test"
 import { ai, AI, AIError, StreamEvent, Message, SystemPart, type LLMRequest } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { openai } from "@opencode/ai/providers/openai"
 import { Agent } from "@opencode/core/agent"
 import { Database } from "@opencode/core/database/database"
-import type { StoreThread } from "@opencode/core/database/store-thread"
+import type { StoreSwitch } from "@opencode/core/database/store-switch"
 import type { EventCall } from "@opencode/core/event/store-call"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { aiClient } from "@opencode/core/effect/app-node-platform"
@@ -38,12 +38,7 @@ import { testEffect } from "./lib/effect"
 import { languageModel } from "../../ai/test/lib/model"
 
 // The store thread is off by default: these tests turn it on.
-const switched = { before: process.env.OPENFORGE_STORE_THREAD }
-beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
-afterAll(() => {
-  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
-  else process.env.OPENFORGE_STORE_THREAD = switched.before
-})
+useOwnThread(true)
 
 let requests: LLMRequest[] = []
 let selectedSmall: Model.Info | undefined
@@ -278,7 +273,7 @@ for (const meanwhile of ["a turn's events", "a rename"] as const)
       const bus = yield* Bus.Service
       const named = { done: false }
       titleStream = () => successfulTitle().pipe(Stream.ensuring(Effect.sync(() => (named.done = true))))
-      const thread = (db.$client as StoreThread.Client).thread
+      const thread = (db.$client as StoreSwitch.Client).thread!
       const post = thread.postMessage
       const published: Array<Fiber.Fiber<unknown>> = []
       const sent: Array<string> = []

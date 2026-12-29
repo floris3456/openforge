@@ -13,7 +13,7 @@ const run = (directory: string, thread: string, point?: string) =>
   Effect.promise(async () => {
     const child = Bun.spawn(
       [process.execPath, path.join(import.meta.dir, "fixture/prompt-killed.ts"), directory, ...(point ? [point] : [])],
-      { env: { ...process.env, OPENFORGE_STORE_THREAD: thread }, stdout: "pipe", stderr: "inherit" },
+      { env: { ...process.env, TEST_OWN_THREAD: thread }, stdout: "pipe", stderr: "inherit" },
     )
     const said = await new Response(child.stdout).text()
     await child.exited

@@ -156,5 +156,5 @@ export const chat = (
       })
       expect(response.ok).toBe(true)
     })
-    return { turn, settled, post, store: store(tmp.path), sessionID: session.data.id }
+    return { turn, settled, post, fetch: server.fetch, store: store(tmp.path), sessionID: session.data.id }
   })

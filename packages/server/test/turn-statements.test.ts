@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite"
 import { afterAll, beforeAll, expect } from "bun:test"
 import { Effect, type Scope } from "effect"
 import { it } from "../../core/test/lib/effect"
+import { useOwnThread } from "../../core/test/fixture/own-thread"
 import { chat } from "./fixture/turns"
 
 // The store thread is off by default: this test counts its round trips, so it turns it on. A step's reads are reused
@@ -11,19 +12,16 @@ import { chat } from "./fixture/turns"
 // tool turn against 88, 20 Dec 2026 on the 5090), so the count takes them as reusable for a minute.
 // The tests' comparison of a kept history with a full read (`core/test/isolation.ts`) is off: a service doesn't make it,
 // and its reads would count.
+useOwnThread(true)
 const switched = {
-  before: process.env.OPENFORGE_STORE_THREAD,
   age: process.env.OPENFORGE_STEP_READS_MAX_AGE_MS,
   check: process.env.OPENFORGE_KEPT_HISTORY_CHECK,
 }
 beforeAll(() => {
-  process.env.OPENFORGE_STORE_THREAD = "1"
   process.env.OPENFORGE_STEP_READS_MAX_AGE_MS = "60000"
   process.env.OPENFORGE_KEPT_HISTORY_CHECK = "0"
 })
 afterAll(() => {
-  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
-  else process.env.OPENFORGE_STORE_THREAD = switched.before
   if (switched.age === undefined) delete process.env.OPENFORGE_STEP_READS_MAX_AGE_MS
   else process.env.OPENFORGE_STEP_READS_MAX_AGE_MS = switched.age
   if (switched.check === undefined) delete process.env.OPENFORGE_KEPT_HISTORY_CHECK

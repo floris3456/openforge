@@ -682,7 +682,7 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
   })
   // openforge (task hwhy5dzpn3xr): on a store's own thread the rows are read whole there, and what they name by its
   // hash, media and instructions, never changes.
-  const stored = yield* (StoreUnit.offered(db) ? read : db.transaction(() => read)).pipe(Effect.orDie)
+  const stored = yield* StoreUnit.atOneMoment(db, read).pipe(Effect.orDie)
   return { initial: stored.initial, entries: yield* decodeWindow(stored.window, boundary).pipe(Effect.orDie) }
 })
 

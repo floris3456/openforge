@@ -1,11 +1,11 @@
 import path from "node:path"
 import { Database as BunDatabase } from "bun:sqlite"
-import { afterAll, beforeAll, expect } from "bun:test"
+import { expect } from "bun:test"
 import { eq } from "drizzle-orm"
 import { Cause, Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
-import type { StoreThread } from "@opencode/core/database/store-thread"
+import type { StoreSwitch } from "@opencode/core/database/store-switch"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import type { Event } from "@opencode/schema/event"
 import { EventSequenceTable } from "@opencode/core/event/sql"
@@ -28,16 +28,12 @@ import { StepReads } from "@opencode/core/database/step-reads"
 import { KVTable } from "@opencode/core/kv/sql"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { tmpdirScoped } from "./fixture/tmpdir"
+import { useOwnThread } from "./fixture/own-thread"
 import { it } from "./lib/effect"
 import { waitUntil } from "./lib/eventually"
 
 // The store thread is off by default: these tests turn it on.
-const switched = { before: process.env.OPENFORGE_STORE_THREAD }
-beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
-afterAll(() => {
-  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
-  else process.env.OPENFORGE_STORE_THREAD = switched.before
-})
+useOwnThread(true)
 
 // An event of this process sent whole to the store thread (EventCall): its transaction, its session projectors and its
 // store-only commit steps in one round trip; an event the thread declines or fails runs on the main thread, as before.
@@ -93,7 +89,7 @@ const seedSession = Effect.gen(function* () {
 const sentDuring = <A, E, R>(db: Database.Interface["db"], effect: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
-      const thread = (db.$client as StoreThread.Client).thread
+      const thread = (db.$client as StoreSwitch.Client).thread!
       const post = thread.postMessage
       const sent = { statements: 0, events: 0 }
       thread.postMessage = (...args: Parameters<typeof post>) => {
@@ -564,27 +560,40 @@ it.live("what reacts to a turn's event finds its reads with the event, also afte
   ),
 )
 
-it.live("what an event's answer told is stored, though the service is killed right after it", () =>
-  Effect.gen(function* () {
-    const directory = (yield* tmpdirScoped("store-killed-")).path
-    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "fixture/store-killed.ts"), directory], {
-      env: { ...process.env, OPENFORGE_STORE_THREAD: "1" },
-      stdout: "pipe",
-      stderr: "inherit",
-    })
-    const told = yield* Effect.promise(() => new Response(child.stdout).text())
-    yield* Effect.promise(() => child.exited)
-    expect(child.signalCode).toBe("SIGKILL")
-    const seqs = [...told.matchAll(/^told (\d+)$/gm)].map((line) => Number(line[1]))
-    expect(seqs.length).toBeGreaterThan(5)
-    const stored = new BunDatabase(path.join(directory, "opencode.db"), { readonly: true })
-      .query("select seq from event_sequence where aggregate_id = ?")
-      .get(sessionID) as { seq: number }
-    // The last one told may be followed by one that was stored and not told.
-    expect(stored.seq).toBeGreaterThanOrEqual(seqs.at(-1)!)
-    expect(stored.seq).toBeLessThanOrEqual(seqs.at(-1)! + 2)
-    // Those published together are both there or neither: a number between two told would be half a pair.
-    expect(seqs.every((seq, index) => seq === seqs[0]! + index * 2)).toBe(true)
-    expect((stored.seq - seqs[0]!) % 2).toBe(0)
-  }).pipe(Effect.scoped),
-)
+for (const switching of [false, true])
+  it.live(
+    `what an event's answer told is stored, though the service is killed right after it${switching ? ", while its store moves to a thread of its own and back" : ""}`,
+    () =>
+      Effect.gen(function* () {
+        const directory = (yield* tmpdirScoped("store-killed-")).path
+        const child = Bun.spawn(
+          [
+            process.execPath,
+            path.join(import.meta.dir, "fixture/store-killed.ts"),
+            directory,
+            ...(switching ? ["switching"] : []),
+          ],
+          {
+            env: process.env,
+            stdout: "pipe",
+            stderr: "inherit",
+          },
+        )
+        const told = yield* Effect.promise(() => new Response(child.stdout).text())
+        yield* Effect.promise(() => child.exited)
+        expect(child.signalCode).toBe("SIGKILL")
+        if (switching) expect(told.match(/^on (true|false)$/gm)!.length).toBeGreaterThan(3)
+        const seqs = [...told.matchAll(/^told (\d+)$/gm)].map((line) => Number(line[1]))
+        expect(seqs.length).toBeGreaterThan(5)
+        const stored = new BunDatabase(path.join(directory, "opencode.db"), { readonly: true })
+          .query("select seq from event_sequence where aggregate_id = ?")
+          .get(sessionID) as { seq: number }
+        // The last one told may be followed by one that was stored and not told.
+        expect(stored.seq).toBeGreaterThanOrEqual(seqs.at(-1)!)
+        expect(stored.seq).toBeLessThanOrEqual(seqs.at(-1)! + 2)
+        // Those published together are both there or neither: a number between two told would be half a pair.
+        expect(seqs.every((seq, index) => seq === seqs[0]! + index * 2)).toBe(true)
+        expect((stored.seq - seqs[0]!) % 2).toBe(0)
+      }).pipe(Effect.scoped),
+    30_000,
+  )

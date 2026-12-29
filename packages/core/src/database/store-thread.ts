@@ -2,12 +2,11 @@ export * as StoreThread from "./store-thread.js"
 
 import { receiveMessageOnPort, type Worker } from "node:worker_threads"
 import type { SqliteClient } from "@effect/sql-sqlite-bun"
-import { Context, Deferred, Duration, Effect, type Fiber, Layer, Option, Semaphore, Stream } from "effect"
-import { Reactivity } from "effect/reactivity"
-import { SqlClient, Statement } from "effect/sql"
+import { Context, Deferred, Duration, Effect, type Fiber, type Scope, type Semaphore, Stream } from "effect"
+import { SqlClient } from "effect/sql"
 import type { SqlConnection } from "effect/sql"
 import { classifySqliteError, ConnectionError, SqlError } from "effect/sql/SqlError"
-import { EventCall } from "../event/store-call.js"
+import type { EventCall } from "../event/store-call.js"
 import { StoreUnit } from "./store-unit.js"
 import { ReadAhead } from "./read-ahead.js"
 import type { Written } from "./statement-tables.js"
@@ -22,21 +21,41 @@ import {
   VALUES,
 } from "./store-protocol.js"
 
-// openforge (spec database-off-main-thread): the service's client of a store file whose statements all run on the
-// store thread (store-worker.ts). The client is @effect/sql-sqlite-bun's, but each statement is a round trip: it is
-// sent to the thread, and the main thread goes on with other work until its rows come back. Statements are sent and
-// answered in order, one at a time on the one connection, as before; a transaction holds that connection until it
-// ends. A round trip, once sent, is waited for whatever interrupts its fiber, as a synchronous statement was.
+// openforge (spec database-off-main-thread): the service's side of a store file whose statements all run on the store
+// thread (store-worker.ts), for the client that StoreSwitch makes. Each statement is a round trip: it is sent to the
+// thread, and the main thread goes on with other work until its rows come back. Statements are sent and answered in
+// order, one at a time on the one connection, as before; a transaction holds that connection until it ends. A round
+// trip, once sent, is waited for whatever interrupts its fiber, as a synchronous statement was.
 
 export interface Options {
-  /** The store thread's entrypoint: `store-worker.js` beside this module, a sibling of index.js in a build. */
-  readonly url?: URL
-  /** Told once when the thread dies. The service's default stops the service, which then starts again. */
-  readonly onStop?: (error: SqlError) => void
+  /** What a transaction or a reservation holds, and a statement of its own while it is sent. */
+  readonly permit: Semaphore.Semaphore
+  /** Told once when the thread dies. */
+  readonly onStop: (error: SqlError) => void
+  /** Runs a statement that found this thread retired where the store's statements run now. */
+  readonly elsewhere: (
+    sql: string,
+    params: ReadonlyArray<unknown>,
+    values: boolean,
+  ) => Effect.Effect<ReadonlyArray<any>, SqlError>
 }
 
-export interface Client extends SqlClient.SqlClient {
+export interface Link {
   readonly thread: Worker
+  /** The thread's connection, for who holds the permit. */
+  readonly connection: SqlConnection.Connection & { readonly isTransaction: () => boolean }
+  /** The same for a statement of its own, which takes the permit only to be sent. */
+  readonly pipelined: SqlConnection.Connection
+  readonly events: Pick<EventCall.Runner, "run" | "opened">
+  readonly units: Pick<StoreUnit.Runner, "run">
+  readonly usable: () => boolean
+  /** Has the thread load what runs events and units, which else the first of them waits for. */
+  readonly warm: Effect.Effect<void>
+  /**
+   * Waits for the answers still to come and sends the thread nothing any more. Its caller holds the permit, and says
+   * where the statements run from then on before it gives the permit back.
+   */
+  readonly retire: Effect.Effect<void>
 }
 
 /** A storage error rebuilt from the thread's, with the same name, message and SQLite result code. */
@@ -64,7 +83,10 @@ const WATCH_MILLIS = 50
 
 const MAX_BUSY_TIMEOUT = 2_147_483_647
 
-export const make = (config: SqliteClient.SqliteClientConfig, options: Options = {}) =>
+export const open = (
+  config: SqliteClient.SqliteClientConfig,
+  options: Options,
+): Effect.Effect<Link, SqlError, Scope.Scope> =>
   Effect.gen(function* () {
     const readonly = config.readonly === true
     const start: Omit<Start, "answers" | "answered"> = {
@@ -78,16 +100,17 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
         Math.max(0, Math.round(Duration.toMillis(config.busyTimeout ?? Duration.seconds(5)))),
       ),
     }
-    const opened = yield* Effect.acquireRelease(spawn(start, options.url), close)
+    const opened = yield* Effect.acquireRelease(spawn(start), close)
     const thread = opened.thread
     const answers = opened.answers
-    const onStop = options.onStop ?? stopService(yield* Effect.context<never>())
 
     // Answers come in the order of the statements, so each answers the oldest one sent.
     const sent: Array<Slot> = []
     // A transaction's BEGIN waits to go with its first statement, a round trip less: `begin` holds it until then.
-    const beginTransaction = readonly ? "BEGIN" : "BEGIN IMMEDIATE"
+    const beginTransaction = beginOf(config)
     const state = {
+      retired: false,
+      drained: undefined as (() => void) | undefined,
       inTransaction: false,
       begin: undefined as string | undefined,
       stopped: undefined as SqlError | undefined,
@@ -100,7 +123,8 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       state.stopped = error
       answers.unref()
       for (const slot of sent.splice(0)) answer(slot, [null, false, stoppedFailure])
-      onStop(error)
+      state.drained?.()
+      options.onStop(error)
     }
     // An answer resumes its statement's fiber at once, in the message event. Bun dispatches no other message of the
     // port until that event and the microtasks after it are done, so code resumed there that runs the event loop nested
@@ -112,6 +136,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       state.inTransaction = reply[1] || state.begin !== undefined
       if (sent.length === 0) answers.unref()
       answer(slot, reply)
+      if (sent.length === 0) state.drained?.()
     }
     const watching = { on: false }
     const watch = (millis: number): void => {
@@ -353,7 +378,8 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       })
     // A statement of its own: sent once no transaction or reservation holds the connection, which is then free again
     // at once. The thread runs statements in the order sent, so the next one can go while this one runs.
-    const permit = yield* Semaphore.make(1)
+    const permit = options.permit
+    const sendable = () => !state.stopped && !state.retired
     const borrowed = (
       sql: string,
       params: ReadonlyArray<unknown>,
@@ -384,18 +410,22 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
         return permit
           .withPermit(
             Effect.sync(() => {
-              if (!state.stopped)
+              if (sendable())
                 slot.sent = send(along.length ? [sending[0], sending[1], sending[2], undefined, along] : sending)
             }),
           )
           .pipe(
             Effect.andThen(
-              Effect.suspend(() => (slot.sent ? rowsOf(slot.sent, operation) : Effect.fail(state.stopped!))),
+              Effect.suspend((): Effect.Effect<Array<any>, SqlError> => {
+                if (slot.sent) return rowsOf(slot.sent, operation)
+                if (state.stopped) return Effect.fail(state.stopped)
+                return Effect.map(options.elsewhere(sql, params, values), (rows) => [...rows])
+              }),
             ),
             Effect.tap((rows) =>
               Effect.sync(() => {
                 // What reacts to an event may go on for long: it keeps nothing of its own.
-                if (!read || !key || memo!.reaction) return
+                if (!slot.sent || !read || !key || memo!.reaction) return
                 memo!.entries.set(key, entryOf([sql, params, sending[2]], reads!, copyOf(rows), { ...read, ahead }))
                 for (const [other, entry] of kept(along, slot.sent, { ...read, ahead: asked }))
                   memo!.entries.set(other, entry)
@@ -434,10 +464,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     // statement, and it fails as it always did.
     const eventOutcome = (reply: Answer) =>
       Effect.succeed(reply[0]?.length ? (reply[0] as ReadonlyArray<number>) : undefined)
-    const events = (client: SqlClient.SqlClient): EventCall.Runner => ({
-      available: Effect.withFiber((fiber) =>
-        Effect.succeed(!state.stopped && Option.isNone(Context.getOption(fiber.context, client.transactionService))),
-      ),
+    const events: Link["events"] = {
       opened: (aggregateID, type) =>
         Effect.withFiber((fiber) =>
           Effect.sync(() => {
@@ -454,7 +481,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
           return permit
             .withPermit(
               Effect.sync(() => {
-                if (state.stopped || !(sending?.() ?? true)) return
+                if (!sendable() || !(sending?.() ?? true)) return
                 if (!ahead?.reads.length) return void (slot.sent = send({ events: calls }))
                 slot.sent = send({ events: calls, ahead: ahead.reads, ...(apart ? { apart } : {}) })
                 if (apart) slot.reads = slotOf()
@@ -476,18 +503,17 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
               ),
             )
         }),
-    })
+    }
 
     // A unit goes as an event does.
-    const units = (client: SqlClient.SqlClient): StoreUnit.Runner => ({
-      available: events(client).available,
+    const units: Link["units"] = {
       run: (call) =>
         Effect.withFiber((fiber) => {
           const slot: { sent?: Slot } = {}
           const memo = StepReads.of(fiber.context)
           const read = memo && StoreUnit.rowsOf(call) ? StoreUnit.asRead(call) : undefined
           const later = comingTo(memo?.entries, read && keyOf(read))
-          if (later) return Effect.andThen(later, units(client).run(call))
+          if (later) return Effect.andThen(later, units.run(call))
           const found = read && memo!.entries.get(keyOf(read))
           const usable = found && fresh(found)
           if (read) StepReads.ask(usable ? found.ahead : memo!.turn?.asked, keyOf(read), read)
@@ -499,7 +525,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
           return permit
             .withPermit(
               Effect.sync(() => {
-                if (!state.stopped) slot.sent = send({ unit: call })
+                if (sendable()) slot.sent = send({ unit: call })
               }),
             )
             .pipe(
@@ -514,7 +540,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
               ),
             )
         }),
-    })
+    }
 
     const connectionOf = (run: typeof held): SqlConnection.Connection => {
       const connection: SqlConnection.Connection = {
@@ -530,40 +556,31 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       }
       return connection
     }
-    const acquirers = SqlClient.makeSqliteAcquirers({
-      connection: Effect.succeed(connectionOf(held)),
-      semaphore: permit,
-      isTransaction: () => state.inTransaction,
-    })
-    const pipelined = connectionOf(borrowed)
-    // A connection left in a transaction (a statement BEGIN of its own) keeps its statements one at a time.
-    const borrower: SqlConnection.Borrower = (f) => (state.inTransaction ? acquirers.borrower(f) : f(pipelined))
-    const client = yield* SqlClient.make({
-      ...acquirers,
-      borrower,
-      driver: "sqlite-bun",
-      compiler: Statement.makeCompilerSqlite(config.transformQueryNames),
-      releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
-      beginTransaction,
-      spanAttributes: [
-        ...(config.spanAttributes ? Object.entries(config.spanAttributes) : []),
-        ["db.system.name", "sqlite"],
-      ],
-      transformRows: config.transformResultNames
-        ? Statement.defaultTransforms(config.transformResultNames).array
-        : undefined,
-    })
-    return StoreUnit.offer(
-      EventCall.offer(Object.assign(client, { thread }), events(client)),
-      units(client),
-    ) satisfies Client
+    return {
+      thread,
+      connection: Object.assign(connectionOf(held), { isTransaction: () => state.inTransaction }),
+      pipelined: connectionOf(borrowed),
+      events,
+      units,
+      usable: sendable,
+      // One of no name: the thread loads what runs units, and declines it.
+      warm: Effect.suspend(() => replyOf(send({ unit: { name: "", args: [] } }), () => Effect.void)),
+      retire: Effect.callback<void>((resume) => {
+        const done = () => {
+          state.drained = undefined
+          state.retired = true
+          resume(Effect.void)
+        }
+        if (sent.length === 0) return done()
+        state.drained = done
+        watchSoon()
+      }),
+    }
   })
 
-export const layer = (
-  config: SqliteClient.SqliteClientConfig,
-  options?: Options,
-): Layer.Layer<SqlClient.SqlClient, SqlError> =>
-  Layer.effect(SqlClient.SqlClient, make(config, options)).pipe(Layer.provide(Reactivity.layer))
+/** How a store's transactions begin. */
+export const beginOf = (config: SqliteClient.SqliteClientConfig) =>
+  config.readonly === true ? "BEGIN" : "BEGIN IMMEDIATE"
 
 /** The SQLite result code of a storage error rebuilt from the thread's. */
 export const resultCode = (cause: unknown) => (cause instanceof SqliteFailure ? cause.errno : undefined)
@@ -605,17 +622,20 @@ type Slot = { readonly number: number; readonly event?: number; reply?: Answer; 
 
 const stoppedFailure: Failure = { name: "Error", message: "The store thread stopped" }
 
-/** Where a store's thread begins when its options don't say: a test puts the release's own bundle here. */
+/**
+ * Where a store's thread begins: `store-worker.js` beside this module, a sibling of index.js in a build. A test puts the
+ * release's own bundle here.
+ */
 export const entry = { url: new URL("./store-worker.js", import.meta.url) }
 
 // Resolves once the thread has opened the store; a store it can't open fails as it does on the main thread.
-const spawn = (start: Omit<Start, "answers" | "answered">, url = entry.url) =>
+const spawn = (start: Omit<Start, "answers" | "answered">) =>
   Effect.tryPromise({
     try: async () => {
       const { MessageChannel, Worker } = await import("node:worker_threads")
       const channel = new MessageChannel()
       const answered = new Int32Array(new SharedArrayBuffer(4))
-      const thread = new Worker(url, {
+      const thread = new Worker(entry.url, {
         workerData: { ...start, answers: channel.port2, answered } satisfies Start,
         transferList: [channel.port2],
       })
@@ -679,7 +699,7 @@ const close = ({ thread }: { readonly thread: Worker }) =>
   })
 
 // The service can't go on without its store: it logs why and exits, and starts again as after any crash.
-const stopService = (context: Context.Context<never>) => (error: SqlError) =>
+export const stopService = (context: Context.Context<never>) => (error: SqlError) =>
   void Effect.runPromiseWith(context)(
     Effect.logFatal("the store thread stopped: the service stops and starts again", { cause: error.reason.cause }),
   ).finally(() => process.exit(1))

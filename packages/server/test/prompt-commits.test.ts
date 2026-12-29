@@ -3,7 +3,7 @@ import path from "node:path"
 import { Database } from "bun:sqlite"
 import { expect } from "bun:test"
 import { Effect } from "effect"
-import { withEnv } from "../../core/test/fixture/env"
+import { withOwnThread } from "../../core/test/fixture/own-thread"
 import { it } from "../../core/test/lib/effect"
 import { chat } from "./fixture/turns"
 
@@ -24,7 +24,7 @@ for (const thread of ["1", "0"])
   it.live(
     `a prompt to a chat at rest is stored in one commit before the model is asked, thread ${thread === "1" ? "on" : "off"}`,
     () =>
-      withEnv({ OPENFORGE_STORE_THREAD: thread }, () =>
+      withOwnThread(thread === "1", () =>
         Effect.gen(function* () {
           const asked: Array<{ readonly commits: number; readonly stored: number }> = []
           const { turn, settled, store, sessionID } = yield* chat(

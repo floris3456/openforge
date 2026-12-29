@@ -4,7 +4,7 @@ import { expect } from "bun:test"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/core/session/event"
 import { Effect, Layer } from "effect"
-import { withEnv } from "../../core/test/fixture/env"
+import { withOwnThread } from "../../core/test/fixture/own-thread"
 import { it } from "../../core/test/lib/effect"
 import { chat } from "./fixture/turns"
 
@@ -68,7 +68,7 @@ for (const thread of ["1", "0"]) {
   it.live(
     `a stop finds the held prompt and its turn stored, ${name}`,
     () =>
-      withEnv({ OPENFORGE_STORE_THREAD: thread }, () =>
+      withOwnThread(thread === "1", () =>
         Effect.gen(function* () {
           const { act, asked, heard, post, prompts, sessionID, settled, turn, waiting } = yield* held
           act.now = post(`/api/session/${sessionID}/interrupt`, {})
@@ -93,7 +93,7 @@ for (const thread of ["1", "0"]) {
   it.live(
     `a second prompt comes after the held one, in one turn, ${name}`,
     () =>
-      withEnv({ OPENFORGE_STORE_THREAD: thread }, () =>
+      withOwnThread(thread === "1", () =>
         Effect.gen(function* () {
           const { act, asked, heard, post, prompts, sessionID, settled, turn, waiting } = yield* held
           act.now = post(`/api/session/${sessionID}/prompt`, { text: "second" })

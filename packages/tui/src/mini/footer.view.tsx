@@ -35,6 +35,8 @@ import { createFormBodyState, type FormBodyState } from "./form.shared"
 import { footerStatuslinePolicy } from "./footer.width"
 import { Keymap } from "../context/keymap"
 import { createTuiClipboard, type OwnedClipboardService } from "../clipboard"
+import { openUrl } from "@opencode/util/open"
+import { type AskBrowser, createOpener } from "../browser-elsewhere"
 import { type AskClipboard, createElsewhere, outside } from "../clipboard-elsewhere"
 import { formatConfigNotice, pastesFromElsewhere, watchConfigFile, type Config } from "../config"
 import type { ClipboardService } from "../context/clipboard"
@@ -107,6 +109,7 @@ type RunFooterViewProps = {
   history?: () => RunPrompt[]
   clipboard?: Pick<ClipboardService, "read">
   askClipboard?: AskClipboard
+  askBrowser?: AskBrowser
   config?: Partial<Pick<Config.Interface, "path" | "get" | "onProblem">>
   onSubmit: (input: RunPrompt) => boolean | Promise<boolean>
   onPermissionReply: (input: PermissionReply) => void | Promise<void>
@@ -398,6 +401,15 @@ export function RunFooterView(props: RunFooterViewProps) {
   let host: OwnedClipboardService | undefined
   onCleanup(() => void host?.dispose().catch(() => {}))
   const own = () => (host ??= createTuiClipboard(renderer)).read()
+  const openInBrowser =
+    props.askBrowser &&
+    createOpener({
+      own: openUrl,
+      ask: props.askBrowser,
+      outside,
+      copy: (url) => (host ??= createTuiClipboard(renderer)).write(url),
+      say: props.onStatus,
+    })
   const elsewhere =
     props.askClipboard &&
     createElsewhere({
@@ -977,6 +989,12 @@ export function RunFooterView(props: RunFooterViewProps) {
                                   settledForms.add(input.formID)
                                   formStates.delete(input.formID)
                                 }}
+                                openExternal={
+                                  openInBrowser &&
+                                  (async (url) => {
+                                    if ((await openInBrowser(url)) === "failed") throw new Error("not opened")
+                                  })
+                                }
                                 mono={props.mono}
                               />
                             )}

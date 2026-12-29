@@ -46,6 +46,22 @@ function entered(command: readonly string[]) {
   return found?.type === "via" && found.command.includes("exec") ? found.command.at(-1) : undefined
 }
 
+/** Whether a key was just pressed at this computer in a terminal that leads the way of `route`. */
+export function pressedHere(route: Relay.Route | undefined, keys?: Terminals.Keys) {
+  const enters = container(route)
+  const leads =
+    enters &&
+    (async (processes: readonly Terminals.Process[]) => {
+      const found = await Promise.all(
+        processes
+          .filter((process) => process.tty !== undefined && Find.CONTAINERS.includes(process.program))
+          .map(async (process) => (enters(await Find.words(process.pid)) ? [process.pid] : [])),
+      )
+      return found.flat()
+    })
+  return Terminals.pressedHere(programs(route), keys, leads)
+}
+
 export type Active = Follow.ClipboardOf & { readonly dispose: () => void }
 
 const REFUSED: Attention.ClipboardReply = { type: "where", here: false, terminals: 0 }
@@ -60,19 +76,7 @@ export function create(input: {
   /** Called before the clipboard is read: brings up to date where this computer's desktop is. */
   readonly desktop?: () => Promise<void>
 }): Active {
-  const names = programs(input.route)
-  const enters = container(input.route)
-  const leads =
-    enters &&
-    (async (processes: readonly Terminals.Process[]) => {
-      const found = await Promise.all(
-        processes
-          .filter((process) => process.tty !== undefined && Find.CONTAINERS.includes(process.program))
-          .map(async (process) => (enters(await Find.words(process.pid)) ? [process.pid] : [])),
-      )
-      return found.flat()
-    })
-  const pressed = input.pressed ?? (() => Terminals.pressedHere(names, input.keys, leads))
+  const pressed = input.pressed ?? (() => pressedHere(input.route, input.keys))
   const state = {
     /** When this computer last said yes, until its clipboard was read for it. */
     yes: undefined as number | undefined,

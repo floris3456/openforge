@@ -102,7 +102,6 @@ import { ToastProvider, useToast } from "./ui/toast"
 import { isFallbackTitle } from "@opencode/util/session-title-fallback"
 import * as Model from "./util/model"
 import { ArgsProvider, useArgs, type Args } from "./context/args"
-import { openUrl } from "@opencode/util/open"
 import { PromptRefProvider, usePromptRef } from "./context/prompt"
 import { Config, ConfigProvider, useConfig } from "./config"
 import { newSessionLocation } from "./config/new-session-location"
@@ -132,6 +131,7 @@ import { PacerNotices } from "./pacer/notices"
 import { ReviewKeys } from "./review/sidebar"
 import { MediaHost, MediaProvider, useMedia } from "./context/media"
 import { SessionFrame } from "./component/session-frame"
+import { useOpenInBrowser } from "./browser-elsewhere"
 import { ClipboardHelperOffer, ElsewhereClipboardProvider } from "./clipboard-elsewhere"
 import { createTuiClipboard, type OwnedClipboardService } from "./clipboard"
 
@@ -252,346 +252,349 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     const config = Config.resolve(yield* Effect.tryPromise(() => input.config.get()), {
       terminalSuspend: process.platform !== "win32",
     })
-  // openforge: behind tmux, tmux is asked for the attached terminal (at most 300 ms) while the TUI connects, for the
-  // notifications' `auto` and for images (spec image-view).
-  const tmux = askTmux(process.env)
-  const headers = Service.headers(input.server.endpoint)
-  // Every write this screen sends outlasts a release switch: it is resent until the service takes it (see the client).
-  const resender = createResender({ limit: input.resendLimit })
-  const fetch = resender.fetch(noTimeoutFetch)
-  const options = {
-    baseUrl: input.server.endpoint.url,
-    headers,
-    fetch,
-  }
-  const api = OpenCode.make(options)
-  const location = yield* Effect.tryPromise(() => api.file.list({ location: { directory: process.cwd() } })).pipe(
-    Effect.map((response) => response.location),
-    Effect.catch(() => Effect.tryPromise(() => api.location.get())),
-  )
-  const directory = location.directory
-  const pluginDirectories = yield* Effect.promise(() => localPluginDirectories(process.cwd(), global.config))
-  const mediaDirectory = path.join(global.cache, "media")
-  const handoff = input.terminalHandoff ? yield* Effect.promise(input.terminalHandoff) : undefined
-  const managed = input.server.service
-  const service = managed
-    ? {
-        reconnect: async (signal: AbortSignal) => {
-          const endpoint = await managed.reconnect(signal)
-          const next = { baseUrl: endpoint.url, headers: Service.headers(endpoint), fetch }
-          return { api: OpenCode.make(next), url: endpoint.url, headers: next.headers }
-        },
-        restart: managed.restart,
-      }
-    : undefined
-  const exit = {
-    session: undefined as SessionEpilogue | undefined,
-    updatedVersion: undefined as string | undefined,
-    reason: undefined as unknown,
-  }
-  const client = yield* Effect.promise(() => tmux)
-  const environment = notificationEnvironment(config.attention.protocol, process.env, client)
-  // openforge (spec image-view): images go to the terminal through the renderer's own ordered output.
-  let output: ImageOutput | undefined
-  const result = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const options = {
-        externalOutputMode: "passthrough",
-        targetFps: 60,
-        gatherStats: false,
-        exitOnCtrlC: false,
-        useKittyKeyboard: {},
-        autoFocus: false,
-        openConsoleOnError: false,
-        useMouse: config.mouse,
-        // Kitty frames pass through files in TMPDIR, which on a disk costs writes; the runtime directory is in memory.
-        environment: process.env.XDG_RUNTIME_DIR ? { TMPDIR: process.env.XDG_RUNTIME_DIR } : undefined,
-        consoleOptions: {
-          keyBindings: [{ name: "y", ctrl: true, action: "copy-selection" }],
-        },
-        // openforge: a terminal OpenTUI can't recognise through tmux or ssh gets its notification sequence set.
-        ...(environment && { environment }),
-      } satisfies CliRendererConfig
-      const renderer = yield* Effect.gen(function* () {
-        if (handoff) {
-          handoff.renderer.useMouse = options.useMouse
-          return yield* Effect.acquireRelease(Effect.succeed(handoff.renderer), (renderer) =>
-            Effect.promise(async () => {
-              destroyRenderer(renderer)
-              // closed rejects when the terminal is gone or the final flush times out; nothing is left to restore.
-              await renderer.closed.catch(() => {})
+    // openforge: behind tmux, tmux is asked for the attached terminal (at most 300 ms) while the TUI connects, for the
+    // notifications' `auto` and for images (spec image-view).
+    const tmux = askTmux(process.env)
+    const headers = Service.headers(input.server.endpoint)
+    // Every write this screen sends outlasts a release switch: it is resent until the service takes it (see the client).
+    const resender = createResender({ limit: input.resendLimit })
+    const fetch = resender.fetch(noTimeoutFetch)
+    const options = {
+      baseUrl: input.server.endpoint.url,
+      headers,
+      fetch,
+    }
+    const api = OpenCode.make(options)
+    const location = yield* Effect.tryPromise(() => api.file.list({ location: { directory: process.cwd() } })).pipe(
+      Effect.map((response) => response.location),
+      Effect.catch(() => Effect.tryPromise(() => api.location.get())),
+    )
+    const directory = location.directory
+    const pluginDirectories = yield* Effect.promise(() => localPluginDirectories(process.cwd(), global.config))
+    const mediaDirectory = path.join(global.cache, "media")
+    const handoff = input.terminalHandoff ? yield* Effect.promise(input.terminalHandoff) : undefined
+    const managed = input.server.service
+    const service = managed
+      ? {
+          reconnect: async (signal: AbortSignal) => {
+            const endpoint = await managed.reconnect(signal)
+            const next = { baseUrl: endpoint.url, headers: Service.headers(endpoint), fetch }
+            return { api: OpenCode.make(next), url: endpoint.url, headers: next.headers }
+          },
+          restart: managed.restart,
+        }
+      : undefined
+    const exit = {
+      session: undefined as SessionEpilogue | undefined,
+      updatedVersion: undefined as string | undefined,
+      reason: undefined as unknown,
+    }
+    const client = yield* Effect.promise(() => tmux)
+    const environment = notificationEnvironment(config.attention.protocol, process.env, client)
+    // openforge (spec image-view): images go to the terminal through the renderer's own ordered output.
+    let output: ImageOutput | undefined
+    const result = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const options = {
+          externalOutputMode: "passthrough",
+          targetFps: 60,
+          gatherStats: false,
+          exitOnCtrlC: false,
+          useKittyKeyboard: {},
+          autoFocus: false,
+          openConsoleOnError: false,
+          useMouse: config.mouse,
+          // Kitty frames pass through files in TMPDIR, which on a disk costs writes; the runtime directory is in memory.
+          environment: process.env.XDG_RUNTIME_DIR ? { TMPDIR: process.env.XDG_RUNTIME_DIR } : undefined,
+          consoleOptions: {
+            keyBindings: [{ name: "y", ctrl: true, action: "copy-selection" }],
+          },
+          // openforge: a terminal OpenTUI can't recognise through tmux or ssh gets its notification sequence set.
+          ...(environment && { environment }),
+        } satisfies CliRendererConfig
+        const renderer = yield* Effect.gen(function* () {
+          if (handoff) {
+            handoff.renderer.useMouse = options.useMouse
+            return yield* Effect.acquireRelease(Effect.succeed(handoff.renderer), (renderer) =>
+              Effect.promise(async () => {
+                destroyRenderer(renderer)
+                // closed rejects when the terminal is gone or the final flush times out; nothing is left to restore.
+                await renderer.closed.catch(() => {})
+              }),
+            )
+          }
+          if (process.env.OPENCODE_DRIVE) {
+            const { Drive } = yield* Effect.promise(() => import("@opencode/simulation/frontend"))
+            return yield* Drive.create(options, input.app.version)
+          }
+          return yield* Effect.acquireRelease(
+            Effect.tryPromise({
+              try: () => {
+                // The renderer owns the session once it is attached; the TUI keeps it to write images into its queue.
+                const session = new NativeSession(process.stdout)
+                output = { write: (bytes) => session.write(bytes), idle: () => session.idle() }
+                return createCliRenderer({ ...options, nativeSession: session })
+              },
+              catch: (error) => (error instanceof Error ? error : new Error(String(error))),
             }),
+            (renderer) =>
+              Effect.promise(async () => {
+                destroyRenderer(renderer)
+                await renderer.closed.catch(() => {})
+              }),
           )
-        }
-        if (process.env.OPENCODE_DRIVE) {
-          const { Drive } = yield* Effect.promise(() => import("@opencode/simulation/frontend"))
-          return yield* Drive.create(options, input.app.version)
-        }
-        return yield* Effect.acquireRelease(
-          Effect.tryPromise({
-            try: () => {
-              // The renderer owns the session once it is attached; the TUI keeps it to write images into its queue.
-              const session = new NativeSession(process.stdout)
-              output = { write: (bytes) => session.write(bytes), idle: () => session.idle() }
-              return createCliRenderer({ ...options, nativeSession: session })
-            },
-            catch: (error) => (error instanceof Error ? error : new Error(String(error))),
-          }),
-          (renderer) =>
-            Effect.promise(async () => {
-              destroyRenderer(renderer)
-              await renderer.closed.catch(() => {})
-            }),
+        })
+        renderer.setMaxListeners(15)
+        const images = yield* Effect.acquireRelease(
+          Effect.sync(() => createImageTerminal({ renderer, output, client, ask: () => askTmux(process.env) })),
+          (images) => Effect.sync(images.dispose),
         )
-      })
-      renderer.setMaxListeners(15)
-      const images = yield* Effect.acquireRelease(
-        Effect.sync(() => createImageTerminal({ renderer, output, client, ask: () => askTmux(process.env) })),
-        (images) => Effect.sync(images.dispose),
-      )
-      // openforge (spec click-selection-into-composer, C2 and C3): what passes through tmux goes out apart from frames,
-      // and Shift with the mouse is asked of the terminal while the TUI has focus.
-      const ordered = output
-      const writer = ordered
-        ? yield* Effect.acquireRelease(
-            Effect.sync(() => createPassthroughWriter({ renderer, idle: () => ordered.idle() })),
-            (writer) => Effect.sync(() => writer.dispose()),
-          )
-        : undefined
-      const shift =
-        ordered && writer && options.useMouse
+        // openforge (spec click-selection-into-composer, C2 and C3): what passes through tmux goes out apart from frames,
+        // and Shift with the mouse is asked of the terminal while the TUI has focus.
+        const ordered = output
+        const writer = ordered
           ? yield* Effect.acquireRelease(
-              Effect.sync(() =>
-                createMouseShift({
-                  renderer,
-                  writer,
-                  write: (bytes) => ordered.write(bytes),
-                  tmux: Boolean(process.env.TMUX),
-                }),
-              ),
-              (shift) => Effect.sync(() => shift.dispose()),
+              Effect.sync(() => createPassthroughWriter({ renderer, idle: () => ordered.idle() })),
+              (writer) => Effect.sync(() => writer.dispose()),
             )
           : undefined
-      const clipboard = yield* Effect.acquireRelease(
-        Effect.sync(() => input.clipboard ?? createTuiClipboard(renderer, writer)),
-        (clipboard) =>
-          Effect.tryPromise(() => clipboard.dispose()).pipe(
-            Effect.catch((error) => Effect.sync(() => log("error", "Failed to dispose TUI clipboard", { error }))),
-          ),
-      )
-      const finalizers = new Set<() => Promise<void>>()
-      yield* Effect.addFinalizer(() =>
-        Effect.promise(async () => {
-          const results = await Promise.allSettled([...finalizers].reverse().map((finalizer) => finalizer()))
-          results
-            .filter((result): result is PromiseRejectedResult => result.status === "rejected")
-            .forEach((result) => log("error", "Failed to dispose TUI resource", { error: result.reason }))
-        }),
-      )
-      const shutdown = yield* Latch.make()
-      const onSighup = () => destroyRenderer(renderer)
-      yield* Effect.acquireRelease(
-        Effect.sync(() => process.on("SIGHUP", onSighup)),
-        () => Effect.sync(() => process.off("SIGHUP", onSighup)),
-      )
-      renderer.once("destroy", () => shutdown.openUnsafe())
-      yield* Effect.tryPromise(async () => {
-        const mode = handoff?.mode ?? (await renderer.waitForThemeMode(1000)) ?? "dark"
-        if (renderer.isDestroyed) return
+        const shift =
+          ordered && writer && options.useMouse
+            ? yield* Effect.acquireRelease(
+                Effect.sync(() =>
+                  createMouseShift({
+                    renderer,
+                    writer,
+                    write: (bytes) => ordered.write(bytes),
+                    tmux: Boolean(process.env.TMUX),
+                  }),
+                ),
+                (shift) => Effect.sync(() => shift.dispose()),
+              )
+            : undefined
+        const clipboard = yield* Effect.acquireRelease(
+          Effect.sync(() => input.clipboard ?? createTuiClipboard(renderer, writer)),
+          (clipboard) =>
+            Effect.tryPromise(() => clipboard.dispose()).pipe(
+              Effect.catch((error) => Effect.sync(() => log("error", "Failed to dispose TUI clipboard", { error }))),
+            ),
+        )
+        const finalizers = new Set<() => Promise<void>>()
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(async () => {
+            const results = await Promise.allSettled([...finalizers].reverse().map((finalizer) => finalizer()))
+            results
+              .filter((result): result is PromiseRejectedResult => result.status === "rejected")
+              .forEach((result) => log("error", "Failed to dispose TUI resource", { error: result.reason }))
+          }),
+        )
+        const shutdown = yield* Latch.make()
+        const onSighup = () => destroyRenderer(renderer)
+        yield* Effect.acquireRelease(
+          Effect.sync(() => process.on("SIGHUP", onSighup)),
+          () => Effect.sync(() => process.off("SIGHUP", onSighup)),
+        )
+        renderer.once("destroy", () => shutdown.openUnsafe())
+        yield* Effect.tryPromise(async () => {
+          const mode = handoff?.mode ?? (await renderer.waitForThemeMode(1000)) ?? "dark"
+          if (renderer.isDestroyed) return
 
-        await render(() => {
-          return (
-            <LogProvider log={log}>
-              <ExitProvider
-                exit={(reason) => {
-                  if (renderer.isDestroyed) return
-                  exit.reason = reason
-                  destroyRenderer(renderer)
-                }}
-              >
-                <EpilogueProvider
-                  value={{
-                    session: (value) => (exit.session = value),
-                    updatedVersion: (version) => (exit.updatedVersion = version),
+          await render(() => {
+            return (
+              <LogProvider log={log}>
+                <ExitProvider
+                  exit={(reason) => {
+                    if (renderer.isDestroyed) return
+                    exit.reason = reason
+                    destroyRenderer(renderer)
                   }}
                 >
-                  <TuiAppProvider value={input.app}>
-                    <ErrorBoundary
-                      fallback={(error, reset) => (
-                        <ClipboardProvider value={clipboard}>
-                          <ErrorComponent error={error} reset={reset} mode={mode} />
-                        </ClipboardProvider>
-                      )}
-                    >
-                      <TuiPathsProvider
-                        value={{
-                          cwd: process.cwd(),
-                          home: global.home,
-                          state: global.state,
-                          worktree: global.data + "/worktree",
-                        }}
+                  <EpilogueProvider
+                    value={{
+                      session: (value) => (exit.session = value),
+                      updatedVersion: (version) => (exit.updatedVersion = version),
+                    }}
+                  >
+                    <TuiAppProvider value={input.app}>
+                      <ErrorBoundary
+                        fallback={(error, reset) => (
+                          <ClipboardProvider value={clipboard}>
+                            <ErrorComponent error={error} reset={reset} mode={mode} />
+                          </ClipboardProvider>
+                        )}
                       >
-                        <StorageProvider serverKey={input.server.storageKey}>
-                          <TuiLifecycleProvider
-                            value={{
-                              add(finalizer) {
-                                finalizers.add(finalizer)
-                                return () => finalizers.delete(finalizer)
-                              },
-                            }}
-                          >
-                            <TuiTerminalEnvironmentProvider
+                        <TuiPathsProvider
+                          value={{
+                            cwd: process.cwd(),
+                            home: global.home,
+                            state: global.state,
+                            worktree: global.data + "/worktree",
+                          }}
+                        >
+                          <StorageProvider serverKey={input.server.storageKey}>
+                            <TuiLifecycleProvider
                               value={{
-                                platform: process.platform,
-                                variables: input.environment,
-                                localServer: input.server.local,
+                                add(finalizer) {
+                                  finalizers.add(finalizer)
+                                  return () => finalizers.delete(finalizer)
+                                },
                               }}
                             >
-                              <TuiStartupProvider
+                              <TuiTerminalEnvironmentProvider
                                 value={{
-                                  initialRoute: process.env.OPENCODE_STORY
-                                    ? {
-                                        type: "plugin",
-                                        id: "opencode.storybook",
-                                        name: "storybook",
-                                        // OPENCODE_STORY=1 opens the index; any other value opens that story.
-                                        data:
-                                          process.env.OPENCODE_STORY === "1"
-                                            ? undefined
-                                            : { story: process.env.OPENCODE_STORY },
-                                      }
-                                    : process.env.OPENCODE_ROUTE
-                                      ? JSON.parse(process.env.OPENCODE_ROUTE)
-                                      : undefined,
-                                  skipInitialLoading: Boolean(process.env.OPENCODE_FAST_BOOT),
+                                  platform: process.platform,
+                                  variables: input.environment,
+                                  localServer: input.server.local,
                                 }}
                               >
-                                <ClipboardProvider value={clipboard}>
-                                  <ImageTerminalProvider value={images}>
-                                    <ArgsProvider {...input.args}>
-                                      <ConfigProvider
-                                        config={config}
-                                        service={configService}
-                                        options={{ terminalSuspend: process.platform !== "win32" }}
-                                      >
-                                        <Keymap.Provider>
-                                          <ToastProvider>
-                                            <ConfigProblemToast />
-                                            <RouteProvider>
-                                              <ClientProvider
-                                                api={api}
-                                                url={input.server.endpoint.url}
-                                                headers={headers}
-                                                service={service}
-                                                resender={resender}
-                                                reconnectDelay={input.reconnectDelay}
-                                              >
-                                                <ElsewhereClipboardProvider>
-                                                  <PermissionProvider>
-                                                    <DataProvider directory={directory}>
-                                                      <LocationProvider>
-                                                        <SessionTabsProvider>
-                                                          <SessionTerminalsProvider>
-                                                            <ThemeProvider
-                                                              mode={mode}
-                                                              source={createThemeSource(global.config)}
-                                                            >
-                                                              <ThemeSubjectSync />
-                                                              <ThemeErrorToast />
-                                                              <ClientMcp />
-                                                              <LocalProvider>
-                                                                <PromptStashProvider>
-                                                                  <PacerProvider>
-                                                                    <ThemeHueSync />
-                                                                    <AttentionProvider>
-                                                                      <DialogProvider>
-                                                                        <ClipboardHelperOffer />
-                                                                        <FrecencyProvider>
-                                                                          <PromptHistoryProvider>
-                                                                            <PromptRefProvider>
-                                                                              <EditorContextProvider>
-                                                                                <UpdateNotificationProvider
-                                                                                  updater={input.updater}
-                                                                                >
-                                                                                  <PanelProvider>
-                                                                                    <MediaProvider
-                                                                                      directory={mediaDirectory}
-                                                                                    >
-                                                                                      <PluginProvider
-                                                                                        packages={input.packages}
-                                                                                        directories={pluginDirectories}
+                                <TuiStartupProvider
+                                  value={{
+                                    initialRoute: process.env.OPENCODE_STORY
+                                      ? {
+                                          type: "plugin",
+                                          id: "opencode.storybook",
+                                          name: "storybook",
+                                          // OPENCODE_STORY=1 opens the index; any other value opens that story.
+                                          data:
+                                            process.env.OPENCODE_STORY === "1"
+                                              ? undefined
+                                              : { story: process.env.OPENCODE_STORY },
+                                        }
+                                      : process.env.OPENCODE_ROUTE
+                                        ? JSON.parse(process.env.OPENCODE_ROUTE)
+                                        : undefined,
+                                    skipInitialLoading: Boolean(process.env.OPENCODE_FAST_BOOT),
+                                  }}
+                                >
+                                  <ClipboardProvider value={clipboard}>
+                                    <ImageTerminalProvider value={images}>
+                                      <ArgsProvider {...input.args}>
+                                        <ConfigProvider
+                                          config={config}
+                                          service={configService}
+                                          options={{ terminalSuspend: process.platform !== "win32" }}
+                                        >
+                                          <Keymap.Provider>
+                                            <ToastProvider>
+                                              <ConfigProblemToast />
+                                              <RouteProvider>
+                                                <ClientProvider
+                                                  api={api}
+                                                  url={input.server.endpoint.url}
+                                                  headers={headers}
+                                                  service={service}
+                                                  resender={resender}
+                                                  reconnectDelay={input.reconnectDelay}
+                                                >
+                                                  <ElsewhereClipboardProvider>
+                                                    <PermissionProvider>
+                                                      <DataProvider directory={directory}>
+                                                        <LocationProvider>
+                                                          <SessionTabsProvider>
+                                                            <SessionTerminalsProvider>
+                                                              <ThemeProvider
+                                                                mode={mode}
+                                                                source={createThemeSource(global.config)}
+                                                              >
+                                                                <ThemeSubjectSync />
+                                                                <ThemeErrorToast />
+                                                                <ClientMcp />
+                                                                <LocalProvider>
+                                                                  <PromptStashProvider>
+                                                                    <PacerProvider>
+                                                                      <ThemeHueSync />
+                                                                      <AttentionProvider>
+                                                                        <DialogProvider>
+                                                                          <ClipboardHelperOffer />
+                                                                          <FrecencyProvider>
+                                                                            <PromptHistoryProvider>
+                                                                              <PromptRefProvider>
+                                                                                <EditorContextProvider>
+                                                                                  <UpdateNotificationProvider
+                                                                                    updater={input.updater}
+                                                                                  >
+                                                                                    <PanelProvider>
+                                                                                      <MediaProvider
+                                                                                        directory={mediaDirectory}
                                                                                       >
-                                                                                        <App
-                                                                                          onPointerMove={() =>
-                                                                                            shift?.move()
+                                                                                        <PluginProvider
+                                                                                          packages={input.packages}
+                                                                                          directories={
+                                                                                            pluginDirectories
                                                                                           }
-                                                                                        />
-                                                                                      </PluginProvider>
-                                                                                    </MediaProvider>
-                                                                                  </PanelProvider>
-                                                                                </UpdateNotificationProvider>
-                                                                              </EditorContextProvider>
-                                                                            </PromptRefProvider>
-                                                                          </PromptHistoryProvider>
-                                                                        </FrecencyProvider>
-                                                                      </DialogProvider>
-                                                                    </AttentionProvider>
-                                                                  </PacerProvider>
-                                                                </PromptStashProvider>
-                                                              </LocalProvider>
-                                                            </ThemeProvider>
-                                                          </SessionTerminalsProvider>
-                                                        </SessionTabsProvider>
-                                                      </LocationProvider>
-                                                    </DataProvider>
-                                                  </PermissionProvider>
-                                                </ElsewhereClipboardProvider>
-                                              </ClientProvider>
-                                            </RouteProvider>
-                                          </ToastProvider>
-                                        </Keymap.Provider>
-                                      </ConfigProvider>
-                                    </ArgsProvider>
-                                  </ImageTerminalProvider>
-                                </ClipboardProvider>
-                              </TuiStartupProvider>
-                            </TuiTerminalEnvironmentProvider>
-                          </TuiLifecycleProvider>
-                        </StorageProvider>
-                      </TuiPathsProvider>
-                    </ErrorBoundary>
-                  </TuiAppProvider>
-                </EpilogueProvider>
-              </ExitProvider>
-            </LogProvider>
-          )
-        }, renderer)
-        if (handoff) {
-          renderer.once(CliRenderEvents.FRAME, handoff.complete)
-          renderer.requestRender()
-        }
-      })
-      yield* shutdown.await
-      return { session: exit.session, updatedVersion: exit.updatedVersion, reason: exit.reason }
-    }),
-  ).pipe(
-    // openforge: however the window ends, by the person, a signal or an error, and once the terminal is restored.
-    Effect.ensuring(
-      Effect.promise(() => OpenWrites.settle(input.closeLimit)).pipe(
-        Effect.tap((left) =>
-          left > 0 ? Effect.sync(() => log("warn", "closed with writes still open", { writes: left })) : Effect.void,
+                                                                                        >
+                                                                                          <App
+                                                                                            onPointerMove={() =>
+                                                                                              shift?.move()
+                                                                                            }
+                                                                                          />
+                                                                                        </PluginProvider>
+                                                                                      </MediaProvider>
+                                                                                    </PanelProvider>
+                                                                                  </UpdateNotificationProvider>
+                                                                                </EditorContextProvider>
+                                                                              </PromptRefProvider>
+                                                                            </PromptHistoryProvider>
+                                                                          </FrecencyProvider>
+                                                                        </DialogProvider>
+                                                                      </AttentionProvider>
+                                                                    </PacerProvider>
+                                                                  </PromptStashProvider>
+                                                                </LocalProvider>
+                                                              </ThemeProvider>
+                                                            </SessionTerminalsProvider>
+                                                          </SessionTabsProvider>
+                                                        </LocationProvider>
+                                                      </DataProvider>
+                                                    </PermissionProvider>
+                                                  </ElsewhereClipboardProvider>
+                                                </ClientProvider>
+                                              </RouteProvider>
+                                            </ToastProvider>
+                                          </Keymap.Provider>
+                                        </ConfigProvider>
+                                      </ArgsProvider>
+                                    </ImageTerminalProvider>
+                                  </ClipboardProvider>
+                                </TuiStartupProvider>
+                              </TuiTerminalEnvironmentProvider>
+                            </TuiLifecycleProvider>
+                          </StorageProvider>
+                        </TuiPathsProvider>
+                      </ErrorBoundary>
+                    </TuiAppProvider>
+                  </EpilogueProvider>
+                </ExitProvider>
+              </LogProvider>
+            )
+          }, renderer)
+          if (handoff) {
+            renderer.once(CliRenderEvents.FRAME, handoff.complete)
+            renderer.requestRender()
+          }
+        })
+        yield* shutdown.await
+        return { session: exit.session, updatedVersion: exit.updatedVersion, reason: exit.reason }
+      }),
+    ).pipe(
+      // openforge: however the window ends, by the person, a signal or an error, and once the terminal is restored.
+      Effect.ensuring(
+        Effect.promise(() => OpenWrites.settle(input.closeLimit)).pipe(
+          Effect.tap((left) =>
+            left > 0 ? Effect.sync(() => log("warn", "closed with writes still open", { writes: left })) : Effect.void,
+          ),
         ),
       ),
-    ),
-  )
-  const error = result.reason === undefined ? undefined : (cliErrorMessage(result.reason) ?? errorFormat(result.reason))
-  yield* Effect.sync(() => {
-    if (error !== undefined) process.stderr.write(error + "\n")
-    const text = epilogue({ session: result.session, updatedVersion: result.updatedVersion })
-    if (text) process.stdout.write(text + "\n")
-  })
-  // openforge: how the screen closed, for the CLI's record of the end (task 6h5p0kmm5xhz).
-  return { error, sessionID: result.session?.sessionID }
+    )
+    const error =
+      result.reason === undefined ? undefined : (cliErrorMessage(result.reason) ?? errorFormat(result.reason))
+    yield* Effect.sync(() => {
+      if (error !== undefined) process.stderr.write(error + "\n")
+      const text = epilogue({ session: result.session, updatedVersion: result.updatedVersion })
+      if (text) process.stdout.write(text + "\n")
+    })
+    // openforge: how the screen closed, for the CLI's record of the end (task 6h5p0kmm5xhz).
+    return { error, sessionID: result.session?.sessionID }
   }).pipe(Effect.ensuring(Effect.sync(() => configProblems.dispose())))
 })
 
@@ -613,6 +616,7 @@ function App(props: { onPointerMove?: () => void }) {
   const event = useEvent()
   const client = useClient()
   const toast = useToast()
+  const openInBrowser = useOpenInBrowser()
   const updater = useUpdateNotification()
   const theme = useTheme()
   const { mode, supports, setMode, locked, lock, unlock, afterPaint } = useThemes()
@@ -1346,7 +1350,7 @@ function App(props: { onPointerMove?: () => void }) {
         name: "docs.open",
         title: "Open docs",
         run: () => {
-          openUrl("https://opencode.ai/docs").catch(() => {})
+          void openInBrowser("https://opencode.ai/docs")
           dialog.clear()
         },
         category: "System",
@@ -1639,7 +1643,7 @@ function App(props: { onPointerMove?: () => void }) {
       onMouseUp={(event) => {
         if (highlights.up(event)) return
         const url = clickedLink(renderer, event)
-        if (url) return void openUrl(url).catch(toast.error)
+        if (url) return void openInBrowser(url)
         Selection.copyOnSelectRelease(event, renderer, toast, highlights.clipboard, Config.copyMode(config.data))
       }}
     >

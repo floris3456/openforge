@@ -28,6 +28,7 @@ import { useFindHighlight } from "./find-view"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { ReplyHeaderBar, replyShown, useReplyChat } from "./reply-header"
 import { ReplyMarkdown } from "../../image/reply-markdown"
+import { plainMadeUpLinks } from "../../ui/made-up-link"
 
 export const INLINE_TOOL_ICON_WIDTH = 2
 
@@ -146,6 +147,7 @@ export function ReasoningBody(props: { content: string; streaming: boolean; sour
       }
     >
       <markdown
+        ref={plainMadeUpLinks}
         streaming={props.streaming}
         syntaxStyle={thinkingSyntax()}
         content={props.content}

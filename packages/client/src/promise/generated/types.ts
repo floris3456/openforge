@@ -598,6 +598,11 @@ export type AttentionSoundID =
 
 export type AttentionClipboardFailure = "empty" | "too_large" | "timed_out" | "unsupported" | "failed"
 
+export type AttentionBrowser =
+  | { type: "opened"; computer: string }
+  | { type: "failed"; computer: string }
+  | { type: "unknown"; computers: Array<string>; players: number; unseen?: true }
+
 export type PacerKind = "step" | "ping" | "title" | "compaction" | "other" | "probe" | "search"
 
 export type PacerTokens = { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number }
@@ -4034,6 +4039,7 @@ export type AttentionFollowEvent =
   | { type: "following"; version: string; stream?: string }
   | { type: "occurrence"; occurrence: AttentionOccurrence; test?: true }
   | { type: "clipboard"; id: string; ask: "where" | "content" }
+  | { type: "browser"; id: string; url?: string }
   | { type: "front"; at?: "phone" | "pc"; ago?: number; kinds?: Array<string> }
 
 export type PacerReview = {
@@ -6577,6 +6583,7 @@ export type ExperimentalAttentionOccurrenceOutput = { data: AttentionPlayers }["
 export type ExperimentalAttentionFollowInput = {
   readonly desktop?: boolean | undefined
   readonly clipboard?: string | undefined
+  readonly browser?: string | undefined
 }
 
 export type ExperimentalAttentionFollowOutput = AttentionFollowEvent
@@ -6616,6 +6623,20 @@ export type ExperimentalAttentionClipboardReplyInput = {
 }
 
 export type ExperimentalAttentionClipboardReplyOutput = { data: boolean }["data"]
+
+export type ExperimentalAttentionBrowserInput = { readonly url: string; readonly terminals: number }
+
+export type ExperimentalAttentionBrowserOutput = { data: AttentionBrowser }["data"]
+
+export type ExperimentalAttentionBrowserReplyInput = {
+  readonly id: string
+  readonly reply:
+    | { readonly type: "where"; readonly here: boolean; readonly terminals: number }
+    | { readonly type: "opened" }
+    | { readonly type: "failed" }
+}
+
+export type ExperimentalAttentionBrowserReplyOutput = { data: boolean }["data"]
 
 export type ExperimentalAttentionTestInput = {
   readonly kind: "done" | "look" | "blocked" | "reply" | "subagent_done" | "question" | "permission" | "error"

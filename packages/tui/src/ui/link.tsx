@@ -1,6 +1,6 @@
 import type { JSX } from "solid-js"
 import type { CliRenderer, MouseEvent, RGBA } from "@opentui/core"
-import { openUrl } from "@opencode/util/open"
+import { useOpenInBrowser } from "../browser-elsewhere"
 
 export interface LinkProps {
   href: string
@@ -13,9 +13,10 @@ export interface LinkProps {
 
 /**
  * Link component that renders clickable hyperlinks.
- * Clicking anywhere on the link text opens the URL in the default browser.
+ * Clicking anywhere on the link text opens the URL in the browser of the computer the person sits at.
  */
 export function Link(props: LinkProps) {
+  const openInBrowser = useOpenInBrowser()
   const displayText = props.children ?? props.href
 
   return (
@@ -25,7 +26,7 @@ export function Link(props: LinkProps) {
       width={props.width}
       wrapMode={props.wrapMode}
       onMouseUp={() => {
-        openUrl(props.href).catch(() => {})
+        void openInBrowser(props.href)
       }}
     >
       <a href={props.href}>{displayText}</a>

@@ -13,7 +13,7 @@ import {
   type FormValue,
   type LocationRef,
 } from "@opencode/client"
-import { openUrl } from "@opencode/util/open"
+import { useOpenInBrowser } from "../browser-elsewhere"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useNewDesigns } from "../config"
@@ -214,6 +214,7 @@ function manageConnections(
     const data = useData()
     const client = useClient()
     const toast = useToast()
+    const openInBrowser = useOpenInBrowser()
     const theme = useTheme().surface("dialog")
     const shortcuts = Keymap.useShortcuts()
     const newDesigns = useNewDesigns()
@@ -284,7 +285,7 @@ function manageConnections(
                 bg: confirming ? theme.background.action.destructive.focused : undefined,
                 fg: confirming ? theme.text.action.destructive.focused : undefined,
                 onSelect: () => {
-                  if (connection.status?.url) return void openUrl(connection.status.url).catch(toast.error)
+                  if (connection.status?.url) return void openInBrowser(connection.status.url)
                   if (connection.status)
                     return selectMethod(
                       integration,
@@ -779,6 +780,7 @@ function OAuthAuto(props: {
   const dialog = useDialog()
   const client = useClient()
   const toast = useToast()
+  const openInBrowser = useOpenInBrowser()
   const clipboard = useClipboard()
   const newDesigns = useNewDesigns()
   const theme = useTheme().surface("dialog")
@@ -787,12 +789,7 @@ function OAuthAuto(props: {
   let disposed = false
 
   const open = () => {
-    openUrl(props.attempt.url).catch(() =>
-      toast.show({
-        message: "Could not open the browser. Copy the URL and continue manually.",
-        variant: "error",
-      }),
-    )
+    void openInBrowser(props.attempt.url)
   }
 
   const copy = () => {
@@ -1413,12 +1410,12 @@ async function externalAnswer(
     if (choice === true) return true
     const result = await new Promise<boolean | typeof CANCELLED>((resolve) => {
       dialog.replace(
-        () => <OAuthView title={formLabel(field) || title} message="Opening link…" />,
+        () => {
+          const openInBrowser = useOpenInBrowser()
+          onMount(() => void openInBrowser(field.url).then((opened) => resolve(opened !== "failed")))
+          return <OAuthView title={formLabel(field) || title} message="Opening link…" />
+        },
         () => resolve(CANCELLED),
-      )
-      void openUrl(field.url).then(
-        () => resolve(true),
-        () => resolve(false),
       )
     })
     if (result === CANCELLED) return CANCELLED

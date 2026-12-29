@@ -1,3 +1,4 @@
+import { leadsNowhere } from "@opencode/util/made-up-link"
 import { Marked } from "marked"
 
 export function createMarkdownBase() {
@@ -6,6 +7,9 @@ export function createMarkdownBase() {
       link({ href, title, tokens }) {
         const titleAttr = title ? ` title="${title}"` : ""
         const text = this.parser.parseInline(tokens)
+
+        // The model made its address up, so there is nothing to open.
+        if (leadsNowhere(href)) return text
 
         // A fragment link points within the document, so it stays in the page.
         if (href.startsWith("#")) return `<a href="${href}"${titleAttr}>${text}</a>`

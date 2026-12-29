@@ -13,6 +13,7 @@ import {
   type SyntaxStyle,
 } from "@opentui/core"
 import { entryBody, entryCanStream, entryDone, entryFlags } from "./entry.body"
+import { plainMadeUpLinks } from "../ui/made-up-link"
 import { monoMarkdownRenderable, monoMarkdownTableOptions } from "./mono"
 import { entryColor, entryLook, entrySyntax } from "./scrollback.shared"
 import { turnSummaryCommit } from "./turn-summary"
@@ -228,6 +229,7 @@ export class RunScrollbackStream {
             })
 
     if (this.mono && renderable instanceof MarkdownRenderable) monoMarkdownRenderable(renderable)
+    if (renderable instanceof MarkdownRenderable) plainMadeUpLinks(renderable)
     surface.root.add(renderable)
 
     return {

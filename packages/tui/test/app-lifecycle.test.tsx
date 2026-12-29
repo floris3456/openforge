@@ -3,7 +3,7 @@ import { EmbeddedTerminalRenderable, type Renderable } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
 import { Effect, FileSystem } from "effect"
 import { Global } from "@opencode/util/global"
-import * as Open from "@opencode/util/open"
+import { openedAddresses } from "./fixture/browser"
 import { waitForGoUpsellConnect } from "../src/component/dialog-go-upsell"
 import { GoUpsellArtRenderable } from "../src/component/go-upsell-art"
 import { SimulationRenderer } from "@opencode/simulation/frontend/renderer"
@@ -1851,6 +1851,7 @@ test("server plugin failures share one notice and use source names before an ID 
 })
 
 test("free usage limit offers OpenCode Go once per 24h, transitions Subscribe to Connect Go, and restores focus", async () => {
+  using opened = openedAddresses()
   await using state = await tmpdir()
   const baseNow = 1_700_000_000_000
   let currentNow = baseNow
@@ -1913,6 +1914,8 @@ test("free usage limit offers OpenCode Go once per 24h, transitions Subscribe to
     args: { sessionID: session.id },
     config: { animations: false, tabs: { mode: "off" } },
     fetch: async (url, request) => {
+      const address = await opened.fetch(url, request)
+      if (address) return address
       const location = { directory, project: { id: "proj_test", directory, canonical: directory } }
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
@@ -2042,7 +2045,6 @@ test("free usage limit offers OpenCode Go once per 24h, transitions Subscribe to
     durable: { aggregateID: session.id, seq: 2, version: 1 },
     data: { sessionID: session.id, error },
   })
-  using openSpy = spyOn(Open, "openUrl").mockResolvedValue(undefined as never)
   await setup.waitForFrame((frame) => frame.includes("Free limit reached"))
   const upsell = setup.captureCharFrame()
   expect(upsell).toContain("OpenCode Go gives you reliable access")
@@ -2124,7 +2126,7 @@ test("free usage limit offers OpenCode Go once per 24h, transitions Subscribe to
   await setup.waitForFrame((frame) => frame.includes("Free limit reached"))
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("GOGO-1234"))
-  expect(openSpy).toHaveBeenCalledWith("https://opencode.ai/go")
+  await setup.waitFor(() => opened.urls.includes("https://opencode.ai/go"))
   expect(oauthRequests).toEqual([{ methodID: "device", answer: { server: "https://opencode.ai/console" } }])
   const connectFrame = setup.captureCharFrame()
   expect(connectFrame).toContain("OpenCode Console account")
@@ -2142,11 +2144,11 @@ test("free usage limit offers OpenCode Go once per 24h, transitions Subscribe to
 })
 
 test("free usage limit Subscribe handles mid-auth/mid-sync Escape, sync failure, already-connected accounts, and Don't show again across restart", async () => {
+  using opened = openedAddresses()
   await using state = await tmpdir()
   const baseNow = 1_700_000_000_000
   let currentNow = baseNow
   using _now = spyOn(Date, "now").mockImplementation(() => currentNow)
-  using openSpy = spyOn(Open, "openUrl").mockResolvedValue(undefined as never)
   const session = {
     id: "ses_free_limit_key",
     projectID: "proj_test",
@@ -2207,6 +2209,8 @@ test("free usage limit Subscribe handles mid-auth/mid-sync Escape, sync failure,
     args: { sessionID: session.id },
     config: { animations: false, tabs: { mode: "off" } },
     fetch: async (url, request) => {
+      const address = await opened.fetch(url, request)
+      if (address) return address
       const location = { directory, project: { id: "proj_test", directory, canonical: directory } }
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
@@ -2319,7 +2323,7 @@ test("free usage limit Subscribe handles mid-auth/mid-sync Escape, sync failure,
   })
   await setup.waitForFrame((frame) => frame.includes("Free limit reached"))
   setup.mockInput.pressEnter()
-  expect(openSpy).toHaveBeenCalledWith("https://opencode.ai/go")
+  await setup.waitFor(() => opened.urls.includes("https://opencode.ai/go"))
   await setup.waitForFrame((frame) => frame.includes("Connect an integration"))
   releaseCatalog()
   await setup.waitForFrame((frame) => frame.includes("Waiting for authorization…"))

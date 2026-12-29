@@ -331,6 +331,78 @@ it.live(
     }),
 )
 
+// A link opens on the computer the person sits at: every player that can open one is asked whether the click was there,
+// and only the one computer that says so ever gets the address.
+it.live("an address goes to the one computer the person sits at, and to none when it isn't sure which", () =>
+  Effect.gen(function* () {
+    const server = yield* start
+    const api = OpenCode.make({ baseUrl: HttpServer.formatAddress(server.address), headers: { authorization } })
+    const stop = new AbortController()
+    yield* Effect.addFinalizer(() => Effect.sync(() => stop.abort()))
+    const url = "https://example.com/page"
+    const open = (terminals = 1) => Effect.promise(() => api.experimental.attention.browser({ url, terminals }))
+    const asked: string[] = []
+    const player = (name: string, computer: string | undefined, here: () => boolean, opens = true) =>
+      Effect.promise(async () => {
+        const events = api.experimental.attention
+          .follow({ desktop: true, clipboard: name, ...(computer && { browser: computer }) }, { signal: stop.signal })
+          [Symbol.asyncIterator]()
+        await events.next()
+        void (async () => {
+          for (;;) {
+            const next = await events.next()
+            if (next.done) return
+            const event = next.value
+            asked.push(`${name} ${event.type} ${event.type === "browser" ? (event.url ?? "where") : ""}`)
+            if (event.type !== "browser") continue
+            const reply: Attention.BrowserReply =
+              event.url === undefined
+                ? { type: "where", here: here(), terminals: here() ? 1 : 0 }
+                : { type: opens ? "opened" : "failed" }
+            await api.experimental.attention.browserReply({ id: event.id, reply })
+          }
+        })().catch(() => {})
+      })
+
+    // A player that can open none isn't asked, though it reads a clipboard.
+    yield* player("older", undefined, () => true)
+    expect(yield* open()).toEqual({ type: "unknown", computers: [], players: 0 })
+    expect(asked).toEqual([])
+
+    const sits = { at: "desk" }
+    yield* player("desk", "desk", () => sits.at !== "laptop")
+    yield* player("laptop", "laptop", () => sits.at !== "desk", false)
+    expect(yield* open()).toEqual({ type: "opened", computer: "desk" })
+    expect(asked.toSorted()).toEqual(["desk browser " + url, "desk browser where", "laptop browser where"])
+
+    sits.at = "laptop"
+    expect(yield* open()).toEqual({ type: "failed", computer: "laptop" })
+    asked.length = 0
+    sits.at = "both"
+    expect(yield* open(2)).toMatchObject({ type: "unknown", players: 2 })
+    sits.at = "desk"
+    // A key in a terminal neither accounts for.
+    expect(yield* open(2)).toEqual({ type: "unknown", computers: ["desk"], players: 2, unseen: true })
+    expect(asked.filter((line) => line.endsWith(url))).toEqual([])
+  }),
+)
+
+it.live("only an http or https address is taken", () =>
+  Effect.gen(function* () {
+    const server = yield* start
+    for (const url of ["file:///etc/hosts", "javascript:alert(1)", "--version"]) {
+      const response = yield* Effect.promise(() =>
+        fetch(new URL("/api/experimental/attention/browser", HttpServer.formatAddress(server.address)), {
+          method: "POST",
+          headers: { authorization, "content-type": "application/json" },
+          body: JSON.stringify({ url, terminals: 1 }),
+        }),
+      )
+      expect(response.status).toBe(400)
+    }
+  }),
+)
+
 // The page of the one sound per reply (task fjc9tkekv053): in the app, the PC shows a reply and makes no sound for it.
 it.live("while the app is in front of the person, no TUI and no player plays a sound", () =>
   Effect.gen(function* () {

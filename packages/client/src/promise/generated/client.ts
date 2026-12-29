@@ -335,6 +335,10 @@ import type {
   ExperimentalAttentionClipboardOutput,
   ExperimentalAttentionClipboardReplyInput,
   ExperimentalAttentionClipboardReplyOutput,
+  ExperimentalAttentionBrowserInput,
+  ExperimentalAttentionBrowserOutput,
+  ExperimentalAttentionBrowserReplyInput,
+  ExperimentalAttentionBrowserReplyOutput,
   ExperimentalAttentionTestInput,
   ExperimentalAttentionTestOutput,
   ExperimentalPacerStatusOutput,
@@ -2309,7 +2313,7 @@ export function make(options: ClientOptions) {
             {
               method: "GET",
               path: `/api/experimental/attention/follow`,
-              query: { desktop: input?.["desktop"], clipboard: input?.["clipboard"] },
+              query: { desktop: input?.["desktop"], clipboard: input?.["clipboard"], browser: input?.["browser"] },
               successStatus: 200,
               declaredStatuses: [400, 401],
               empty: false,
@@ -2375,6 +2379,30 @@ export function make(options: ClientOptions) {
             {
               method: "POST",
               path: `/api/experimental/attention/clipboard/reply`,
+              body: { id: input["id"], reply: input["reply"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        browser: (input: ExperimentalAttentionBrowserInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalAttentionBrowserOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/attention/browser`,
+              body: { url: input["url"], terminals: input["terminals"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        browserReply: (input: ExperimentalAttentionBrowserReplyInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalAttentionBrowserReplyOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/attention/browser/reply`,
               body: { id: input["id"], reply: input["reply"] },
               successStatus: 200,
               declaredStatuses: [400, 401],

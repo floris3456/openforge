@@ -7,6 +7,7 @@ import { useData } from "../context/data"
 import { useRoute } from "../context/route"
 import { useDialog } from "./dialog"
 import { plainClick } from "./link"
+import { plainMadeUpLinks } from "./made-up-link"
 import { useTaskLinks } from "../review/links"
 
 /**
@@ -82,6 +83,7 @@ export function useSessionLinks() {
     markdown = renderable
     renderable.inlineHook = linkSpans
     renderable.inlineHookFilter = ["ses_"]
+    plainMadeUpLinks(renderable)
     renderable.onMouseUp = (event) => {
       if (!plainClick(renderer, event)) return
       const sessionID = renderable.targetAt(event.x, event.y)

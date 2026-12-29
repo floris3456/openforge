@@ -13,6 +13,7 @@ import { ServiceConfig } from "../../services/service-config"
 import { errorMessage } from "../../util/error"
 import { Install } from "../../notify/install"
 import type { Follow } from "../../notify/follow"
+import type { Keys } from "../../notify/keys"
 import { Global } from "@opencode/util/global"
 import { OomRank } from "@opencode/util/oom-rank"
 
@@ -98,6 +99,7 @@ export default Runtime.handler(
                 occurrence: (occurrence, isTest) =>
                   void send({ occurrence, ...(isTest ? { test: true as const } : {}) }),
                 clipboard: clipboard.control(),
+                browser: clipboard.browser(),
                 fronts,
               },
               AbortSignal.any([signal, gone.signal]),
@@ -164,7 +166,7 @@ export default Runtime.handler(
     const mayPaste = input.desktop && !input.noClipboard
     const clipboardState = {
       active: false,
-      keys: undefined as { readonly close: () => void } | undefined,
+      keys: undefined as Keys.Watch | undefined,
       clipboard: undefined as (Follow.ClipboardOf & { readonly dispose: () => void }) | undefined,
     }
     const listeners = new Set<(next: Follow.ClipboardOf | undefined) => void>()
@@ -221,6 +223,8 @@ export default Runtime.handler(
             .catch(() => {})
         })
       : []
+    const { PlayerBrowser } = yield* Effect.promise(() => import("../../notify/browser"))
+    const { PlayerClipboard } = yield* Effect.promise(() => import("../../notify/clipboard"))
     const fronts = Front.shared(path.join(global.state, "front"), Install.slug(installRoute))
     const events = {
       say,
@@ -236,6 +240,14 @@ export default Runtime.handler(
       },
       occurrence: (occurrence: Attention.Occurrence, isTest: boolean) => player.receive(occurrence, isTest),
       ...(clipboardControl === undefined ? {} : { clipboard: clipboardControl }),
+      ...(input.desktop
+        ? {
+            browser: PlayerBrowser.create({
+              pressed: () => PlayerClipboard.pressedHere(route, clipboardState.keys),
+              open: (url) => PlayerBrowser.open(url, input.installed || input.standIn),
+            }),
+          }
+        : {}),
     }
     if (route !== undefined) say(`Connecting to ${label}...`)
     const updater = yield* Updater.Service

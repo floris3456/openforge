@@ -37,6 +37,8 @@ export interface Events {
   readonly occurrence: (occurrence: Attention.Occurrence, test: boolean) => void
   /** The clipboard of the player's computer, when the player reads it: the computer's name, and its answers. */
   readonly clipboard?: ClipboardOf | ClipboardControl
+  /** The browser of the player's computer, when the player is at the person's desktop: the computer's name, and its answers. */
+  readonly browser?: BrowserOf
   /** Where the person is, between this service and the others this computer's players follow. */
   readonly fronts?: Front.Fronts
   /** How long a connection may stay quiet before it counts as dead; IDLE_MS unless a test shortens it. */
@@ -54,6 +56,12 @@ export interface ClipboardControl {
   readonly onChange: (listener: (next: ClipboardOf | undefined) => void) => () => void
 }
 export type ClipboardAsk = Extract<Attention.FollowEvent, { readonly type: "clipboard" }>
+
+export interface BrowserOf {
+  readonly computer: string
+  readonly asked: (ask: BrowserAsk) => Promise<Attention.BrowserReply>
+}
+export type BrowserAsk = Extract<Attention.FollowEvent, { readonly type: "browser" }>
 
 function controlOf(clipboard: ClipboardOf | ClipboardControl | undefined): ClipboardControl {
   if (clipboard !== undefined && "onChange" in clipboard) return clipboard
@@ -176,7 +184,11 @@ async function follow(
     const streamSignal = AbortSignal.any([signal, stop.signal])
     void (async () => {
       for await (const event of client.experimental.attention.follow(
-        { desktop: input.desktop, ...(initial === undefined ? {} : { clipboard: initial.computer }) },
+        {
+          desktop: input.desktop,
+          ...(initial === undefined ? {} : { clipboard: initial.computer }),
+          ...(input.browser === undefined ? {} : { browser: input.browser.computer }),
+        },
         { signal: streamSignal, onActivity: active },
       )) {
         const decoded = Option.getOrUndefined(decodeEvent(event))
@@ -197,6 +209,13 @@ async function follow(
           void answer
             .then((reply) => client.experimental.attention.clipboardReply({ id: decoded.id, reply }, { signal }))
             .catch((error: unknown) => input.debug(`Answering about the clipboard failed: ${errorMessage(error)}`))
+          continue
+        }
+        if (decoded.type === "browser") {
+          void input.browser
+            ?.asked(decoded)
+            .then((reply) => client.experimental.attention.browserReply({ id: decoded.id, reply }, { signal }))
+            .catch((error: unknown) => input.debug(`Answering about an address failed: ${errorMessage(error)}`))
           continue
         }
         if (decoded.type === "front") {
@@ -348,7 +367,7 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
     } catch {}
   }
   const clip = controlOf(input.clipboard)
-  const beat = () => tell(Relay.playerAlive(clip.get()?.computer))
+  const beat = () => tell(Relay.playerAlive(clip.get()?.computer, input.browser?.computer))
   beat()
   const beats = setInterval(beat, input.aliveMs ?? Relay.ALIVE_MS)
   const unwatch = clip.onChange(() => beat())
@@ -404,6 +423,11 @@ async function connect(input: Parameters<typeof remote>[0], flags: readonly stri
         .then((reply) => tell(Relay.encode({ type: "clipboard_reply", id: line.id, reply })))
         .catch((error: unknown) => input.debug(`Answering about the clipboard failed: ${errorMessage(error)}`))
     }
+    if (line.type === "browser")
+      void input.browser
+        ?.asked(line)
+        .then((reply) => tell(Relay.encode({ type: "browser_reply", id: line.id, reply })))
+        .catch((error: unknown) => input.debug(`Answering about an address failed: ${errorMessage(error)}`))
     if (line.type !== "occurrence") continue
     if (line.sound !== undefined)
       input.soundFile(

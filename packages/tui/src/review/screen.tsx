@@ -1339,7 +1339,8 @@ export function DialogReview(props: {
       ...(shown.compare ? { key: "F" } : {}),
       lines: [
         ...(shown.comment ? [shown.comment] : []),
-        ...onWhole.map((note) => `${note.by ? `${note.by}: ` : ""}${note.text}`),
+        // One made at a moment of a video or a sound file says which.
+        ...onWhole.map((note) => [note.by, note.where, note.text].filter(Boolean).join(": ")),
         ...(shown.judged
           ? [
               `${shown.judged.by}: ${judgedWords(shown).replace(/^./, (first) => first.toLowerCase())}${

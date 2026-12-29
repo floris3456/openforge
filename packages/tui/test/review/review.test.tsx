@@ -282,12 +282,14 @@ describe("the review screen", () => {
               compareName: "voice.mp3",
             },
           ],
+          notes: [{ id: "n1", item: 1, pane: "result", text: "too fast", by: "Main", where: "at 0:02.46 (frame 61)" }],
         },
       ],
     }
     openReview(setup.dialog, { sessionID: CHAT, task: TASK })
     const frame = await setup.frame((frame) => frame.includes("walk.mp4 ▶ 1:05") && !frame.includes("Loading"))
     expect(frame).toContain("voice.mp3 ♪ 0:05.2")
+    expect(frame).toContain("Main: at 0:02.46 (frame 61): too fast")
   })
 
   test("at 80 × 24 a label that would fall under the words over the picture shows whole, below them", async () => {

@@ -969,7 +969,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         }),
         Spec.make("hand-in", {
           description:
-            "For a program: hand finished pictures and texts in for review on a step of the project it runs in, as their maker's own hand-in, whom a deny goes back to. Always prints one line of JSON. Exits 0 when they are in or were there already, 1 when refused, 2 for a wrong command line, 3 when there was no answer: send the same call again, nothing goes in twice",
+            "For a program: hand finished pictures, videos, sound files and texts in for review on a step of the project it runs in, as their maker's own hand-in, whom a deny goes back to. Always prints one line of JSON. Exits 0 when they are in or were there already, 1 when refused, 2 for a wrong command line, 3 when there was no answer: send the same call again, nothing goes in twice",
           globalFlags: ServerFlags,
           params: {
             id: CppItem("task or step"),
@@ -982,9 +982,9 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
               ),
               Flag.optional,
             ),
-            picture: Flag.String("picture").pipe(Flag.withDescription("A finished picture's file"), Flag.optional),
+            picture: Flag.String("picture").pipe(Flag.withDescription("A finished picture's, video's or sound's file"), Flag.optional),
             compare: Flag.String("compare").pipe(
-              Flag.withDescription("What the picture is compared with: a picture's or a text's file (.md, .txt)"),
+              Flag.withDescription("What it is compared with: a picture's, video's, sound's or text's file (.md, .txt)"),
               Flag.optional,
             ),
             text: Flag.String("text").pipe(

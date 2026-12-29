@@ -42,7 +42,7 @@ import { openReview } from "./open"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
 import { ago, Comment, Count, countWords, cut, Header, KeysLine, namedBy, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
 import { useReview } from "./store"
-import { decisionView, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
+import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed
 // on 2026-12-19): the person's review of a task's round over the whole window, in the theme's colours, laid out and
@@ -1326,7 +1326,7 @@ export function DialogReview(props: {
   // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item.
   function wordsFor(shown: PacerReviewItem, pane: "result" | "compare"): Words {
     const file = pane === "compare" ? shown.compare : shown.file
-    const size = file?.width && file.height ? ` ${file.width}×${file.height}` : file?.lines ? ` ${file.lines} lines` : ""
+    const size = sizeWords(file)
     if (pane === "compare")
       return {
         title: `Compared with · ${shown.compareName ?? "comparison"}${size}`,

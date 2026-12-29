@@ -10,6 +10,7 @@ import type { Database } from "../../database/database.js"
 import { ImageBank } from "../../image/bank.js"
 import { ImageFit } from "../../image/fit.js"
 import { ImageRuler } from "../../image/ruler.js"
+import { PacerClips } from "../../pacer/clips.js"
 import { PacerModels } from "../../pacer/models.js"
 import { PacerProject } from "../../pacer/project.js"
 import { PacerTools } from "../../pacer/tools.js"
@@ -150,6 +151,7 @@ export const Plugin = {
     // A review item comes from CLIProxyPacer (spec agent-notes): optional, so a host without it still has the tool.
     const review = {
       calls: Option.getOrUndefined(yield* Effect.serviceOption(PacerTools.Service)),
+      clips: Option.getOrUndefined(yield* Effect.serviceOption(PacerClips.Service)),
       sessions: Option.getOrUndefined(yield* Effect.serviceOption(Session.Service)),
       projects: Option.getOrUndefined(yield* Effect.serviceOption(PacerProject.Service)),
     }
@@ -209,6 +211,26 @@ export const Plugin = {
         return yield* failure(
           `${named}: its comparison is a text of ${file.lines ?? 0} lines; mark it by its lines, with compare: true.`,
         )
+      if (file.clip && review.clips) {
+        const seen = yield* review.clips.see(file.sha256).pipe(Effect.mapError((error) => failure(error.message)))
+        const which = input.compare === true ? `item ${found.n}'s comparison` : `item ${found.n}`
+        const name = input.compare === true ? (found.compare_name ?? "comparison") : found.name
+        const what = `${file.clip.kind === "video" ? "a video" : "a sound file"} of ${PacerClips.time(file.clip.ms)}`
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Task ${found.task}'s round ${found.round}, ${which}, ${name}: ${what}. ${seen.marks} ${seen.transcript}`,
+            },
+            ...seen.pictures.map((one) => ({
+              type: "file" as const,
+              uri: `data:${one.mime};base64,${Buffer.from(one.bytes).toString("base64")}`,
+              mime: one.mime,
+              name: `task ${found.task} ${which}, ${name}. ${one.name}`,
+            })),
+          ],
+        }
+      }
       if (file.mime === "image/svg+xml")
         return yield* failure(`${named} is an SVG drawing, which image.show cannot show.`)
       const held = yield* SessionBlob.read(chat.db, file.sha256)

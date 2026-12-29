@@ -3,6 +3,7 @@ export * as PacerReview from "./review.js"
 import { Context, Effect, Layer, Schema, Stream } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import type { Pacer } from "@opencode/schema/pacer"
+import { PacerClips } from "./clips.js"
 import { PacerHeaders } from "./headers.js"
 import { PacerHttp } from "./http.js"
 import type { PacerIdentity } from "./identity.js"
@@ -104,6 +105,7 @@ const WireFile = Schema.NullOr(
     width: Schema.optional(Schema.NullOr(Schema.Finite)),
     height: Schema.optional(Schema.NullOr(Schema.Finite)),
     lines: Schema.optional(Schema.NullOr(Schema.Finite)),
+    clip: Schema.optional(Schema.NullOr(Schema.Struct({ kind: Schema.String, ms: Schema.Finite }))),
   }),
 )
 const Answer = Schema.Literals(["pass", "deny", "dismiss"])
@@ -160,6 +162,9 @@ const WireNote = Schema.Struct({
   line: Schema.optional(Schema.NullOr(Schema.Finite)),
   to: Schema.optional(Schema.NullOr(Schema.Finite)),
   quote: Schema.optional(Schema.NullOr(Schema.String)),
+  // On a video or a sound file: its moment, and the frame that stands then.
+  at_ms: Schema.optional(Schema.NullOr(Schema.Finite)),
+  frame: Schema.optional(Schema.NullOr(Schema.Finite)),
 })
 
 const WireReview = Schema.Struct({
@@ -571,14 +576,20 @@ function sender(actor: Actor | undefined) {
   return who(actor) ?? actor.person ?? undefined
 }
 
+/** A sound file's picture, its wave, whose size CPP doesn't say. */
+const WAVE = { width: 320, height: 180 }
+
 function fileOf(file: typeof WireFile.Type | undefined): Pacer.ReviewFile | undefined {
   if (!file) return undefined
+  const sound = file.clip != null && file.clip.kind !== "video"
   return {
     sha256: file.sha256,
     mime: file.mime,
     ...(file.width == null ? {} : { width: file.width }),
     ...(file.height == null ? {} : { height: file.height }),
     ...(file.lines == null ? {} : { lines: file.lines }),
+    ...(sound ? WAVE : {}),
+    ...(file.clip == null ? {} : { clip: { kind: sound ? "sound" : "video", ms: file.clip.ms } }),
   }
 }
 
@@ -600,6 +611,16 @@ function restOf(item: typeof WireItem.Type): Pacer.ReviewToJudge["rest"] {
 
 /** Where a note is on its item, in words. */
 function whereOf(note: typeof WireNote.Type) {
+  const moment =
+    note.at_ms == null
+      ? undefined
+      : `at ${PacerClips.time(note.at_ms)}${note.frame == null ? "" : ` (frame ${note.frame})`}`
+  const spot = spotOf(note)
+  if (moment === undefined) return spot
+  return spot === undefined ? `${note.pane === "compare" ? "on the comparison, " : ""}${moment}` : `${moment}, ${spot}`
+}
+
+function spotOf(note: typeof WireNote.Type) {
   const side = note.pane === "compare" ? "on the comparison, " : ""
   if (note.line != null)
     return `${side}${note.to != null && note.to !== note.line ? `lines ${note.line}–${note.to}` : `line ${note.line}`}`
@@ -613,6 +634,8 @@ function whereOf(note: typeof WireNote.Type) {
 function placeOf(note: typeof WireNote.Type) {
   if (note.line != null)
     return { line: note.line, to: note.to ?? note.line, ...(note.quote ? { quote: note.quote } : {}) }
+  // The spot is on the frame of its moment, not on the one that shows.
+  if (note.at_ms != null) return {}
   if (note.x == null || note.y == null || note.w == null || note.h == null) return {}
   const points = note.points?.flatMap((point) => (point.length >= 2 ? [[point[0]!, point[1]!] as const] : []))
   return { x: note.x, y: note.y, w: note.w, h: note.h, ...(points && points.length >= 3 ? { points } : {}) }

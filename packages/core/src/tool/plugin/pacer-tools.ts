@@ -4,20 +4,22 @@ import path from "path"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { PictureRemoved } from "@opencode/util/picture-removed"
+import { Clip } from "@opencode/util/clip"
 import { withItemFiles } from "@opencode/util/item-files"
 import { isRecord } from "@opencode/util/record"
 import { Effect, Option, Schema, Stream } from "effect"
-import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { ImageBank } from "../../image/bank.js"
 import { MemoryHandIn } from "../../memory/hand-in.js"
 import { MemoryTask } from "../../memory/task.js"
+import { PacerClips } from "../../pacer/clips.js"
 import { PacerFile } from "../../pacer/file.js"
 import { PacerProject } from "../../pacer/project.js"
 import { PacerTools } from "../../pacer/tools.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
 import { SessionBlob } from "../../session/blob.js"
+import type { Tool } from "../../tool.js"
 
 // Every tool CPP lists, as built-in tools: one per name its lists and capabilities named at the current endpoint
 // (`PacerTools.known`, kept across restarts, so a step resumed right after one sends the tools it had), each asking
@@ -36,10 +38,10 @@ export const Plugin = {
   effect: Effect.fn("PacerToolsPlugin")(function* (ctx: Context) {
     const permission = yield* Permission.Service
     const calls = yield* PacerTools.Service
+    const clips = yield* PacerClips.Service
     const sessions = yield* Session.Service
     const projects = yield* PacerProject.Service
     const access = yield* FileAccess.Service
-    const environment = yield* Environment.Service
     const handIn = yield* MemoryHandIn.Service
 
     /** What the model wrote, when the call does not go: `Not sent:` and why, and nothing reaches CPP. */
@@ -61,9 +63,14 @@ export const Plugin = {
 
     /**
      * One file the model wrote (`#N`, or a path the chat may read): a picture, or a text by its name (`.md`, `.txt`,
-     * read as UTF-8), read, hashed, sent to CPP once, and named.
+     * read as UTF-8), read, hashed, sent to CPP once, and named; or a video or a sound file, whose parts the computer it
+     * lies on makes (`Clip`), however large it is.
      */
-    const file = Effect.fnUntraced(function* (written: string, context: FileAccess.Invocation) {
+    const file = Effect.fnUntraced(function* (
+      written: string,
+      context: Pick<Tool.Context, "progress"> & FileAccess.Invocation,
+      project: string | undefined,
+    ) {
       const number = /^#(\d+)$/.exec(written)?.[1]
       if (number !== undefined) return yield* fromChat(written, Number(number))
       const target = yield* access
@@ -71,10 +78,23 @@ export const Plugin = {
         .pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error })))
       // A file that cannot be described or read is answered as one that is not there: the model wrote a wrong path.
       const unreadable = () => notSent(`${written} does not exist`)
-      const info = yield* environment.files.stat(target.absolute).pipe(Effect.catch(unreadable))
+      const files = target.environment.files
+      const info = yield* files.stat(target.absolute).pipe(Effect.catch(unreadable))
+      if (project !== undefined) {
+        const head = yield* files.read(target.absolute, { offset: 0, length: 64 }).pipe(Effect.catch(unreadable))
+        const sha256 = Clip.possible(written, head.bytes)
+          ? yield* Clip.handIn(
+              PacerClips.computer(target.environment),
+              clips.server(project),
+              { path: target.absolute, written },
+              (doing) => context.progress({ doing }),
+            ).pipe(Effect.mapError((error) => notSent(error.message)))
+          : undefined
+        if (sha256 !== undefined) return { sha256, name: path.basename(written) }
+      }
       const tooBig = PacerFile.tooBig(written, info.size)
       if (tooBig !== undefined) return yield* notSent(tooBig)
-      const bytes = (yield* environment.files.read(target.absolute).pipe(Effect.catch(unreadable))).bytes
+      const bytes = (yield* files.read(target.absolute).pipe(Effect.catch(unreadable))).bytes
       const typed = PacerFile.typed(written, bytes)
       if ("refused" in typed) return yield* notSent(typed.refused)
       const sha256 = SessionBlob.hashBytes(bytes)
@@ -93,7 +113,8 @@ export const Plugin = {
       input: Readonly<Record<string, unknown>>,
       named: ReadonlyArray<string> | undefined,
       schema: unknown,
-      context: FileAccess.Invocation,
+      context: Pick<Tool.Context, "progress"> & FileAccess.Invocation,
+      project: string | undefined,
     ) {
       const fields = (named ?? []).filter((name) => input[name] !== undefined)
       if (fields.length === 0) return input
@@ -103,13 +124,25 @@ export const Plugin = {
         if (!Array.isArray(value)) continue
         const limit = itemLimit(schema, name)
         if (value.length > limit) return yield* notSent(`${name} has more than ${limit} items`)
-        sent[name] = yield* Effect.forEach(value, (item) => withItemFiles(item, (written) => file(written, context)))
+        sent[name] = yield* Effect.forEach(value, (item) => withItemFiles(item, (written) => file(written, context, project)))
       }
       return sent
     })
 
-    /** A picture CPP names by its hash: from the chat's own store when it holds it, else CPP's; or why not. */
-    const picture = Effect.fnUntraced(function* (named: { readonly sha256: string; readonly name: string }) {
+    /**
+     * A picture CPP names by its hash: from the chat's own store when it holds it, else CPP's; or why not. A video's
+     * or a sound file's are its stills, or its wave.
+     */
+    const picture = Effect.fnUntraced(function* (named: typeof Named.Type) {
+      if (named.clip === true) {
+        const seen = yield* clips.see(named.sha256).pipe(Effect.option, Effect.map(Option.getOrUndefined))
+        if (!seen?.pictures.length)
+          return { said: [`(${named.name}: CLIProxyPacer can't show its stills now.)`], file: [] }
+        return {
+          said: [seen.marks],
+          file: seen.pictures.map((one) => shownFile(one, `${named.name}. ${one.name}`)),
+        }
+      }
       const chat = yield* ImageBank.Current
       const held = chat ? yield* SessionBlob.read(chat.db, named.sha256) : undefined
       const bytes = held
@@ -118,14 +151,7 @@ export const Plugin = {
       if (!bytes) return { said: [`(${named.name}: CLIProxyPacer no longer keeps its picture.)`], file: [] }
       return {
         said: [],
-        file: [
-          {
-            type: "file" as const,
-            uri: `data:${bytes.mime};base64,${Buffer.from(bytes.bytes).toString("base64")}`,
-            mime: bytes.mime,
-            name: named.name,
-          },
-        ],
+        file: [shownFile(bytes, named.name)],
       }
     })
 
@@ -193,9 +219,12 @@ export const Plugin = {
                 if (checked !== undefined && "refused" in checked)
                   return yield* notSent(checked.refused, checked.metadata)
                 const written = checked === undefined ? input : { ...args, note: checked.note }
-                const sent = isRecord(written) ? yield* withFiles(written, meta.files, schema, context) : written
+                const place = session ? yield* projects.session(session) : undefined
+                const sent = isRecord(written)
+                  ? yield* withFiles(written, meta.files, schema, context, place?.project)
+                  : written
                 // A subagent's calls are rows of its own chat, nested under its parent's, as its model requests are.
-                const project = session ? (yield* projects.session(session)).headers : undefined
+                const project = place?.headers
                 const answer = yield* calls
                   .call({
                     sessionID: context.sessionID,
@@ -248,9 +277,15 @@ export const Plugin = {
 }
 
 /** The pictures a CPP tool's answer names in its metadata, to show after its text. */
-const decodePictures = Schema.decodeUnknownOption(
-  Schema.Array(Schema.Struct({ sha256: Schema.String, name: Schema.String })),
-)
+const Named = Schema.Struct({ sha256: Schema.String, name: Schema.String, clip: Schema.optional(Schema.Boolean) })
+const decodePictures = Schema.decodeUnknownOption(Schema.Array(Named))
+
+const shownFile = (picture: { readonly bytes: Uint8Array; readonly mime: string }, name: string) => ({
+  type: "file" as const,
+  uri: `data:${picture.mime};base64,${Buffer.from(picture.bytes).toString("base64")}`,
+  mime: picture.mime,
+  name,
+})
 
 /** The values of the first subject argument the call holds, a string or a list's strings; `*` when it holds none. */
 function subject(args: Readonly<Record<string, unknown>>, names: ReadonlyArray<string>) {

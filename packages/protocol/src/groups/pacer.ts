@@ -110,6 +110,11 @@ const categorized = Schema.optional(
 // Finished items a program hands in for review without a chat (the workspace's task 0g51tn4xqndv).
 const HAND_IN =
   "Relayed to CLIProxyPacer with the install's client key, for a step of the project the call comes from alone. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes."
+const ClipParams = Schema.Struct({
+  sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)).annotate({
+    description: "The file's SHA-256, 64 lowercase hexadecimal digits.",
+  }),
+})
 const handIn = (name: string, summary: string, description: string) =>
   annotations(`inspect.${name}`, summary, `${description} ${HAND_IN}`)
 
@@ -410,6 +415,56 @@ const InspectEndpoints = [
       "file",
       "Hold a file for a hand-in",
       "A picture (PNG, JPEG, WebP, GIF or SVG, at most 20 MB) or a text (`.md`, `.txt`, at most 256 KB), kept by CLIProxyPacer for the hand-in that names it; answers `{sha256}`.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.clips", "/api/experimental/pacer/inspect/clips", {
+    query: Schema.Struct(from),
+    success: InspectAnswer,
+  }).annotateMerge(
+    handIn(
+      "clips",
+      "Whether the project takes videos and sound files",
+      "CLIProxyPacer's `GET /pacer/v1/clips`: whether the project's hand-ins may hold them, or why not, and what is to be made of one before it is registered.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.inspect.clip", "/api/experimental/pacer/inspect/clips/:sha256", {
+    params: ClipParams,
+    success: InspectAnswer,
+  }).annotateMerge(
+    handIn("clip", "Whether a file is known", "Whether CLIProxyPacer knows a file of this checksum: `{known}`."),
+  ),
+  HttpApiEndpoint.put("pacer.inspect.clipRegister", "/api/experimental/pacer/inspect/clips/:sha256", {
+    params: ClipParams,
+    payload: Schema.Struct({
+      clip: Schema.Unknown.annotate({
+        description: "Its measures and the checksums of its parts, as `PUT /pacer/v1/clips/{sha256}` takes them.",
+      }),
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    handIn(
+      "clipRegister",
+      "Register a video or a sound file",
+      "Tells CLIProxyPacer of one whose parts lie in the project's file store, for the hand-in that names it.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.inspect.fileStore", "/api/experimental/pacer/inspect/file-store/:call", {
+    params: Schema.Struct({
+      call: Schema.Literals(["group", "upload", "refused", "commit"]).annotate({
+        description: "The file store's call, one of those that lay files in it.",
+      }),
+    }),
+    payload: Schema.Struct({
+      body: Schema.Unknown.annotate({ description: "What the call takes." }),
+      ...from,
+    }),
+    success: InspectAnswer,
+  }).annotateMerge(
+    handIn(
+      "fileStore",
+      "Lay files in the project's file store",
+      "One of the file store's calls for the project, with a ticket the service keeps to itself; answers `{status, retryAfter, body}`, CLIProxyPacer's own.",
     ),
   ),
   HttpApiEndpoint.post("pacer.inspect.handIn", "/api/experimental/pacer/inspect/tasks/:id/hand-in", {

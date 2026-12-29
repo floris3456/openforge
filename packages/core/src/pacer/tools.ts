@@ -200,6 +200,8 @@ const ReviewFile = Schema.Struct({
   width: Schema.optional(Schema.NullOr(Schema.Number)),
   height: Schema.optional(Schema.NullOr(Schema.Number)),
   lines: Schema.optional(Schema.NullOr(Schema.Number)),
+  /** On a video or a sound file: what it is and how long, in ms. */
+  clip: Schema.optional(Schema.NullOr(Schema.Struct({ kind: Schema.String, ms: Schema.Number }))),
 })
 
 /** A review item as CPP's client read answers it: a picture's file and comparison, a text's file, a decision's none. */

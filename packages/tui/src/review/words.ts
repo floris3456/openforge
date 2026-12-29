@@ -1,3 +1,4 @@
+import type { PacerReviewFile } from "@opencode/client"
 import { firstWords } from "./notes"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version): the words over a pane's top
@@ -5,6 +6,21 @@ import { firstWords } from "./notes"
 
 /** What shows over a pane's top left: its name and the agent's words on it; T hides it. */
 export type Words = { readonly title: string; readonly key?: string; readonly lines: readonly string[] }
+
+/** What a file is beside its name: a picture's size, a text's lines, and a video's or a sound file's sign and length. */
+export function sizeWords(file: PacerReviewFile | undefined) {
+  if (file?.clip) return ` ${file.clip.kind === "video" ? "▶" : "♪"} ${clock(file.clip.ms)}`
+  if (file?.width && file.height) return ` ${file.width}×${file.height}`
+  return file?.lines ? ` ${file.lines} lines` : ""
+}
+
+/** `0:05`, with hours only where there are any; under ten seconds with a tenth, as `0:05.2`. */
+export function clock(ms: number) {
+  if (ms < 10_000) return `0:0${(Math.floor(ms / 100) / 10).toFixed(1)}`
+  const two = (value: number) => String(Math.floor(value) % 60).padStart(2, "0")
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}:${two(ms / 1000)}`
+  return `${Math.floor(ms / 3_600_000)}:${two(ms / 60_000)}:${two(ms / 1000)}`
+}
 
 export const wordsRoom = (width: number) => Math.max(4, Math.min(width - 2, 80))
 

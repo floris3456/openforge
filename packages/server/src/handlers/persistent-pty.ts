@@ -266,6 +266,10 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
           }),
         )
         .handleRaw("pacer.inspect.file", (ctx) => pacer.file(ctx.query.name, ctx.request))
+        .handleRaw("pacer.inspect.clips", (ctx) => pacer.clips(ctx.query))
+        .handleRaw("pacer.inspect.clip", (ctx) => pacer.clip(ctx.params.sha256))
+        .handle("pacer.inspect.clipRegister", (ctx) => pacer.clipRegister(ctx.params.sha256, ctx.payload))
+        .handle("pacer.inspect.fileStore", (ctx) => pacer.fileStore(ctx.params.call, ctx.payload))
         .handle("pacer.inspect.handIn", (ctx) =>
           pacer.handIn(`tasks/${encodeURIComponent(ctx.params.id)}/hand-in`, {
             method: "POST",

@@ -335,6 +335,8 @@ export const ReviewFile = Schema.Struct({
   width: Schema.Finite.pipe(optional),
   height: Schema.Finite.pipe(optional),
   lines: Schema.Finite.pipe(optional),
+  /** On a video or a sound file, whose picture is its first frame or its wave: what it is, and its length in ms. */
+  clip: Schema.Struct({ kind: Schema.Literals(["video", "sound"]), ms: Schema.Finite }).pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewFile" })
 
 export const ReviewAnswer = Schema.Literals(["pass", "deny", "dismiss"]).annotate({ identifier: "Pacer.ReviewAnswer" })

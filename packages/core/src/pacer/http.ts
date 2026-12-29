@@ -142,6 +142,8 @@ export interface Options {
   /** How long the call may take; for a stream, until its headers arrive. Default 10 seconds. */
   readonly timeout?: Duration.Input
   readonly headers?: Readonly<Record<string, string>>
+  /** What the call shows in the key's place: a ticket CPP gave out for it. */
+  readonly ticket?: string
   /**
    * For a call safe to send twice, such as a read: when the address does not answer ({@link down}), the endpoint moves
    * to another of CPP's addresses that does (`PacerEndpoint.failover`), as a model request's retry does, and the call
@@ -246,7 +248,10 @@ export const layer = Layer.effect(
       const sent = yield* Clock.currentTimeMillis
       const response = yield* http
         .execute(
-          request(url).pipe(HttpClientRequest.setHeaders(given ?? {}), HttpClientRequest.bearerToken(endpoint.key)),
+          request(url).pipe(
+            HttpClientRequest.setHeaders(given ?? {}),
+            HttpClientRequest.bearerToken(options?.ticket ?? endpoint.key),
+          ),
         )
         .pipe(
           // Never follow a redirect: the key would go with it to wherever it points.

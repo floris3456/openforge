@@ -21856,6 +21856,285 @@
         }
       }
     },
+    "/api/experimental/pacer/inspect/clips": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.clips",
+        "parameters": [
+          {
+            "name": "session",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID_1"
+            },
+            "required": false
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "CLIProxyPacer's `GET /pacer/v1/clips`: whether the project's hand-ins may hold them, or why not, and what is to be made of one before it is registered. Relayed to CLIProxyPacer with the install's client key, for a step of the project the call comes from alone. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Whether the project takes videos and sound files"
+      }
+    },
+    "/api/experimental/pacer/inspect/clips/{sha256}": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.clip",
+        "parameters": [
+          {
+            "name": "sha256",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The file's SHA-256, 64 lowercase hexadecimal digits."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Whether CLIProxyPacer knows a file of this checksum: `{known}`. Relayed to CLIProxyPacer with the install's client key, for a step of the project the call comes from alone. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Whether a file is known"
+      },
+      "put": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.clipRegister",
+        "parameters": [
+          {
+            "name": "sha256",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "description": "The file's SHA-256, 64 lowercase hexadecimal digits."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Tells CLIProxyPacer of one whose parts lie in the project's file store, for the hand-in that names it. Relayed to CLIProxyPacer with the install's client key, for a step of the project the call comes from alone. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Register a video or a sound file",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "clip": {},
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["clip"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/inspect/file-store/{call}": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.inspect.fileStore",
+        "parameters": [
+          {
+            "name": "call",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "enum": ["group", "upload", "refused", "commit"]
+            },
+            "required": true,
+            "description": "The file store's call, one of those that lay files in it."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "CLIProxyPacer's answer unchanged: its JSON, or with `format=text` its text (`X-Pacer-Next` names the next page's cursor); a refusal as `{error: {type, message}}`.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "One of the file store's calls for the project, with a ticket the service keeps to itself; answers `{status, retryAfter, body}`, CLIProxyPacer's own. Relayed to CLIProxyPacer with the install's client key, for a step of the project the call comes from alone. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "summary": "Lay files in the project's file store",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "body": {},
+                  "session": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Session.ID_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directory": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "Outside a chat, the absolute path of the folder the command runs in: the service names that folder's project to CLIProxyPacer as where the call comes from, and passes this field on no further."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["body"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/pacer/inspect/tasks/{id}/hand-in": {
       "post": {
         "tags": ["experimental"],
@@ -37996,6 +38275,20 @@
           },
           "lines": {
             "type": "number"
+          },
+          "clip": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["video", "sound"]
+              },
+              "ms": {
+                "type": "number"
+              }
+            },
+            "required": ["kind", "ms"],
+            "additionalProperties": false
           }
         },
         "required": ["sha256", "mime"],

@@ -8,6 +8,7 @@ import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { MachinePlacePath } from "@opencode/core/machine/place-path"
 import { PacerBadges } from "@opencode/core/pacer/badges"
+import { PacerClips } from "@opencode/core/pacer/clips"
 import { PacerConnection } from "@opencode/core/pacer/connection"
 import { PacerFile } from "@opencode/core/pacer/file"
 import { PacerHeaders } from "@opencode/core/pacer/headers"
@@ -21,6 +22,8 @@ import { PacerTools } from "@opencode/core/pacer/tools"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionBlob } from "@opencode/core/session/blob"
+import type { Clip } from "@opencode/util/clip"
+import type { FileStore } from "@opencode/util/file-store"
 import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
 import type { RequestsQuery } from "@opencode/protocol/groups/pacer"
 import type { Pacer } from "@opencode/schema/pacer"
@@ -51,6 +54,7 @@ export const makePacer = Effect.gen(function* () {
   const models = yield* PacerModels.Service
   const inspect = yield* PacerInspect.Service
   const files = yield* PacerTools.Service
+  const clips = yield* PacerClips.Service
   const identity = yield* PacerIdentity.Service
   const badges = yield* PacerBadges.Service
   const reviews = yield* PacerReview.Service
@@ -162,6 +166,18 @@ export const makePacer = Effect.gen(function* () {
       if (from.refused) return relayed(from.refused)
       const body = write ? { method: write.method, body: sent(write) } : undefined
       return relayed(yield* send(withFields(path, query), body, from.headers))
+    })
+  /** A call for the review's videos and sound files of the project it comes from ({@link asking}). */
+  const forClips = (
+    from: From,
+    call: (project: string) => Effect.Effect<HttpServerResponse.HttpServerResponse, Clip.Refused>,
+  ) =>
+    Effect.gen(function* () {
+      const place = yield* asking(from)
+      if (place.refused) return relayed(place.unreached ? { ...place.refused, status: 503 } : place.refused)
+      const project = place.headers?.["X-Pacer-Project"]
+      if (project === undefined) return relayed(refusal(NO_CLIPS, 404))
+      return yield* call(project).pipe(Effect.catch((error) => Effect.succeed(relayed(clipRefused(error)))))
     })
   /** A review call with the chat as CPP names it ({@link identityChat}); its errors as the routes give them. */
   const reviewed = <A>(
@@ -324,6 +340,41 @@ export const makePacer = Effect.gen(function* () {
         )
       }),
     /**
+     * `pacer.inspect.clip*` and `fileStore`: what the CLI asks of CPP to hand in a video or a sound file, whose parts it
+     * makes on its own computer (`Clip`). Its bytes go from there to the file store's place; the ticket stays here.
+     */
+    clips: (query: From) =>
+      forClips(query, (project) =>
+        clips
+          .server(project)
+          .asked.pipe(Effect.map((asked) => (asked === undefined ? relayed(refusal(NO_CLIPS, 404)) : said(asked)))),
+      ),
+    // What CPP knows of a file by its checksum is the same whatever the project.
+    clip: (sha256: string) =>
+      clips.server("").known(sha256).pipe(
+        Effect.map((known) => said({ known })),
+        Effect.catch((error) => Effect.succeed(relayed(clipRefused(error)))),
+      ),
+    clipRegister: (sha256: string, payload: From & { readonly clip: unknown }) =>
+      forClips(payload, (project) =>
+        clips
+          .server(project)
+          // CPP checks it field by field.
+          .register(sha256, payload.clip as Clip.Registered)
+          .pipe(Effect.as(said({ registered: true }))),
+      ),
+    fileStore: (call: FileStore.Name, payload: From & { readonly body: unknown }) =>
+      forClips(payload, (project) =>
+        clips
+          .store(project)(call, payload.body)
+          .pipe(
+            Effect.map(said),
+            Effect.catch((message) =>
+              Effect.succeed(relayed(refusal({ type: "unreachable", message }, 502))),
+            ),
+          ),
+      ),
+    /**
      * `pacer.inspect.handIn`: CPP's hand-in of a program's finished items, with the headers of where it comes from. A
      * folder on a machine that can't be reached now is answered as unavailable, not refused: the call holds later.
      */
@@ -390,6 +441,7 @@ const ANOTHER_CHAT = {
   message:
     "This command names another chat than its own (OPENCODE_SESSION_ID). openforge goes by the chat that runs a command: leave that variable as it is.",
 }
+const NO_CLIPS = { type: "no_clips", message: "This project's reviews take no videos or sound files." }
 const NO_CHAT = {
   type: "no_chat",
   message:
@@ -413,6 +465,12 @@ function unopened(directory: string, why: string) {
 function refusal(error: { readonly type: string; readonly message: string }, status = 403): PacerInspect.Answer {
   return { status, contentType: "application/json", body: JSON.stringify({ error }) }
 }
+
+/** An answer of the service's own as JSON, kept nowhere: one of the file store's holds an address that is a secret. */
+const said = (body: unknown) => HttpServerResponse.jsonUnsafe(body, { headers: { "cache-control": "no-store" } })
+
+const clipRefused = (error: Clip.Refused) =>
+  refusal({ type: error.again ? "unreachable" : "invalid_request", message: error.message }, error.again ? 502 : 400)
 
 /** The answer when CPP did not take a file: its own status, a refused key's as 403, and 502 when it can't be reached. */
 function notUploaded(name: string, error: PacerHttp.Error) {

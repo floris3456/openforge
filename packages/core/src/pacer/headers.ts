@@ -120,9 +120,10 @@ export function install(id: string | undefined): Readonly<Record<string, string>
 
 /**
  * On a tool call: the client shows the pictures an answer's metadata names (`pictures: [{sha256, name}]`), as the task
- * tool's read of a review item gives them (workspace spec agent-notes, change of 2026-12-14).
+ * tool's read of a review item gives them (workspace spec agent-notes, change of 2026-12-14), and one marked `clip`, a
+ * video or a sound file, by its stills or its wave.
  */
-export const SHOWS = { "X-Pacer-Shows": "pictures" } as const
+export const SHOWS = { "X-Pacer-Shows": "pictures, clips" } as const
 
 /** The digest of the chat's .env values on a model request (`PacerEnv`), set as the request goes out. */
 export const ENV = "X-Pacer-Env"

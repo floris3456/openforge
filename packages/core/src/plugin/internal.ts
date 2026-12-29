@@ -72,6 +72,7 @@ import { SubagentCaps } from "../session/subagent-caps.js"
 import { Npm } from "@opencode/util/npm"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerHttp } from "../pacer/http.js"
+import { PacerClips } from "../pacer/clips.js"
 import { PacerInspect } from "../pacer/inspect.js"
 import { PacerModels } from "../pacer/models.js"
 import { PacerProject } from "../pacer/project.js"
@@ -228,6 +229,7 @@ const nodes = [
   Npm.node,
   PacerEndpoint.node,
   PacerHttp.node,
+  PacerClips.node,
   PacerInspect.node,
   PacerModels.node,
   PacerProject.node,

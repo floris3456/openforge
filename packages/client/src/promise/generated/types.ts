@@ -661,7 +661,14 @@ export type PacerReviewToJudge = {
 
 export type PacerReviewAnswer = "pass" | "deny" | "dismiss"
 
-export type PacerReviewFile = { sha256: string; mime: string; width?: number; height?: number; lines?: number }
+export type PacerReviewFile = {
+  sha256: string
+  mime: string
+  width?: number
+  height?: number
+  lines?: number
+  clip?: { kind: "video" | "sound"; ms: number }
+}
 
 export type PacerReviewNote = {
   id: string

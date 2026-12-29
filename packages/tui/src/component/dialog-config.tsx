@@ -9,6 +9,7 @@ import { usePacer } from "../context/pacer"
 import { useRichMedia } from "../config/flag"
 import { useThemes } from "../context/theme"
 import { DialogMuted, mutedSummary, type MutedModel } from "../pacer/muted"
+import { RESET_SOON_DAYS } from "../pacer/resets"
 import { AGENT_THEME, themeLabel } from "../theme/agent"
 import { useDialog, type DialogContext } from "../ui/dialog"
 import { DialogSelect, DialogSelectChoice } from "../ui/dialog-select"
@@ -635,13 +636,24 @@ export const settings: Setting[] = [
     labels: ["in every TUI", "only in this TUI"],
     keywords: ["cache miss", "notices", "dismiss", "every tui"],
   },
+  {
+    title: "Usage reset ends soon",
+    category: "CLIProxyPacer",
+    path: ["cliproxypacer", "resets", "soon_days"],
+    description: "How long before its end an unused usage reset stands out in the sidebar",
+    help: "The sidebar lists the usage resets your accounts have unused. One stands out when it ends within this time, or when it refills a week that is nearly used up.",
+    default: RESET_SOON_DAYS,
+    values: [1, 3, 7, 14, 30],
+    labels: ["1 day", "3 days", "7 days", "14 days", "30 days"],
+    keywords: ["usage", "reset", "quota", "limit", "refill", "expires"],
+  },
   // openforge (2026-11-21): muted models, a list that Enter opens in its own picker.
   {
     title: "Muted models",
     category: "CLIProxyPacer",
     path: ["cliproxypacer", "notices", "muted"],
     description: "Models of a provider whose cache misses show no card when the provider caused them",
-    help: "A muted model of a provider shows no cache notice for a loss the provider caused: nothing openforge sent changed, yet the provider didn't reuse its cache, or CLIProxyPacer couldn't tell why. A loss openforge, CLIProxyPacer or the chat caused (a changed prompt, another account or model) still shows a card, and the Requests tab still lists every request. Enter opens the list: the muted models first, then every model CLIProxyPacer serves, under its provider; Enter mutes or unmutes one. In a chat's Requests tab, \"mute model\" mutes the model of the request under the cursor.",
+    help: "A muted model of a provider shows no cache notice for a loss the provider caused: nothing openforge sent changed, yet the provider didn't reuse its cache, or CLIProxyPacer couldn't tell why. A loss openforge, CLIProxyPacer or the chat caused (a changed prompt, another account or model) still shows a card. Enter opens the list: the muted models first, then every model CLIProxyPacer serves, under its provider; Enter mutes or unmutes one. In an opened cache notice, \"mute model\" mutes its model.",
     default: [],
     format: (value) => mutedSummary(value as readonly MutedModel[]),
     keywords: ["cache miss", "notices", "mute", "provider", "model", "hide"],

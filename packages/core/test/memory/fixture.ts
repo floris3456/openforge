@@ -76,10 +76,10 @@ export const catalogOf = (
     readonly identities?: boolean
     readonly badges?: boolean
     readonly personReview?: boolean
+    readonly questions?: boolean
     readonly reviewRefs?: boolean
     readonly rules?: boolean
     readonly posts?: boolean
-    readonly questions?: boolean
     readonly datasets?: boolean
     readonly handIn?: boolean
     readonly keepGoing?: boolean
@@ -131,12 +131,12 @@ export const catalogOf = (
                   badges: options.badges ?? false,
                   personReview: options.personReview ?? false,
                   reviewRefs: options.reviewRefs ?? false,
+                  questions: options.questions ?? false,
                   news: false,
                   newsHeld: false,
                   newsSteps: false,
                   rules: options.rules ?? false,
                   posts: options.posts ?? false,
-                  questions: options.questions ?? false,
                   datasets: options.datasets ?? false,
                   handIn: options.handIn ?? false,
                   ...(options.keepGoing ? { keepGoing: true as const } : {}),

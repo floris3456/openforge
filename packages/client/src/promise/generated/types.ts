@@ -449,6 +449,8 @@ export type PacerState = "unset" | "unreachable" | "no-pacer" | "on"
 
 export type PacerWindowState = "current" | "estimated" | "partial" | "unknown" | "dormant" | "awaiting-confirmation"
 
+export type PacerUsageReset = { refills: Array<{ scope: string; seconds?: number }>; left: number; endsAt?: number }
+
 export type PacerModel = { id: string; providers: Array<string>; partial?: Array<string> }
 
 export type PacerPings = {
@@ -617,28 +619,11 @@ export type PacerFeatures = {
   identities: boolean
   badges: boolean
   review: boolean
-  questions: boolean
   reviewLinks: boolean
+  questions: boolean
 }
 
 export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; since: number; current: boolean }
-
-export type PacerQuestion = {
-  id: string
-  source: string
-  project: { id: string; name: string }
-  chat?: { id: string; title?: string }
-  at: number
-  read?: number
-  line: string
-  text: string
-  message?: string
-  options?: Array<string>
-  task?: { id: string; title: string }
-  step?: { id: string; title: string }
-  round?: number
-  item?: number
-}
 
 export type PacerQuestionsLeft = { open: number; unread: number; newest?: number; unknown: Array<string> }
 
@@ -671,6 +656,7 @@ export type PacerReviewWaiting = {
     newest?: number
     items: number
     waiting: number
+    questions?: number
     steps?: number
     step?: { id: string; title: string }
   }>
@@ -839,6 +825,19 @@ export type ContinuityWork = { sessionID?: SessionID; kind: "step" | "tool" | "m
 export type AutomationTarget =
   | { session: SessionID; subagent?: never; model?: never }
   | { subagent: AgentID; session?: never; model?: string }
+
+export type PacerQuestion = {
+  id: string
+  sessionID?: SessionID
+  title?: string
+  at: number
+  read?: number
+  line: string
+  text: string
+  messageID?: string
+  options?: Array<string>
+  review?: { task: string; title: string; step?: { id: string; title: string }; round?: number; item?: number }
+}
 
 export type SessionForkBoundary =
   | { type: "before"; messageID: SessionMessageID }
@@ -1686,8 +1685,6 @@ export type PacerIdentity = {
   madeAt: number
 }
 
-export type PacerQuestions = { open: number; unread: number; newest?: number; items: Array<PacerQuestion> }
-
 export type PacerReviewItem = {
   n: number
   place?: number
@@ -1880,6 +1877,8 @@ export type ContinuityPauseResult =
   | { paused: false; waiting: Array<ContinuityWork> }
 
 export type AutomationActionPrompt = { type: "prompt"; prompt: string; to: AutomationTarget }
+
+export type PacerQuestions = { open: number; unread: number; newest?: number; items: Array<PacerQuestion> }
 
 export type UsageLimitsBudget = {
   id: string
@@ -3379,6 +3378,7 @@ export type PacerAccount = {
   plan?: string
   planName?: string
   windows: Array<PacerWindow>
+  resets?: Array<PacerUsageReset>
 }
 
 export type PacerModelsUpdated = {
@@ -6726,17 +6726,17 @@ export type ExperimentalPacerChatIdentityInput = {
 
 export type ExperimentalPacerChatIdentityOutput = { data: PacerIdentityLinked }["data"]
 
-export type ExperimentalPacerQuestionsListInput = { readonly sessionID: string }
+export type ExperimentalPacerQuestionsInput = { readonly sessionID: string }
 
-export type ExperimentalPacerQuestionsListOutput = { data: PacerQuestions }["data"]
+export type ExperimentalPacerQuestionsOutput = { data: PacerQuestions }["data"]
 
-export type ExperimentalPacerQuestionsChangeInput = {
+export type ExperimentalPacerQuestionMarkInput = {
   readonly sessionID: string
   readonly ids: ReadonlyArray<string>
   readonly what: "read" | "dismissed" | "open" | "answered"
 }
 
-export type ExperimentalPacerQuestionsChangeOutput = { data: PacerQuestionsLeft }["data"]
+export type ExperimentalPacerQuestionMarkOutput = { data: PacerQuestionsLeft }["data"]
 
 export type ExperimentalPacerReviewKnownInput = { readonly sessionID: string; readonly ids: ReadonlyArray<string> }
 
@@ -6746,7 +6746,7 @@ export type ExperimentalPacerReviewRefsInput = { readonly sessionID: string; rea
 
 export type ExperimentalPacerReviewRefsOutput = { data: PacerReviewRefs }["data"]
 
-export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string }
+export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string; readonly chats?: "all" | undefined }
 
 export type ExperimentalPacerReviewWaitingOutput = { data: PacerReviewWaiting }["data"]
 

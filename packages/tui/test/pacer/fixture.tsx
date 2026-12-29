@@ -15,13 +15,12 @@ import type {
   PacerReview,
   PacerReviewKnown,
   PacerReviewRefs,
+  PacerQuestions,
   PacerReviewWaiting,
   PacerStatus,
   SessionMessageInfo,
 } from "@opencode/client"
-import { PacerWire } from "@opencode/core/pacer/wire"
 import type { Plugin } from "@opencode/plugin/tui"
-import { SessionID } from "@opencode/schema/session-id"
 import { TextAttributes } from "@opentui/core"
 import { ManualClock } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
@@ -137,28 +136,6 @@ export function request(index: number, extra: Partial<PacerRequest> = {}): Pacer
   }
 }
 
-/**
- * A call of CPP's web tools at `index` (one second older per index, as `request`), as the service shapes CPP's row of
- * it, `row` its number at CPP: kind 6, without a request ID (spec cliproxypacer-step-2, the decision of 2026-11-07).
- */
-export function webCall(index: number, row: number): PacerRequest {
-  const [cpp] = PacerWire.rows([
-    {
-      id: row,
-      at: NOW - index * 1000,
-      ext: "",
-      kind: 6,
-      provider: "exa",
-      alias: "web_search",
-      account: "exa-1",
-      status: 200,
-      cost_api: 5_000_000,
-      session_ext: "0b6d1c52-5e0a-4f8e-9a51-2c4b7f1d9e30",
-    },
-  ])
-  return PacerWire.request(cpp!, { sessionID: SessionID.make(CHAT) }, { offset: 0, now: NOW })
-}
-
 export function miss(index: number, extra: Partial<PacerRequest> = {}) {
   return request(index, {
     verdict: "miss",
@@ -253,11 +230,11 @@ export function pacerFake(input: { delay?: number } = {}) {
     delay: input.delay ?? 0,
     status: status("unset"),
     accounts: null as PacerAccounts | null,
+    /** The questions that wait for the person, while the features say CPP keeps them; null: they can't be read. */
+    questions: null as PacerQuestions | null,
     /** The providers serving each of CPP's models (spec cliproxypacer-usage-meters). */
     models: null as PacerModels | null,
     chats: {} as Record<string, PacerChat | null>,
-    /** Each chat's requests, newest first. */
-    requests: {} as Record<string, PacerRequest[]>,
     prompts: {} as Record<string, PacerPromptChange | null>,
     /** CLIProxyPacer's settings for all chats, as they apply at the key level (spec cliproxypacer-cold-ask, section 2). */
     settings: { compactColdFirst: false, compactBeforeCold: false } as PacerSettings,
@@ -268,8 +245,8 @@ export function pacerFake(input: { delay?: number } = {}) {
       identities: false,
       badges: false,
       review: false,
-      questions: false,
       reviewLinks: false,
+      questions: false,
     } as PacerFeatures,
     /**
      * Each chat's badge as the service knows it (workspace spec agent-badges, 3.3): `null` for a chat without an
@@ -302,12 +279,8 @@ export function pacerFake(input: { delay?: number } = {}) {
       /** Set, the round a verdict says it ended. */
       ended: undefined as number | undefined,
     },
-    /** Requests, prompts, settings and updates answer 503, as when the pacer is not on. */
+    /** Prompts, settings and updates answer 503, as when the pacer is not on. */
     unavailable: false,
-    /** Whether a list read takes `after` (task 2gxea2qs4gy6); an older service answers the first page. */
-    after: true,
-    /** CPP's number of a request, by its ID, where it isn't its place in the list: a long one is stored late. */
-    stored: {} as Record<string, number>,
     calls: [] as Call[],
     /** Calls to the pacer routes made after `since` (a `performance.now()`). */
     since: (since: number) => fake.calls.filter((call) => call.at >= since),
@@ -362,6 +335,8 @@ export function pacerFake(input: { delay?: number } = {}) {
       const linked = fake.link(call.body)
       return typeof linked === "string" ? refused(linked) : json({ data: linked })
     }
+    if (parts[0] === "chat" && parts[2] === "questions")
+      return fake.questions ? json({ data: fake.questions }) : refuse()
     if (parts[0] === "chat" && parts[2] === "review") {
       if (parts[3] === "known" && call.method === "POST") {
         const ids = (call.body as { ids: string[] }).ids
@@ -376,7 +351,10 @@ export function pacerFake(input: { delay?: number } = {}) {
         )
       }
       if (parts[3] === "waiting" && fake.review.waitingDown) return refuse()
-      if (parts[3] === "waiting") return json({ data: { items: fake.review.waiting[parts[1]!] ?? [] } })
+      if (parts[3] === "waiting") {
+        const by = call.query.chats ?? parts[1]!
+        return json({ data: { items: fake.review.waiting[by] ?? [] } })
+      }
       if (parts[3] === "task") {
         const task = decodeURIComponent(parts[4]!)
         if (call.method === "GET" && parts.length === 5) {
@@ -424,27 +402,6 @@ export function pacerFake(input: { delay?: number } = {}) {
       if (fake.unavailable) return refuse()
       if (call.method === "PATCH") fake.settings = { ...fake.settings, ...(call.body as Partial<PacerSettings>) }
       return json({ data: fake.settings })
-    }
-    if (parts[0] === "chat" && parts[2] === "requests") {
-      if (fake.unavailable) return refuse()
-      const all = fake.requests[parts[1]!] ?? []
-      const list = call.query.filter === "misses" ? all.filter((item) => item.miss) : all
-      const limit = Number(call.query.limit ?? 50)
-      // From the lowest number of the rows down to the one named, as the service asks CPP; newest first.
-      const from =
-        call.query.after === undefined || !fake.after ? -1 : all.findIndex((item) => item.id === call.query.after)
-      if (from >= 0) {
-        const places = new Map(all.map((item, index) => [item.id, fake.stored[item.id] ?? all.length - index]))
-        const least = Math.min(...all.slice(0, from + 1).map((item) => places.get(item.id)!))
-        const since = list.filter((item) => places.get(item.id)! >= least)
-        const items = since.slice(0, limit)
-        const cursor = since.length > limit ? items.at(-1)?.id : undefined
-        return json({ data: { items, ...(cursor ? { cursor } : {}), after: call.query.after, asOf: NOW } })
-      }
-      const start = call.query.cursor === undefined ? 0 : list.findIndex((item) => item.id === call.query.cursor) + 1
-      const items = list.slice(start, start + limit)
-      const cursor = start + limit < list.length ? items.at(-1)?.id : undefined
-      return json({ data: { items, ...(cursor ? { cursor } : {}), asOf: NOW } })
     }
     if (parts[0] === "prompt") {
       if (fake.unavailable) return refuse()

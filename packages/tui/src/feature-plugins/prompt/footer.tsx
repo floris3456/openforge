@@ -145,7 +145,6 @@ export function PromptFooter(props: {
               <Show when={props.showDetails && layout().cache && cache()}>
                 {(item) => (
                   <PacerCacheItem
-                    sessionID={props.sessionID}
                     item={item()}
                     separated={Boolean(live().length > 0 || goal() || layout().usage.length > 0)}
                   />

@@ -52,13 +52,13 @@ const serve = (answer: (seen: Seen) => Response) =>
 
 const it = testEffect(Layer.empty)
 
-const setup = Effect.fnUntraced(function* (origin: string, offered: boolean, refs = false) {
+const setup = Effect.fnUntraced(function* (origin: string, offered: boolean, refs = false, questions = false) {
   const current = PacerEndpoint.resolve({ baseURL: `${origin}/v1`, apiKey: "review-test-key" }, undefined)
   const endpoints = Layer.succeed(
     PacerEndpoint.Service,
     PacerEndpoint.Service.of({ get: () => Effect.succeed(current), changes: () => Stream.make(current) }),
   )
-  const catalog = catalogOf(true, { personReview: offered, reviewRefs: refs })
+  const catalog = catalogOf(true, { personReview: offered, reviewRefs: refs, questions })
   const models = Layer.succeed(
     PacerModels.Service,
     PacerModels.Service.of({
@@ -655,7 +655,7 @@ describe("PacerReview", () => {
               newest: 9_000,
               by: null,
               items: 4,
-              kinds: { picture: 4, decision: 0, text: 0 },
+              kinds: { picture: 1, decision: 3, text: 0 },
               first: null,
               notes: 0,
               marked: 0,
@@ -671,7 +671,24 @@ describe("PacerReview", () => {
       expect(waiting.items).toHaveLength(1)
       expect(waiting.items[0]?.task).toEqual({ id: TASK, title: "Draw", parent: { id: "t0", title: "Badges" } })
       expect(waiting.items[0]?.waiting).toBe(2)
+      expect(waiting.items[0]?.questions).toBe(3)
       expect(waiting.items[0]!.newest! - waiting.items[0]!.since).toBe(4_000)
+    }),
+  )
+
+  it.live("lists what waits by the whole project, with the questions he hasn't answered, where CPP keeps those", () =>
+    Effect.gen(function* () {
+      const entry = { task: { id: TASK, title: "Draw" }, round: 1, since: 5_000, items: 3, waiting: 1 }
+      const cpp = yield* serve(() =>
+        Response.json({ items: [{ ...entry, kinds: { picture: 1, decision: 2, text: 0 }, questions: 0 }] }),
+      )
+      const review = yield* setup(cpp.origin, true, false, true)
+      expect((yield* review.waiting(chat, true)).items[0]?.questions).toBe(0)
+      yield* review.waiting(chat)
+      // One that keeps none is asked for the chat's own, as before.
+      yield* (yield* setup(cpp.origin, true)).waiting(chat, true)
+      const path = "/pacer/v1/memory/proj_1/review/waiting?include=unattached"
+      expect(cpp.seen.map((seen) => seen.path)).toEqual([`${path}&chats=all`, path, path])
     }),
   )
 
@@ -811,7 +828,12 @@ describe("PacerReview", () => {
 })
 
 test("a video's and a sound's item say their length, a note on one its moment, and its spot is on no other frame", () => {
-  const file = (clip: { kind: string; ms: number }, size: { width?: number; height?: number } = {}) => ({ sha256: SHA, mime: "video/mp4", ...size, clip })
+  const file = (clip: { kind: string; ms: number }, size: { width?: number; height?: number } = {}) => ({
+    sha256: SHA,
+    mime: "video/mp4",
+    ...size,
+    clip,
+  })
   const read = PacerReview.reviewOf({
     task: { id: TASK, title: "Clips", state: "review" },
     project: { id: "proj_1", name: "One" },

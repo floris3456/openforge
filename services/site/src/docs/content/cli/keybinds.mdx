@@ -81,24 +81,24 @@ Unknown command IDs are ignored.
 
 ## Application
 
-| ID                         | Default                   | Description                         |
-| -------------------------- | ------------------------- | ----------------------------------- |
-| `leader`                   | `ctrl+x`                  | Leader key for keybind combinations |
-| `app.exit`                 | `ctrl+c,ctrl+d,<leader>q` | Exit the application                |
-| `app.debug`                | `none`                    | Toggle debug panel                  |
-| `app.console`              | `none`                    | Toggle console                      |
-| `app.scrap`                | `none`                    | Open scrap screen                   |
-| `app.toggle.animations`    | `none`                    | Toggle animations                   |
-| `app.toggle.file_context`  | `none`                    | Toggle file context                 |
-| `app.toggle.diffwrap`      | `none`                    | Toggle diff wrapping                |
-| `app.toggle.paste_summary` | `none`                    | Toggle paste summary                |
+| ID                         | Default                       | Description                         |
+| -------------------------- | ----------------------------- | ----------------------------------- |
+| `leader`                   | `ctrl+x`                      | Leader key for keybind combinations |
+| `app.exit`                 | `ctrl+c,ctrl+d,<leader>q`     | Exit the application                |
+| `app.debug`                | `none`                        | Toggle debug panel                  |
+| `app.console`              | `none`                        | Toggle console                      |
+| `app.scrap`                | `none`                        | Open scrap screen                   |
+| `app.toggle.animations`    | `none`                        | Toggle animations                   |
+| `app.toggle.file_context`  | `none`                        | Toggle file context                 |
+| `app.toggle.diffwrap`      | `none`                        | Toggle diff wrapping                |
+| `app.toggle.paste_summary` | `none`                        | Toggle paste summary                |
 | `command.palette.show`     | `ctrl+p,ctrl+shift+p,super+k` | List available commands             |
-| `help.show`                | `none`                    | Open help dialog                    |
-| `docs.open`                | `none`                    | Open documentation                  |
-| `opencode.settings`        | `none`                    | Open settings                       |
-| `server.pair`              | `none`                    | Pair device                         |
-| `service.restart`          | `none`                    | Restart service                     |
-| `location.reload`          | `none`                    | Reload configuration                |
+| `help.show`                | `none`                        | Open help dialog                    |
+| `docs.open`                | `none`                        | Open documentation                  |
+| `opencode.settings`        | `none`                        | Open settings                       |
+| `server.pair`              | `none`                        | Pair device                         |
+| `service.restart`          | `none`                        | Restart service                     |
+| `location.reload`          | `none`                        | Reload configuration                |
 
 ## Mini
 
@@ -346,6 +346,9 @@ Drag the sidebar's left edge to change its width, or press `<leader>shift+b` and
 | `composer.subagent.down`      | `down`   | Next subagent        |
 | `composer.subagent.select`    | `return` | Navigate to subagent |
 | `composer.subagent.interrupt` | `ctrl+d` | Interrupt subagent   |
+| `composer.reply.up`           | `up`     | Previous reply       |
+| `composer.reply.down`         | `down`   | Next reply           |
+| `composer.reply.select`       | `return` | Go to the reply      |
 | `composer.shell.up`           | `up`     | Previous shell       |
 | `composer.shell.down`         | `down`   | Next shell           |
 | `composer.shell.select`       | `return` | View shell output    |
@@ -353,28 +356,28 @@ Drag the sidebar's left edge to change its width, or press `<leader>shift+b` and
 | `composer.terminal.up`        | `up,k`   | Previous terminal    |
 | `composer.terminal.down`      | `down,j` | Next terminal        |
 | `composer.terminal.select`    | `return` | Select terminal      |
+| `composer.review.up`          | `up`     | Previous review      |
+| `composer.review.down`        | `down`   | Next review          |
+| `composer.review.select`      | `return` | Open the review      |
 
+Press **↓** in an empty prompt to open the [toolbar](/cli/tui#toolbar) and **←/→** to change tabs.
 Select a running command in the **Shell** tab and press **Enter**, or click it, to view captured stdout and stderr.
 Use **↑/↓**, **Page Up/Down**, or **Home** to scroll, **End** to follow new output, and **Esc** to return without stopping the command.
 The viewer shows recent output and stays open after exit; output redirected to a file is not included.
 
 ## CLIProxyPacer
 
-| ID                                 | Default                  | Description                                   |
-| ---------------------------------- | ------------------------ | --------------------------------------------- |
-| `composer.request.up`              | `up`                     | Previous request                              |
-| `composer.request.down`            | `down`                   | Next request                                  |
-| `composer.request.select`          | `return`                 | Go to where the request ended                 |
-| `composer.request.detail`          | `ctrl+return,alt+return` | Show what changed in the request's prompt     |
-| `composer.request.mute`            | `m`                      | Mute or unmute the request's model            |
-| `pacer.warming.toggle`             | `<leader>k`              | Switch cache warming for this chat            |
-| `pacer.compact_before_cold.toggle` | `<leader>j`              | Switch compact before cold for this chat      |
-| `pacer.compact_cold_first.toggle`  | `<leader>f`              | Switch compact cold chats first for this chat |
-| `pacer.notice.open`                | `<leader>o`              | Open the newest cache notice                  |
-| `pacer.notices.dismiss`            | `none`                   | Dismiss cache notices                         |
+| ID                                 | Default           | Description                                   |
+| ---------------------------------- | ----------------- | --------------------------------------------- |
+| `pacer.warming.toggle`             | `<leader>k`       | Switch cache warming for this chat            |
+| `pacer.compact_before_cold.toggle` | `<leader>j`       | Switch compact before cold for this chat      |
+| `pacer.compact_cold_first.toggle`  | `<leader>f`       | Switch compact cold chats first for this chat |
+| `pacer.notice.open`                | `<leader>o`       | Open the newest cache notice                  |
+| `pacer.notice.mute`                | `m`               | Mute or unmute the opened notice's model      |
+| `pacer.review.open`                | `<leader>shift+r` | Open this chat's newest review                |
+| `pacer.notices.dismiss`            | `none`            | Dismiss cache notices                         |
 
-The request keys work in the composer's **Requests** tab, which a chat that used CLIProxyPacer has. The three switches, and their entries in the command palette, exist only while the chat's model is served through CLIProxyPacer.
-In the **Requests** tab, **Ctrl+A** shows only cache misses, **Page Up/Down** move a page, and **Esc** returns from what changed to the list.
+The three switches, and their entries in the command palette, exist only while the chat's model is served through CLIProxyPacer.
 `<leader>o` works while a [cache notice](/cli/cliproxypacer#cache-notices) shows and no dialog is open. **Dismiss cache notices** is in the command palette while one shows; bind `pacer.notices.dismiss` to give it a key.
 
 ## Dialogs and autocomplete

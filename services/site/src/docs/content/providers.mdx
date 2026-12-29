@@ -199,8 +199,7 @@ openforge writes the summary itself in these cases, and the divider says why whe
   set for your key or the server. Who writes still follows **Summaries written by**: switching it to openforge later
   reaches those chats too. A chat set to openforge on CLIProxyPacer's own page gets openforge's summaries as well.
 - [Background compaction](/compaction#background-compaction) isn't used when CLIProxyPacer writes.
-- A summary is a request of the chat at CLIProxyPacer, with its cost: a `compaction` row of its
-  [**Requests** tab](/cli/cliproxypacer#requests-tab).
+- A summary is a request of the chat at CLIProxyPacer, with its cost.
 
 ### Web tools
 
@@ -222,8 +221,7 @@ subagents.
 - A research or a crawl can take longer than one call's 50 seconds. The call then says that its job still runs, and the
   model calls the tool again with the job's ID. A finished job's answer stays at CLIProxyPacer for 48 hours.
 - A call CLIProxyPacer can't serve, or whose arguments it refuses, is a failed tool call, and the model reads why.
-- Each call is a request of the chat at CLIProxyPacer, with its cost, and a `search` row of its
-  [**Requests** tab](/cli/cliproxypacer#requests-tab).
+- Each call is a request of the chat at CLIProxyPacer, with its cost.
 
 To turn them off, deny their permissions, for every agent or for one (see [Permissions](/permissions)). Denying
 `websearch` removes `web_search` and `web_research`, and the built-in web search with them; denying `webfetch` removes
@@ -244,8 +242,7 @@ built-in web search only.
 
 Pointed at a proxy without the pacer, such as a plain CLIProxyAPI, the provider still lists that proxy's models and
 chats normally, and openforge writes their summaries. The extras have nothing to show: the toolbar shows no cache timer,
-the sidebar's Usage section says "no pacer", the **Requests** tab says the proxy keeps no request records, and no
-cache notice or Settings section shows. Models get the limits the proxy's list gives, if any, and no price.
+the sidebar's Usage section says "no pacer", and no cache notice or Settings section shows. Models get the limits the proxy's list gives, if any, and no price.
 
 ### What openforge does on CLIProxyPacer's answers
 
@@ -258,7 +255,7 @@ cache notice or Settings section shows. Models get the limits the proxy's list g
 | no answer: a refused connection, a `502` or `504`, or a `503` that says CLIProxyPacer is down | Keeps trying, every 10 seconds or after CLIProxyPacer's `Retry-After`, for up to 30 minutes from the first failure, also across a restart of the service. Then the error shows. |
 
 openforge's own keep-alive ([Warming](/warming)) skips chats on CLIProxyPacer, which pings them itself. What the
-toolbar, sidebar, **Requests** tab, cache notices and Settings show is on
+toolbar, sidebar, cache notices and Settings show is on
 [CLIProxyPacer in the TUI](/cli/cliproxypacer).
 ## Claude Agent
 

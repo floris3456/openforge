@@ -844,13 +844,14 @@ const ReviewEndpoints = [
   ),
   HttpApiEndpoint.get("pacer.review.waiting", "/api/experimental/pacer/chat/:sessionID/review/waiting", {
     params: ChatParams,
+    query: Schema.Struct({ chats: Schema.optional(Schema.Literal("all")) }),
     success: Schema.Struct({ data: Pacer.ReviewWaiting }),
     error: reviewErrors,
   }).annotateMerge(
     review(
       "waiting",
       "List the reviews waiting for the person by a chat",
-      "The tasks and steps with items waiting for the person's review that the chat or a chat under it made or handed in, the one waiting longest first.",
+      "The tasks and steps with items waiting for the person's review that the chat or a chat under it made or handed in, the one waiting longest first; with `chats=all` those of every chat of its project, where CLIProxyPacer can say (`memory.questions`).",
     ),
   ),
   HttpApiEndpoint.get("pacer.review.get", "/api/experimental/pacer/chat/:sessionID/review/task/:task", {
@@ -933,25 +934,25 @@ const ReviewEndpoints = [
 
 /** The project's open questions, for the chat's screen; read from and written to CLIProxyPacer as the review is. */
 const QuestionEndpoints = [
-  HttpApiEndpoint.get("pacer.questions.list", "/api/experimental/pacer/chat/:sessionID/questions", {
+  HttpApiEndpoint.get("pacer.questions", "/api/experimental/pacer/chat/:sessionID/questions", {
     params: ChatParams,
     success: Schema.Struct({ data: Pacer.Questions }),
     error: reviewErrors,
   }).annotateMerge(
     annotations(
-      "questions.list",
+      "questions",
       "List the questions waiting for the person",
-      "The questions of the chat's project that the person has neither answered nor dismissed, the newest first: those its chats' replies ask and those of its reviews. The workspace's `docs/specs/questions.md`. Unavailable while CLIProxyPacer's capabilities don't say `memory.questions`; `pacer.questions.updated` says when to read again. An answer is a prompt to the chat that asked, with `openforge_answers` in its metadata.",
+      "The questions the main chats of the chat's project asked the person that he has neither answered nor dismissed, the newest first: those of labelled replies and those in reviews, each with where it is asked. The workspace's `docs/specs/questions.md`. Unavailable while CLIProxyPacer's capabilities don't say `memory.questions`; `pacer.questions.updated` says when to read again. An answer is a prompt to the chat that asked, with `openforge_answers` in its metadata.",
     ),
   ),
-  HttpApiEndpoint.post("pacer.questions.change", "/api/experimental/pacer/chat/:sessionID/questions", {
+  HttpApiEndpoint.post("pacer.question.mark", "/api/experimental/pacer/chat/:sessionID/questions", {
     params: ChatParams,
     payload: Pacer.QuestionsChange,
     success: Schema.Struct({ data: Pacer.QuestionsLeft }),
     error: reviewErrors,
   }).annotateMerge(
     annotations(
-      "questions.change",
+      "question.mark",
       "Mark questions as read, dismissed, answered or open",
       "What the person did with questions of the chat's project, for every client; answers how many are left.",
     ),
@@ -1067,7 +1068,7 @@ export const PacerEndpoints = [
     annotations(
       "features",
       "Get what CLIProxyPacer offers the TUI's commands",
-      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`. Never waits on CPP.",
+      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review; `questions`, whether it keeps which questions wait for the person. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`. Never waits on CPP.",
     ),
   ),
   HttpApiEndpoint.post("pacer.badges", "/api/experimental/pacer/badges", {

@@ -107,7 +107,7 @@ export const make = Effect.gen(function* () {
       provider: request.provider,
       verdict: request.verdict === "partial" ? "partial" : "miss",
       ...(request.rewritten !== undefined ? { tokens: request.rewritten } : {}),
-      cause: Pacer.causeWords(request).full,
+      cause: Pacer.causeWords(request),
       ...(causeCode ? { causeCode } : {}),
       ...(request.missCost !== undefined ? { missCost: request.missCost } : {}),
       at: request.at,

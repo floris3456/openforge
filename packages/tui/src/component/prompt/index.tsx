@@ -115,6 +115,8 @@ export type PromptProps = {
   visible?: boolean
   disabled?: boolean
   muted?: boolean
+  /** openforge: its rows, each time they change; none while it is hidden. */
+  onHeight?: (rows: number) => void
   onSubmit?: () => void
   onEmptySubmit?: () => boolean | Promise<boolean>
   ref?: (ref: PromptRef | undefined) => void
@@ -1995,7 +1997,14 @@ export function Prompt(props: PromptProps) {
 
   return (
     <>
-      <box ref={(r: BoxRenderable) => (anchor = r)} visible={props.visible !== false} width="100%">
+      <box
+        ref={(r: BoxRenderable) => (anchor = r)}
+        visible={props.visible !== false}
+        width="100%"
+        onSizeChange={function (this: BoxRenderable) {
+          props.onHeight?.(this.height)
+        }}
+      >
         <ReachNotice folder={remote()} reach={reached.reach()} trying={reached.trying()} />
         <box
           width="100%"

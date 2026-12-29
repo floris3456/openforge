@@ -22,7 +22,7 @@ const KEY = ["questions", "test", "key"].join("-")
 
 const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean }) {
   const seen: Seen[] = []
-  const state = { text: "" }
+  const state = { own: "", reply: ["Well."] }
   const cpp = yield* Effect.acquireRelease(
     Effect.sync(() =>
       Bun.serve({
@@ -37,34 +37,36 @@ const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean 
               open: 2,
               unread: 1,
               newest: 5_000,
-              text: url.searchParams.has("chat") ? state.text : undefined,
-              items: [
-                {
-                  id: "a.1",
-                  source: "reply",
-                  project: { id: "p", name: "Shop" },
-                  chat: { id: "ses_other", session: "3f", title: "Floors" },
-                  at: 5_000,
-                  read: null,
-                  line: "Which wood?",
-                  text: "Which wood?\n\nOak or ash.",
-                  message: null,
-                },
-                {
-                  id: "t.1.2",
-                  source: "review",
-                  project: { id: "p", name: "Shop" },
-                  at: 4_000,
-                  read: 4_500,
-                  line: "Keep it?",
-                  text: "Keep it?",
-                  options: ["Yes", "No"],
-                  task: { id: "7rm9fa7ctm35", title: "Clips" },
-                  step: null,
-                  round: 1,
-                  item: 2,
-                },
-              ],
+              ...(url.searchParams.has("chat") ? { text: state.own } : {}),
+              items: url.searchParams.has("chat")
+                ? []
+                : [
+                    {
+                      id: "a.1",
+                      source: "reply",
+                      project: { id: "p", name: "Shop" },
+                      chat: { id: "ses_other", session: "3f", title: "Floors" },
+                      at: 5_000,
+                      read: null,
+                      line: "Which wood?",
+                      text: "Which wood?\n\nOak or ash.",
+                      message: null,
+                    },
+                    {
+                      id: "t.1.2",
+                      source: "review",
+                      project: { id: "p", name: "Shop" },
+                      at: 4_000,
+                      read: 4_500,
+                      line: "Keep it?",
+                      text: "Keep it?",
+                      options: ["Yes", "No"],
+                      task: { id: "7rm9fa7ctm35", title: "Clips" },
+                      step: null,
+                      round: 1,
+                      item: 2,
+                    },
+                  ],
             })
           if (url.pathname.endsWith("/questions"))
             return Response.json({ open: 1, unread: 0, newest: null, unknown: ["gone"] })
@@ -72,9 +74,12 @@ const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean 
             return Response.json({ error: { type: "not_found" } }, { status: 404 })
           const chunk = (delta: object, finish: string | null = null) =>
             `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "chat", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
-          return new Response(`${chunk({ role: "assistant", content: "Well." })}${chunk({}, "stop")}data: [DONE]\n\n`, {
-            headers: { "content-type": "text/event-stream" },
-          })
+          return new Response(
+            `${state.reply.map((content) => chunk({ role: "assistant", content })).join("")}${chunk({}, "stop")}data: [DONE]\n\n`,
+            {
+              headers: { "content-type": "text/event-stream" },
+            },
+          )
         },
       }),
     ),
@@ -165,7 +170,28 @@ const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean 
           ? [message.content]
           : message.content.map((part: { text: string }) => part.text),
     )
-  return { seen, state, session, send, say, steps, texts }
+  /** What each reply says as a client reads it. */
+  const replies = Effect.map(send("GET", `/api/session/${session}/message?limit=100&order=asc`), ({ body }) =>
+    body.data.flatMap((message: { type: string; content?: { type: string; text: string }[] }) =>
+      message.type === "assistant"
+        ? [(message.content ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")]
+        : [],
+    ),
+  )
+  /** The events a client is sent, as they come. */
+  const follow = Effect.gen(function* () {
+    const events: string[] = []
+    const feed = (yield* Effect.promise(() =>
+      handler(new Request("http://opencode.local/api/event")),
+    )).body!.getReader()
+    void (async () => {
+      const decoder = new TextDecoder()
+      for (let next = await feed.read(); !next.done; next = await feed.read()) events.push(decoder.decode(next.value))
+    })().catch(() => undefined)
+    yield* Effect.addFinalizer(() => Effect.promise(() => feed.cancel()))
+    return events
+  })
+  return { seen, state, session, send, say, steps, texts, replies, follow }
 })
 
 it.live(
@@ -194,25 +220,59 @@ it.live(
   60_000,
 )
 
+const LIST = "Your questions still open to the person.\n1. 29 Dec 14:05 UTC: Which wood?"
+
 it.live(
   "a turn starts with the chat's open questions, told again only once they changed",
   () =>
     Effect.gen(function* () {
       const test = yield* setup({ offered: true })
-      const list = "Your questions the person hasn't answered or dismissed yet.\n- 29 Dec 14:05: Which wood?"
+      const listed = () => test.texts(test.steps().at(-1)).filter((text) => text.includes("Your questions"))
       yield* test.say("one")
-      expect(test.texts(test.steps().at(-1)).join("\n")).not.toContain("Your questions")
-      test.state.text = list
-      yield* test.say("two", { question: "b.2", line: "Which doors?" })
-      expect(test.texts(test.steps().at(-1)).filter((text) => text.includes(list))).toHaveLength(1)
+      expect(listed()).toEqual([])
+      test.state.own = LIST
+      yield* test.say("two", { question: "b.2", line: "Which roof?" })
+      expect(listed()).toHaveLength(1)
+      expect(listed()[0]).toContain(LIST)
       const read = test.seen.findLast((one) => one.method === "GET" && one.path.includes("/questions?chat="))!
       expect(read.path).toContain(`chat=${test.session}`)
       expect([read.headers.get("x-pacer-sender"), read.headers.get("x-pacer-answers")]).toEqual(["person", "b.2"])
       yield* test.say("three")
-      expect(test.texts(test.steps().at(-1)).filter((text) => text.includes(list))).toHaveLength(1)
-      test.state.text = `${list}\n- 28 Dec 09:12: Which doors?`
+      expect(listed()).toHaveLength(1)
+      test.state.own = `${LIST}\n2. 29 Dec 15:05 UTC: Which doors?`
       yield* test.say("four")
-      expect(test.texts(test.steps().at(-1)).filter((text) => text.includes("Your questions"))).toHaveLength(2)
+      expect(listed()).toHaveLength(2)
+    }),
+  60_000,
+)
+
+it.live(
+  "the agent's line that a question is answered closes it, and reaches no client, not even in part",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup({ offered: true })
+      const events = yield* test.follow
+      // In a chat that was given no list it is ordinary text.
+      test.state.reply = ["Fine.\n[answered: 1]"]
+      yield* test.say("one")
+      expect(yield* test.replies).toEqual(["Fine.\n[answered: 1]"])
+
+      test.state.own = LIST
+      const from = events.length
+      test.state.reply = ["Oak it is.\n", "[ans", "wered: 1", "]\n", "The `[answered: 2]` line stays here."]
+      yield* test.say("Take oak, by the way.")
+      expect((yield* test.replies).at(-1)).toBe("Oak it is.\nThe `[answered: 2]` line stays here.")
+      const closed = () =>
+        test.seen.filter((one) => one.method === "POST" && one.path.endsWith("/questions")).map((one) => one.body)
+      expect(closed()).toEqual([{ chat: test.session, numbers: [1], what: "answered" }])
+      expect(events.slice(from).join("")).toContain("Oak it is.")
+      expect(events.slice(from).join("")).not.toMatch(/\[ans[^w]|\[answered: 1/)
+
+      // At a reply's end, two at once.
+      test.state.reply = ["Both, then.\n\n", "[answered: 1, 2]"]
+      yield* test.say("And the green doors.")
+      expect((yield* test.replies).at(-1)).toBe("Both, then.")
+      expect(closed().at(-1)).toEqual({ chat: test.session, numbers: [1, 2], what: "answered" })
     }),
   60_000,
 )
@@ -231,8 +291,12 @@ it.live(
             open: 2,
             unread: 1,
             items: [
-              { id: "a.1", source: "reply", chat: { id: "ses_other", title: "Floors" }, line: "Which wood?" },
-              { id: "t.1.2", source: "review", options: ["Yes", "No"], task: { title: "Clips" }, round: 1, item: 2 },
+              { id: "a.1", sessionID: "ses_other", title: "Floors", line: "Which wood?" },
+              {
+                id: "t.1.2",
+                options: ["Yes", "No"],
+                review: { task: "7rm9fa7ctm35", title: "Clips", round: 1, item: 2 },
+              },
             ],
           },
         },

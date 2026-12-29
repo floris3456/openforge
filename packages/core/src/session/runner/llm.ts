@@ -715,6 +715,7 @@ const layer = Layer.effect(
             thinksUnseen: late ?? loaded.model.ref.variant !== undefined,
             ...(late === undefined ? {} : { lateThinking: late }),
             sawThinking: (tokens, came) => routes.learn(loaded.model.ref, tokens, came),
+            answered: yield* questions.listed(loaded.session),
             ...(stepLimitReached ? { lastStep: true } : {}),
             retryAttempt,
             retry: (cause, error, proposed) =>

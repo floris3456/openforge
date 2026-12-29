@@ -16,6 +16,7 @@ import { SessionError } from "@opencode/schema/session-error"
 import { Money } from "@opencode/schema/money"
 import { contentFilterError } from "../to-session-error.js"
 import type { Tool } from "../../tool.js"
+import { AnsweredLine } from "./answered-line.js"
 import { LiveText } from "./live-text.js"
 import { LiveToolMetadata } from "./live-tool-metadata.js"
 import { HOSTED_JSON_RESULT_KEY } from "./to-llm-message.js"
@@ -42,6 +43,8 @@ type Input = {
   readonly lateThinking?: boolean
   /** Told how the step's first reasoning came, if any did, and the reasoning tokens its usage counted. */
   readonly sawThinking?: (tokens: number, came: SessionThinkingRoute.Came | undefined) => Effect.Effect<void>
+  /** Told the numbers of the open questions the reply calls answered (`AnsweredLine`); without it nothing is taken out. */
+  readonly answered?: (numbers: ReadonlySet<number>) => Effect.Effect<void>
   /** Continues a step whose reply streamed in an earlier process: its unsettled tool calls and the provider's finish. */
   readonly resume?: {
     readonly tools: ReadonlyArray<{
@@ -370,6 +373,16 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     clear: () => LiveText.clear(assistantMessageID),
   })
   const reasoning = contentFragments("reasoning", SessionEvent.Reasoning)
+  /** The lines taken out of each text under way, and that text without them. */
+  const answers = new Map<string, { readonly lines: ReturnType<typeof AnsweredLine.make>; kept: string }>()
+  const withoutAnswers = (id: string, piece: string) => {
+    if (input.answered === undefined) return piece
+    const open = answers.get(id) ?? { lines: AnsweredLine.make(), kept: "" }
+    answers.set(id, open)
+    const kept = open.lines.add(piece)
+    open.kept += kept
+    return kept
+  }
   const toolInput = fragments("tool input", (id, value) =>
     Effect.gen(function* () {
       const tool = tools.get(id)
@@ -393,6 +406,13 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   })
 
   const flushFragments = Effect.fnUntraced(function* () {
+    // A text the stream left open: what was held back of it, and what it named.
+    for (const [id, open] of Array.from(answers)) {
+      answers.delete(id)
+      if (text.has(id)) yield* text.append(id, open.lines.end())
+      const numbers = open.lines.numbers()
+      if (input.answered && numbers.size > 0) yield* input.answered(numbers)
+    }
     yield* text.flush()
     yield* reasoning.flush()
     yield* toolInput.flush()
@@ -575,13 +595,25 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
         return
       case "text-delta":
         if (event.text.trim() !== "") hasText = true
-        yield* text.append(event.id, event.text, native(event.native))
+        yield* text.append(event.id, withoutAnswers(event.id, event.text), native(event.native))
         return
-      case "text-end":
+      case "text-end": {
         if (event.text !== undefined && event.text.trim() !== "") hasText = true
-        yield* text.end(event.id, native(event.native), event.text)
+        const open = answers.get(event.id)
+        answers.delete(event.id)
+        if (input.answered === undefined || (open === undefined && event.text === undefined)) {
+          yield* text.end(event.id, native(event.native), event.text)
+          yield* partEnd()
+          return
+        }
+        const whole = event.text === undefined ? undefined : AnsweredLine.strip(event.text)
+        const streamed = open && open.kept + open.lines.end()
+        const numbers = whole?.numbers ?? open!.lines.numbers()
+        yield* text.end(event.id, native(event.native), whole?.text ?? (numbers.size > 0 ? streamed!.trim() : streamed))
         yield* partEnd()
+        if (numbers.size > 0) yield* input.answered(numbers)
         return
+      }
       case "reasoning-start":
         outputStarted = true
         const startedReasoningOrdinal = yield* reasoning.start(event.id, native(event.native))

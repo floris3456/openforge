@@ -3,7 +3,7 @@ export * as PacerQuestions from "./questions.js"
 import { Context, Effect, Layer, Schema } from "effect"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
 import { Pacer } from "@opencode/schema/pacer"
-import type { SessionID } from "@opencode/schema/session-id"
+import { SessionID } from "@opencode/schema/session-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { PacerHeaders } from "./headers.js"
 import { PacerHttp } from "./http.js"
@@ -37,12 +37,12 @@ export interface Interface {
     chat: PacerIdentity.Chat,
     change: Pacer.QuestionsChange,
   ) => Effect.Effect<Pacer.QuestionsLeft, PacerReview.Error>
-  /** The questions the chat itself asked, in CPP's words for its agent; empty for none. */
+  /** The open questions the chat itself asked, in CPP's words for its agent; empty for none. */
   readonly own: (turn: Turn) => Effect.Effect<string, PacerHttp.Error>
-  /** A message of the person's was taken that answers `question`. */
+  /** Questions are answered: one in place by the person, or some of the chat's own by its agent's word. */
   readonly answered: (
     chat: Pick<Turn, "project" | "headers" | "sessionID">,
-    question: string,
+    which: { readonly ids: ReadonlyArray<string> } | { readonly numbers: ReadonlyArray<number> },
   ) => Effect.Effect<void, PacerHttp.Error>
 }
 
@@ -59,8 +59,6 @@ const Wire = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({
       id: Schema.String,
-      source: Schema.String,
-      project: Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.NullOr(Schema.String)) }),
       chat: Schema.optional(
         Schema.NullOr(
           Schema.Struct({
@@ -106,8 +104,8 @@ export const layer = Layer.effect(
         agent: chat.agent,
       })
     const left = (body: typeof Changed.Type | typeof Wire.Type, skew: number) => ({
-      open: body.open,
-      unread: body.unread,
+      open: Math.max(0, Math.floor(body.open)),
+      unread: Math.max(0, Math.floor(body.unread)),
       ...(body.newest == null ? {} : { newest: body.newest - skew }),
     })
 
@@ -122,24 +120,7 @@ export const layer = Layer.effect(
         const skew = PacerReview.skewOf(answer.offset)
         return {
           ...left(answer.body, skew),
-          items: answer.body.items.map((item) => ({
-            id: item.id,
-            source: item.source,
-            project: { id: item.project.id, name: item.project.name ?? item.project.id },
-            ...(item.chat?.id
-              ? { chat: { id: item.chat.id, ...(item.chat.title ? { title: item.chat.title } : {}) } }
-              : {}),
-            at: item.at - skew,
-            ...(item.read == null ? {} : { read: item.read - skew }),
-            line: item.line,
-            text: item.text,
-            ...(item.message ? { message: item.message } : {}),
-            ...(item.options ? { options: item.options } : {}),
-            ...(item.task ? { task: item.task } : {}),
-            ...(item.step ? { step: item.step } : {}),
-            ...(item.round == null ? {} : { round: item.round }),
-            ...(item.item == null ? {} : { item: item.item }),
-          })),
+          items: itemsOf(answer.body, skew),
         }
       }),
 
@@ -166,8 +147,9 @@ export const layer = Layer.effect(
         return answer.body.text?.trim() ?? ""
       }),
 
-      answered: Effect.fn("PacerQuestions.answered")(function* (chat, question) {
-        yield* http.post(path(chat.project), { ids: [question], what: "answered" }, Schema.Unknown, {
+      answered: Effect.fn("PacerQuestions.answered")(function* (chat, which) {
+        const body = { ...("numbers" in which ? { chat: chat.sessionID } : {}), ...which, what: "answered" }
+        yield* http.post(path(chat.project), body, Schema.Unknown, {
           headers: PacerHeaders.chat({ sessionID: chat.sessionID, project: chat.headers }),
         })
       }),
@@ -176,3 +158,29 @@ export const layer = Layer.effect(
 )
 
 export const node = makeGlobalNode({ service: Service, layer, deps: [PacerHttp.node, PacerModels.node] })
+
+/** CPP's questions with openforge's names, their times by this clock. */
+function itemsOf(body: typeof Wire.Type, skew: number): Pacer.Question[] {
+  return body.items.map((item) => ({
+    id: item.id,
+    ...(item.chat?.id?.startsWith("ses") ? { sessionID: SessionID.make(item.chat.id) } : {}),
+    ...(item.chat?.title ? { title: item.chat.title } : {}),
+    at: item.at - skew,
+    ...(item.read == null ? {} : { read: item.read - skew }),
+    line: item.line,
+    text: item.text,
+    ...(item.message ? { messageID: item.message } : {}),
+    ...(item.options ? { options: item.options } : {}),
+    ...(item.task
+      ? {
+          review: {
+            task: item.task.id,
+            title: item.task.title,
+            ...(item.step ? { step: item.step } : {}),
+            ...(item.round == null ? {} : { round: item.round }),
+            ...(item.item == null ? {} : { item: item.item }),
+          },
+        }
+      : {}),
+  }))
+}

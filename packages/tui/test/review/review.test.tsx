@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test"
 import { crc32, deflateSync } from "node:zlib"
-import type { PacerReview, PacerReviewWaiting } from "@opencode/client"
+import type { PacerReview } from "@opencode/client"
 import { useToast, type ToastContext } from "../../src/ui/toast"
 import { markBox } from "../../src/review/labels"
 import { viewOf } from "../../src/review/marks"
@@ -15,7 +15,7 @@ import { imageTerminal, transmitted } from "../fixture/image"
 import { barOf } from "./bar"
 
 // The workspace's spec docs/specs/review-in-openforge.md: the review screen (section 1) at the owner's 127 × 48 and the
-// smallest size, the sidebar's Review section (section 3), and nothing new without the capability (section 4).
+// smallest size, the sidebar's Review line (section 3), and nothing new without the capability (section 4).
 
 const TASK = "m08pfywx4es4"
 const OTHER = "ekc3k89yxff9"
@@ -98,6 +98,9 @@ function shortPicture(width: number, height: number) {
   )
 }
 
+/** The sidebar's line once it says that many wait. */
+const open = (count: number) => (frame: string) => new RegExp(`Review +${count} open`).test(frame)
+
 async function screen(
   input: {
     width?: number
@@ -132,8 +135,8 @@ async function screen(
     identities: false,
     badges: false,
     review: input.offered ?? true,
-    questions: false,
     reviewLinks: false,
+    questions: false,
   }
   fake.review.reviews[TASK] = review()
   fake.review.files["c".repeat(64)] = new TextEncoder().encode(
@@ -162,7 +165,7 @@ async function screen(
         <Toasts />
         <ReviewKeys />
         <box width={42}>
-          <SidebarReview sessionID={CHAT} width={42} />
+          <SidebarReview sessionID={CHAT} />
         </box>
       </box>
     ),
@@ -216,7 +219,7 @@ describe("the review screen", () => {
       }) as PacerReview["rounds"][number]["items"]
       server.reviews[TASK] = review({ rounds: [{ ...round!, items, notes: [] }] })
       // Opened from the list and with every file there, as he does: only then did it end, and then each time.
-      await setup.frame((frame) => frame.includes("Review 2 waiting"))
+      await setup.frame(open(2))
       openReview(setup.dialog, { sessionID: CHAT, task: TASK })
       await setup.frame((frame) => barOf(frame).counts(1, 6))
       await setup.settle()
@@ -408,7 +411,7 @@ describe("the review screen", () => {
     const { setup, fake, toast } = await screen()
     await using _ = setup
     fake.review.reviews[OTHER] = review({ task: { id: OTHER, title: "Spec for approval", state: "review" } })
-    await setup.frame((frame) => frame.includes("Review 2 waiting"))
+    await setup.frame(open(2))
     setup.dispatch("pacer.review.open")
     await setup.frame((frame) => frame.includes("Review 1 of 2") && frame.includes("to go"))
     for (const [key, next] of [
@@ -552,7 +555,7 @@ describe("the review screen", () => {
   test("Ctrl+X Shift+R opens the chat's newest review", async () => {
     const { setup } = await screen()
     await using _ = setup
-    await setup.frame((frame) => frame.includes("Review 2 waiting"))
+    await setup.frame(open(2))
     setup.dispatch("pacer.review.open")
     const frame = await setup.frame((frame) => frame.includes("Review 1 of 2"))
     expect(frame).toContain("Draw the counter on the badge card")
@@ -570,12 +573,7 @@ describe("the review screen", () => {
       })
       return { task: { id, title: `The ${id} one` }, round: 1, since: NOW - hours * 3_600_000, items: 1, waiting: 1 }
     })
-    const list = await setup.frame((frame) => frame.includes("Review 3 waiting"))
-    expect(list.match(/The (?:oldest|middle|newest) one/g)).toEqual([
-      "The newest one",
-      "The middle one",
-      "The oldest one",
-    ])
+    await setup.frame(open(3))
     setup.dispatch("pacer.review.open")
     await setup.frame((frame) => frame.includes("Review 1 of 3") && frame.includes("The newest one"))
     setup.app.mockInput.pressArrow("down")
@@ -593,7 +591,7 @@ describe("the review screen", () => {
   test("a review that can't be read ahead is not asked for again after every step, only once a while has passed", async () => {
     const { setup, fake } = await screen()
     await using _ = setup
-    await setup.frame((frame) => frame.includes("Review 2 waiting"))
+    await setup.frame(open(2))
     const asked = (path: string) => fake.calls.filter((call) => call.path.endsWith(path)).length
     // CPP knows no review of OTHER.
     await until(() => asked(`/review/task/${OTHER}`) === 1, 5_000, "the first read ahead")
@@ -1953,7 +1951,7 @@ describe("a task whose steps' items wait, and closed rounds", () => {
       task: { id: OTHER, title: "Spec for approval", state: "review" },
       rounds: [round(2, [text(1, "spec.md")])],
     })
-    if (size.width === undefined) await made.setup.frame((frame) => frame.includes("Review 2 waiting"))
+    if (size.width === undefined) await made.setup.frame(open(2))
     return made
   }
   /** The words in the comment box, the frame's last box on the right, over its rows. */
@@ -2424,167 +2422,55 @@ describe("notes on a text's lines", () => {
   })
 })
 
-describe("the sidebar's Review section", () => {
-  test("lists what waits for this chat's tree, the newest first, each with its count and age", async () => {
-    const { setup, fake } = await screen()
+describe("the sidebar's Review line", () => {
+  test("says how many wait for this chat's tree and when the last came in; a click opens that one", async () => {
+    const { setup } = await screen()
     await using _ = setup
-    const frame = await setup.frame((frame) => frame.includes("Review 2 waiting"))
-    const rows = frame.split("\n")
-    const first = rows.findIndex((row) => row.includes("Draw the counter"))
-    const second = rows.findIndex((row) => row.includes("Spec for approval"))
-    expect(first).toBeGreaterThan(-1)
-    expect(second).toBeGreaterThan(first)
-    expect(rows[first]).toContain("3 · 1m")
-    expect(rows[second]).toContain("1 · 1h")
-    expect(fake.calls.filter((call) => call.path === `chat/${CHAT}/review/waiting`).length).toBeGreaterThanOrEqual(1)
+    const frame = await setup.frame(open(2))
+    // The one handed in a minute ago, not the one that waits an hour.
+    expect(frame).toMatch(/Review +2 open · 1m/)
+    expect(frame).not.toContain("Draw the counter")
+    const row = frame.split("\n").findIndex((line) => line.includes("2 open"))
+    await setup.app.mockMouse.click(2, row)
+    const opened = await setup.frame((frame) => frame.includes("Review 1 of 2"))
+    expect(opened).toContain("Draw the counter on the badge card")
   })
 
-  const HOUR = 3_600_000
-  const entry = (id: string, title: string, extra: Partial<PacerReviewWaiting["items"][number]> = {}) => ({
-    task: { id, title },
-    since: NOW - 2 * HOUR,
-    items: 1,
-    waiting: 1,
-    ...extra,
-  })
-  const row = (frame: string, words: string) =>
-    frame
-      .split("\n")
-      .find((line) => line.includes(words))
-      ?.trimEnd()
-
-  test("a line is recognised by the step that alone waits, a task by how many of its steps do, a note by its word", async () => {
-    const { setup, fake } = await screen()
+  test("its age goes on while it is on screen, though nothing new came", async () => {
+    const { setup } = await screen()
     await using _ = setup
-    fake.review.waiting[CHAT] = [
-      entry("t1", "Caps", { step: { id: "s1", title: "Front cap" }, steps: 1, items: 2, waiting: 2 }),
-      entry("t2", "Signs along the road", { steps: 3, items: 5, waiting: 5 }),
-      entry("s3", "", {
-        task: { id: "s3", title: "Labels", parent: { id: "t3", title: "Tools" } },
-        items: 0,
-        waiting: 0,
-      }),
-      entry("t4", "Folder tidied", { items: 0, waiting: 0 }),
-      entry("t5", "Its own round", { round: 1 }),
-    ]
-    const frame = await setup.frame((frame) => frame.includes("Review 5 waiting"))
-    expect(row(frame, "Front cap")).toMatch(/^Front cap Caps +2 · 2h$/)
-    expect(row(frame, "Signs")).toMatch(/^Signs along the road 3 steps +5 · 2h$/)
-    expect(row(frame, "Labels")).toMatch(/^Labels Tools +note · 2h$/)
-    expect(row(frame, "Folder tidied")).toMatch(/^Folder tidied +note · 2h$/)
-    expect(row(frame, "Its own round")).toMatch(/^Its own round +1 · 2h$/)
-  })
-
-  test("a review stands by its newest item that waits, and tells that one's age, though another waited longer", async () => {
-    const { setup, fake } = await screen()
-    await using _ = setup
-    fake.review.waiting[CHAT] = [
-      entry("t1", "Rear lamps", { since: NOW - 74 * HOUR, newest: NOW - 2 * HOUR, items: 3, waiting: 3 }),
-      entry("t2", "Road signs", { since: NOW - 26 * HOUR, newest: NOW - 26 * HOUR }),
-      entry("t3", "Kerb stones", { since: NOW - 5 * HOUR }),
-      entry("t4", "Front cap", { since: NOW - 3 * HOUR, newest: NOW - 1 * HOUR }),
-    ]
-    const frame = await setup.frame((frame) => frame.includes("Review 4 waiting"))
-    const names = /Rear lamps|Road signs|Kerb stones|Front cap/g
-    expect(frame.match(names)).toEqual(["Front cap", "Rear lamps", "Kerb stones", "Road signs"])
-    expect(row(frame, "Rear lamps")).toMatch(/3 · 2h$/)
-    expect(row(frame, "Kerb stones")).toMatch(/1 · 5h$/)
-  })
-
-  test("in a narrow line the task gives way first, then the name is cut; the count, the steps and the age stay whole", async () => {
-    const { lineOf } = await import("../../src/review/sidebar")
-    const step = entry("t1", "Ambulances on call", { step: { id: "s1", title: "Front cap" }, steps: 1 })
-    const text = (line: ReturnType<typeof lineOf>, width: number) => {
-      const said = line.name + line.soft
-      expect(said.length + line.tail.length).toBeLessThanOrEqual(width)
-      return [said, line.tail, line.whole]
-    }
-    expect(text(lineOf(step, "2h", 40), 40)).toEqual(["Front cap Ambulances on call", " 1 · 2h", true])
-    expect(text(lineOf(step, "2h", 27), 27)).toEqual(["Front cap Ambulance…", " 1 · 2h", false])
-    expect(text(lineOf(step, "2h", 22), 22)).toEqual(["Front cap", " 1 · 2h", false])
-    expect(text(lineOf(step, "2h", 14), 14)).toEqual(["Front …", " 1 · 2h", false])
-    const steps = entry("t2", "Signs along the road", { steps: 12, waiting: 34 })
-    expect(text(lineOf(steps, "11d", 28), 28)).toEqual(["Signs alo… 12 steps", " 34 · 11d", false])
-  })
-
-  test("names that are cut show whole over the list while the pointer is on their line", async () => {
-    const { setup, fake } = await screen()
-    await using _ = setup
-    const title = "Reference viewers on the desk open every file"
-    fake.review.waiting[CHAT] = [
-      entry("t2", "Caps"),
-      entry("s1", "", {
-        task: { id: "s1", title, parent: { id: "t1", title: "Tools for drawing" } },
-        items: 0,
-        waiting: 0,
-      }),
-    ]
-    const frame = await setup.frame((frame) => frame.includes("Review 2 waiting"))
-    expect(frame).not.toContain("in Tools for")
-    const y = frame.split("\n").findIndex((line) => line.includes("Reference"))
-    await setup.app.mockMouse.moveTo(3, y)
-    const over = await setup.frame((frame) => frame.includes("in Tools for"))
-    expect(over.replace(/\s+/g, " ")).toContain(`${title} in Tools for drawing`)
-    // On to the line below, which the names lay over: it is that line's again, and a click opens its review.
-    const below = frame.split("\n").findIndex((line) => line.includes("Caps"))
-    expect(below).toBe(y + 1)
-    await setup.app.mockMouse.moveTo(1, below)
-    expect(await setup.frame((frame) => !frame.includes("in Tools for"), 1500)).toMatch(/Caps +1 · 2h/)
-    fake.review.reviews.t2 = review({ task: { id: "t2", title: "Caps", state: "review" } })
-    await setup.app.mockMouse.click(1, below)
-    await setup.frame((frame) => frame.includes("Review 2 of 2  Caps"), 1500)
-  })
-
-  test("the whole names are those of the line the pointer is on, also once another review has taken its place", async () => {
-    const { setup, fake } = await screen()
-    await using _ = setup
-    const step = (id: string, title: string) =>
-      entry(id, "", { task: { id, title, parent: { id: "t1", title: "Tools for drawing" } }, items: 0, waiting: 0 })
-    const [first, second] = [
-      "Reference viewers on the desk open every file",
-      "Labels on pictures are kept beside each of them",
-    ]
-    fake.review.waiting[CHAT] = [entry("t2", "Caps"), step("s2", second), step("s1", first)]
-    const frame = await setup.frame((frame) => frame.includes("Review 3 waiting"))
-    const y = frame.split("\n").findIndex((line) => line.includes("Reference"))
-    await setup.app.mockMouse.moveTo(3, y)
-    await setup.frame((frame) => frame.includes("in Tools for"))
-    // He passed the first elsewhere: the pointer is on the second now.
-    fake.review.waiting[CHAT] = [entry("t2", "Caps"), step("s2", second)]
+    await setup.frame((frame) => /2 open · 1m/.test(frame))
     await until(
       () => {
         setup.clock.advance(WAITING_MS)
-        return setup.app.captureCharFrame().includes("Review 2 waiting")
+        return setup.app.captureCharFrame().includes("2 open · 4m")
       },
       5_000,
-      "the list read again",
+      "an older age",
     )
-    const next = (await setup.frame((frame) => frame.includes("Review 2 waiting"))).replace(/\s+/g, " ")
-    expect(next).toContain(`${second} in Tools for drawing`)
-    expect(next).not.toContain("every file")
   })
 
-  test("a list that couldn't be read yet says so in one line, not as an empty list; one read before stays", async () => {
+  test("none waiting, the line stays; not read yet it says so; out of reach the last count stands with its time", async () => {
     const { setup, fake } = await screen()
     await using _ = setup
     fake.review.waitingDown = true
-    const down = await setup.frame((frame) => frame.includes("Reviews couldn't be read"))
-    expect(down).not.toContain("waiting")
+    await setup.frame((frame) => /Review +couldn't be read/.test(frame))
+    const again = (words: RegExp) =>
+      until(
+        () => {
+          setup.clock.advance(WAITING_MS)
+          return words.test(setup.app.captureCharFrame())
+        },
+        5_000,
+        String(words),
+      )
     fake.review.waitingDown = false
-    await until(
-      () => {
-        setup.clock.advance(WAITING_MS)
-        return setup.app.captureCharFrame().includes("Review 2 waiting")
-      },
-      5_000,
-      "the list read again",
-    )
-    expect(await setup.frame(() => true)).not.toContain("couldn't be read")
+    await again(/Review +2 open · \d+m +$/m)
     fake.review.waitingDown = true
-    setup.clock.advance(WAITING_MS)
-    const stale = await setup.frame((frame) => frame.includes("2 waiting · as of"))
-    expect(stale).toContain("Draw the counter")
-    expect(stale).not.toContain("couldn't be read")
+    await again(/Review +2 open · \d+m · as of \d\d:\d\d/)
+    fake.review.waitingDown = false
+    fake.review.waiting[CHAT] = []
+    await again(/Review +0 open +$/m)
   })
 
   test("without CLIProxyPacer's review nothing is read or shown", async () => {

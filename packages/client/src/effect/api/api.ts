@@ -3353,21 +3353,21 @@ export type ExperimentalPacerChatIdentityOperation<E = never> = (
   input: ExperimentalPacerChatIdentityInput,
 ) => Effect.Effect<ExperimentalPacerChatIdentityOutput, E>
 
-export type ExperimentalPacerQuestionsListInput = { readonly sessionID: Session.ID }
-export type ExperimentalPacerQuestionsListOutput = Pacer.Questions
-export type ExperimentalPacerQuestionsListOperation<E = never> = (
-  input: ExperimentalPacerQuestionsListInput,
-) => Effect.Effect<ExperimentalPacerQuestionsListOutput, E>
+export type ExperimentalPacerQuestionsInput = { readonly sessionID: Session.ID }
+export type ExperimentalPacerQuestionsOutput = Pacer.Questions
+export type ExperimentalPacerQuestionsOperation<E = never> = (
+  input: ExperimentalPacerQuestionsInput,
+) => Effect.Effect<ExperimentalPacerQuestionsOutput, E>
 
-export type ExperimentalPacerQuestionsChangeInput = {
+export type ExperimentalPacerQuestionMarkInput = {
   readonly sessionID: Session.ID
   readonly ids: ReadonlyArray<string>
   readonly what: "read" | "dismissed" | "open" | "answered"
 }
-export type ExperimentalPacerQuestionsChangeOutput = Pacer.QuestionsLeft
-export type ExperimentalPacerQuestionsChangeOperation<E = never> = (
-  input: ExperimentalPacerQuestionsChangeInput,
-) => Effect.Effect<ExperimentalPacerQuestionsChangeOutput, E>
+export type ExperimentalPacerQuestionMarkOutput = Pacer.QuestionsLeft
+export type ExperimentalPacerQuestionMarkOperation<E = never> = (
+  input: ExperimentalPacerQuestionMarkInput,
+) => Effect.Effect<ExperimentalPacerQuestionMarkOutput, E>
 
 export type ExperimentalPacerReviewKnownInput = { readonly sessionID: Session.ID; readonly ids: ReadonlyArray<string> }
 export type ExperimentalPacerReviewKnownOutput = Pacer.ReviewKnown
@@ -3381,7 +3381,7 @@ export type ExperimentalPacerReviewRefsOperation<E = never> = (
   input: ExperimentalPacerReviewRefsInput,
 ) => Effect.Effect<ExperimentalPacerReviewRefsOutput, E>
 
-export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: Session.ID }
+export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: Session.ID; readonly chats?: "all" | undefined }
 export type ExperimentalPacerReviewWaitingOutput = Pacer.ReviewWaiting
 export type ExperimentalPacerReviewWaitingOperation<E = never> = (
   input: ExperimentalPacerReviewWaitingInput,
@@ -3847,10 +3847,8 @@ export interface ExperimentalApi<E = never> {
     }
     readonly features: ExperimentalPacerFeaturesOperation<E>
     readonly badges: ExperimentalPacerBadgesOperation<E>
-    readonly questions: {
-      readonly list: ExperimentalPacerQuestionsListOperation<E>
-      readonly change: ExperimentalPacerQuestionsChangeOperation<E>
-    }
+    readonly questions: ExperimentalPacerQuestionsOperation<E>
+    readonly question: { readonly mark: ExperimentalPacerQuestionMarkOperation<E> }
     readonly review: {
       readonly known: ExperimentalPacerReviewKnownOperation<E>
       readonly refs: ExperimentalPacerReviewRefsOperation<E>

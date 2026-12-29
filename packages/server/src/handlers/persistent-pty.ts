@@ -172,11 +172,11 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("pacer.badges", (ctx) => pacer.badges(ctx.payload))
         .handle("pacer.chat.identities", (ctx) => pacer.identities(ctx.params.sessionID))
         .handle("pacer.chat.identity", (ctx) => pacer.link(ctx.params.sessionID, ctx.payload))
-        .handle("pacer.questions.list", (ctx) => pacer.questions.list(ctx.params.sessionID))
-        .handle("pacer.questions.change", (ctx) => pacer.questions.change(ctx.params.sessionID, ctx.payload))
+        .handle("pacer.questions", (ctx) => pacer.questions.list(ctx.params.sessionID))
+        .handle("pacer.question.mark", (ctx) => pacer.questions.mark(ctx.params.sessionID, ctx.payload))
         .handle("pacer.review.known", (ctx) => pacer.review.known(ctx.params.sessionID, ctx.payload.ids))
         .handle("pacer.review.refs", (ctx) => pacer.review.refs(ctx.params.sessionID, ctx.payload.ids))
-        .handle("pacer.review.waiting", (ctx) => pacer.review.waiting(ctx.params.sessionID))
+        .handle("pacer.review.waiting", (ctx) => pacer.review.waiting(ctx.params.sessionID, ctx.query.chats === "all"))
         .handle("pacer.review.get", (ctx) => pacer.review.read(ctx.params.sessionID, ctx.params.task))
         .handle("pacer.review.mark", (ctx) =>
           pacer.review.mark(ctx.params.sessionID, ctx.params.task, ctx.params.n, ctx.payload),

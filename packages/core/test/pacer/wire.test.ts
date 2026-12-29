@@ -462,6 +462,68 @@ describe("PacerWire", () => {
     })
   })
 
+  // CPP's answers of 2026-12-29: a Claude login's grants, a Codex login's count, before and after its list was asked for.
+  test("reads the usage resets an account has unused: what they refill, how many, until when", () => {
+    const now = 1_000_000_000
+    const window = (scope: string, seconds: number) => ({ provider: "claude", scope, seconds, label: "w", left: 50 })
+    const grant = (clears: string[], left: number, ends: number | null) => ({
+      id: "g",
+      label: null,
+      kind: "granted",
+      resets_left: left,
+      resets_total: 1,
+      starts_at: 0,
+      ends_at: ends,
+      clears,
+      usable_now: false,
+      use_requires_limit: true,
+    })
+    const read = (resets: unknown, windows = [window("all", 18_000), window("all", 604_800)]) =>
+      PacerWire.accounts(PacerWire.meters([{ auth_index: "a", provider: "p", label: "one", windows, resets }]), {
+        offset: 5_000,
+        now,
+      }).items[0]?.resets
+    expect(
+      read({
+        state: "known",
+        grants: [
+          grant(["seven_day_overage_included"], 1, now + hour),
+          grant(["five_hour", "seven_day"], 2, null),
+          grant(["thirty_day"], 1, now + 2 * hour),
+          // Used, and ended.
+          grant(["seven_day"], 0, now + hour),
+          grant(["seven_day"], 1, now - hour),
+        ],
+      }),
+    ).toEqual([
+      { refills: [{ scope: "fable", seconds: 604_800 }], left: 1, endsAt: now + hour - 5_000 },
+      {
+        refills: [
+          { scope: "all", seconds: 18_000 },
+          { scope: "all", seconds: 604_800 },
+        ],
+        left: 2,
+      },
+      { refills: [{ scope: "thirty_day" }], left: 1, endsAt: now + 2 * hour - 5_000 },
+    ])
+    const main = [
+      { scope: "all", seconds: 18_000 },
+      { scope: "all", seconds: 604_800 },
+    ]
+    expect(read({ state: "known", available_count: 2 })).toEqual([{ refills: main, left: 2 }])
+    expect(
+      read({
+        state: "known",
+        available_count: 2,
+        credits: [{ expires_at: now + 3 * hour }, { expires_at: now + hour }, { expires_at: null }],
+      }),
+    ).toEqual([{ refills: main, left: 2, endsAt: now + hour - 5_000 }])
+    // None left, not known, and a CPP that doesn't say.
+    expect(read({ state: "known", available_count: 0 })).toBeUndefined()
+    expect(read({ state: "unknown", grants: [] })).toBeUndefined()
+    expect(read(undefined)).toBeUndefined()
+  })
+
   test("reads what a compact notice names", () => {
     expect(
       PacerWire.notice(JSON.stringify({ kind: "compact", sessions: [{ key: 1, session: "UUID-A" }], at: 1 })),

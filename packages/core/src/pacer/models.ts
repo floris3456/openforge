@@ -179,6 +179,11 @@ export interface Memory {
    */
   readonly reviewRefs: boolean
   /**
+   * Whether the server keeps which questions wait for the person (workspace spec `docs/specs/toolbar.md`): the sidebar's
+   * lines count those and the reviews of the whole project only then, and they are answered in place (`PacerQuestions`).
+   */
+  readonly questions: boolean
+  /**
    * Whether the server keeps blocker news for the chats to tell (workspace spec `docs/specs/blocker-tasks.md`): the
    * connection then claims the news of the chats this install holds and wakes them with it (`PacerNews`).
    */
@@ -207,8 +212,6 @@ export interface Memory {
    * and `goal` only then.
    */
   readonly posts: boolean
-  /** Whether the server keeps the questions the person hasn't dealt with, for every client (`PacerQuestions`). */
-  readonly questions: boolean
   /**
    * Whether the server serves its datasets to a client key (`GET /pacer/v1/datasets`, …; workspace spec
    * `docs/specs/cpp-cli.md`, the Jobs family): `PacerInspect` relays `openforge cpp dataset` only then.
@@ -468,12 +471,12 @@ const MemoryBlock = Schema.Struct({
   badges: Schema.optional(Schema.Unknown),
   person_review: Schema.optional(Schema.Unknown),
   review_refs: Schema.optional(Schema.Unknown),
+  questions: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
   news_held: Schema.optional(Schema.Unknown),
   news_steps: Schema.optional(Schema.Unknown),
   rules: Schema.optional(Schema.Unknown),
   posts: Schema.optional(Schema.Unknown),
-  questions: Schema.optional(Schema.Unknown),
   datasets: Schema.optional(Schema.Unknown),
   hand_in: Schema.optional(Schema.Unknown),
   keep_going: Schema.optional(Schema.Unknown),
@@ -684,12 +687,12 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           badges: memory.badges === true,
           personReview: memory.person_review === true,
           reviewRefs: memory.person_review === true && memory.review_refs === true,
+          questions: memory.questions === true,
           news: memory.news === true,
           newsHeld: memory.news === true && memory.news_held === true,
           newsSteps: memory.news === true && memory.news_steps === true,
           rules: memory.rules === true,
           posts: memory.posts === true,
-          questions: memory.questions === true,
           datasets: memory.datasets === true,
           handIn: memory.hand_in === true,
           ...(memory.keep_going === true ? { keepGoing: true as const } : {}),

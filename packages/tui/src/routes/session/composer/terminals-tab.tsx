@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
-import { TextAttributes } from "@opentui/core"
+import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
 import { Keymap } from "../../../context/keymap"
 import { useSessionTerminals } from "../../../context/session-terminals"
 import { useTheme } from "../../../context/theme"
@@ -7,6 +7,7 @@ import { useDialog } from "../../../ui/dialog"
 import { openRowHelp } from "../../../ui/row-help"
 import { useToast } from "../../../ui/toast"
 import { useComposerTab } from "./context"
+import { followCursor } from "./follow"
 
 export function TerminalsTab(props: { sessionID: string; visibleTerminalID?: string }) {
   const composer = useComposerTab()
@@ -29,6 +30,9 @@ export function TerminalsTab(props: { sessionID: string; visibleTerminalID?: str
     const index = entries().findIndex((terminal) => terminal.id === props.visibleTerminalID)
     setSelected(index < 0 ? undefined : index)
   })
+
+  let scroll: ScrollBoxRenderable | undefined
+  followCursor({ active: () => composer.active("terminals"), selected, scroll: () => scroll })
 
   const select = () => {
     const index = selected()
@@ -84,7 +88,7 @@ export function TerminalsTab(props: { sessionID: string; visibleTerminalID?: str
 
   return (
     <Show when={composer.active("terminals")}>
-      <scrollbox scrollbarOptions={{ visible: false }} maxHeight={5}>
+      <scrollbox scrollbarOptions={{ visible: false }} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
         <For each={[...entries(), undefined]}>
           {(terminal, index) => {
             const active = createMemo(() => index() === selected())

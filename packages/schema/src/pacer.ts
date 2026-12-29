@@ -79,6 +79,17 @@ export const Window = Schema.Struct({
   staleAt: Instant.pipe(optional),
 }).annotate({ identifier: "Pacer.Window" })
 
+/** A usage reset an account has unused: used, it refills its windows at once. Only the person uses one. */
+export interface UsageReset extends Schema.Schema.Type<typeof UsageReset> {}
+export const UsageReset = Schema.Struct({
+  /** The windows it refills, as `Window` names them; one CPP names otherwise by that name, without a length. */
+  refills: Schema.Array(Schema.Struct({ scope: Schema.String, seconds: NonNegativeInt.pipe(optional) })),
+  /** How many of them the account has. */
+  left: NonNegativeInt,
+  /** Until when it can be used: of several, the first to end; absent while unknown. */
+  endsAt: Instant.pipe(optional),
+}).annotate({ identifier: "Pacer.UsageReset" })
+
 /** An account CPP spreads chats over. */
 export interface Account extends Schema.Schema.Type<typeof Account> {}
 export const Account = Schema.Struct({
@@ -97,6 +108,8 @@ export const Account = Schema.Struct({
   planName: Schema.String.pipe(optional),
   /** Its quota windows; those that don't apply to it are left out. */
   windows: Schema.Array(Window),
+  /** Its unused usage resets; absent without one, and while CPP doesn't know of any. */
+  resets: Schema.Array(UsageReset).pipe(optional),
 }).annotate({ identifier: "Pacer.Account" })
 
 /** Every account the key sees, as last read. */
@@ -307,13 +320,16 @@ export const Features = Schema.Struct({
    * links and the sidebar's Review section show only then.
    */
   review: Schema.Boolean,
-  /** The questions the person hasn't dealt with, kept for every client: they show only then. */
-  questions: Schema.Boolean,
   /**
    * References to reviews as links (the workspace's spec `docs/specs/links-to-review-items.md`), by the service's flag
    * `review_links`: without it they stay as written, and task ids alone are links.
    */
   reviewLinks: Schema.Boolean,
+  /**
+   * CPP keeps which questions wait for the person (`memory.questions`): the sidebar's Questions line counts those of the
+   * chat's project only then, else the shown chat's own, by its replies.
+   */
+  questions: Schema.Boolean,
 }).annotate({ identifier: "Pacer.Features" })
 
 // The person's review in the TUI (the workspace's spec `docs/specs/review-in-openforge.md`): a task's review as the
@@ -543,6 +559,8 @@ export const ReviewWaiting = Schema.Struct({
       /** Its round's items, and how many of them wait for the person: none where a note alone waits. */
       items: NonNegativeInt,
       waiting: NonNegativeInt,
+      /** How many of its items ask the person something he hasn't answered; absent from a CPP that doesn't say. */
+      questions: NonNegativeInt.pipe(optional),
       /** A task's: how many of its steps have items waiting; and the step, when its items are all that waits. */
       steps: NonNegativeInt.pipe(optional),
       step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
@@ -589,43 +607,45 @@ export const ReviewWritten = Schema.Struct({
 }).annotate({ identifier: "Pacer.ReviewWritten" })
 
 /**
- * A question of a chat's that the person has neither answered nor dismissed (the workspace's `docs/specs/questions.md`).
- * `source` is `reply` for one a reply asked (labelled `[person: question]`), `review` for one a review holds, which is
- * answered there, at `task`, `round` and `item`.
+ * A question that waits for the person (the workspace's `docs/specs/questions.md`): one a reply asks, labelled
+ * `[person: question]`, or one a review holds (`review`), which is answered there.
  */
 export interface Question extends Schema.Schema.Type<typeof Question> {}
 export const Question = Schema.Struct({
-  /** Opaque: handed back as it came. */
+  /** CPP's name of it, handed back as it came. */
   id: Schema.String,
-  source: Schema.String,
-  project: Schema.Struct({ id: Schema.String, name: Schema.String }),
-  /** The chat that asked. */
-  chat: Schema.Struct({ id: Schema.String, title: Schema.String.pipe(optional) }).pipe(optional),
+  /** The chat that asked, and its title; absent while CPP doesn't know openforge's ID of it. */
+  sessionID: SessionID.pipe(optional),
+  title: Schema.String.pipe(optional),
   at: Instant,
-  /** When the person opened it; it stays open and only looks calmer. */
+  /** When the person opened it: it stays open and only looks calmer. */
   read: Instant.pipe(optional),
-  /** Its first line, and the whole reply or question, both without the label. */
+  /** Its first line, and all of it, both without the label. */
   line: Schema.String,
   text: Schema.String,
-  /** The message that asked; none of a reply from before CPP was told of it. */
-  message: Schema.String.pipe(optional),
+  /** A reply's: the message that asks; absent for one from before CPP was told it. */
+  messageID: Schema.String.pipe(optional),
   options: Schema.Array(Schema.String).pipe(optional),
-  task: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
-  /** The step whose review holds it; none when the task itself asks. */
-  step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
-  round: Schema.Finite.pipe(optional),
-  item: Schema.Finite.pipe(optional),
+  /** A review's: its task with its title, its step when that holds it, its round, and its item by the number people know it by. */
+  review: Schema.Struct({
+    task: Schema.String,
+    title: Schema.String,
+    step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+    round: Schema.Finite.pipe(optional),
+    item: Schema.Finite.pipe(optional),
+  }).pipe(optional),
 }).annotate({ identifier: "Pacer.Question" })
 
 const questionsLeft = {
-  open: Schema.Finite,
-  /** How many of them the person hasn't opened. */
-  unread: Schema.Finite,
-  /** When the newest was asked; none without one. */
+  /** How many he has neither answered nor dismissed. */
+  open: NonNegativeInt,
+  /** How many of them he hasn't opened. */
+  unread: NonNegativeInt,
+  /** When the newest of them was asked; absent without one. */
   newest: Instant.pipe(optional),
 }
 
-/** The open questions of a chat's project, the newest first. */
+/** The questions of a chat's project that wait for the person, from all its main chats, the newest first. */
 export interface Questions extends Schema.Schema.Type<typeof Questions> {}
 export const Questions = Schema.Struct({ ...questionsLeft, items: Schema.Array(Question) }).annotate({
   identifier: "Pacer.Questions",
@@ -840,39 +860,29 @@ export const Request = Schema.Struct({
 }).annotate({ identifier: "Pacer.Request" })
 
 /**
- * Why a request missed the cache, in words: the one wording of every screen that shows a miss's cause. `short` follows
- * the verdict in the Requests tab's column (`partial: new system prompt`), at most 19 cells, so that it fits the 28 the
- * column keeps; `full` is a sentence of at most 60 cells, the room of a cache notice's card, for the card, a row's help
- * and the head of what changed. A message is named by its place in the prompt as sent to the provider, counting from 1:
- * message 4 is `messages[3]`. A cause openforge doesn't know shows as CPP sent it.
+ * Why a request missed the cache, in words: the one wording of every screen that shows a miss's cause, a sentence of at
+ * most 60 cells, the room of a cache notice's card, for the card and the head of what changed. A message is named by its
+ * place in the prompt as sent to the provider, counting from 1: message 4 is `messages[3]`. A cause openforge doesn't
+ * know shows as CPP sent it.
  */
 export function causeWords(request: Pick<Request, "cause" | "changedPart" | "changedBy" | "copy">) {
   const cause = causeCode(request)
-  if (cause === undefined) return { short: "cause unknown", full: "CLIProxyPacer didn't say why." }
+  if (cause === undefined) return "CLIProxyPacer didn't say why."
   if (cause === "prefix-changed") return changeWords(request.changedPart, request.changedBy)
   if (cause === "server-layout") {
     const message = messageNumber(request.changedPart)
-    return {
-      short: "proxy's layout",
-      full:
-        message === undefined
-          ? "CLIProxyPacer's layout of the prompt broke the cache."
-          : `CLIProxyPacer's layout of message ${message} broke the cache.`,
-    }
+    return message === undefined
+      ? "CLIProxyPacer's layout of the prompt broke the cache."
+      : `CLIProxyPacer's layout of message ${message} broke the cache.`
   }
   if (cause === "provider")
     return request.copy
-      ? {
-          short: "provider's old copy",
-          full: `The provider read an older copy of the chat, from ${clockSeconds(request.copy.at)}.`,
-        }
-      : { short: "provider's fault", full: "Nothing sent changed; the provider didn't reuse its cache." }
-  const fixed = CAUSES.get(cause)
-  if (fixed) return fixed
-  return {
-    short: [cause, request.changedPart].filter(Boolean).join(" · "),
-    full: `CLIProxyPacer gave the cause ${cause}${request.changedPart ? `, at ${request.changedPart}` : ""}.`,
-  }
+      ? `The provider read an older copy of the chat, from ${clockSeconds(request.copy.at)}.`
+      : "Nothing sent changed; the provider didn't reuse its cache."
+  return (
+    CAUSES.get(cause) ??
+    `CLIProxyPacer gave the cause ${cause}${request.changedPart ? `, at ${request.changedPart}` : ""}.`
+  )
 }
 
 /**
@@ -884,30 +894,21 @@ export function causeCode(request: Pick<Request, "cause" | "changedPart">) {
 }
 
 const CAUSES = new Map([
-  ["expired", { short: "cache expired", full: "The chat was idle longer than its cache lasts." }],
-  ["compaction", { short: "chat compacted", full: "The chat was compacted: a summary replaced its history." }],
-  ["summary-request", { short: "summary mismatch", full: "CLIProxyPacer's summary request didn't match the cache." }],
-  [
-    "account-changed",
-    { short: "another account", full: "It went to another account, which had no cache of this chat." },
-  ],
-  ["model-changed", { short: "model switched", full: "Another model ran in between; each model has its own cache." }],
-  [
-    "lifetime-changed",
-    { short: "cache length raised", full: "The cache length was raised, so it was all written again." },
-  ],
-  ["unknown", { short: "cause unknown", full: "CLIProxyPacer couldn't tell why: one prompt wasn't kept." }],
+  ["expired", "The chat was idle longer than its cache lasts."],
+  ["compaction", "The chat was compacted: a summary replaced its history."],
+  ["summary-request", "CLIProxyPacer's summary request didn't match the cache."],
+  ["account-changed", "It went to another account, which had no cache of this chat."],
+  ["model-changed", "Another model ran in between; each model has its own cache."],
+  ["lifetime-changed", "The cache length was raised, so it was all written again."],
+  ["unknown", "CLIProxyPacer couldn't tell why: one prompt wasn't kept."],
 ])
 
 /** A `prefix-changed` miss: the part that changed, and who changed it when CPP could tell. */
 function changeWords(changedPart: string | undefined, by: Request["changedBy"]) {
   const part = partWords(changedPart)
-  if (by === "openforge") return { short: part.short, full: `openforge changed ${part.noun}.` }
-  if (by === "cliproxypacer") return { short: part.short, full: `CLIProxyPacer changed ${part.noun}.` }
-  return {
-    short: part.short,
-    full: `${part.noun[0]!.toUpperCase()}${part.noun.slice(1)} changed since the step before.`,
-  }
+  if (by === "openforge") return `openforge changed ${part}.`
+  if (by === "cliproxypacer") return `CLIProxyPacer changed ${part}.`
+  return `${part[0]!.toUpperCase()}${part.slice(1)} changed since the step before.`
 }
 
 /**
@@ -916,19 +917,17 @@ function changeWords(changedPart: string | undefined, by: Request["changedBy"]) 
  * request), or the first envelope member that differs (`system` as a string, `instructions`, `model`, …).
  */
 function partWords(changedPart: string | undefined) {
-  if (!changedPart) return { short: "prompt changed", noun: "the prompt" }
+  if (!changedPart) return "the prompt"
   const message = messageNumber(changedPart)
-  if (message !== undefined) return { short: `message ${message} changed`, noun: `message ${message} of the prompt` }
+  if (message !== undefined) return `message ${message} of the prompt`
   const name = changedPart.replace(/^request\./, "").replace(/\[\d+\]$/, "")
-  if (["system", "instructions", "systemInstruction", "system_instruction"].includes(name))
-    return { short: "new system prompt", noun: "the system prompt" }
-  if (name === "tools") return { short: "new tool list", noun: "the tool list" }
-  if (["messages", "input", "contents"].includes(name)) return { short: "messages changed", noun: "the messages" }
-  if (name === "model") return { short: "model name changed", noun: "the model's name" }
-  if (name === "prompt_cache_key") return { short: "new cache key", noun: "the cache key" }
-  if (["thinking", "reasoning", "reasoning_effort"].includes(name))
-    return { short: "thinking changed", noun: "the thinking setting" }
-  return { short: "setting changed", noun: `the setting ${name}` }
+  if (["system", "instructions", "systemInstruction", "system_instruction"].includes(name)) return "the system prompt"
+  if (name === "tools") return "the tool list"
+  if (["messages", "input", "contents"].includes(name)) return "the messages"
+  if (name === "model") return "the model's name"
+  if (name === "prompt_cache_key") return "the cache key"
+  if (["thinking", "reasoning", "reasoning_effort"].includes(name)) return "the thinking setting"
+  return `the setting ${name}`
 }
 
 /** The message a part names, counting from 1: 4 for `messages[3]`, `input[3]` or `request.contents[3]`. */
@@ -937,7 +936,7 @@ function messageNumber(changedPart: string | undefined) {
   return found ? Number(found[1]) + 1 : undefined
 }
 
-/** 14:02:13 on this machine's clock, as the Requests tab writes a request's time. */
+/** 14:02:13 on this machine's clock. */
 function clockSeconds(at: number) {
   const date = new Date(at)
   return [date.getHours(), date.getMinutes(), date.getSeconds()].map((part) => String(part).padStart(2, "0")).join(":")
@@ -1017,7 +1016,7 @@ export const PromptChange = Schema.Struct({
  */
 export interface Notice extends Schema.Schema.Type<typeof Notice> {}
 export const Notice = Schema.Struct({
-  /** The request's `Request.id`, by which the Requests tab and what changed find it. */
+  /** The request's `Request.id`, by which what changed finds it. */
   requestID: Schema.String,
   /** The chat that sent it: the subagent's own for a subagent's request. */
   sessionID: SessionID,
@@ -1034,7 +1033,7 @@ export const Notice = Schema.Struct({
   verdict: Schema.Literals(["miss", "partial"]),
   /** The tokens not reused (`Request.rewritten`); absent when CPP didn't count them. */
   tokens: NonNegativeInt.pipe(optional),
-  /** Why, in a sentence: {@link causeWords}' `full`, as a row's help and what changed say it. */
+  /** Why, in a sentence: {@link causeWords}, as what changed says it. */
   cause: Schema.String,
   /**
    * CPP's cause as it sent it ({@link causeCode}): `prefix-changed`, `provider`, `unknown`, …; absent when CPP gave
@@ -1091,8 +1090,6 @@ const BadgeUpdated = ephemeral({
   type: "pacer.badge.updated",
   schema: { sessionID: SessionID, badge: Schema.NullOr(Badge) },
 })
-/** The open questions changed, or may have while CPP wasn't reached: a view that shows them reads them again. */
-const QuestionsUpdated = ephemeral({ type: "pacer.questions.updated", schema: {} })
 /**
  * CPP recorded new requests for a chat or one of its subagents: one event for the chat and one for each of its
  * parents. Requests of a chat this service doesn't hold yet are told once it does, for the newest 200 such chats.
@@ -1104,6 +1101,9 @@ const RequestsUpdated = ephemeral({
   type: "pacer.requests.updated",
   schema: { sessionID: SessionID.pipe(optional) },
 })
+
+/** Which questions wait for the person changed, in any project, or may have while CPP wasn't reached. */
+const QuestionsUpdated = ephemeral({ type: "pacer.questions.updated", schema: {} })
 
 /**
  * Something new needs the owner's attention on CLIProxyPacer (CPP's `GET /pacer/v1/attention`): one notification for

@@ -30,9 +30,6 @@ interface SubagentEntry {
 
 const subagentTabMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
 
-// The list's height in rows.
-const ROWS = 5
-
 // openforge (workspace spec `docs/specs/nested-agents.md`, section 3): the list holds the shown chat's own children, one
 // level. Enter goes down into one, Backspace (and Escape, the session route's) goes up to the parent's list with the
 // chat it came from selected, and ↑ on the top row closes the list (`onClose`: in a subagent's chat, its message box).
@@ -124,7 +121,8 @@ export function SubagentsTab(props: { sessionID: string }) {
    */
   function centre(index: number) {
     const entry = entries()[index]
-    if (entry) scroll?.scrollChildIntoView(rowID(entry.sessionID), { align: "start", inset: Math.floor(ROWS / 2) })
+    if (entry)
+      scroll?.scrollChildIntoView(rowID(entry.sessionID), { align: "start", inset: Math.floor(composer.rows() / 2) })
   }
 
   function scrollToIndex(index: number, center: boolean) {
@@ -296,7 +294,7 @@ export function SubagentsTab(props: { sessionID: string }) {
 
   return (
     <Show when={composer.active("subagents")}>
-      <scrollbox scrollbarOptions={{ visible: false }} maxHeight={ROWS} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
+      <scrollbox scrollbarOptions={{ visible: false }} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
         <Show
           when={entries().length > 0}
           fallback={

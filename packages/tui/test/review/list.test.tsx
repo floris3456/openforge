@@ -1,0 +1,212 @@
+/** @jsxImportSource @opentui/solid */
+import { describe, expect, test } from "bun:test"
+import type { PacerReview, PacerReviewWaiting } from "@opencode/client"
+import { createSignal } from "solid-js"
+import { lineOf } from "../../src/review/lines"
+import { WAITING_MS } from "../../src/review/store"
+import { Composer } from "../../src/routes/session/composer"
+import { until } from "../fixture/wait"
+import { CHAT, NOW, pacerFake, renderPacer, status } from "../pacer/fixture"
+
+// The workspace's spec docs/specs/review-in-openforge.md, section 3: the toolbar's Review tab, what waits for the
+// person's review of this chat's work, the newest first.
+
+const HOUR = 3_600_000
+const entry = (id: string, title: string, extra: Partial<PacerReviewWaiting["items"][number]> = {}) => ({
+  task: { id, title },
+  since: NOW - 2 * HOUR,
+  items: 1,
+  waiting: 1,
+  ...extra,
+})
+const review = (id: string, title: string): PacerReview => ({
+  task: { id, title, state: "review" },
+  project: { id: "p", name: "QuettaForge" },
+  rounds: [
+    {
+      round: 1,
+      opened: NOW,
+      by: "a lead",
+      items: [{ n: 1, kind: "decision", name: "?", question: `About ${title}?`, options: ["Yes", "No"] }],
+      notes: [],
+    },
+  ],
+})
+
+async function tab(items: PacerReviewWaiting["items"], width = 90) {
+  const fake = pacerFake()
+  fake.status = status("on")
+  fake.features = { ...fake.features, review: true }
+  fake.review.waiting[CHAT] = items
+  items.forEach((item) => (fake.review.reviews[item.task.id] = review(item.task.id, item.task.title)))
+  const [open, setOpen] = createSignal(true)
+  const setup = await renderPacer({
+    fake,
+    width,
+    height: 24,
+    content: () => <Composer sessionID={CHAT} open={open()} defaultTab="review" onClose={() => setOpen(false)} />,
+  })
+  return { setup, fake, open }
+}
+
+/** The list's rows, without the toolbar's border. */
+const rows = (frame: string) =>
+  frame
+    .split("\n")
+    .filter((line) => line.includes("┃"))
+    .slice(2, -1)
+    .map((line) => line.slice(line.indexOf("┃") + 1).trim())
+    .filter(Boolean)
+const row = (frame: string, words: string) => rows(frame).find((line) => line.includes(words))
+/** The name under the cursor. */
+const selected = (setup: Awaited<ReturnType<typeof tab>>["setup"]) =>
+  setup.app
+    .captureSpans()
+    .lines.slice(2, -1)
+    .flatMap((line) => line.spans)
+    .find((span) => span.attributes & 1)
+    ?.text.trim()
+
+describe("the toolbar's Review tab", () => {
+  test("lists what waits, the newest first by its newest item, each with its count and age", async () => {
+    const { setup } = await tab([
+      entry("t1", "Rear lamps", { since: NOW - 74 * HOUR, newest: NOW - 2 * HOUR, items: 3, waiting: 3 }),
+      entry("t2", "Kerb stones", { since: NOW - 5 * HOUR }),
+      entry("t3", "Front cap", { since: NOW - 3 * HOUR, newest: NOW - 1 * HOUR }),
+    ])
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("Front cap"))
+    expect(rows(frame)).toEqual([
+      expect.stringMatching(/^Front cap +1 · 1h$/),
+      expect.stringMatching(/^Rear lamps +3 · 2h$/),
+      expect.stringMatching(/^Kerb stones +1 · 5h$/),
+    ])
+  })
+
+  test("a line is recognised by the step that alone waits, a task by how many of its steps do, a note by its word", async () => {
+    const { setup } = await tab([
+      entry("t1", "Caps", { step: { id: "s1", title: "Front cap" }, steps: 1, items: 2, waiting: 2 }),
+      entry("t2", "Signs along the road", { steps: 3, items: 5, waiting: 5 }),
+      entry("s3", "", {
+        task: { id: "s3", title: "Labels", parent: { id: "t3", title: "Tools" } },
+        items: 0,
+        waiting: 0,
+      }),
+    ])
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("Front cap"))
+    expect(row(frame, "Front cap")).toMatch(/^Front cap Caps +2 · 2h$/)
+    expect(row(frame, "Signs")).toMatch(/^Signs along the road 3 steps +5 · 2h$/)
+    expect(row(frame, "Labels")).toMatch(/^Labels Tools +note · 2h$/)
+  })
+
+  test("one that asks something says so, its label whole in a narrow line", async () => {
+    const { setup } = await tab([
+      entry("t1", "Front cap", { items: 3, waiting: 2, questions: 1 }),
+      entry("t2", "Kerb stones", { questions: 0 }),
+    ])
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("Front cap"))
+    expect(row(frame, "Front cap")).toMatch(/^Front cap +Question · 2 · 2h$/)
+    expect(row(frame, "Kerb stones")).toMatch(/^Kerb stones +1 · 2h$/)
+    expect(lineOf(entry("t1", "Front cap", { questions: 1 }), "2h", 24)).toMatchObject({
+      name: "Front…",
+      label: "Question",
+      tail: " 1 · 2h",
+    })
+  })
+
+  test("in a narrow line the task gives way first, then the name is cut; the count, the steps and the age stay whole", async () => {
+    const step = entry("t1", "Ambulances on call", { step: { id: "s1", title: "Front cap" }, steps: 1 })
+    const text = (line: ReturnType<typeof lineOf>, width: number) => {
+      const said = line.name + line.soft
+      expect(said.length + line.tail.length).toBeLessThanOrEqual(width)
+      return [said, line.tail, line.whole]
+    }
+    expect(text(lineOf(step, "2h", 40), 40)).toEqual(["Front cap Ambulances on call", " 1 · 2h", true])
+    expect(text(lineOf(step, "2h", 27), 27)).toEqual(["Front cap Ambulance…", " 1 · 2h", false])
+    expect(text(lineOf(step, "2h", 22), 22)).toEqual(["Front cap", " 1 · 2h", false])
+    expect(text(lineOf(step, "2h", 14), 14)).toEqual(["Front …", " 1 · 2h", false])
+    const steps = entry("t2", "Signs along the road", { steps: 12, waiting: 34 })
+    expect(text(lineOf(steps, "11d", 28), 28)).toEqual(["Signs alo… 12 steps", " 34 · 11d", false])
+  })
+
+  test("Enter opens the one under the cursor and a click the one it is on, each with the others after it", async () => {
+    const { setup } = await tab(
+      ["Caps", "Lamps", "Signs"].map((title, at) => entry(`t${at}`, title, { since: NOW - at * HOUR })),
+    )
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Signs"))
+    setup.app.mockInput.pressArrow("down")
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Review 2 of 3") && frame.includes("About Lamps?"))
+    setup.app.mockInput.pressEscape()
+    const back = await setup.frame((frame) => !frame.includes("About Lamps?") && frame.includes("Signs"))
+    const at = back.split("\n").findIndex((line) => line.includes("Signs"))
+    await setup.app.mockMouse.click(5, at)
+    await setup.frame((frame) => frame.includes("Review 3 of 3") && frame.includes("About Signs?"))
+  })
+
+  test("? says a cut name whole, with its task", async () => {
+    const title = "Reference viewers on the desk open every file"
+    const task = { id: "s1", title, parent: { id: "t1", title: "Tools for drawing" } }
+    const { setup } = await tab([entry("s1", "", { task, items: 0, waiting: 0 })], 44)
+    await using _ = setup
+    const cut = await setup.frame((frame) => frame.includes("Reference"))
+    expect(cut).not.toContain("every file")
+    expect(row(cut, "Reference")).toMatch(/^Reference viewers[^…]*… +note · 2h$/)
+    setup.app.mockInput.pressKey("?")
+    const help = await setup.frame((frame) => frame.includes("In Tools for drawing"))
+    expect(help.replace(/\s+/g, " ")).toContain("every file")
+    expect(help).toContain("A note to read")
+  })
+
+  test("the cursor stays with its review when a newer one comes in, and on the newest while it is there", async () => {
+    const { setup, fake } = await tab([entry("t1", "Lamps", { since: NOW - HOUR }), entry("t2", "Signs")])
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Signs"))
+    const add = async (id: string, title: string, since: number) => {
+      fake.review.waiting[CHAT] = [...fake.review.waiting[CHAT]!, entry(id, title, { since })]
+      await until(
+        () => {
+          setup.clock.advance(WAITING_MS)
+          return setup.app.captureCharFrame().includes(title)
+        },
+        5_000,
+        title,
+      )
+      await setup.app.renderOnce()
+    }
+    await add("t3", "Caps", NOW - 60_000)
+    expect(selected(setup)).toBe("Caps")
+    setup.app.mockInput.pressArrow("down")
+    await setup.app.renderOnce()
+    expect(selected(setup)).toBe("Lamps")
+    await add("t4", "Kerbs", NOW)
+    expect(selected(setup)).toBe("Lamps")
+  })
+
+  test("↑ on the top row closes the toolbar", async () => {
+    const { setup, open } = await tab([entry("t1", "Lamps")])
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Lamps"))
+    setup.app.mockInput.pressArrow("up")
+    await until(() => !open(), 5_000, "the toolbar closed")
+  })
+
+  test("with none waiting it says so, and when the list couldn't be read", async () => {
+    const { setup, fake } = await tab([])
+    await using _ = setup
+    fake.review.waitingDown = true
+    await setup.frame((frame) => frame.includes("Reviews couldn't be read"))
+    fake.review.waitingDown = false
+    await until(
+      () => {
+        setup.clock.advance(WAITING_MS)
+        return setup.app.captureCharFrame().includes("No reviews waiting")
+      },
+      5_000,
+      "the empty list",
+    )
+  })
+})

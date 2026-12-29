@@ -248,10 +248,10 @@ export const makePacer = Effect.gen(function* () {
         Effect.flatMap((chat) => identity.link(chat, to).pipe(Effect.mapError(identityError))),
         Effect.map((data) => ({ data })),
       ),
-    /** `pacer.questions.*`: what waits for the person's answer in the chat's project. */
+    /** What waits for the person's answer in the chat's project. */
     questions: {
       list: (sessionID: Session.ID) => reviewed(sessionID, questions.list),
-      change: (sessionID: Session.ID, change: Pacer.QuestionsChange) =>
+      mark: (sessionID: Session.ID, change: Pacer.QuestionsChange) =>
         reviewed(sessionID, (chat) => questions.change(chat, change)),
     },
     /**
@@ -263,7 +263,7 @@ export const makePacer = Effect.gen(function* () {
         reviewed(sessionID, (chat) => reviews.known(chat, ids)),
       refs: (sessionID: Session.ID, ids: ReadonlyArray<string>) =>
         reviewed(sessionID, (chat) => reviews.refs(chat, ids)),
-      waiting: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.waiting(chat)),
+      waiting: (sessionID: Session.ID, all: boolean) => reviewed(sessionID, (chat) => reviews.waiting(chat, all)),
       read: (sessionID: Session.ID, task: string) => reviewed(sessionID, (chat) => reviews.read(chat, task)),
       mark: (sessionID: Session.ID, task: string, n: number, mark: Pacer.ReviewMark) =>
         reviewed(sessionID, (chat) => reviews.mark(chat, task, n, mark)),

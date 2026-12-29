@@ -64,6 +64,8 @@ interface Input {
   readonly lateThinking?: boolean
   /** Told how the step's first reasoning came, if any did, and the reasoning tokens its usage counted. */
   readonly sawThinking?: (tokens: number, came: SessionThinkingRoute.Came | undefined) => Effect.Effect<void>
+  /** Told which of the chat's open questions the reply calls answered; without it such a line stays in the reply. */
+  readonly answered?: (numbers: ReadonlySet<number>) => Effect.Effect<void>
   /** Set when this attempt runs because an earlier one in the step scheduled a retry. */
   readonly retryAttempt?: number
   readonly retry: (
@@ -154,6 +156,7 @@ export const make = Effect.gen(function* () {
       ...(input.prepared.reached ? { reached: input.prepared.reached } : {}),
       ...(input.lateThinking === undefined ? {} : { lateThinking: input.lateThinking }),
       ...(input.sawThinking ? { sawThinking: input.sawThinking } : {}),
+      ...(input.answered ? { answered: input.answered } : {}),
       ...(resume
         ? {
             resume: {

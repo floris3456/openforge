@@ -212,7 +212,13 @@ esac
   await Bun.write(
     path.join(folder, "ffmpeg"),
     `#!/bin/sh
-[ -n "$STAND_IN_FFMPEG_WAITS" ] && { echo $$ > "$STAND_IN_FFMPEG_WAITS"; exec sleep 60; }
+[ -n "$STAND_IN_FFMPEG_WAITS" ] && {
+  # Told to stop, it finishes its files first, as ffmpeg does, whoever still listens to it.
+  exec > /dev/null 2>&1
+  trap 'echo finishing > "$STAND_IN_FFMPEG_WAITS.told"' TERM INT
+  echo $$ > "$STAND_IN_FFMPEG_WAITS"
+  while :; do sleep 0.05; done
+}
 echo out_time_us=2620000
 stills=0
 for one; do

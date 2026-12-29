@@ -242,6 +242,12 @@ describe("TUI inline tool wrapping", () => {
       "demo_get_weather [city=Tokyo, units=celsius]",
     )
     expect(genericToolSummary("demo_refresh", {})).toBe("demo_refresh")
+    // What a running call says it is doing stands behind it, and goes once it has ended.
+    const doing = { doing: "sending walk.mp4" }
+    expect(genericToolSummary("demo_refresh", { id: "t1" }, doing, true)).toBe(
+      "demo_refresh [id=t1] · sending walk.mp4",
+    )
+    expect(genericToolSummary("demo_refresh", { id: "t1" }, doing, false)).toBe("demo_refresh [id=t1]")
   })
 
   test("ignores diagnostics with malformed nested ranges", () => {

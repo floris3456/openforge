@@ -405,7 +405,10 @@ const ffmpeg = Effect.fnUntraced(function* (
     return yield* Effect.fail(`ffmpeg couldn't read it: ${done.stderr.trim().split("\n").at(-1) || `exit ${done.code}`}`)
 })
 
-/** Runs one of ffmpeg's programs to its end; ended itself, it ends the program. */
+/**
+ * Runs one of ffmpeg's programs to its end; ended itself, it ends the program, at once: told to stop, ffmpeg finishes its
+ * files first, half a minute of work for what is thrown away.
+ */
 const run = (
   computer: Computer,
   command: "ffmpeg" | "ffprobe",
@@ -415,7 +418,7 @@ const run = (
   Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* computer.spawner.spawn(
-        ChildProcess.make(command, [...args], { stdin: "ignore", extendEnv: true }),
+        ChildProcess.make(command, [...args], { stdin: "ignore", extendEnv: true, killSignal: "SIGKILL" }),
       )
       const lines = handle.stdout.pipe(Stream.decodeText(), Stream.splitLines)
       const [stdout, stderr, code] = yield* Effect.all(

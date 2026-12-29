@@ -3505,12 +3505,12 @@ function GenericTool(props: ToolProps) {
       <InlineTool
         icon={props.part.state.status === "error" ? "✗" : "✓"}
         complete={props.part.state.status === "completed"}
-        pending={[props.tool, stringValue(props.metadata.doing)].filter(Boolean).join(" · ")}
+        pending={props.tool}
         spinner={loading()}
         part={props.part}
         onClick={expandable() ? () => setExpanded((value) => !value) : undefined}
       >
-        {genericToolSummary(props.tool, props.input, props.metadata)}
+        {genericToolSummary(props.tool, props.input, props.metadata, loading())}
       </InlineTool>
       <Show when={expanded()}>
         <box paddingLeft={3 + INLINE_TOOL_ICON_WIDTH}>
@@ -3544,11 +3544,17 @@ function GenericTool(props: ToolProps) {
   )
 }
 
-export function genericToolSummary(tool: string, input: Record<string, unknown>, metadata?: Record<string, unknown>) {
-  const label = taskCallLabel(tool, input, metadata)
-  if (label) return label
+/** The row of a call; while it runs, also what it says it is doing (`doing` in its metadata). */
+export function genericToolSummary(
+  tool: string,
+  input: Record<string, unknown>,
+  metadata?: Record<string, unknown>,
+  running?: boolean,
+) {
   const args = primitiveInputSummary(input).replace(/\s+/g, " ")
-  return `${tool}${args ? ` ${args}` : ""}`
+  const row = taskCallLabel(tool, input, metadata) ?? `${tool}${args ? ` ${args}` : ""}`
+  const doing = running ? stringValue(metadata?.doing) : undefined
+  return doing ? `${row} · ${doing}` : row
 }
 
 function useToolPermission(part: () => SessionMessageAssistantTool | undefined) {

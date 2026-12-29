@@ -173,7 +173,10 @@ describe("Clip.handIn", () => {
     delete process.env.STAND_IN_FFMPEG_WAITS
     expect(routes.state.clips.size).toBe(0)
     expect(await left()).toEqual([])
-    if (when === "ffmpeg") expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow()
+    if (when === "ffmpeg") {
+      expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow()
+      expect(await Bun.file(`${pid}.told`).exists()).toBe(false)
+    }
   })
 })
 

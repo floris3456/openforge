@@ -4,6 +4,7 @@ import type {
   PacerAccounts,
   PacerBadge,
   PacerChat,
+  PacerEntries,
   PacerFeatures,
   PacerIdentities,
   PacerIdentityLinked,
@@ -232,6 +233,11 @@ export function pacerFake(input: { delay?: number } = {}) {
     accounts: null as PacerAccounts | null,
     /** The questions that wait for the person, while the features say CPP keeps them; null: they can't be read. */
     questions: null as PacerQuestions | null,
+    /** The project's decisions and memories, and what a search finds. */
+    entries: { decisions: { items: [] }, memories: { items: [] }, search: { items: [] } } as Record<
+      "decisions" | "memories" | "search",
+      PacerEntries
+    >,
     /** The providers serving each of CPP's models (spec cliproxypacer-usage-meters). */
     models: null as PacerModels | null,
     chats: {} as Record<string, PacerChat | null>,
@@ -335,8 +341,13 @@ export function pacerFake(input: { delay?: number } = {}) {
       const linked = fake.link(call.body)
       return typeof linked === "string" ? refused(linked) : json({ data: linked })
     }
-    if (parts[0] === "chat" && parts[2] === "questions")
-      return fake.questions ? json({ data: fake.questions }) : refuse()
+    if (parts[0] === "chat" && parts[2] === "questions") {
+      if (!fake.questions) return refuse()
+      if (call.method === "GET") return json({ data: fake.questions })
+      return json({ data: { open: fake.questions.open, unread: fake.questions.unread, unknown: [] } })
+    }
+    if (parts[0] === "chat" && parts[2] === "entries")
+      return json({ data: fake.entries[call.query.search ? "search" : (call.query.part as "decisions")] })
     if (parts[0] === "chat" && parts[2] === "review") {
       if (parts[3] === "known" && call.method === "POST") {
         const ids = (call.body as { ids: string[] }).ids
@@ -488,6 +499,8 @@ export async function renderPacer(input: {
   clock?: ManualClock | "default"
   /** The TUI's config, which Settings change in memory, as a config file would be. */
   config?: Omit<Config.Info, "keybinds">
+  /** Answers a route of its own, before the fixture's; none for undefined. */
+  answer?: (url: URL, request: Request) => Promise<Response | undefined>
   /** Where images go: inside tmux through placeholders, or OpenTUI's own (none given). */
   imageTerminal?: ImageTerminal
 }) {
@@ -516,6 +529,8 @@ export async function renderPacer(input: {
   const calls = createFetch(async (url, request) => {
     const pacer = await input.fake.handle(url, request)
     if (pacer) return pacer
+    const own = await input.answer?.(url, request)
+    if (own) return own
     const sessionID = url.pathname.match(/^\/api\/session\/([^/]+)$/)?.[1]
     const known = sessionID === undefined ? undefined : sessions[sessionID]
     if (sessionID && known) {

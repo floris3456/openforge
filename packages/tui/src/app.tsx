@@ -129,6 +129,7 @@ import { ClientMcp } from "./context/client-mcp"
 import { PanelProvider, usePanel } from "./context/panel"
 import { PacerProvider } from "./context/pacer"
 import { PacerNotices } from "./pacer/notices"
+import { RepliesKeys } from "./replies/keys"
 import { ReviewKeys } from "./review/sidebar"
 import { MediaHost, MediaProvider, useMedia } from "./context/media"
 import { SessionFrame } from "./component/session-frame"
@@ -1693,6 +1694,7 @@ function App(props: { onPointerMove?: () => void }) {
             <Slot path="app" />
             <PacerNotices />
             <ReviewKeys />
+            <RepliesKeys />
           </Show>
         </box>
         <Show when={verticalTabsVisible()}>

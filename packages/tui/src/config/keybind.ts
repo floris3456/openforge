@@ -268,7 +268,7 @@ export const Definitions = {
   "composer.terminal.select": keybind("return", "Select terminal"),
   "composer.reply.up": keybind("up", "Previous reply"),
   "composer.reply.down": keybind("down", "Next reply"),
-  "composer.reply.select": keybind("return", "Go to the reply"),
+  "composer.reply.select": keybind("return", "Open the reply"),
   "composer.review.up": keybind("up", "Previous review"),
   "composer.review.down": keybind("down", "Next review"),
   "composer.review.select": keybind("return", "Open the review"),
@@ -277,6 +277,7 @@ export const Definitions = {
   "pacer.compact_cold_first.toggle": keybind("<leader>f", "Switch compact cold chats first for this chat"),
   "pacer.notice.open": keybind("<leader>o", "Open the newest cache notice"),
   "pacer.notice.mute": keybind("m", "Mute or unmute cache notices of the opened one's provider and model"),
+  "replies.open": keybind("<leader>shift+q", "Open questions, replies, decisions and memories"),
   "pacer.review.open": keybind("<leader>shift+r", "Open this chat's newest review"),
   "pacer.notices.dismiss": keybind("none", "Dismiss cache notices"),
 

@@ -1,4 +1,4 @@
-import type { PacerQuestion, PacerQuestions, PacerQuestionsChange } from "@opencode/client"
+import type { PacerQuestion, PacerQuestions } from "@opencode/client"
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js"
 import { clock } from "../component/place"
 import { useClient } from "../context/client"
@@ -85,7 +85,7 @@ export function useOpenQuestions(sessionID: Accessor<string>) {
     hide,
     show,
     /** Tells CLIProxyPacer what he did with one. */
-    mark: (id: string, what: PacerQuestionsChange["what"]) =>
+    mark: (id: string, what: "read" | "dismissed" | "open") =>
       client.api.experimental.pacer.question.mark({ sessionID: root(), ids: [id], what }),
   }
 }

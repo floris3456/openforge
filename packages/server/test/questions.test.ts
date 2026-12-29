@@ -20,6 +20,16 @@ interface Seen {
 }
 const KEY = ["questions", "test", "key"].join("-")
 
+const entry = (id: string, kind: string, at: number) => ({
+  id,
+  kind,
+  headline: `About ${id}`,
+  text: `What ${id} says.`,
+  basis: "Said in chat.",
+  by: { person: "Main", role: "planner", chat: "ses_planner" },
+  at,
+})
+
 const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean }) {
   const seen: Seen[] = []
   const state = { own: "", reply: ["Well."] }
@@ -68,6 +78,20 @@ const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean 
                     },
                   ],
             })
+          if (url.pathname.endsWith("/rules"))
+            return Response.json({
+              rules: [{ id: "r1", title: "No squeaks", text: "Screw every board.", author: "the lead", at: 1_000 }],
+            })
+          if (url.pathname.endsWith("/recall"))
+            return Response.json({ entries: [entry("m1", "verified", 3_000), entry("d1", "decision", 2_000)] })
+          if (url.pathname.endsWith("/entries"))
+            return Response.json(
+              url.searchParams.get("kind") === "decision"
+                ? { entries: [entry("d2", "decision", 4_000), entry("d1", "decision", 500)], next: "more" }
+                : url.searchParams.has("cursor")
+                  ? { entries: [entry("m1", "verified", 3_000), entry("d1", "decision", 2_000)], next: null }
+                  : { entries: [entry("d2", "decision", 4_000)], next: "older" },
+            )
           if (url.pathname.endsWith("/questions"))
             return Response.json({ open: 1, unread: 0, newest: null, unknown: ["gone"] })
           if (!url.pathname.endsWith("/chat/completions"))
@@ -88,7 +112,7 @@ const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean 
   const directory = (yield* tmpdirScoped()).path
   yield* Effect.promise(() => initRepo(directory))
   const endpoint = PacerEndpoint.resolve({ baseURL: `http://127.0.0.1:${cpp.port}/v1`, apiKey: KEY }, undefined)
-  const catalog = catalogOf(true, { questions: options.offered, tools: false, prompt: false })
+  const catalog = catalogOf(true, { questions: options.offered, inspect: true, tools: false, prompt: false })
   const { handler } = yield* ServerFetch.makeWithContext(
     {
       app: { version: "test" },
@@ -308,6 +332,45 @@ it.live(
       })
       expect(test.seen.at(-1)).toMatchObject({ method: "POST", body: { ids: ["a.1", "gone"], what: "dismissed" } })
       expect((yield* test.send("GET", "/api/experimental/pacer/features")).body.data.questions).toBe(true)
+    }),
+  60_000,
+)
+
+it.live(
+  "the project's decisions come with every standing rule, its memories alone, and a search finds both",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup({ offered: true })
+      const read = (query: string) =>
+        Effect.map(
+          test.send("GET", `/api/experimental/pacer/chat/${test.session}/entries?${query}`),
+          ({ body }) => body.data,
+        )
+      const ids = (page: { items: { id: string }[] }) => page.items.map((item) => item.id)
+      const decisions = yield* read("part=decisions")
+      expect(ids(decisions)).toEqual(["d2", "r1", "d1"])
+      expect(decisions).toMatchObject({
+        next: "more",
+        items: [
+          {
+            kind: "decision",
+            headline: "About d2",
+            text: "What d2 says.",
+            basis: "Said in chat.",
+            by: "Main (planner)",
+            sessionID: "ses_planner",
+          },
+          { kind: "rule", headline: "No squeaks", by: "the lead" },
+          {},
+        ],
+      })
+      expect(ids(yield* read("part=decisions&cursor=more"))).toEqual(["d2", "d1"])
+      // A page without a memory is read past.
+      const memories = yield* read("part=memories")
+      expect(ids(memories)).toEqual(["m1"])
+      expect(memories).not.toHaveProperty("next")
+      expect(ids(yield* read("search=oak%20floor"))).toEqual(["m1", "d1"])
+      expect(test.seen.at(-1)!.path).toContain("/recall?q=oak+floor")
     }),
   60_000,
 )

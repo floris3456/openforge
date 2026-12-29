@@ -19,6 +19,8 @@ export type Written = {
   readonly sessionID?: string
   readonly messageID?: string
   readonly question?: PacerQuestion
+  /** A standing rule: all of them come with the first page, however old. */
+  readonly rule?: true
 }
 
 type Page<Item> = { readonly items: readonly Item[]; readonly next?: string }
@@ -76,13 +78,19 @@ export async function readReplies(
   cursor?: string,
 ): Promise<Page<Written>> {
   const page = await api.message.list(
-    cursor === undefined ? { sessionID, type: "assistant", order: "desc", limit: PAGE } : { sessionID, cursor, limit: PAGE },
+    cursor === undefined
+      ? { sessionID, type: "assistant", order: "desc", limit: PAGE }
+      : { sessionID, cursor, limit: PAGE },
   )
   const next = page.data.length > 0 ? (page.cursor.next ?? undefined) : undefined
   return { items: page.data.flatMap((message) => replyOf(message, chat, sessionID)), next }
 }
 
-function replyOf(message: SessionMessageInfo, chat: { readonly top: boolean } | undefined, sessionID: string): Written[] {
+function replyOf(
+  message: SessionMessageInfo,
+  chat: { readonly top: boolean } | undefined,
+  sessionID: string,
+): Written[] {
   if (message.type !== "assistant" || message.time.completed === undefined || message.finish === "tool-calls") return []
   const said = message.content.flatMap((part) => (part.type === "text" && part.text.trim() ? [part.text] : []))
   if (said.length === 0) return []
@@ -135,6 +143,7 @@ export function entryOf(entry: PacerEntry): Written {
       ...(entry.basis ? [`---\n\n${entry.basis}`] : []),
     ].join("\n\n"),
     ...(entry.by ? { by: entry.by } : {}),
+    ...(entry.kind === "rule" ? { rule: true as const } : {}),
     at: entry.at,
     ...(entry.sessionID ? { sessionID: entry.sessionID } : {}),
   }

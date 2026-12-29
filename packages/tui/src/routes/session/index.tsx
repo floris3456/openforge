@@ -98,6 +98,7 @@ import {
 } from "../../pacer/compaction"
 import { runTime } from "../../component/run-timer"
 import { useReplyJump } from "../../replies/jump"
+import { AnsweredQuestion } from "../../replies/quote"
 import { usePacer } from "../../context/pacer"
 import { webTool, webToolJobRunning, webToolProvider, webToolSubject, webToolTitle } from "../../pacer/web-tools"
 import { useTitleColour } from "../../pacer/title-colour"
@@ -3190,6 +3191,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
           backgroundColor={hover() ? theme.decrease(theme.background.raised.base) : theme.background.raised.base}
           flexShrink={0}
         >
+          <AnsweredQuestion sessionID={ctx.sessionID} message={props.message} />
           <FindText
             part={{ messageID: props.message.id, partID: "message", text: props.message.text }}
             fg={theme.text.base}

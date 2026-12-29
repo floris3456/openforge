@@ -17,6 +17,7 @@ import { PacerIdentity } from "@opencode/core/pacer/identity"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
+import { PacerEntries } from "@opencode/core/pacer/entries"
 import { PacerQuestions } from "@opencode/core/pacer/questions"
 import { PacerReview } from "@opencode/core/pacer/review"
 import { PacerTools } from "@opencode/core/pacer/tools"
@@ -60,6 +61,7 @@ export const makePacer = Effect.gen(function* () {
   const badges = yield* PacerBadges.Service
   const reviews = yield* PacerReview.Service
   const questions = yield* PacerQuestions.Service
+  const entries = yield* PacerEntries.Service
   const sessions = yield* Session.Service
   const locations = yield* LocationServiceMap.Service
   const app = yield* App.Service
@@ -254,6 +256,8 @@ export const makePacer = Effect.gen(function* () {
       mark: (sessionID: Session.ID, change: Pacer.QuestionsChange) =>
         reviewed(sessionID, (chat) => questions.change(chat, change)),
     },
+    entries: (sessionID: Session.ID, query: Pacer.EntriesQuery) =>
+      reviewed(sessionID, (chat) => entries.list(chat, query)),
     /**
      * `pacer.review.*` (workspace spec review-in-openforge.md): the person's review, each read and write with the chat's
      * project and headers.

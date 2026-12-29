@@ -932,7 +932,7 @@ const ReviewEndpoints = [
   ),
 ] as const
 
-/** The project's open questions, for the chat's screen; read from and written to CLIProxyPacer as the review is. */
+/** The project's open questions, decisions and memories, for the chat's screens; read from and written to CLIProxyPacer as the review is. */
 const QuestionEndpoints = [
   HttpApiEndpoint.get("pacer.questions", "/api/experimental/pacer/chat/:sessionID/questions", {
     params: ChatParams,
@@ -955,6 +955,18 @@ const QuestionEndpoints = [
       "question.mark",
       "Mark questions as read, dismissed, answered or open",
       "What the person did with questions of the chat's project, for every client; answers how many are left.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.entries", "/api/experimental/pacer/chat/:sessionID/entries", {
+    params: ChatParams,
+    query: Pacer.EntriesQuery,
+    success: Schema.Struct({ data: Pacer.Entries }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "entries",
+      "List the project's decisions or memories",
+      "A page of one part, the newest first; the first page of `decisions` has every standing rule in force too, however old. With `search`, what its words find in both, the best first. Unavailable while CLIProxyPacer serves no inspection.",
     ),
   ),
 ] as const

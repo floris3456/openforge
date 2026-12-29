@@ -18805,6 +18805,123 @@
         }
       }
     },
+    "/api/experimental/pacer/chat/{sessionID}/entries": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.entries",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["decisions", "memories"]
+            },
+            "required": false
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.Entries"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError | LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "A page of one part, the newest first; the first page of `decisions` has every standing rule in force too, however old. With `search`, what its words find in both, the best first. Unavailable while CLIProxyPacer serves no inspection. Experimental: may change without compatibility guarantees.",
+        "summary": "List the project's decisions or memories"
+      }
+    },
     "/api/experimental/pacer/chat/{sessionID}/review/known": {
       "post": {
         "tags": ["experimental"],
@@ -37936,6 +38053,55 @@
             "type": "boolean"
           }
         },
+        "additionalProperties": false
+      },
+      "Pacer.Entries": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Pacer.Entry"
+            }
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": ["items"],
+        "additionalProperties": false
+      },
+      "Pacer.Entry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["decision", "rule", "memory"]
+          },
+          "headline": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "at": {
+            "type": "number",
+            "description": "Milliseconds since the Unix epoch, on the service's clock"
+          }
+        },
+        "required": ["id", "kind", "text", "at"],
         "additionalProperties": false
       },
       "Pacer.Features": {

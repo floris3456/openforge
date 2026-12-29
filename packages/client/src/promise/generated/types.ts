@@ -839,6 +839,17 @@ export type PacerQuestion = {
   review?: { task: string; title: string; step?: { id: string; title: string }; round?: number; item?: number }
 }
 
+export type PacerEntry = {
+  id: string
+  kind: "decision" | "rule" | "memory"
+  headline?: string
+  text: string
+  basis?: string
+  by?: string
+  sessionID?: SessionID
+  at: number
+}
+
 export type SessionForkBoundary =
   | { type: "before"; messageID: SessionMessageID }
   | { type: "through"; messageID: SessionMessageID }
@@ -1879,6 +1890,8 @@ export type ContinuityPauseResult =
 export type AutomationActionPrompt = { type: "prompt"; prompt: string; to: AutomationTarget }
 
 export type PacerQuestions = { open: number; unread: number; newest?: number; items: Array<PacerQuestion> }
+
+export type PacerEntries = { items: Array<PacerEntry>; next?: string }
 
 export type UsageLimitsBudget = {
   id: string
@@ -6737,6 +6750,15 @@ export type ExperimentalPacerQuestionMarkInput = {
 }
 
 export type ExperimentalPacerQuestionMarkOutput = { data: PacerQuestionsLeft }["data"]
+
+export type ExperimentalPacerEntriesInput = {
+  readonly sessionID: string
+  readonly part?: "decisions" | "memories" | undefined
+  readonly search?: string | undefined
+  readonly cursor?: string | undefined
+}
+
+export type ExperimentalPacerEntriesOutput = { data: PacerEntries }["data"]
 
 export type ExperimentalPacerReviewKnownInput = { readonly sessionID: string; readonly ids: ReadonlyArray<string> }
 

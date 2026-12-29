@@ -668,6 +668,38 @@ export const QuestionsLeft = Schema.Struct({ ...questionsLeft, unknown: Schema.A
 })
 
 /**
+ * One of a project's decisions or memories on CPP. A `rule` is a decision too: one of the standing rules every chat it is
+ * for gets.
+ */
+export interface Entry extends Schema.Schema.Type<typeof Entry> {}
+export const Entry = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["decision", "rule", "memory"]),
+  headline: Schema.String.pipe(optional),
+  text: Schema.String,
+  /** What it rests on. */
+  basis: Schema.String.pipe(optional),
+  /** Who wrote it down, and in which chat of openforge's. */
+  by: Schema.String.pipe(optional),
+  sessionID: SessionID.pipe(optional),
+  at: Instant,
+}).annotate({ identifier: "Pacer.Entry" })
+
+/** A page of them, the newest first; `next` names the page after it. */
+export interface Entries extends Schema.Schema.Type<typeof Entries> {}
+export const Entries = Schema.Struct({ items: Schema.Array(Entry), next: Schema.String.pipe(optional) }).annotate({
+  identifier: "Pacer.Entries",
+})
+
+/** Which of them: a page of one part, or what `search` finds in both by words and meaning, the best first. */
+export interface EntriesQuery extends Schema.Schema.Type<typeof EntriesQuery> {}
+export const EntriesQuery = Schema.Struct({
+  part: Schema.Literals(["decisions", "memories"]).pipe(optional),
+  search: Schema.String.pipe(optional),
+  cursor: Schema.String.pipe(optional),
+}).annotate({ identifier: "Pacer.EntriesQuery" })
+
+/**
  * A chat's agent's badge as the TUI uses it (the workspace's spec `docs/specs/agent-badges.md`, section 3, item 3): the
  * background of the identity's one colour scheme, which the chat's title shows in, made readable on what it is drawn
  * on, and its hue. The agent theme draws the chat in both: the hue, and the background's lightness as its shade.

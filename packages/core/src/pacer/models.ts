@@ -207,6 +207,8 @@ export interface Memory {
    * and `goal` only then.
    */
   readonly posts: boolean
+  /** Whether the server keeps the questions the person hasn't dealt with, for every client (`PacerQuestions`). */
+  readonly questions: boolean
   /**
    * Whether the server serves its datasets to a client key (`GET /pacer/v1/datasets`, …; workspace spec
    * `docs/specs/cpp-cli.md`, the Jobs family): `PacerInspect` relays `openforge cpp dataset` only then.
@@ -336,7 +338,10 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pa
  * variant or `default`, as a stored chat's model reads that names none (`session/info.ts`); undefined for any other
  * model.
  */
-export function own(catalog: Catalog | undefined, ref: { readonly providerID: string; readonly id: string; readonly variant?: string }) {
+export function own(
+  catalog: Catalog | undefined,
+  ref: { readonly providerID: string; readonly id: string; readonly variant?: string },
+) {
   const PACER: string = PacerEndpoint.id
   if (!catalog || ref.providerID !== PACER || catalog.models.some((model) => model.id === ref.id)) return undefined
   const named = catalog.names?.get(ref.id.toLowerCase())
@@ -468,6 +473,7 @@ const MemoryBlock = Schema.Struct({
   news_steps: Schema.optional(Schema.Unknown),
   rules: Schema.optional(Schema.Unknown),
   posts: Schema.optional(Schema.Unknown),
+  questions: Schema.optional(Schema.Unknown),
   datasets: Schema.optional(Schema.Unknown),
   hand_in: Schema.optional(Schema.Unknown),
   keep_going: Schema.optional(Schema.Unknown),
@@ -683,6 +689,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           newsSteps: memory.news === true && memory.news_steps === true,
           rules: memory.rules === true,
           posts: memory.posts === true,
+          questions: memory.questions === true,
           datasets: memory.datasets === true,
           handIn: memory.hand_in === true,
           ...(memory.keep_going === true ? { keepGoing: true as const } : {}),

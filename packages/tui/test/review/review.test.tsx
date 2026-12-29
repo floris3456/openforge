@@ -128,7 +128,13 @@ async function screen(
   }
   const fake = pacerFake()
   fake.status = status("on")
-  fake.features = { identities: false, badges: false, review: input.offered ?? true, reviewLinks: false }
+  fake.features = {
+    identities: false,
+    badges: false,
+    review: input.offered ?? true,
+    questions: false,
+    reviewLinks: false,
+  }
   fake.review.reviews[TASK] = review()
   fake.review.files["c".repeat(64)] = new TextEncoder().encode(
     "# Summary\n\nThe counter is drawn.",
@@ -565,7 +571,11 @@ describe("the review screen", () => {
       return { task: { id, title: `The ${id} one` }, round: 1, since: NOW - hours * 3_600_000, items: 1, waiting: 1 }
     })
     const list = await setup.frame((frame) => frame.includes("Review 3 waiting"))
-    expect(list.match(/The (?:oldest|middle|newest) one/g)).toEqual(["The newest one", "The middle one", "The oldest one"])
+    expect(list.match(/The (?:oldest|middle|newest) one/g)).toEqual([
+      "The newest one",
+      "The middle one",
+      "The oldest one",
+    ])
     setup.dispatch("pacer.review.open")
     await setup.frame((frame) => frame.includes("Review 1 of 3") && frame.includes("The newest one"))
     setup.app.mockInput.pressArrow("down")
@@ -1232,8 +1242,22 @@ describe("the room of a round of pictures", () => {
     await until(() => small().length === 3, 5_000)
     for (const one of small()) {
       const clear = (x: number, y: number) => one.rgba[(y * 80 + x) * 4 + 3] === 0
-      for (const [x, y] of [[0, 0], [2, 30], [40, 2], [77, 30], [40, 60]] as const) expect(clear(x, y)).toBe(true)
-      for (const [x, y] of [[3, 3], [76, 3], [3, 59], [76, 59], [40, 30]] as const) expect(clear(x, y)).toBe(false)
+      for (const [x, y] of [
+        [0, 0],
+        [2, 30],
+        [40, 2],
+        [77, 30],
+        [40, 60],
+      ] as const)
+        expect(clear(x, y)).toBe(true)
+      for (const [x, y] of [
+        [3, 3],
+        [76, 3],
+        [3, 59],
+        [76, 59],
+        [40, 30],
+      ] as const)
+        expect(clear(x, y)).toBe(false)
     }
     const ground = () => {
       const { places } = barOf(setup.app.captureCharFrame())
@@ -1284,7 +1308,10 @@ describe("the room of a round of pictures", () => {
     expect([1, 2, 3, 4].map((n) => barOf(frame).signs(n)?.answer)).toEqual(["✕", "✓✕", "2", undefined])
     // His own stands on its colour, the reviewer's is written in it.
     const row = setup.app.captureSpans().lines[barOf(frame).panel + 1 + 3]!
-    const of = (text: string) => row.spans.filter((span) => span.text.includes(text)).map((span) => span.fg.toInts().join() + "/" + span.bg.toInts().join())
+    const of = (text: string) =>
+      row.spans
+        .filter((span) => span.text.includes(text))
+        .map((span) => span.fg.toInts().join() + "/" + span.bg.toInts().join())
     expect(new Set(of("✕")).size).toBe(1)
     expect(of("✓")[0]).not.toBe(of("✕")[0])
   })
@@ -1361,9 +1388,7 @@ describe("the room of a round of pictures", () => {
       ...Array.from({ length: 39 }, (_, at) => at + 2),
       ...Array.from({ length: 39 }, (_, at) => 39 - at),
     ]) {
-      setup.app.mockInput.pressArrow(
-        n > 1 && barOf(setup.app.captureCharFrame()).counts(n - 1, 40) ? "right" : "left",
-      )
+      setup.app.mockInput.pressArrow(n > 1 && barOf(setup.app.captureCharFrame()).counts(n - 1, 40) ? "right" : "left")
       expect(await setup.frame((frame) => barOf(frame).counts(n, 40))).toContain("Comment on")
     }
     // From a picture to a review of a decision alone, and back.
@@ -1418,7 +1443,9 @@ describe("the room of a round of pictures", () => {
       [14, 20],
     ] as const) {
       while (!barOf(setup.app.captureCharFrame()).counts(index, 20)) {
-        const at = Array.from({ length: 20 }, (_, n) => n + 1).find((n) => barOf(setup.app.captureCharFrame()).counts(n, 20))!
+        const at = Array.from({ length: 20 }, (_, n) => n + 1).find((n) =>
+          barOf(setup.app.captureCharFrame()).counts(n, 20),
+        )!
         setup.app.mockInput.pressArrow("right")
         await setup.frame((frame) => barOf(frame).counts(at + 1, 20))
       }
@@ -1626,7 +1653,8 @@ describe("the room of a round of pictures", () => {
       const large = () => transmitted(made.images!.sent).filter((one) => one.keys.s === "610")
       await until(() => large().length >= 2, 5_000)
       for (const one of large()) {
-        const shown = (y: number) => Array.from({ length: 610 }, (_, x) => one.rgba[(y * 610 + x) * 4 + 3]!).some(Boolean)
+        const shown = (y: number) =>
+          Array.from({ length: 610 }, (_, x) => one.rgba[(y * 610 + x) * 4 + 3]!).some(Boolean)
         expect(shown(top - 1)).toBe(false)
         expect(shown(top)).toBe(true)
       }
@@ -2111,14 +2139,16 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     fake.review.known[FIRST] = { id: FIRST, title: "Street cards", state: "review", parent, waiting: 2 }
     await look(made, { task: TASK, round: 1 })
     const frame = await setup.frame(
-      (frame) => frame.includes("old-one.md") && frame.includes("Closed round") && boxed(frame).includes("Street cards"),
+      (frame) =>
+        frame.includes("old-one.md") && frame.includes("Closed round") && boxed(frame).includes("Street cards"),
     )
     // CPP names one round for them all: said so that it is true of each.
     expect(boxed(frame)).toContain("A newer round replaced it: round 2 of Street cards.")
     expect(barOf(frame).counts(1, 2)).toBe(true)
     // The header says it first: this is no review that waits, though its task has one.
     expect(frame.split("\n").find((row) => row.includes(parent.title))).toContain("Round 1, closed")
-    for (const word of ["Review 1 of 2", "Pass P", "Deny D", "Dismiss X", "to go", "2 texts"]) expect(frame).not.toContain(word)
+    for (const word of ["Review 1 of 2", "Pass P", "Deny D", "Dismiss X", "to go", "2 texts"])
+      expect(frame).not.toContain(word)
     for (const key of ["p", "d", "x", "c", "n"]) setup.app.mockInput.pressKey(key)
     await setup.app.mockMouse.drag(...cell(4, 4), ...cell(20, 6))
     setup.app.mockInput.pressArrow("right")
@@ -2190,7 +2220,9 @@ test("an answer sends no picture again: the strip's small pictures stay as they 
   await Bun.sleep(50)
   const before = thumbs().length
   setup.app.mockInput.pressKey("p")
-  await setup.frame((frame) => frame.includes("Which size should the counter be?") && barOf(frame).signs(1)?.answer === "✓")
+  await setup.frame(
+    (frame) => frame.includes("Which size should the counter be?") && barOf(frame).signs(1)?.answer === "✓",
+  )
   setup.app.mockInput.pressArrow("left")
   await setup.frame((frame) => frame.includes("Result · after.png"))
   await Bun.sleep(50)
@@ -2201,7 +2233,12 @@ describe("a review with nothing attached", () => {
   const NOTE = "s0te00000001"
   const bare = (extra: Partial<PacerReview> = {}) =>
     review({
-      task: { id: NOTE, title: "Labels for pictures", state: "review", parent: { id: "t1", title: "Tools for drawing" } },
+      task: {
+        id: NOTE,
+        title: "Labels for pictures",
+        state: "review",
+        parent: { id: "t1", title: "Tools for drawing" },
+      },
       rounds: [],
       unattached: {
         description: "Draw a label on every picture.",
@@ -2231,7 +2268,8 @@ describe("a review with nothing attached", () => {
     expect(frame).toContain("What it asked for")
     expect(frame.indexOf("A label can be")).toBeLessThan(frame.indexOf("Waits for the font."))
     for (const words of ["Pass P", "Deny D", "Review 1 of 1", "in Tools for drawing"]) expect(frame).toContain(words)
-    for (const words of ["Dismiss", "Nothing handed in", "to go", "0 of 0", "nothing to comment"]) expect(frame).not.toContain(words)
+    for (const words of ["Dismiss", "Nothing handed in", "to go", "0 of 0", "nothing to comment"])
+      expect(frame).not.toContain(words)
     setup.app.mockInput.pressKey("x")
     setup.app.mockInput.pressKey("p")
     await setup.frame((frame) => frame.includes("Comment on the whole review: Enter passes it"))
@@ -2267,13 +2305,21 @@ describe("a review with nothing attached", () => {
     const NEXT = "s0te00000002"
     fake.review.reviews[NOTE] = bare()
     fake.review.reviews[NEXT] = bare({ task: { id: NEXT, title: "Viewers on the desk", state: "review" } })
-    fake.review.waiting[CHAT] = [NOTE, NEXT].map((id) => ({ task: { id, title: id }, since: NOW - 60_000, items: 0, waiting: 0 }))
+    fake.review.waiting[CHAT] = [NOTE, NEXT].map((id) => ({
+      task: { id, title: id },
+      since: NOW - 60_000,
+      items: 0,
+      waiting: 0,
+    }))
     openReview(setup.dialog, { sessionID: CHAT, task: NOTE, list: [NOTE, NEXT] })
     await setup.frame((frame) => frame.includes("Review 1 of 2") && frame.includes("A label can be"))
     setup.app.mockInput.pressKey("p")
     await setup.frame((frame) => frame.includes("Enter passes it"))
     setup.app.mockInput.pressEnter()
-    await setup.frame((frame) => frame.includes("Viewers on the desk") && frame.includes("Passed: Labels for pictures. Ctrl+Z takes it back."))
+    await setup.frame(
+      (frame) =>
+        frame.includes("Viewers on the desk") && frame.includes("Passed: Labels for pictures. Ctrl+Z takes it back."),
+    )
     setup.app.mockInput.pressKey("d")
     const asked = await setup.frame((frame) => frame.includes("Comment on the whole review: Enter denies it"))
     expect(asked).not.toContain("takes it back")
@@ -2320,7 +2366,9 @@ describe("a review with nothing attached", () => {
   })
 
   test("at 80 × 24 its answers and its note show, and Space scrolls a longer one", async () => {
-    const notes = [{ text: Array.from({ length: 40 }, (_, at) => `Line ${at + 1} of it.`).join("\n\n"), by: "Main", at: NOW }]
+    const notes = [
+      { text: Array.from({ length: 40 }, (_, at) => `Line ${at + 1} of it.`).join("\n\n"), by: "Main", at: NOW },
+    ]
     const made = await screen({ width: 80, height: 24 })
     await using setup = made.setup
     made.fake.review.reviews[NOTE] = bare({ unattached: { notes } })
@@ -2399,7 +2447,11 @@ describe("the sidebar's Review section", () => {
     waiting: 1,
     ...extra,
   })
-  const row = (frame: string, words: string) => frame.split("\n").find((line) => line.includes(words))?.trimEnd()
+  const row = (frame: string, words: string) =>
+    frame
+      .split("\n")
+      .find((line) => line.includes(words))
+      ?.trimEnd()
 
   test("a line is recognised by the step that alone waits, a task by how many of its steps do, a note by its word", async () => {
     const { setup, fake } = await screen()
@@ -2407,7 +2459,11 @@ describe("the sidebar's Review section", () => {
     fake.review.waiting[CHAT] = [
       entry("t1", "Caps", { step: { id: "s1", title: "Front cap" }, steps: 1, items: 2, waiting: 2 }),
       entry("t2", "Signs along the road", { steps: 3, items: 5, waiting: 5 }),
-      entry("s3", "", { task: { id: "s3", title: "Labels", parent: { id: "t3", title: "Tools" } }, items: 0, waiting: 0 }),
+      entry("s3", "", {
+        task: { id: "s3", title: "Labels", parent: { id: "t3", title: "Tools" } },
+        items: 0,
+        waiting: 0,
+      }),
       entry("t4", "Folder tidied", { items: 0, waiting: 0 }),
       entry("t5", "Its own round", { round: 1 }),
     ]
@@ -2457,7 +2513,11 @@ describe("the sidebar's Review section", () => {
     const title = "Reference viewers on the desk open every file"
     fake.review.waiting[CHAT] = [
       entry("t2", "Caps"),
-      entry("s1", "", { task: { id: "s1", title, parent: { id: "t1", title: "Tools for drawing" } }, items: 0, waiting: 0 }),
+      entry("s1", "", {
+        task: { id: "s1", title, parent: { id: "t1", title: "Tools for drawing" } },
+        items: 0,
+        waiting: 0,
+      }),
     ]
     const frame = await setup.frame((frame) => frame.includes("Review 2 waiting"))
     expect(frame).not.toContain("in Tools for")
@@ -2480,7 +2540,10 @@ describe("the sidebar's Review section", () => {
     await using _ = setup
     const step = (id: string, title: string) =>
       entry(id, "", { task: { id, title, parent: { id: "t1", title: "Tools for drawing" } }, items: 0, waiting: 0 })
-    const [first, second] = ["Reference viewers on the desk open every file", "Labels on pictures are kept beside each of them"]
+    const [first, second] = [
+      "Reference viewers on the desk open every file",
+      "Labels on pictures are kept beside each of them",
+    ]
     fake.review.waiting[CHAT] = [entry("t2", "Caps"), step("s2", second), step("s1", first)]
     const frame = await setup.frame((frame) => frame.includes("Review 3 waiting"))
     const y = frame.split("\n").findIndex((line) => line.includes("Reference"))
@@ -2548,10 +2611,7 @@ describe("note labels on a picture", () => {
     return { row, column: columnOf(rows[row]!, text) }
   }
 
-  async function withNotes(
-    size: { width: number; height: number },
-    notes: PacerReview["rounds"][number]["notes"],
-  ) {
+  async function withNotes(size: { width: number; height: number }, notes: PacerReview["rounds"][number]["notes"]) {
     const made = await screen(size)
     const first = review().rounds[0]!
     made.fake.review.reviews[TASK] = review({
@@ -2584,13 +2644,20 @@ describe("note labels on a picture", () => {
     [80, 24],
   ] as const)
     test(`two close notes side by side at ${width} × ${height}: both labels read whole, neither covers the other or its mark`, async () => {
-      const { setup } = await withNotes(
-        { width, height },
-        [
-          { id: "n1", item: 1, pane: "result", text: "Look here, 1.", by: "Harbour streets", x: 60, y: 60, w: 80, h: 60 },
-          { id: "n2", item: 1, pane: "result", text: "Look here, 2.", by: "Harbour streets", x: 150, y: 60, w: 80, h: 60 },
-        ],
-      )
+      const { setup } = await withNotes({ width, height }, [
+        { id: "n1", item: 1, pane: "result", text: "Look here, 1.", by: "Harbour streets", x: 60, y: 60, w: 80, h: 60 },
+        {
+          id: "n2",
+          item: 1,
+          pane: "result",
+          text: "Look here, 2.",
+          by: "Harbour streets",
+          x: 150,
+          y: 60,
+          w: 80,
+          h: 60,
+        },
+      ])
       await using _ = setup
       const one = " 1 Harbour streets · Look here… "
       const two = " 2 Harbour streets · Look here… "
@@ -2599,7 +2666,11 @@ describe("note labels on a picture", () => {
       const second = find(frame, two)
       expect(first, `label 1 whole at ${width}×${height}`).toBeDefined()
       expect(second, `label 2 whole at ${width}×${height}`).toBeDefined()
-      expect(first!.row !== second!.row || first!.column + one.length <= second!.column || second!.column + two.length <= first!.column).toBe(true)
+      expect(
+        first!.row !== second!.row ||
+          first!.column + one.length <= second!.column ||
+          second!.column + two.length <= first!.column,
+      ).toBe(true)
 
       // Cycling through notes with Tab and hovering must not shift any label's cell.
       setup.app.mockInput.pressTab()
@@ -2620,10 +2691,9 @@ describe("note labels on a picture", () => {
     })
 
   test("at 80 × 24 a note near the picture's upper edge keeps its label off its own mark and below the words", async () => {
-    const { setup } = await withNotes(
-      { width: 80, height: 24 },
-      [{ id: "n1", item: 1, pane: "result", text: "Look here, 1.", by: "Harbour streets", x: 60, y: 60, w: 80, h: 60 }],
-    )
+    const { setup } = await withNotes({ width: 80, height: 24 }, [
+      { id: "n1", item: 1, pane: "result", text: "Look here, 1.", by: "Harbour streets", x: 60, y: 60, w: 80, h: 60 },
+    ])
     await using _ = setup
     const text = " 1 Harbour streets · Look here… "
     const frame = await setup.frame((frame) => frame.includes("view-1.png") && frame.includes(text))
@@ -2634,7 +2704,13 @@ describe("note labels on a picture", () => {
     expect(label.row).toBeGreaterThanOrEqual(wordsEnd)
     // Mark's own cells in the pane (76 × 14, 2 rows of words): must not overlap the label row.
     const cellSize = { width: 10, height: 21 }
-    const view = viewOf({ width: 1350, height: 900 }, { width: 76 * 10, height: 14 * 21 }, 1, { x: 0.5, y: 0.5 }, 2 * 21)
+    const view = viewOf(
+      { width: 1350, height: 900 },
+      { width: 76 * 10, height: 14 * 21 },
+      1,
+      { x: 0.5, y: 0.5 },
+      2 * 21,
+    )
     const box = markBox(view, cellSize, { x: 60, y: 60, w: 80, h: 60 })
     const labelPaneRow = label.row - paneTop
     const overlapsBoxRow = labelPaneRow >= box.top && labelPaneRow < box.top + box.height
@@ -2738,13 +2814,19 @@ describe("what to judge", () => {
       expect(second.split("What to judge")).toHaveLength(2)
       grounds.push(ground(setup, "What to judge"))
       setup.app.mockInput.pressArrow("right")
-      expect(await setup.frame((frame) => frame.includes("Result · view-3.png"))).toContain(" What to judge  Not written")
+      expect(await setup.frame((frame) => frame.includes("Result · view-3.png"))).toContain(
+        " What to judge  Not written",
+      )
       grounds.push(ground(setup, "What to judge"))
       expect(new Set(grounds).size).toBe(3)
     })
 
   test("it stays with the comparison alone on show, with the texts hidden, and over a text", async () => {
-    const text = { kind: "text" as const, file: { sha256: "c".repeat(64), mime: "text/markdown", lines: 3 }, compare: undefined }
+    const text = {
+      kind: "text" as const,
+      file: { sha256: "c".repeat(64), mime: "text/markdown", lines: 3 },
+      compare: undefined,
+    }
     const { setup } = await judged([part, { ...text, ...everything }])
     await using _ = setup
     setup.app.mockInput.pressKey("f")
@@ -2783,10 +2865,7 @@ describe("what to judge", () => {
   for (const [items, words] of [
     [[everything], "Passed for everything: Draw the counter on the badge card."],
     [[part], `Passed for: ${PART} · Draw the counter on the badge card. The rest: not judged.`],
-    [
-      [unchanged],
-      `Passed for: ${PART} · Draw the counter on the badge card. The rest: passed before, unchanged.`,
-    ],
+    [[unchanged], `Passed for: ${PART} · Draw the counter on the badge card. The rest: passed before, unchanged.`],
     [[everything, part], "Passed, 1 of 2 only for a part: Draw the counter on the badge card."],
     [[unwritten], "Passed: Draw the counter on the badge card."],
     [[{}], "Passed: Draw the counter on the badge card."],
@@ -2796,7 +2875,9 @@ describe("what to judge", () => {
       await using _ = setup
       for (const at of items.keys()) {
         setup.app.mockInput.pressKey("p")
-        await setup.frame((frame) => (at === items.length - 1 ? frame.includes("Enter passes it") : frame.includes("1 answered")))
+        await setup.frame((frame) =>
+          at === items.length - 1 ? frame.includes("Enter passes it") : frame.includes("1 answered"),
+        )
       }
       setup.app.mockInput.pressEnter()
       await until(() => toast() !== null, 5_000)

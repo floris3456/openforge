@@ -12633,6 +12633,7 @@
                     "pacer.models.updated",
                     "pacer.chat.updated",
                     "pacer.badge.updated",
+                    "pacer.questions.updated",
                     "pacer.requests.updated",
                     "pacer.notice.added",
                     "pacer.notice.dismissed",
@@ -12770,6 +12771,7 @@
                           "pacer.models.updated",
                           "pacer.chat.updated",
                           "pacer.badge.updated",
+                          "pacer.questions.updated",
                           "pacer.requests.updated",
                           "pacer.notice.added",
                           "pacer.notice.dismissed",
@@ -18604,6 +18606,198 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Pacer.IdentityLink"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/chat/{sessionID}/questions": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.questions.list",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.Questions"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError | LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "The questions of the chat's project that the person has neither answered nor dismissed, the newest first: those its chats' replies ask and those of its reviews. The workspace's `docs/specs/questions.md`. Unavailable while CLIProxyPacer's capabilities don't say `memory.questions`; `pacer.questions.updated` says when to read again. An answer is a prompt to the chat that asked, with `openforge_answers` in its metadata. Experimental: may change without compatibility guarantees.",
+        "summary": "List the questions waiting for the person"
+      },
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.questions.change",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.QuestionsLeft"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError | LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "What the person did with questions of the chat's project, for every client; answers how many are left. Experimental: may change without compatibility guarantees.",
+        "summary": "Mark questions as read, dismissed, answered or open",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pacer.QuestionsChange"
               }
             }
           },
@@ -37741,11 +37935,14 @@
           "review": {
             "type": "boolean"
           },
+          "questions": {
+            "type": "boolean"
+          },
           "reviewLinks": {
             "type": "boolean"
           }
         },
-        "required": ["identities", "badges", "review", "reviewLinks"],
+        "required": ["identities", "badges", "review", "questions", "reviewLinks"],
         "additionalProperties": false
       },
       "Pacer.Filter": {
@@ -38110,6 +38307,163 @@
           }
         },
         "required": ["path", "kind", "summary", "chars", "change", "error"],
+        "additionalProperties": false
+      },
+      "Pacer.Question": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "project": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"],
+            "additionalProperties": false
+          },
+          "chat": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["id"],
+            "additionalProperties": false
+          },
+          "at": {
+            "type": "number",
+            "description": "Milliseconds since the Unix epoch, on the service's clock"
+          },
+          "read": {
+            "type": "number",
+            "description": "Milliseconds since the Unix epoch, on the service's clock"
+          },
+          "line": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "task": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "title"],
+            "additionalProperties": false
+          },
+          "step": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "title"],
+            "additionalProperties": false
+          },
+          "round": {
+            "type": "number"
+          },
+          "item": {
+            "type": "number"
+          }
+        },
+        "required": ["id", "source", "project", "at", "line", "text"],
+        "additionalProperties": false
+      },
+      "Pacer.Questions": {
+        "type": "object",
+        "properties": {
+          "open": {
+            "type": "number"
+          },
+          "unread": {
+            "type": "number"
+          },
+          "newest": {
+            "type": "number",
+            "description": "Milliseconds since the Unix epoch, on the service's clock"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Pacer.Question"
+            }
+          }
+        },
+        "required": ["open", "unread", "items"],
+        "additionalProperties": false
+      },
+      "Pacer.QuestionsChange": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "what": {
+            "type": "string",
+            "enum": ["read", "dismissed", "open", "answered"]
+          }
+        },
+        "required": ["ids", "what"],
+        "additionalProperties": false
+      },
+      "Pacer.QuestionsLeft": {
+        "type": "object",
+        "properties": {
+          "open": {
+            "type": "number"
+          },
+          "unread": {
+            "type": "number"
+          },
+          "newest": {
+            "type": "number",
+            "description": "Milliseconds since the Unix epoch, on the service's clock"
+          },
+          "unknown": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["open", "unread", "unknown"],
         "additionalProperties": false
       },
       "Pacer.Request": {
@@ -44926,6 +45280,9 @@
             "$ref": "#/components/schemas/pacer.badge.updated"
           },
           {
+            "$ref": "#/components/schemas/pacer.questions.updated"
+          },
+          {
             "$ref": "#/components/schemas/pacer.requests.updated"
           },
           {
@@ -46735,6 +47092,34 @@
             },
             "required": ["requestID"],
             "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "pacer.questions.updated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["pacer.questions.updated"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "not": {
+              "type": "null"
+            }
           }
         },
         "required": ["id", "created", "type", "data"],

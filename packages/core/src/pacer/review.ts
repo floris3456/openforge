@@ -483,7 +483,10 @@ export const layer = Layer.effect(
         yield* refuseUnoffered
         // One with nothing attached comes only to who asks, as an older openforge has no answer to give on it.
         const answer = yield* http
-          .get(`${base(chat.project)}/review/waiting?include=unattached`, WireWaiting, { headers: headers(chat), failover: true })
+          .get(`${base(chat.project)}/review/waiting?include=unattached`, WireWaiting, {
+            headers: headers(chat),
+            failover: true,
+          })
           .pipe(Effect.mapError(failure))
         const skew = skewOf(answer.offset)
         return {
@@ -556,7 +559,7 @@ export const layer = Layer.effect(
 export const node = makeGlobalNode({ service: Service, layer, deps: [PacerHttp.node, PacerModels.node] })
 
 /** CPP's clock minus this one's, from an answer's `Date`; 0 without one. */
-function skewOf(offset: PacerHttp.Offset | undefined) {
+export function skewOf(offset: PacerHttp.Offset | undefined) {
   return offset === undefined ? 0 : Math.round((offset.low + offset.high) / 2)
 }
 
@@ -784,7 +787,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
 }
 
 /** CPP's refusals in its own words, which are written for a person; the rest as unavailable. */
-function failure(error: PacerHttp.Error): Error {
+export function failure(error: PacerHttp.Error): Error {
   if (error._tag === "PacerHttp.NotFound") return new Refused({ reason: "CLIProxyPacer knows no such task." })
   if (error._tag === "PacerHttp.Unexpected" && error.status !== undefined && error.status >= 400 && error.status < 500)
     return new Refused({ reason: sentence(error.reason) })

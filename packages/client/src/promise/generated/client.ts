@@ -359,6 +359,10 @@ import type {
   ExperimentalPacerChatIdentitiesOutput,
   ExperimentalPacerChatIdentityInput,
   ExperimentalPacerChatIdentityOutput,
+  ExperimentalPacerQuestionsListInput,
+  ExperimentalPacerQuestionsListOutput,
+  ExperimentalPacerQuestionsChangeInput,
+  ExperimentalPacerQuestionsChangeOutput,
   ExperimentalPacerReviewKnownInput,
   ExperimentalPacerReviewKnownOutput,
   ExperimentalPacerReviewRefsInput,
@@ -2573,6 +2577,31 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ).then((value) => value.data),
+        questions: {
+          list: (input: ExperimentalPacerQuestionsListInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerQuestionsListOutput }>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/questions`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          change: (input: ExperimentalPacerQuestionsChangeInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerQuestionsChangeOutput }>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/questions`,
+                body: { ids: input["ids"], what: input["what"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+        },
         review: {
           known: (input: ExperimentalPacerReviewKnownInput, requestOptions?: RequestOptions) =>
             request<{ readonly data: ExperimentalPacerReviewKnownOutput }>(

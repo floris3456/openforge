@@ -264,7 +264,13 @@ export function pacerFake(input: { delay?: number } = {}) {
     /** The cache notices the service holds, newest first; a dismissal drops one. */
     notices: [] as PacerNotice[],
     /** What CPP offers the TUI's commands: without identities, no `/identity`; without badges, no coloured titles. */
-    features: { identities: false, badges: false, review: false, reviewLinks: false } as PacerFeatures,
+    features: {
+      identities: false,
+      badges: false,
+      review: false,
+      questions: false,
+      reviewLinks: false,
+    } as PacerFeatures,
     /**
      * Each chat's badge as the service knows it (workspace spec agent-badges, 3.3): `null` for a chat without an
      * identity; a chat not named here the service doesn't know yet, and leaves out of its answer.
@@ -386,9 +392,12 @@ export function pacerFake(input: { delay?: number } = {}) {
           return json({ _tag: "InvalidRequestError", message: fake.review.refuse, kind: "review" }, { status: 400 })
         const { withdrawn } = fake.review
         return json({
-          data: parts[5] === "verdict"
+          data:
+            parts[5] === "verdict"
               ? { state: "done", moved: true, ...(fake.review.ended === undefined ? {} : { round: fake.review.ended }) }
-              : withdrawn === undefined ? {} : { withdrawn },
+              : withdrawn === undefined
+                ? {}
+                : { withdrawn },
         })
       }
     }

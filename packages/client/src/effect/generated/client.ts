@@ -355,6 +355,10 @@ import type {
   ExperimentalPacerChatIdentitiesOutput,
   ExperimentalPacerChatIdentityInput,
   ExperimentalPacerChatIdentityOutput,
+  ExperimentalPacerQuestionsListInput,
+  ExperimentalPacerQuestionsListOutput,
+  ExperimentalPacerQuestionsChangeInput,
+  ExperimentalPacerQuestionsChangeOutput,
   ExperimentalPacerReviewKnownInput,
   ExperimentalPacerReviewKnownOutput,
   ExperimentalPacerReviewRefsInput,
@@ -2406,6 +2410,27 @@ const EndpointExperimentalPacerChatIdentity =
       ),
     )
 
+const EndpointExperimentalPacerQuestionsList =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerQuestionsListInput) =>
+    preserveEffect<ExperimentalPacerQuestionsListOutput>()(
+      raw["pacer.questions.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalPacerQuestionsChange =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerQuestionsChangeInput) =>
+    preserveEffect<ExperimentalPacerQuestionsChangeOutput>()(
+      raw["pacer.questions.change"]({
+        params: { sessionID: input["sessionID"] },
+        payload: { ids: input["ids"], what: input["what"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalPacerReviewKnown =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewKnownInput) =>
     preserveEffect<ExperimentalPacerReviewKnownOutput>()(
@@ -2859,6 +2884,10 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     settings: { get: EndpointExperimentalPacerSettingsGet(raw), update: EndpointExperimentalPacerSettingsUpdate(raw) },
     features: EndpointExperimentalPacerFeatures(raw),
     badges: EndpointExperimentalPacerBadges(raw),
+    questions: {
+      list: EndpointExperimentalPacerQuestionsList(raw),
+      change: EndpointExperimentalPacerQuestionsChange(raw),
+    },
     review: {
       known: EndpointExperimentalPacerReviewKnown(raw),
       refs: EndpointExperimentalPacerReviewRefs(raw),

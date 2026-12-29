@@ -742,7 +742,11 @@ const InspectEndpoints = [
     query: Schema.Struct({ ...from }),
     success: InspectAnswer,
   }).annotateMerge(
-    guard("guard", "What the owner allowed", "Each with when, what, its cost, his words and who asked, the newest first."),
+    guard(
+      "guard",
+      "What the owner allowed",
+      "Each with when, what, its cost, his words and who asked, the newest first.",
+    ),
   ),
   HttpApiEndpoint.post("pacer.inspect.guardAsk", "/api/experimental/pacer/inspect/guard/ask", {
     payload: Schema.Struct({
@@ -927,6 +931,33 @@ const ReviewEndpoints = [
   ),
 ] as const
 
+/** The project's open questions, for the chat's screen; read from and written to CLIProxyPacer as the review is. */
+const QuestionEndpoints = [
+  HttpApiEndpoint.get("pacer.questions.list", "/api/experimental/pacer/chat/:sessionID/questions", {
+    params: ChatParams,
+    success: Schema.Struct({ data: Pacer.Questions }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "questions.list",
+      "List the questions waiting for the person",
+      "The questions of the chat's project that the person has neither answered nor dismissed, the newest first: those its chats' replies ask and those of its reviews. The workspace's `docs/specs/questions.md`. Unavailable while CLIProxyPacer's capabilities don't say `memory.questions`; `pacer.questions.updated` says when to read again. An answer is a prompt to the chat that asked, with `openforge_answers` in its metadata.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.questions.change", "/api/experimental/pacer/chat/:sessionID/questions", {
+    params: ChatParams,
+    payload: Pacer.QuestionsChange,
+    success: Schema.Struct({ data: Pacer.QuestionsLeft }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "questions.change",
+      "Mark questions as read, dismissed, answered or open",
+      "What the person did with questions of the chat's project, for every client; answers how many are left.",
+    ),
+  ),
+] as const
+
 export const PacerEndpoints = [
   HttpApiEndpoint.get("pacer.status", "/api/experimental/pacer/status", {
     success: Schema.Struct({ data: Pacer.Status }),
@@ -1084,6 +1115,7 @@ export const PacerEndpoints = [
       "The owner's `/identity`: from now on the chat's board actions are the named identity's (one of its project's, the one another chat is now, by its session ID, or with `new` the chat's own again), as an `identity` event on the chat's events on CLIProxyPacer. Answers the identity the chat is now. Invalid with CPP's reason in words (an unknown session or identity, another project's), unavailable when CPP can't be asked.",
     ),
   ),
+  ...QuestionEndpoints,
   ...ReviewEndpoints,
   ...InspectEndpoints,
 ] as const

@@ -29,6 +29,7 @@ import { SessionModelTransport } from "../model-transport.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
 import { SessionSender } from "../sender.js"
+import { SessionQuestions } from "../questions.js"
 import { SessionStore } from "../store.js"
 import { SessionMessageTable } from "../sql.js"
 import { SessionThinkingBudget } from "../thinking-budget.js"
@@ -51,6 +52,7 @@ import { Plugin } from "../../plugin.js"
 import { PluginHooks } from "../../plugin/hooks.js"
 import { ImageBudget } from "../../image/budget.js"
 import { MemoryStart } from "../../memory/start.js"
+import { PacerQuestions } from "../../pacer/questions.js"
 import { MemoryWait } from "../../memory/wait.js"
 import { PacerEndpoint } from "../../pacer/endpoint.js"
 import { PacerNews } from "../../pacer/news.js"
@@ -94,6 +96,8 @@ const layer = Layer.effect(
     const title = yield* SessionTitle.Service
     const continuity = yield* SessionContinuity.Service
     const memory = yield* MemoryStart.Service
+    const questions = yield* SessionQuestions.Service
+    const asked = yield* PacerQuestions.Service
     const endpoints = yield* PacerEndpoint.Service
     const news = yield* PacerNews.Service
     const homes = yield* SessionHomeRefresh.Service
@@ -466,7 +470,7 @@ const layer = Layer.effect(
 
     // openforge: memory's start block goes in once the prompt is in and before the request is built, so the first
     // call holds it; after an automatic compaction too, which reloads here without a boundary. Then the board's news
-    // CLIProxyPacer named the working chat with (`PacerNews`), and what kept its home from being refreshed, at the
+    // CLIProxyPacer named the working chat with (`PacerNews`), its own open questions (`SessionQuestions`), and what kept its home from being refreshed, at the
     // chat's end. `since`: when the prompt that waits for this came in (`MemoryWait`).
     const load = (selected: SessionContext.Selection, since?: number) => {
       // A chat has a tool when it is a direct definition or a top-level tool of Code Mode's catalog (`task` is one
@@ -483,7 +487,10 @@ const layer = Layer.effect(
           task: holds("task"),
           since,
         })
-        .pipe(Effect.andThen(news.between(selected.session.id, since)))
+        .pipe(
+          Effect.andThen(news.between(selected.session.id, since)),
+          Effect.andThen(questions.start(selected.session, since)),
+        )
       return MemoryWait.said(selected.session.id, since, remembered).pipe(
         Effect.andThen(homes.tell(selected.session.id)),
         Effect.andThen(context.load(selected)),
@@ -619,15 +626,17 @@ const layer = Layer.effect(
           messages: loaded.messages,
           shares: loaded.shares,
         })
+        const turn =
+          String(loaded.model.ref.providerID) === PacerEndpoint.id
+            ? yield* SessionSender.turn(db, sessionID)
+            : undefined
         const prepared = yield* context.request
           .primary({
             session: loaded.session,
             agent: loaded.agent.id,
             judges: loaded.agent.info.subagents?.judges,
-            sender:
-              String(loaded.model.ref.providerID) === PacerEndpoint.id
-                ? yield* SessionSender.current(db, sessionID)
-                : undefined,
+            sender: turn?.sender,
+            ...(turn && (yield* asked.offered()) ? { message: assistantMessageID, answers: turn.answers } : {}),
             stored: loaded.messages,
             model: loaded.model,
             tools: loaded.tools,
@@ -979,6 +988,8 @@ export const node = makeLocationNode({
     MemoryStart.node,
     PacerEndpoint.node,
     PacerNews.node,
+    PacerQuestions.node,
+    SessionQuestions.node,
     SessionHomeRefresh.node,
   ],
 })

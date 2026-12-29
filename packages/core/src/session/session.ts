@@ -1,6 +1,6 @@
 export * as Session from "./session.js"
 
-import { DateTime, Effect, Fiber, Scope } from "effect"
+import { DateTime, Effect, Fiber, Option, Scope } from "effect"
 import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
 import type { Permission } from "@opencode/schema/permission"
@@ -27,6 +27,7 @@ import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
 import { SessionPrompt } from "./prompt.js"
+import { SessionQuestions } from "./questions.js"
 import { CodeModeRepl } from "../codemode/repl.js"
 import { SessionRevert } from "./revert.js"
 import { SessionShell } from "./shell.js"
@@ -200,12 +201,15 @@ export const make = Effect.fn("Session.make")(function* () {
               const item = yield* restore(SessionPrompt.prepare({ session, messageID, input }))
               // Commit a staged revert only after preparation succeeds, before admitting new work.
               if (session.revert) yield* SessionRevert.commit(bus, session)
-              return yield* admission.admit({
+              const admitted = yield* admission.admit({
                 id: messageID,
                 sessionID: session.id,
                 item,
                 wake: input.resume === false ? undefined : true,
               })
+              const questions = yield* Effect.serviceOption(SessionQuestions.Service)
+              if (Option.isSome(questions)) yield* questions.value.taken(session, item)
+              return admitted
             }).pipe(
               instances.provide(session),
               Effect.provideService(Database.Service, database),

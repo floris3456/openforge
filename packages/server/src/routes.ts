@@ -56,6 +56,7 @@ import { ModelsDev } from "@opencode/core/models-dev"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerIdentity } from "@opencode/core/pacer/identity"
+import { PacerQuestions } from "@opencode/core/pacer/questions"
 import { PacerReview } from "@opencode/core/pacer/review"
 import { PacerCalls } from "@opencode/core/pacer/calls"
 import { PacerIdle } from "@opencode/core/pacer/idle"
@@ -185,6 +186,7 @@ const applicationServiceNodes = [
   PacerIdentity.node,
   PacerBadges.node,
   PacerReview.node,
+  PacerQuestions.node,
   AutoUpdate.node,
   ServiceEnvironment.node,
   // openforge: its work on the media files runs in the server process (spec pictures-files).

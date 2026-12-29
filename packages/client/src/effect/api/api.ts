@@ -2458,6 +2458,7 @@ export type EventSubscribeInput = {
         | "pacer.models.updated"
         | "pacer.chat.updated"
         | "pacer.badge.updated"
+        | "pacer.questions.updated"
         | "pacer.requests.updated"
         | "pacer.notice.added"
         | "pacer.notice.dismissed"
@@ -3352,6 +3353,22 @@ export type ExperimentalPacerChatIdentityOperation<E = never> = (
   input: ExperimentalPacerChatIdentityInput,
 ) => Effect.Effect<ExperimentalPacerChatIdentityOutput, E>
 
+export type ExperimentalPacerQuestionsListInput = { readonly sessionID: Session.ID }
+export type ExperimentalPacerQuestionsListOutput = Pacer.Questions
+export type ExperimentalPacerQuestionsListOperation<E = never> = (
+  input: ExperimentalPacerQuestionsListInput,
+) => Effect.Effect<ExperimentalPacerQuestionsListOutput, E>
+
+export type ExperimentalPacerQuestionsChangeInput = {
+  readonly sessionID: Session.ID
+  readonly ids: ReadonlyArray<string>
+  readonly what: "read" | "dismissed" | "open" | "answered"
+}
+export type ExperimentalPacerQuestionsChangeOutput = Pacer.QuestionsLeft
+export type ExperimentalPacerQuestionsChangeOperation<E = never> = (
+  input: ExperimentalPacerQuestionsChangeInput,
+) => Effect.Effect<ExperimentalPacerQuestionsChangeOutput, E>
+
 export type ExperimentalPacerReviewKnownInput = { readonly sessionID: Session.ID; readonly ids: ReadonlyArray<string> }
 export type ExperimentalPacerReviewKnownOutput = Pacer.ReviewKnown
 export type ExperimentalPacerReviewKnownOperation<E = never> = (
@@ -3830,6 +3847,10 @@ export interface ExperimentalApi<E = never> {
     }
     readonly features: ExperimentalPacerFeaturesOperation<E>
     readonly badges: ExperimentalPacerBadgesOperation<E>
+    readonly questions: {
+      readonly list: ExperimentalPacerQuestionsListOperation<E>
+      readonly change: ExperimentalPacerQuestionsChangeOperation<E>
+    }
     readonly review: {
       readonly known: ExperimentalPacerReviewKnownOperation<E>
       readonly refs: ExperimentalPacerReviewRefsOperation<E>

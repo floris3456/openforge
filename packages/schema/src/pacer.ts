@@ -307,6 +307,8 @@ export const Features = Schema.Struct({
    * links and the sidebar's Review section show only then.
    */
   review: Schema.Boolean,
+  /** The questions the person hasn't dealt with, kept for every client: they show only then. */
+  questions: Schema.Boolean,
   /**
    * References to reviews as links (the workspace's spec `docs/specs/links-to-review-items.md`), by the service's flag
    * `review_links`: without it they stay as written, and task ids alone are links.
@@ -585,6 +587,65 @@ export const ReviewWritten = Schema.Struct({
   state: Schema.String.pipe(optional),
   moved: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewWritten" })
+
+/**
+ * A question of a chat's that the person has neither answered nor dismissed (the workspace's `docs/specs/questions.md`).
+ * `source` is `reply` for one a reply asked (labelled `[person: question]`), `review` for one a review holds, which is
+ * answered there, at `task`, `round` and `item`.
+ */
+export interface Question extends Schema.Schema.Type<typeof Question> {}
+export const Question = Schema.Struct({
+  /** Opaque: handed back as it came. */
+  id: Schema.String,
+  source: Schema.String,
+  project: Schema.Struct({ id: Schema.String, name: Schema.String }),
+  /** The chat that asked. */
+  chat: Schema.Struct({ id: Schema.String, title: Schema.String.pipe(optional) }).pipe(optional),
+  at: Instant,
+  /** When the person opened it; it stays open and only looks calmer. */
+  read: Instant.pipe(optional),
+  /** Its first line, and the whole reply or question, both without the label. */
+  line: Schema.String,
+  text: Schema.String,
+  /** The message that asked; none of a reply from before CPP was told of it. */
+  message: Schema.String.pipe(optional),
+  options: Schema.Array(Schema.String).pipe(optional),
+  task: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+  /** The step whose review holds it; none when the task itself asks. */
+  step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+  round: Schema.Finite.pipe(optional),
+  item: Schema.Finite.pipe(optional),
+}).annotate({ identifier: "Pacer.Question" })
+
+const questionsLeft = {
+  open: Schema.Finite,
+  /** How many of them the person hasn't opened. */
+  unread: Schema.Finite,
+  /** When the newest was asked; none without one. */
+  newest: Instant.pipe(optional),
+}
+
+/** The open questions of a chat's project, the newest first. */
+export interface Questions extends Schema.Schema.Type<typeof Questions> {}
+export const Questions = Schema.Struct({ ...questionsLeft, items: Schema.Array(Question) }).annotate({
+  identifier: "Pacer.Questions",
+})
+
+/**
+ * What the person did with questions: `read` opened them, `dismissed` closed them without an answer, `answered` sent an
+ * answer just now, `open` takes either back.
+ */
+export interface QuestionsChange extends Schema.Schema.Type<typeof QuestionsChange> {}
+export const QuestionsChange = Schema.Struct({
+  ids: Schema.Array(Schema.String),
+  what: Schema.Literals(["read", "dismissed", "open", "answered"]),
+}).annotate({ identifier: "Pacer.QuestionsChange" })
+
+/** What is left open after a change, and the ids CPP doesn't know. */
+export interface QuestionsLeft extends Schema.Schema.Type<typeof QuestionsLeft> {}
+export const QuestionsLeft = Schema.Struct({ ...questionsLeft, unknown: Schema.Array(Schema.String) }).annotate({
+  identifier: "Pacer.QuestionsLeft",
+})
 
 /**
  * A chat's agent's badge as the TUI uses it (the workspace's spec `docs/specs/agent-badges.md`, section 3, item 3): the
@@ -1030,6 +1091,8 @@ const BadgeUpdated = ephemeral({
   type: "pacer.badge.updated",
   schema: { sessionID: SessionID, badge: Schema.NullOr(Badge) },
 })
+/** The open questions changed, or may have while CPP wasn't reached: a view that shows them reads them again. */
+const QuestionsUpdated = ephemeral({ type: "pacer.questions.updated", schema: {} })
 /**
  * CPP recorded new requests for a chat or one of its subagents: one event for the chat and one for each of its
  * parents. Requests of a chat this service doesn't hold yet are told once it does, for the newest 200 such chats.
@@ -1078,6 +1141,7 @@ export const Event = {
   ModelsUpdated,
   ChatUpdated,
   BadgeUpdated,
+  QuestionsUpdated,
   RequestsUpdated,
   NoticeAdded,
   NoticeDismissed,
@@ -1089,6 +1153,7 @@ export const Event = {
     ModelsUpdated,
     ChatUpdated,
     BadgeUpdated,
+    QuestionsUpdated,
     RequestsUpdated,
     NoticeAdded,
     NoticeDismissed,

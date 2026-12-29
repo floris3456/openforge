@@ -581,6 +581,7 @@ describe("PacerModels", () => {
             newsSteps: false,
             rules: false,
             posts: false,
+            questions: false,
             datasets: false,
             handIn: false,
           },

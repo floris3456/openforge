@@ -359,7 +359,9 @@ const fakeCpp = (now: () => number) =>
           const found = cpp.prompts.get(prompt)
           // As CPP: the request's own columns, without its chat's and its account's.
           const { session_ext, subagent, account, ...request } = cpp.rows.find((item) => item.ext === prompt) ?? {}
-          return found ? answer({ request, ...found }) : answer({ error: { type: "not_found", message: "no prompt" } }, 404)
+          return found
+            ? answer({ request, ...found })
+            : answer({ error: { type: "not_found", message: "no prompt" } }, 404)
         }
         return answer({ error: { type: "not_found", message: "no route" } }, 404)
       }
@@ -589,6 +591,7 @@ const memoryCatalog = (
       newsSteps: news && steps,
       rules: false,
       posts: false,
+      questions: false,
       datasets: false,
       handIn: false,
     },

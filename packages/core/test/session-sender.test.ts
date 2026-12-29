@@ -28,36 +28,57 @@ const note = (sender: string | null, after: number | null = null, ended = false)
 
 describe("SessionSender.fold", () => {
   test("a note openforge injects is an agent's; one with a person's answer in it is unknown", () => {
-    expect(SessionSender.fold([note(null)])).toBe("agent")
-    expect(SessionSender.fold([note("unknown")])).toBeUndefined()
+    expect(SessionSender.fold([note(null)]).sender).toBe("agent")
+    expect(SessionSender.fold([note("unknown")]).sender).toBeUndefined()
   })
 
   test("what openforge adds beside a prompt changes nothing", () => {
     for (const sender of ["person", "script", "agent"])
-      expect(SessionSender.fold([note(null), user(sender), note(null), note(null, 5)])).toBe(sender as never)
-    expect(SessionSender.fold([user(null), note(null)])).toBeUndefined()
+      expect(SessionSender.fold([note(null), user(sender), note(null), note(null, 5)]).sender).toBe(sender as never)
+    expect(SessionSender.fold([user(null), note(null)]).sender).toBeUndefined()
   })
 
   test("a mark no release wrote is unknown, never a person", () => {
-    expect(SessionSender.fold([user("someone")])).toBeUndefined()
-    expect(SessionSender.fold([note("someone")])).toBeUndefined()
+    expect(SessionSender.fold([user("someone")]).sender).toBeUndefined()
+    expect(SessionSender.fold([note("someone")]).sender).toBeUndefined()
   })
 
   test("a loop's round after the person's turn is the agent's, until the person writes", () => {
     const rounds = [user("person"), note(null, 3, true), note(null, 6, true)]
-    expect(SessionSender.fold(rounds.slice(0, 1))).toBe("person")
-    expect(SessionSender.fold(rounds)).toBe("agent")
-    expect(SessionSender.fold([...rounds, user("person", 9)])).toBe("person")
+    expect(SessionSender.fold(rounds.slice(0, 1)).sender).toBe("person")
+    expect(SessionSender.fold(rounds).sender).toBe("agent")
+    expect(SessionSender.fold([...rounds, user("person", 9)]).sender).toBe("person")
     // It stays the person's to the turn's end, whatever arrives.
-    expect(SessionSender.fold([...rounds, user("person", 9), user("agent", 12), user(null, 15)])).toBe("person")
+    expect(SessionSender.fold([...rounds, user("person", 9), user("agent", 12), user(null, 15)]).sender).toBe("person")
   })
 
   test("a skill activated over the API, or a turn resumed without a message, can't be told", () => {
-    expect(SessionSender.fold([{ type: "skill", sender: null, after: null, ended: false }])).toBeUndefined()
-    expect(SessionSender.fold([])).toBeUndefined()
-    expect(SessionSender.fold([note(null, 3)])).toBeUndefined()
-    expect(SessionSender.fold([note(null, 3), user("person", 6)])).toBe("person")
-    expect(SessionSender.fold([note(null, 3), user("agent", 6, true)])).toBe("agent")
+    expect(SessionSender.fold([{ type: "skill", sender: null, after: null, ended: false }]).sender).toBeUndefined()
+    expect(SessionSender.fold([]).sender).toBeUndefined()
+    expect(SessionSender.fold([note(null, 3)]).sender).toBeUndefined()
+    expect(SessionSender.fold([note(null, 3), user("person", 6)]).sender).toBe("person")
+    expect(SessionSender.fold([note(null, 3), user("agent", 6, true)]).sender).toBe("agent")
+  })
+})
+
+describe("the questions a turn answers", () => {
+  const answer = (question: string, after: number | null = null, ended = false) => ({
+    ...user("person", after, ended),
+    answers: JSON.stringify({ question, message: "msg_1", line: "Which wood?" }),
+  })
+
+  test("those of all its messages, and none of the turn before", () => {
+    expect(SessionSender.fold([answer("q1"), user("person"), answer("q2", 3)], 3).answers).toEqual(["q1", "q2"])
+    expect(SessionSender.fold([answer("q1"), user("person", 3, true)], 3).answers).toEqual([])
+    expect(SessionSender.fold([{ ...answer("q1"), answers: '{"question":4}' }]).answers).toEqual([])
+  })
+
+  test("a turn starts until its first step has run", () => {
+    expect(SessionSender.fold([user("person")], null).starts).toBe(true)
+    expect(SessionSender.fold([user("person")], 3).starts).toBe(false)
+    expect(SessionSender.fold([user("person"), user("person", 3, true)], 3).starts).toBe(true)
+    expect(SessionSender.fold([user("person"), user("person", 3)], 3).starts).toBe(false)
+    expect(SessionSender.fold([], null).starts).toBe(false)
   })
 })
 

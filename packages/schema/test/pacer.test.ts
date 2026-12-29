@@ -50,6 +50,7 @@ describe("pacer shapes", () => {
       "pacer.models.updated",
       "pacer.chat.updated",
       "pacer.badge.updated",
+      "pacer.questions.updated",
       "pacer.requests.updated",
       "pacer.notice.added",
       "pacer.notice.dismissed",

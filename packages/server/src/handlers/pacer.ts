@@ -17,6 +17,7 @@ import { PacerIdentity } from "@opencode/core/pacer/identity"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
+import { PacerQuestions } from "@opencode/core/pacer/questions"
 import { PacerReview } from "@opencode/core/pacer/review"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -58,6 +59,7 @@ export const makePacer = Effect.gen(function* () {
   const identity = yield* PacerIdentity.Service
   const badges = yield* PacerBadges.Service
   const reviews = yield* PacerReview.Service
+  const questions = yield* PacerQuestions.Service
   const sessions = yield* Session.Service
   const locations = yield* LocationServiceMap.Service
   const app = yield* App.Service
@@ -246,6 +248,12 @@ export const makePacer = Effect.gen(function* () {
         Effect.flatMap((chat) => identity.link(chat, to).pipe(Effect.mapError(identityError))),
         Effect.map((data) => ({ data })),
       ),
+    /** `pacer.questions.*`: what waits for the person's answer in the chat's project. */
+    questions: {
+      list: (sessionID: Session.ID) => reviewed(sessionID, questions.list),
+      change: (sessionID: Session.ID, change: Pacer.QuestionsChange) =>
+        reviewed(sessionID, (chat) => questions.change(chat, change)),
+    },
     /**
      * `pacer.review.*` (workspace spec review-in-openforge.md): the person's review, each read and write with the chat's
      * project and headers.
@@ -351,10 +359,13 @@ export const makePacer = Effect.gen(function* () {
       ),
     // What CPP knows of a file by its checksum is the same whatever the project.
     clip: (sha256: string) =>
-      clips.server("").known(sha256).pipe(
-        Effect.map((known) => said({ known })),
-        Effect.catch((error) => Effect.succeed(relayed(clipRefused(error)))),
-      ),
+      clips
+        .server("")
+        .known(sha256)
+        .pipe(
+          Effect.map((known) => said({ known })),
+          Effect.catch((error) => Effect.succeed(relayed(clipRefused(error)))),
+        ),
     clipRegister: (sha256: string, payload: From & { readonly clip: unknown }) =>
       forClips(payload, (project) =>
         clips
@@ -369,9 +380,7 @@ export const makePacer = Effect.gen(function* () {
           .store(project)(call, payload.body)
           .pipe(
             Effect.map(said),
-            Effect.catch((message) =>
-              Effect.succeed(relayed(refusal({ type: "unreachable", message }, 502))),
-            ),
+            Effect.catch((message) => Effect.succeed(relayed(refusal({ type: "unreachable", message }, 502)))),
           ),
       ),
     /**
@@ -444,8 +453,7 @@ const ANOTHER_CHAT = {
 const NO_CLIPS = { type: "no_clips", message: "This project's reviews take no videos or sound files." }
 const NO_CHAT = {
   type: "no_chat",
-  message:
-    "Only a command that a chat itself runs may do this, on openforge's own computer.",
+  message: "Only a command that a chat itself runs may do this, on openforge's own computer.",
 }
 const ENDED_COMMAND = {
   type: "command_ended",
@@ -479,7 +487,10 @@ function notUploaded(name: string, error: PacerHttp.Error) {
   if (error._tag === "PacerHttp.Unreachable") return refusal({ type: "unreachable", message }, 502)
   if (error._tag === "PacerHttp.Refused") return refusal({ type: "refused", message })
   if (error._tag !== "PacerHttp.Unexpected") return refusal({ type: "not_uploaded", message }, 404)
-  return refusal({ type: "not_uploaded", message }, error.status !== undefined && error.status >= 400 ? error.status : 502)
+  return refusal(
+    { type: "not_uploaded", message },
+    error.status !== undefined && error.status >= 400 ? error.status : 502,
+  )
 }
 
 /** A route's query fields, with where the call comes from. */

@@ -48,9 +48,9 @@ export const registry = {
   bifrost:
     "Offer Bifrost in /connect and load the models a Bifrost virtual key can use from the gateway, with its limits and prices and capabilities from models.dev.",
   review_links:
-    "Show a reference to a review that an agent writes, review:<project>/<task>/round-2/item-3, and the lines the dashboard's copy key gives as a link with their names, which opens that round and item. Off by default in every build; opt in with OPENCODE_FLAGS=review_links or experimental.review_links: true. Task ids are links either way.",
+    "Show a reference to a review that an agent writes, review:<project>/<task>/round-2/item-3, and the lines the dashboard's copy key gives as a link with their names, which opens that round and item. Turned off by experimental.review_links: false or OPENCODE_FLAGS=-review_links; task ids are links either way.",
   replies_to_person:
-    "Let a top-level chat's reply in a project open with a header for the person, [person: done], look, decision, question or blocked: it shows as a label, and raises a notification of that kind once the turn ends, whatever still runs. Without it no reply is read for one. Read from global config alone, in force at once. Off by default in every build; opt in with OPENCODE_FLAGS=replies_to_person or experimental.replies_to_person: true.",
+    "Let a top-level chat's reply in a project open with a header for the person, [person: done], look, decision, question or blocked: it shows as a label, and raises a notification of that kind once the turn ends, whatever still runs. Without it no reply is read for one. Read from global config alone, in force at once. Turned off by experimental.replies_to_person: false or OPENCODE_FLAGS=-replies_to_person.",
   browser_stream_tunnel:
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
   rich_media:
@@ -73,22 +73,17 @@ export const ui: readonly Key[] = [
   "replies_to_person",
 ]
 
-// openforge: free models stay off unless a home names them (task: free models off by default), and references to reviews
-// until the owner has passed their page (the workspace's spec `docs/specs/links-to-review-items.md`), and replies for the
-// person until every client knows their kinds (its spec `docs/specs/replies-to-person.md`).
-export const optInOnly: ReadonlySet<Key> = new Set([
-  "todo",
-  "model_speeds",
-  "free_models",
-  "review_links",
-  "replies_to_person",
-])
+// openforge: free models stay off unless a home names them (task: free models off by default).
+export const optInOnly: ReadonlySet<Key> = new Set(["todo", "model_speeds", "free_models"])
 
 /** openforge: flags of the whole service, read from global config: a project's own config says nothing about them. */
 export const globalOnly: ReadonlySet<Key> = new Set(["replies_to_person"])
 
-/** openforge: flags our release builds turn on by default too (remote machines, spec remote-machines). */
-export const onInReleases: ReadonlySet<Key> = new Set(["machines"])
+/**
+ * openforge: flags our release builds turn on by default too: remote machines (the workspace's spec `remote-machines`),
+ * references to reviews (`links-to-review-items`) and replies for the person (`replies-to-person`).
+ */
+export const onInReleases: ReadonlySet<Key> = new Set(["machines", "review_links", "replies_to_person"])
 
 /** Flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say. */
 export const localOnly: ReadonlySet<Key> = new Set(["opencode_api"])

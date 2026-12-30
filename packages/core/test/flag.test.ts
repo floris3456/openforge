@@ -30,8 +30,7 @@ const document = (experimental?: ConstructorParameters<typeof ConfigExperimental
     info: new Info(experimental === undefined ? {} : { experimental: new ConfigExperimental.Info(experimental) }),
   })
 
-// todo, free_models, model_speeds, review_links and replies_to_person are opt-in only, so build defaults and both
-// wildcards leave them off.
+// todo, free_models and model_speeds are opt-in only, so build defaults and both wildcards leave them off.
 const every = (
   state: Flag.State,
   local: Flag.State = { enabled: false, source: "default" },
@@ -47,8 +46,6 @@ const every = (
   todo: { enabled: false, source: "default" },
   free_models: { enabled: false, source: "default" },
   model_speeds: { enabled: false, source: "default" },
-  review_links: { enabled: false, source: "default" },
-  replies_to_person: { enabled: false, source: "default" },
   opencode_api: local,
 })
 
@@ -64,7 +61,7 @@ describe("Flag.resolve", () => {
     )
   })
 
-  test.each(["todo", "free_models", "model_speeds", "review_links", "replies_to_person"] as const)(
+  test.each(["todo", "free_models", "model_speeds"] as const)(
     "%s is opt-in only: on only when named in OPENCODE_FLAGS or experimental.%s",
     (key) => {
       expect(Flag.resolve({ entries: [], channel: "dev", overrides: "all" })[key]).toEqual({
@@ -81,6 +78,20 @@ describe("Flag.resolve", () => {
       })
     },
   )
+
+  test.each(["machines", "review_links", "replies_to_person"] as const)("%s is on in every build until a home switches it off", (key) => {
+    for (const channel of ["local", "dev", "latest"]) {
+      expect(Flag.resolve({ entries: [], channel })[key]).toEqual({ enabled: true, source: "default" })
+      expect(Flag.resolve({ entries: [document({ [key]: false })], channel })[key]).toEqual({
+        enabled: false,
+        source: "config",
+      })
+      expect(Flag.resolve({ entries: [], channel, overrides: `-${key}` })[key]).toEqual({
+        enabled: false,
+        source: "env",
+      })
+    }
+  })
 
   test("opencode_api defaults to on in local and dev builds and stays unavailable in releases", () => {
     const resolve = (channel: string, overrides?: string, experimental?: { opencode_api?: boolean }) =>

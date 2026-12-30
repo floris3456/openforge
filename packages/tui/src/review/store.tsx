@@ -10,8 +10,8 @@ import type { NamedTask } from "./names"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`): the TUI's one store of the person's review on
 // CLIProxyPacer. Which words of the chats are tasks, asked in batches of up to 200 words and kept (a task for the run,
-// a word that is none a minute); what waits for the person by chat, read when a chat shows, when asked again, and every
-// 30 s while shown; a task's review, read ahead for the sidebar's lines so it opens at once; and the person's writes,
+// a word that is none a minute); what waits for the person by chat, the newest first, read when a chat shows, when asked
+// again, and every 30 s while shown; a task's review, read ahead for the sidebar's lines so it opens at once; and the person's writes,
 // sent one at a time in the order made. Nothing is read without `review` in CPP's features.
 
 export type KnownTask = PacerReviewKnown["items"][number]
@@ -28,6 +28,9 @@ export const AHEAD = 5
 export const AHEAD_AGAIN_MS = 10 * 60_000
 /** After a step of a chat's tree ends, what waits is read again this much later, once for steps close together. */
 export const AFTER_STEP_MS = 2_000
+
+/** The time a review that waits is known by: its newest item's, though another in it may have waited longer. */
+export const handedIn = (item: PacerReviewWaiting["items"][number]) => item.newest ?? item.since
 
 export function createReview(input: { readonly pacer: Pacer; readonly clock: Clock }) {
   const client = useClient()
@@ -111,7 +114,9 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
   const readWaiting = (sessionID: string) => {
     if (!on()) return
     void client.api.experimental.pacer.review.waiting({ sessionID }).then(
-      (list) => {
+      (read) => {
+        // CPP gives the one waiting longest first, as its other clients show them: here the newest stands on top.
+        const list = { ...read, items: read.items.toReversed().toSorted((a, b) => handedIn(b) - handedIn(a)) }
         setWaiting(sessionID, reconcile({ list, asOf: input.clock.now(), failed: false }))
         setUnread(sessionID, false)
         list.items.slice(0, AHEAD).forEach((item) => readAhead(sessionID, item.task.id))
@@ -195,7 +200,7 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
       ask("refs", sessionID, id)
       return undefined
     },
-    /** What waits for the person by the chat's tree; read while some screen watches it ({@link watch}). */
+    /** What waits for the person by the chat's tree, the newest first; read while some screen watches it ({@link watch}). */
     waiting: (sessionID: string) => (on() ? waiting[sessionID] : undefined),
     /** Whether that couldn't be read yet: nothing is known of it then, not even that nothing waits. */
     unread: (sessionID: string) => on() && unread[sessionID] === true,

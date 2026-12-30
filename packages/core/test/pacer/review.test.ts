@@ -652,6 +652,7 @@ describe("PacerReview", () => {
               task: { id: TASK, title: "Draw", short: "Draw", parent: { id: "t0", title: "Badges" } },
               round: 1,
               since: 5_000,
+              newest: 9_000,
               by: null,
               items: 4,
               kinds: { picture: 4, decision: 0, text: 0 },
@@ -670,6 +671,7 @@ describe("PacerReview", () => {
       expect(waiting.items).toHaveLength(1)
       expect(waiting.items[0]?.task).toEqual({ id: TASK, title: "Draw", parent: { id: "t0", title: "Badges" } })
       expect(waiting.items[0]?.waiting).toBe(2)
+      expect(waiting.items[0]!.newest! - waiting.items[0]!.since).toBe(4_000)
     }),
   )
 

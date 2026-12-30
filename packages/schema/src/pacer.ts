@@ -308,8 +308,8 @@ export const Features = Schema.Struct({
    */
   review: Schema.Boolean,
   /**
-   * References to reviews as links (the workspace's spec `docs/specs/links-to-review-items.md`), which the service's flag
-   * `review_links` turns on: without it they stay as written, and task ids alone are links.
+   * References to reviews as links (the workspace's spec `docs/specs/links-to-review-items.md`), by the service's flag
+   * `review_links`: without it they stay as written, and task ids alone are links.
    */
   reviewLinks: Schema.Boolean,
 }).annotate({ identifier: "Pacer.Features" })
@@ -536,6 +536,8 @@ export const ReviewWaiting = Schema.Struct({
       round: Schema.Finite.pipe(optional),
       /** When it started waiting. */
       since: Instant,
+      /** When the newest of its items that wait was handed in; absent from a CPP that doesn't say. */
+      newest: Instant.pipe(optional),
       /** Its round's items, and how many of them wait for the person: none where a note alone waits. */
       items: NonNegativeInt,
       waiting: NonNegativeInt,

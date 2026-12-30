@@ -287,6 +287,13 @@ const layer = Layer.effect(
       return PacerOffer.catalog(catalog, hidden)
     })
 
+    /** openforge: whether each chat was told of headers for the person, as last read, so not every step reads it. */
+    const toldHeaders = new Map<SessionSchema.ID, boolean>()
+    const wasTold = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+      const state = yield* InstructionState.row(db, sessionID)
+      return (state?.initial_values[PersonHeaders.key] ?? state?.current_values[PersonHeaders.key]) !== undefined
+    })
+
     /**
      * openforge: what the chat is told of headers for the person. A chat that wasn't told and whose recorded start still
      * holds hears of them at its next cold point.
@@ -298,16 +305,21 @@ const layer = Layer.effect(
     ) {
       if (session.parentID !== undefined) return Instructions.empty
       const project = pacerTools.holds(session.id, "task")
-      if (project === false || !(yield* repliesToPerson)) return PersonHeaders.instructions(false)
-      const state = yield* InstructionState.row(db, session.id)
-      if (state?.initial_values[PersonHeaders.key] ?? state?.current_values[PersonHeaders.key])
-        return PersonHeaders.instructions(true)
+      if (project === false || !(yield* repliesToPerson)) {
+        toldHeaders.delete(session.id)
+        return PersonHeaders.instructions(false)
+      }
+      const told = toldHeaders.get(session.id) ?? (yield* wasTold(session.id))
+      toldHeaders.set(session.id, told)
+      if (told) return PersonHeaders.instructions(true)
       if (project === undefined) return Instructions.empty
       const recorded =
         Option.isSome(starts) && resolved !== undefined
           ? yield* starts.value.recorded(SessionPromptStart.chat(session.id, agent, resolved))
           : undefined
-      return recorded === undefined ? PersonHeaders.instructions(true) : Instructions.empty
+      if (recorded !== undefined) return Instructions.empty
+      toldHeaders.delete(session.id)
+      return PersonHeaders.instructions(true)
     })
 
     // openforge: a selection's model, and whether its step is at a cold point, worked out once in `select` for its list

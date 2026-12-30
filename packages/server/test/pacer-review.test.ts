@@ -148,7 +148,7 @@ it.live("reads a task's review and writes the person's answer with the chat's pr
     })
     const svc = yield* service(stand.origin, true)
     expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
-      data: { identities: false, badges: false, review: true, reviewLinks: false },
+      data: { identities: false, badges: false, review: true, reviewLinks: true },
     })
     const chat = yield* svc.session(repo)
     const read = yield* svc.call("GET", `/api/experimental/pacer/chat/${chat}/review/task/${TASK}`)
@@ -182,13 +182,13 @@ it.live("reads a task's review and writes the person's answer with the chat's pr
   }),
 )
 
-it.live("links from references to reviews are off until the service's flag names them", () =>
+it.live("links from references to reviews are on until the service's flag takes them away", () =>
   Effect.gen(function* () {
     const stand = yield* cpp(() => Response.json(REVIEW))
     for (const [overrides, reviewLinks] of [
-      [undefined, false],
-      ["all", false],
-      ["review_links", true],
+      [undefined, true],
+      ["all", true],
+      ["-review_links", false],
     ] as const) {
       const svc = yield* service(stand.origin, true).pipe(Effect.provideService(Flag.Overrides, overrides))
       expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
@@ -204,11 +204,11 @@ it.live("reading pacer features reads review_links from global config without bo
     const configDir = (yield* tmpdirScoped("opencode-pacer-features-config-")).path
     const emptyDir = (yield* tmpdirScoped("opencode-pacer-features-empty-")).path
     yield* Effect.promise(() =>
-      Bun.write(path.join(configDir, "opencode.json"), JSON.stringify({ experimental: { review_links: true } })),
+      Bun.write(path.join(configDir, "opencode.json"), JSON.stringify({ experimental: { review_links: false } })),
     )
     for (const [directory, expected] of [
-      [emptyDir, false],
-      [configDir, true],
+      [emptyDir, true],
+      [configDir, false],
     ] as const) {
       const svc = yield* service(stand.origin, true, { directory }).pipe(Effect.provideService(Flag.Overrides, undefined))
       expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({

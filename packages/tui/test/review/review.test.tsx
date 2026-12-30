@@ -135,15 +135,16 @@ async function screen(
   ) as Uint8Array<ArrayBuffer>
   fake.review.files["a".repeat(64)] = PNG as Uint8Array<ArrayBuffer>
   fake.review.files["b".repeat(64)] = PNG as Uint8Array<ArrayBuffer>
+  // As CPP gives them: the one waiting longest first.
   fake.review.waiting[CHAT] = [
+    { task: { id: OTHER, title: "Spec for approval" }, round: 2, since: NOW - 3_600_000, items: 1, waiting: 1 },
     {
       task: { id: TASK, title: "Draw the counter on the badge card" },
       round: 1,
-      since: NOW - 3_600_000,
+      since: NOW - 60_000,
       items: 3,
       waiting: 3,
     },
-    { task: { id: OTHER, title: "Spec for approval" }, round: 2, since: NOW - 60_000, items: 1, waiting: 1 },
   ]
   const setup = await renderPacer({
     fake,
@@ -361,7 +362,7 @@ describe("the review screen", () => {
   test("the last review ended goes back to the chat, where the toast's button takes it back, not Ctrl+Z", async () => {
     const { setup, fake, toast } = await screen()
     await using _ = setup
-    fake.review.waiting[CHAT] = fake.review.waiting[CHAT]!.slice(0, 1)
+    fake.review.waiting[CHAT] = fake.review.waiting[CHAT]!.slice(1)
     openReview(setup.dialog, { sessionID: CHAT, task: TASK, list: [TASK] })
     await setup.frame((frame) => frame.includes("to go"))
     for (const [key, next] of [
@@ -542,13 +543,41 @@ describe("the review screen", () => {
     expect(frame).toContain("Draw the counter on the badge card")
   })
 
-  test("Ctrl+X Shift+R opens the review waiting longest for the chat", async () => {
+  test("Ctrl+X Shift+R opens the chat's newest review", async () => {
     const { setup } = await screen()
     await using _ = setup
     await setup.frame((frame) => frame.includes("Review 2 waiting"))
     setup.dispatch("pacer.review.open")
     const frame = await setup.frame((frame) => frame.includes("Review 1 of 2"))
     expect(frame).toContain("Draw the counter on the badge card")
+  })
+
+  test("the newest review comes first: down goes on to the older one, up back to the newer, and an end to the older", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    const [round] = review().rounds
+    const ages = { oldest: 26, middle: 3, newest: 1 }
+    fake.review.waiting[CHAT] = Object.entries(ages).map(([id, hours]) => {
+      fake.review.reviews[id] = review({
+        task: { id, title: `The ${id} one`, state: "review" },
+        rounds: [{ ...round!, items: [round!.items[2]!], notes: [] }],
+      })
+      return { task: { id, title: `The ${id} one` }, round: 1, since: NOW - hours * 3_600_000, items: 1, waiting: 1 }
+    })
+    const list = await setup.frame((frame) => frame.includes("Review 3 waiting"))
+    expect(list.match(/The (?:oldest|middle|newest) one/g)).toEqual(["The newest one", "The middle one", "The oldest one"])
+    setup.dispatch("pacer.review.open")
+    await setup.frame((frame) => frame.includes("Review 1 of 3") && frame.includes("The newest one"))
+    setup.app.mockInput.pressArrow("down")
+    await setup.frame((frame) => frame.includes("Review 2 of 3") && frame.includes("The middle one"))
+    setup.app.mockInput.pressArrow("up")
+    await setup.frame((frame) => frame.includes("Review 1 of 3") && frame.includes("The newest one"))
+    setup.app.mockInput.pressArrow("down")
+    await setup.frame((frame) => frame.includes("Review 2 of 3") && frame.includes("What you think of this text"))
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Comment on the whole review"))
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Review 3 of 3") && frame.includes("The oldest one"))
   })
 
   test("a review that can't be read ahead is not asked for again after every step, only once a while has passed", async () => {
@@ -1889,8 +1918,8 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     ])
     reviews[SECOND] = step(SECOND, "Loose cards", [round(1, [text(4, "loose-four.md")])])
     waiting[CHAT] = [
-      { task: { id: TASK, title: parent.title }, since: NOW - 3_600_000, items: 3, waiting: 3 },
-      { task: { id: OTHER, title: "Spec for approval" }, round: 2, since: NOW - 60_000, items: 1, waiting: 1 },
+      { task: { id: OTHER, title: "Spec for approval" }, round: 2, since: NOW - 3_600_000, items: 1, waiting: 1 },
+      { task: { id: TASK, title: parent.title }, since: NOW - 60_000, items: 3, waiting: 3 },
     ]
     reviews[OTHER] = review({
       task: { id: OTHER, title: "Spec for approval", state: "review" },
@@ -1923,7 +1952,7 @@ describe("a task whose steps' items wait, and closed rounds", () => {
     const second = await setup.frame((frame) => frame.includes("loose-four.md") && frame.includes("1 text"))
     expect(second).toContain("Review 1 of 2 · part 2 of 2")
     // Both parts together: what the list counted.
-    expect(fake.review.waiting[CHAT]![0]!.waiting).toBe(2 + 1)
+    expect(fake.review.waiting[CHAT]![1]!.waiting).toBe(2 + 1)
     setup.app.mockInput.pressArrow("down")
     await setup.frame((frame) => frame.includes("Review 2 of 2") && frame.includes("spec.md"))
   })
@@ -2348,7 +2377,7 @@ describe("notes on a text's lines", () => {
 })
 
 describe("the sidebar's Review section", () => {
-  test("lists what waits for this chat's tree, the longest waiting first, each with its count and age", async () => {
+  test("lists what waits for this chat's tree, the newest first, each with its count and age", async () => {
     const { setup, fake } = await screen()
     await using _ = setup
     const frame = await setup.frame((frame) => frame.includes("Review 2 waiting"))
@@ -2357,7 +2386,8 @@ describe("the sidebar's Review section", () => {
     const second = rows.findIndex((row) => row.includes("Spec for approval"))
     expect(first).toBeGreaterThan(-1)
     expect(second).toBeGreaterThan(first)
-    expect(rows[first]).toContain("3 · 1h")
+    expect(rows[first]).toContain("3 · 1m")
+    expect(rows[second]).toContain("1 · 1h")
     expect(fake.calls.filter((call) => call.path === `chat/${CHAT}/review/waiting`).length).toBeGreaterThanOrEqual(1)
   })
 
@@ -2389,6 +2419,22 @@ describe("the sidebar's Review section", () => {
     expect(row(frame, "Its own round")).toMatch(/^Its own round +1 · 2h$/)
   })
 
+  test("a review stands by its newest item that waits, and tells that one's age, though another waited longer", async () => {
+    const { setup, fake } = await screen()
+    await using _ = setup
+    fake.review.waiting[CHAT] = [
+      entry("t1", "Rear lamps", { since: NOW - 74 * HOUR, newest: NOW - 2 * HOUR, items: 3, waiting: 3 }),
+      entry("t2", "Road signs", { since: NOW - 26 * HOUR, newest: NOW - 26 * HOUR }),
+      entry("t3", "Kerb stones", { since: NOW - 5 * HOUR }),
+      entry("t4", "Front cap", { since: NOW - 3 * HOUR, newest: NOW - 1 * HOUR }),
+    ]
+    const frame = await setup.frame((frame) => frame.includes("Review 4 waiting"))
+    const names = /Rear lamps|Road signs|Kerb stones|Front cap/g
+    expect(frame.match(names)).toEqual(["Front cap", "Rear lamps", "Kerb stones", "Road signs"])
+    expect(row(frame, "Rear lamps")).toMatch(/3 · 2h$/)
+    expect(row(frame, "Kerb stones")).toMatch(/1 · 5h$/)
+  })
+
   test("in a narrow line the task gives way first, then the name is cut; the count, the steps and the age stay whole", async () => {
     const { lineOf } = await import("../../src/review/sidebar")
     const step = entry("t1", "Ambulances on call", { step: { id: "s1", title: "Front cap" }, steps: 1 })
@@ -2410,8 +2456,8 @@ describe("the sidebar's Review section", () => {
     await using _ = setup
     const title = "Reference viewers on the desk open every file"
     fake.review.waiting[CHAT] = [
-      entry("s1", "", { task: { id: "s1", title, parent: { id: "t1", title: "Tools for drawing" } }, items: 0, waiting: 0 }),
       entry("t2", "Caps"),
+      entry("s1", "", { task: { id: "s1", title, parent: { id: "t1", title: "Tools for drawing" } }, items: 0, waiting: 0 }),
     ]
     const frame = await setup.frame((frame) => frame.includes("Review 2 waiting"))
     expect(frame).not.toContain("in Tools for")
@@ -2435,13 +2481,13 @@ describe("the sidebar's Review section", () => {
     const step = (id: string, title: string) =>
       entry(id, "", { task: { id, title, parent: { id: "t1", title: "Tools for drawing" } }, items: 0, waiting: 0 })
     const [first, second] = ["Reference viewers on the desk open every file", "Labels on pictures are kept beside each of them"]
-    fake.review.waiting[CHAT] = [step("s1", first), step("s2", second), entry("t2", "Caps")]
+    fake.review.waiting[CHAT] = [entry("t2", "Caps"), step("s2", second), step("s1", first)]
     const frame = await setup.frame((frame) => frame.includes("Review 3 waiting"))
     const y = frame.split("\n").findIndex((line) => line.includes("Reference"))
     await setup.app.mockMouse.moveTo(3, y)
     await setup.frame((frame) => frame.includes("in Tools for"))
     // He passed the first elsewhere: the pointer is on the second now.
-    fake.review.waiting[CHAT] = [step("s2", second), entry("t2", "Caps")]
+    fake.review.waiting[CHAT] = [entry("t2", "Caps"), step("s2", second)]
     await until(
       () => {
         setup.clock.advance(WAITING_MS)

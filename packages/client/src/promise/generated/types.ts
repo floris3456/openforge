@@ -1664,6 +1664,8 @@ export type PacerIdentity = {
 export type PacerReviewItem = {
   n: number
   place?: number
+  item?: string
+  version?: number
   kind: "picture" | "text" | "decision"
   name: string
   toJudge?: PacerReviewToJudge

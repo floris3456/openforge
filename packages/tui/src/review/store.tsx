@@ -227,6 +227,15 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     refresh: (sessionID: string) => readWaiting(sessionID),
     /** A task's review: the one read ahead when there is one, unless `fresh`. */
     read,
+    /** Tasks' reviews once every write made so far has its answer: read again when one was made meanwhile. */
+    async reread(sessionID: string, tasks: readonly string[]): Promise<readonly PacerReview[]> {
+      while (true) {
+        const made = writes
+        await made
+        const found = await Promise.all(tasks.map((task) => read(sessionID, task, true)))
+        if (made === writes) return found
+      }
+    },
     /** The task's review as last read, if it was: shown while it is read again. */
     ahead: (sessionID: string, task: string) => reads.get(`${sessionID}\n${task}`),
     /** A file's bytes: a picture's copy at most 2560 or 320 px long, or a text whole. */

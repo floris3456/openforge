@@ -141,8 +141,9 @@ const WireItem = Schema.Struct({
   options: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   // Its number in its task's stream, by which people and agents name it; `n` where a row has none.
   place: Schema.optional(Schema.NullOr(Schema.Finite)),
-  // Its item in its task's stream: every version of it has the same.
+  // Its item in its task's stream: every version of it has the same; and which version this is.
   item: Schema.optional(Schema.NullOr(Schema.String)),
+  version: Schema.optional(Schema.NullOr(Schema.Finite)),
   // When its judge handed it to the person, and when his answer on it was settled.
   handed: Schema.optional(Schema.NullOr(Schema.Finite)),
   settled: Schema.optional(Schema.NullOr(Schema.Finite)),
@@ -729,6 +730,8 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
           return {
             n: item.n,
             ...(item.place == null || item.place === item.n ? {} : { place: item.place }),
+            ...(item.item ? { item: item.item } : {}),
+            ...(item.version == null ? {} : { version: item.version }),
             kind: item.kind,
             name: item.name,
             ...(toJudge ? { toJudge } : {}),

@@ -293,6 +293,9 @@ export function pacerFake(input: { delay?: number } = {}) {
       refuse: undefined as string | undefined,
       /** Set, each write answers that the round had been ended since, which makes the screen read it again. */
       withdrawn: undefined as number | undefined,
+      /** When a review's read and a write of one may answer: until then they are under way. */
+      readAnswered: Promise.resolve() as Promise<unknown>,
+      writeAnswered: Promise.resolve() as Promise<unknown>,
       /** Set, the round a verdict says it ended. */
       ended: undefined as number | undefined,
     },
@@ -322,6 +325,8 @@ export function pacerFake(input: { delay?: number } = {}) {
       }
       fake.calls.push(call)
       if (fake.delay > 0) await Bun.sleep(fake.delay)
+      if (call.path.includes("/review/task/"))
+        await (call.method === "GET" ? fake.review.readAnswered : fake.review.writeAnswered)
       call.done = performance.now()
       return answer(call)
     },

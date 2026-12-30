@@ -38380,6 +38380,12 @@
           "place": {
             "type": "number"
           },
+          "item": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          },
           "kind": {
             "type": "string",
             "enum": ["picture", "text", "decision"]

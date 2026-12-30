@@ -213,6 +213,30 @@ live("a connection takes over the settings of the one before", () =>
   }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
 )
 
+live("a store that should open on its own thread opens on this one when that thread can't start", () =>
+  Effect.gen(function* () {
+    const before = StoreThread.entry.url
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        StoreThread.entry.url = pathToFileURL("/nowhere/store-worker.js")
+        OwnThread.start.on = true
+      }),
+      () =>
+        Effect.sync(() => {
+          StoreThread.entry.url = before
+          OwnThread.start.on = false
+        }),
+    )
+    const { client, own } = yield* store
+    expect(own.on()).toBe(false)
+    yield* client`INSERT INTO probe (writer, seq) VALUES ('one', 1)`
+    expect(yield* client`SELECT seq FROM probe`).toEqual([{ seq: 1 }])
+    StoreThread.entry.url = before
+    yield* own.use(true)
+    expect(yield* client`SELECT seq FROM probe`).toEqual([{ seq: 1 }])
+  }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
+)
+
 live("a thread that can't start leaves the store at work where it is", () =>
   Effect.gen(function* () {
     const { client, own } = yield* store

@@ -7,7 +7,7 @@ export * as PictureRemoved from "./picture-removed.js"
 /** The same bytes every time, so a chat's cache holds from its first request after the removal on. */
 export const text = "[Picture removed: this chat was untouched for some time.]"
 
-/** What stands where pictures went before 0.0.194, and stays there. */
+/** What stands where pictures went before 0.0.195, and stays there. */
 const EARLIER = "[Picture removed: this chat was untouched for 30 days.]"
 
 /** A person's attached picture becomes a text attachment holding {@link text}, in Base64. */

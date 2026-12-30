@@ -22,6 +22,7 @@ import { ServiceRegistration } from "./services/service-registration"
 import { ServiceRecorder } from "./service-recorder"
 import { RemoteTunnel } from "./services/remote-tunnel"
 import { WebUi } from "./services/web-ui"
+import { StoreStart } from "./store-start"
 import { databasePath } from "./database-path"
 import { ReleaseLayout } from "./upgrade/layout"
 import { ReleaseMachineBuilds } from "./upgrade/machine-builds"
@@ -151,6 +152,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
       const files = yield* Effect.context<FileSystem.FileSystem | EffectFlock.Service>()
+      const ownThread = yield* StoreStart.ownThread(global.config)
       const launch = start(
         {
           app: {
@@ -167,6 +169,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           paused: options.paused,
           database: {
             path: databasePath(global.data),
+            ownThread,
           },
           models: {
             url: process.env.OPENCODE_MODELS_URL,

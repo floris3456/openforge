@@ -9,6 +9,7 @@ import { closeSync, existsSync, openSync } from "node:fs"
 import { chmod } from "node:fs/promises"
 import { isAbsolute, join } from "path"
 import { DatabaseMigration } from "./migration.js"
+import { OwnThread } from "./own-thread.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { MediaFiles } from "../media/files.js"
 
@@ -21,6 +22,11 @@ export interface Interface {
 
 export const Options = Schema.Struct({
   path: Schema.optional(Schema.String),
+  /**
+   * openforge: where a server's store file opens (`OwnThread.start`): on a thread of its own, on the thread that opens
+   * it, or where the setting's silence puts it.
+   */
+  ownThread: Schema.optional(Schema.Union([Schema.Boolean, Schema.Literal("usual")])),
 })
 export type Options = typeof Options.Type
 
@@ -79,6 +85,8 @@ export function layer(options: Options = { path: ":memory:" }) {
       if (filename === ":memory:") return provide(filename)
       const file = isAbsolute(filename) ? filename : join((yield* Global.Service).data, filename)
       yield* Effect.promise(() => restrictToOwner(file))
+      if (options.ownThread !== undefined)
+        OwnThread.start.on = options.ownThread === "usual" ? OwnThread.usual.on : options.ownThread
       return provide(file)
     }),
   )

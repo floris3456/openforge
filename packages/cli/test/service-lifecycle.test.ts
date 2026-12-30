@@ -1,5 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { Service } from "@opencode/client/effect/service"
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { Effect, Schema } from "effect"
 import fs from "node:fs/promises"
@@ -14,6 +15,7 @@ import { isolatedEnv } from "./fixture/environment"
 // the configured port, which a stop removes without leftovers.
 
 const entry = path.join(import.meta.dir, "../src/index.ts")
+const startTest = process.platform === "win32" ? test.skip : test
 const serviceTest = process.platform === "win32" ? test.skip : test.concurrent
 
 serviceTest(
@@ -72,6 +74,46 @@ serviceTest(
       `start: ${OPENCODE_VERSION}: the registered service ${second.pid} did not answer; started by pid ${process.pid} (`,
     )
     expect(line(third.pid, "exit")).toContain("exit: code 143 after ")
+  },
+  120_000,
+)
+
+// By itself: beside the others' starts a machine is too busy to tell what holds it.
+startTest(
+  "the start of a service holds its main thread for no statement on the database, unless the setting keeps it there",
+  async () => {
+    await using home = await serviceHome()
+    // The first one makes the database.
+    await ensure(home)
+    const first = await settled(home)
+    await stopped(home)
+    await exited(first.pid)
+    /** The longest a statement held the main thread, in seconds, as a service starts while another process writes. */
+    const held = async () => {
+      using writer = new Database(home.env.OPENCODE_DB!)
+      writer.run("BEGIN IMMEDIATE")
+      const started = ensure(home)
+      // It registers before it opens the database.
+      await until(() => fs.stat(home.registration).catch(() => undefined))
+      await Bun.sleep(3_000)
+      writer.run("ROLLBACK")
+      await started
+      const { pid } = await settled(home)
+      await stopped(home)
+      await exited(pid)
+      const record = await fs.readFile(path.join(path.dirname(home.registration), "service-record.log"), "utf8")
+      return record
+        .split("\n")
+        .filter((line) => line.split(" ")[1] === String(pid))
+        .flatMap((line) => [...line.matchAll(/(?:the longest|a database statement took) ([\d.]+) s/g)])
+        .reduce((most, match) => Math.max(most, Number(match[1])), 0)
+    }
+    expect(await held()).toBeLessThan(1)
+    await fs.writeFile(
+      path.join(home.env.OPENCODE_CONFIG_DIR!, "opencode.json"),
+      JSON.stringify({ database: { own_thread: false } }),
+    )
+    expect(await held()).toBeGreaterThan(1)
   },
   120_000,
 )

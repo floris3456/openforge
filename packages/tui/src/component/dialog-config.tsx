@@ -262,6 +262,17 @@ export const settings: Setting[] = [
     keywords: ["click", "dashboard", "task", "review", "chat", "browser"],
   },
   {
+    title: "Arrows go on when zoomed",
+    category: "Session",
+    path: ["review", "arrows_go_on"],
+    description: "Whether the arrows go to another item or review on a zoomed picture too",
+    help: 'In a review, ← and → go to another item and ↑ and ↓ to another review. "off": on a zoomed picture they move the picture instead. "on": they go on there too, and Shift with an arrow moves the picture. Where a note is selected, Shift with an arrow sizes the note either way.',
+    default: false,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["review", "picture", "zoom", "arrow keys", "item", "move"],
+  },
+  {
     title: "Tool grouping",
     category: "Session",
     path: ["session", "grouping"],
@@ -694,8 +705,8 @@ export const settings: Setting[] = [
     service: "ownThread",
     description:
       "Whether the background service works on its database apart from the chats, so that no slow read or write holds them all up",
-    help: "The background service keeps all chats in one database. Off (the default), it reads and writes that database on the thread that runs every chat, so one slow read or write makes all of them stand still. On, a thread of its own does it, and only the chat that needs that read or write waits; the service takes some more memory. A change is in force at once, both ways: nothing restarts, running chats go on, and nothing stored is lost. Kept in the service's global config, so each machine has its own.",
-    default: false,
+    help: "The background service keeps all chats in one database. On (the default), a thread of its own reads and writes that database, and only the chat that needs a slow read or write waits for it; the service takes some more memory. Off, the thread that runs every chat does it, so one slow read or write makes all of them stand still. A change is in force at once, both ways: nothing restarts, running chats go on, and nothing stored is lost. Kept in the service's global config, so each machine has its own.",
+    default: true,
     values: [false, true],
     labels: ["off", "on"],
     keywords: ["storage", "sqlite", "freeze", "standstill", "performance", "thread"],
@@ -888,6 +899,7 @@ export function useShownSettings() {
 
 type ConfigInfo = Extract<ConfigEntry, { type: "document" }>["info"]
 type ServiceKey = "optimize" | "ownThread" | "pictureDays"
+/** Without a value where the config says nothing: the row's default holds then. */
 type ServiceConfig = Readonly<Record<ServiceKey, unknown>>
 
 /**

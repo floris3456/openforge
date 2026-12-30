@@ -3,7 +3,8 @@ import { ManualClock } from "@opentui/core/testing"
 import {
   cellPoint,
   contains,
-  dragBox,
+  cellBox,
+  cover,
   gridStep,
   inCell,
   markAt,
@@ -15,6 +16,8 @@ import {
   toPicture,
   viewOf,
   ZOOM_MAX,
+  type Point,
+  type View,
 } from "../../src/review/marks"
 
 // The workspace's spec docs/specs/review-in-openforge.md, second version: marks on a picture in its own pixels, from
@@ -60,19 +63,22 @@ describe("a picture's view", () => {
   })
 })
 
+const drag = (view: View, from: Point, to: Point) =>
+  cover(cellBox(view, PICTURE, CELL, from), cellBox(view, PICTURE, CELL, to))
+
 describe("marks from cells", () => {
   const view = viewOf(PICTURE, ROOM, 1, { x: 0.5, y: 0.5 })
 
   test("a drag takes both end cells whole, in the picture's pixels, whichever way it went", () => {
     // Rows from the picture's top: (714 − 400) / 2 = 157 px, so row 8 starts at 168 px, 22 picture pixels down.
-    const box = dragBox(view, PICTURE, CELL, [10, 8], [19, 11])
+    const box = drag(view, [10, 8], [19, 11])
     expect(box).toEqual({ x: 200, y: 22, w: 200, h: 168 })
-    expect(dragBox(view, PICTURE, CELL, [19, 11], [10, 8])).toEqual(box)
+    expect(drag(view, [19, 11], [10, 8])).toEqual(box)
   })
 
   test("a drag outside the picture is kept to its edges, and one wholly outside makes nothing", () => {
-    expect(dragBox(view, PICTURE, CELL, [50, 20], [70, 40])).toEqual({ x: 1000, y: 526, w: 200, h: 274 })
-    expect(dragBox(view, PICTURE, CELL, [0, 0], [5, 3])).toBeUndefined()
+    expect(drag(view, [50, 20], [70, 40])).toEqual({ x: 1000, y: 526, w: 200, h: 274 })
+    expect(drag(view, [0, 0], [5, 3])).toBeUndefined()
   })
 
   test("a click is its cell's middle; at 16× the same cell is 16 times finer", () => {

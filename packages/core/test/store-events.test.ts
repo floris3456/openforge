@@ -32,7 +32,7 @@ import { useOwnThread } from "./fixture/own-thread"
 import { it } from "./lib/effect"
 import { waitUntil } from "./lib/eventually"
 
-// The store thread is off by default: these tests turn it on.
+// A store opens on the main thread: these tests open theirs with a thread of its own.
 useOwnThread(true)
 
 // An event of this process sent whole to the store thread (EventCall): its transaction, its session projectors and its

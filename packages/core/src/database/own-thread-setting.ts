@@ -19,10 +19,13 @@ const layer = Layer.effectDiscard(
     const bus = yield* Bus.Service
     const store = OwnThread.of(db.$client)
     if (!store) return
+    // The place it opened at is told once as well.
+    let told = false
     const follow = Effect.gen(function* () {
       const on = Config.latest(yield* config.entries(), "database")?.own_thread ?? OwnThread.usual.on
-      if (store.on() === on) return
-      yield* store.use(on)
+      if (store.on() !== on) yield* store.use(on)
+      else if (told) return
+      told = true
       yield* Effect.logInfo(on ? "the database works on a thread of its own" : "the database works on the main thread")
     }).pipe(
       Effect.catchCause((cause) =>

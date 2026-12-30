@@ -14,6 +14,7 @@ import { KV } from "../kv.js"
 import { SessionKept } from "../session/kept-history.js"
 import { LegacyBlobTable } from "../session/sql.js"
 import { MediaArchive } from "./archive.js"
+import { entry } from "./archive-entry.js"
 import { MediaExpiry } from "./expiry.js"
 import { MediaFiles } from "./files.js"
 import { MediaGate } from "./gate.js"
@@ -61,14 +62,21 @@ const layer = Layer.effect(
         Effect.catchCause((cause) => Effect.logError(`could not ${what}`, { cause }).pipe(Effect.as(undefined))),
       )
 
+    const away = Effect.runForkWith(yield* Effect.context<never>())
     // Known before the first chat is read. While the config can't be read whole, the folder stays the one it was.
     const archive = Effect.gen(function* () {
       if (!folder || (yield* config.refused?.() ?? Effect.succeed([])).some(({ path: [top] }) => top === "$")) return
+      const other = (yield* config.entries())
+        .flatMap((entry) => (entry.type === "document" ? [entry.info.media?.archive_folder] : []))
+        .findLast((one) => one !== undefined)
       MediaArchive.use(
         folder,
-        (yield* config.entries())
-          .flatMap((entry) => (entry.type === "document" ? [entry.info.media?.archive_folder] : []))
-          .findLast((one) => one !== undefined),
+        other && {
+          folder: other,
+          entry,
+          away: (why) =>
+            void away(Effect.logWarning("the pictures' second folder doesn't answer", { folder: other, why })),
+        },
       )
     })
     yield* archive

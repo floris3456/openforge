@@ -21,8 +21,13 @@ const THREADS = 4
  */
 export const limits = { read: 10_000, wait: 30_000, rest: 30_000 }
 
-/** Where its threads begin; a test puts one there whose disk doesn't answer. */
-export const entry: { url: URL; data?: object } = { url: new URL("./archive-worker.js", import.meta.url) }
+export type Use = {
+  readonly folder: string
+  /** Where its threads begin (archive-entry.ts). */
+  readonly entry: { readonly url: URL; readonly data?: object }
+  /** Told why, each time its disk didn't answer and is left alone for a while. */
+  readonly away?: (why: string) => void
+}
 
 type Found = Uint8Array | typeof AWAY | undefined
 type Asked = { readonly hash: string; readonly answer: (found: Found) => void }
@@ -30,20 +35,20 @@ type Thread = {
   readonly worker: Worker
   asked?: Asked & { readonly timer: ReturnType<typeof setTimeout>; late: boolean }
 }
-type Archive = { readonly folder: string; readonly threads: Set<Thread>; waiting: Asked[]; rests: number }
+type Archive = Use & { readonly threads: Set<Thread>; waiting: Asked[]; rests: number }
 
 const archives = new Map<string, Archive>()
 
-/** Has `media`'s files read from `folder` too when they aren't in `media`; from nowhere else without one. */
-export function use(media: string, folder: string | undefined) {
+/** Has `media`'s files read from another folder too when they aren't in `media`; from nowhere else without one. */
+export function use(media: string, other: Use | undefined) {
   const before = archives.get(media)
-  if (before?.folder === folder) return
+  if (before?.folder === other?.folder) return
   if (before) {
     archives.delete(media)
-    rest(before)
+    leave(before)
     for (const thread of before.threads) thread.worker.postMessage(null satisfies Request)
   }
-  if (folder !== undefined) archives.set(media, { folder, threads: new Set(), waiting: [], rests: 0 })
+  if (other) archives.set(media, { ...other, threads: new Set(), waiting: [], rests: 0 })
 }
 
 /** The bytes of a picture that isn't in `media`: undefined when it isn't kept in its archive either, or there is none. */
@@ -68,8 +73,13 @@ export function read(media: string, hash: string): Promise<Found> {
 }
 
 /** Nothing is asked of it for a while, and whoever waits goes on without his picture. */
-function rest(archive: Archive) {
+function rest(archive: Archive, why: string) {
   archive.rests = Date.now() + limits.rest
+  leave(archive)
+  archive.away?.(why)
+}
+
+function leave(archive: Archive) {
   for (const one of archive.waiting) one.answer(AWAY)
 }
 
@@ -86,7 +96,7 @@ function next(media: string, archive: Archive) {
     const timer = setTimeout(() => {
       thread.asked!.late = true
       asked!.answer(AWAY)
-      rest(archive)
+      rest(archive, `no answer in ${limits.read} ms`)
     }, limits.read)
     thread.asked = { ...asked!, timer, late: false }
     thread.worker.postMessage({ hash: asked!.hash } satisfies Request)
@@ -96,8 +106,8 @@ function next(media: string, archive: Archive) {
 async function start(media: string, archive: Archive) {
   const { Worker } = await import("node:worker_threads")
   if (archive.threads.size >= THREADS) return
-  const worker = new Worker(entry.url, {
-    workerData: { ...entry.data, media, archive: archive.folder } satisfies Start,
+  const worker = new Worker(archive.entry.url, {
+    workerData: { ...archive.entry.data, media, archive: archive.folder } satisfies Start,
   })
   const thread: Thread = { worker }
   archive.threads.add(thread)
@@ -108,18 +118,18 @@ async function start(media: string, archive: Archive) {
     clearTimeout(asked.timer)
     asked.answer(found)
   }
-  const gone = () => {
-    if (!archive.threads.delete(thread)) return
+  const gone = (why: string) => {
+    if (!archive.threads.delete(thread) || archives.get(media) !== archive) return done(AWAY)
     done(AWAY)
-    rest(archive)
+    rest(archive, why)
   }
   worker.on("message", (reply: Reply) => {
-    done(reply.found)
-    if (reply.found === AWAY) return rest(archive)
+    done("away" in reply ? AWAY : reply.found)
+    if ("away" in reply) return rest(archive, reply.away)
     next(media, archive)
   })
-  worker.on("error", gone)
-  worker.on("exit", gone)
+  worker.on("error", (error) => gone(`its thread failed: ${error.message}`))
+  worker.on("exit", (code) => gone(`its thread ended with code ${code}`))
   worker.unref()
   next(media, archive)
 }

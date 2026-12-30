@@ -15,6 +15,7 @@ import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { McpInstructions } from "@opencode/core/mcp/instructions"
 import { MediaArchive } from "@opencode/core/media/archive"
+import { entry } from "@opencode/core/media/archive-entry"
 import { MediaFiles } from "@opencode/core/media/files"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -438,7 +439,7 @@ describe("the result", () => {
         .run()
         .pipe(Effect.orDie)
       MediaFiles.register(bank.db, media)
-      MediaArchive.use(media, "/nowhere/ses_zoom_away/archive")
+      MediaArchive.use(media, { folder: "/nowhere/ses_zoom_away/archive", entry })
       expect(yield* show(bank, opus, { id: 1 })).toEqual({
         error: "Image 1 is kept, but the disk it lies on doesn't answer now. Try again later.",
       })

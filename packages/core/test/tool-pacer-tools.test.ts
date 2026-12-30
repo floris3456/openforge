@@ -12,6 +12,7 @@ import { FileAccess } from "@opencode/core/file-access"
 import { Image } from "@opencode/core/image"
 import { ImageBank } from "@opencode/core/image/bank"
 import { MediaArchive } from "@opencode/core/media/archive"
+import { entry } from "@opencode/core/media/archive-entry"
 import { MediaFiles } from "@opencode/core/media/files"
 import { ImageFit } from "@opencode/core/image/fit"
 import { ImageTable } from "@opencode/core/image/sql"
@@ -920,7 +921,7 @@ describe("PacerToolsPlugin files", () => {
         .run()
         .pipe(Effect.orDie)
       MediaFiles.register(db, media)
-      MediaArchive.use(media, archive)
+      MediaArchive.use(media, { folder: archive, entry })
       expect((yield* run({ id: "t1", pictures: ["#1"] }).pipe(Effect.flip)).message).toBe(
         "Not sent: #1 is kept, but the disk it lies on doesn't answer now. Try again later",
       )

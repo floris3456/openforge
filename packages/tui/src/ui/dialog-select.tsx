@@ -817,12 +817,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       ref={(r) => {
         input = r
         input.traits = { status: "FILTER" }
-        setTimeout(() => {
-          if (!input) return
-          if (r.isDestroyed) return
-          r.focus()
-        }, 1)
       }}
+      focused
       placeholder={(searchInTitle() ? props.titlePlaceholder : undefined) ?? props.placeholder ?? "Search"}
       placeholderColor={theme.text.muted}
     />

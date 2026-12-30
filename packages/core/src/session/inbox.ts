@@ -29,7 +29,7 @@ import { SessionEvent } from "./event.js"
 import { SessionPlace } from "@opencode/schema/session-place"
 import { SessionBlob } from "./blob.js"
 import { PromptTimes } from "./prompt-times.js"
-import { SessionSender } from "./sender.js"
+import { SENDER_KEY } from "./sender-key.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStoreCommits } from "./store-commits.js"
@@ -953,7 +953,7 @@ const promotion = (
     delivery: row.delivery,
     created: row.time_created,
     ...(place ? { place } : {}),
-    ...(row.type === "user" && "metadata" in row.payload && row.payload.metadata?.[SessionSender.KEY] === "person"
+    ...(row.type === "user" && "metadata" in row.payload && row.payload.metadata?.[SENDER_KEY] === "person"
       ? { person: true as const }
       : {}),
   }

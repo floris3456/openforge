@@ -8,7 +8,7 @@ import { tmpdir } from "../../../core/test/fixture/tmpdir"
 import { serveRoutes } from "./routes"
 
 /** A model that streams a few words and stops, as an OpenAI-compatible server does; it waits for what `asked` gives. */
-export const fakeModel = (asked: (text: string) => void | Promise<void> = () => {}) =>
+export const fakeModel = (asked: (text: string) => unknown = () => {}) =>
   Effect.acquireRelease(
     Effect.sync(() =>
       Bun.serve({
@@ -74,7 +74,7 @@ export const chat = (
   store: (tmp: string) => string,
   provider = "fake",
   /** Told what the model is sent, as it comes. */
-  asked?: (text: string) => void | Promise<void>,
+  asked?: (text: string) => unknown,
   options: {
     readonly overrides?: LayerNode.Replacements
     /** Told each of the chat's events, as a client hears it. */

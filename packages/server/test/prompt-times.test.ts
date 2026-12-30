@@ -36,14 +36,24 @@ const measured = Effect.gen(function* () {
     },
     {
       overrides: [
+        Database.node.replace(
+          Database.node.mapLayer((layer) =>
+            Layer.effect(
+              Database.Service,
+              Effect.map(Database.Service, (database) => {
+                reach.db = database.db
+                return database
+              }),
+            ).pipe(Layer.provide(layer)),
+          ),
+        ),
         Bus.node.replace(
           Bus.node.mapLayer((layer) =>
             Layer.effect(
               Bus.Service,
-              Effect.gen(function* () {
-                const bus = yield* Bus.Service
-                reach.db = (yield* Database.Service).db
-                return {
+              Effect.map(
+                Bus.Service,
+                (bus): Bus.Interface => ({
                   ...bus,
                   publish: (definition, data, options) =>
                     Effect.suspend(() => {
@@ -51,8 +61,8 @@ const measured = Effect.gen(function* () {
                       if (now) reach.delivering = undefined
                       return Effect.andThen(now ?? Effect.void, bus.publish(definition, data, options))
                     }),
-                } satisfies Bus.Interface
-              }),
+                }),
+              ),
             ).pipe(Layer.provide(layer)),
           ),
         ),
@@ -98,10 +108,10 @@ const slow = (db: Database.Interface["db"]) =>
 
 for (const thread of [true, false]) {
   const name = `the database ${thread ? "on a thread of its own" : "on the main thread"}`
-  const live = (title: string, test: (it: Effect.Success<typeof measured>) => Effect.Effect<void>) =>
+  const live = (title: string, test: (it: Effect.Success<typeof measured>) => Effect.Effect<void, unknown>) =>
     it.live(
       `${title}, ${name}`,
-      () => withOwnThread(thread, () => measured.pipe(Effect.flatMap(test), Effect.scoped)),
+      () => withOwnThread(thread, () => measured.pipe(Effect.flatMap(test), Effect.scoped, Effect.orDie)),
       60_000,
     )
 
@@ -193,7 +203,7 @@ for (const thread of [true, false]) {
       const times = yield* line(yield* send("held", { id }))
       yield* Fiber.join(holding)
       heldBy(times, "the way here")
-    }).pipe(Effect.orDie),
+    }),
   )
 
   live("another chat's statement that holds the database as the message is stored is named", ({ reach, send, line }) =>
@@ -204,6 +214,22 @@ for (const thread of [true, false]) {
       heldBy(times, "storing")
       expect(times.recorded).toBeGreaterThanOrEqual(150)
     }),
+  )
+
+  live(
+    "another program that holds the store's file shows as the statement that waited for it",
+    ({ reach, store, send, line, sessionID }) =>
+      Effect.gen(function* () {
+        const held = `const { Database } = require("bun:sqlite"); const db = new Database(process.argv.at(-1)); db.run("BEGIN IMMEDIATE"); console.log("held"); Bun.sleepSync(800); db.run("ROLLBACK")`
+        reach.delivering = Effect.gen(function* () {
+          const other = Bun.spawn([process.execPath, "-e", held, store], { stdout: "pipe", stderr: "inherit" })
+          yield* Effect.promise(() => other.stdout.getReader().read())
+          yield* reach.db!.$client.withTransaction(reach.db!.$client.unsafe("select 1"))
+        }).pipe(Effect.orDie)
+        const times = yield* line(yield* send("while it is held"))
+        expect(times.statement).toMatchObject({ chat: sessionID, during: "storing", sql: "BEGIN IMMEDIATE" })
+        expect(times.statement!.took).toBeGreaterThanOrEqual(300)
+      }),
   )
 
   live("the chat's own slow statement is named with the part it was in", ({ reach, send, line, sessionID }) =>

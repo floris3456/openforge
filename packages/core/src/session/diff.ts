@@ -4,6 +4,7 @@ import { and, asc, desc, eq, gt, lt, sql } from "drizzle-orm"
 import { Context, Effect, Schema } from "effect"
 import { Location } from "@opencode/schema/location"
 import { Database } from "../database/database.js"
+import { StoreApart } from "../database/store-apart.js"
 import { LocationServiceMap } from "../location-service-map.js"
 import { Snapshot } from "../snapshot.js"
 import { PATCH_CONTEXT_LINES } from "../vcs/patch.js"
@@ -60,6 +61,7 @@ export const turn = Effect.fn("SessionDiff.turn")(function* (
       .pipe(
         Effect.map((rows) => rows.map((row) => row.seq)),
         Effect.orDie,
+        StoreApart.reading,
       )
   const users = yield* boundaries("user")
   const markers = yield* boundaries("idle")
@@ -113,7 +115,7 @@ export const turn = Effect.fn("SessionDiff.turn")(function* (
     )
     .orderBy(asc(SessionMessageTable.seq))
     .all()
-    .pipe(Effect.orDie)
+    .pipe(Effect.orDie, StoreApart.reading)
   const first = steps[0]
   const final = steps[steps.length - 1]
   const from = steps.find((step) => step.start)?.start
@@ -128,7 +130,7 @@ export const turn = Effect.fn("SessionDiff.turn")(function* (
     .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "location-switched")))
     .orderBy(asc(SessionMessageTable.seq))
     .all()
-    .pipe(Effect.orDie)
+    .pipe(Effect.orDie, StoreApart.reading)
   if (switches.some((row) => row.seq > first.seq && row.seq < final.seq))
     return yield* new TurnRangeError({ sessionID, field: "to", message: "Turn range spans a location change" })
   const before = switches.findLast((row) => row.seq < first.seq)?.location

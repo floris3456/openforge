@@ -6,10 +6,12 @@ import { Deferred, Effect, Exit, Fiber } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { OwnThread } from "@opencode/core/database/own-thread"
 import { StepReads } from "@opencode/core/database/step-reads"
+import { StoreApart } from "@opencode/core/database/store-apart"
 import { StoreSwitch } from "@opencode/core/database/store-switch"
 import { StoreThread } from "@opencode/core/database/store-thread"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
+import { waitUntil } from "./lib/eventually"
 
 // A store in use moves its statements to a thread of its own and back (OwnThread.use): nothing is lost, nothing runs
 // twice or out of order, and a transaction ends where it began.
@@ -112,6 +114,32 @@ live("a long statement on its way ends, and those behind it follow it, while the
     expect(order).toEqual(["long", "behind", "moved"])
     // The main thread stayed free meanwhile.
     expect(ticks.count).toBeGreaterThan(5)
+  }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
+)
+
+live("a long read that no message waits for keeps no statement waiting, and sees what was written before it", () =>
+  Effect.gen(function* () {
+    const { client, own } = yield* store
+    yield* own.use(true)
+    yield* waitUntil(Effect.sync(() => client.reader !== undefined))
+    const order: string[] = []
+    yield* client`INSERT INTO probe (writer, seq) VALUES ('before', 1)`.pipe(
+      Effect.forkChild({ startImmediately: true }),
+    )
+    const long = yield* StoreApart.reading(
+      Effect.flatMap(client`SELECT writer FROM probe`, (rows) => Effect.as(client.unsafe(LONG), rows)),
+    ).pipe(
+      Effect.tap(() => Effect.sync(() => order.push("long"))),
+      Effect.forkChild({ startImmediately: true }),
+    )
+    yield* Effect.sleep("50 millis")
+    yield* client`INSERT INTO probe (writer, seq) VALUES ('meanwhile', 1)`
+    order.push("meanwhile")
+    expect(yield* Fiber.join(long)).toEqual([{ writer: "before" }])
+    expect(order).toEqual(["meanwhile", "long"])
+    // Without a thread of its own the store runs it as any other.
+    yield* own.use(false)
+    expect(yield* StoreApart.reading(client`SELECT count(*) AS n FROM probe`)).toEqual([{ n: 2 }])
   }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
 )
 

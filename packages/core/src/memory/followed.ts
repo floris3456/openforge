@@ -1,6 +1,6 @@
 export * as MemoryFollowed from "./followed.js"
 
-import { and, desc, eq, gt, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm"
+import { and, desc, eq, gte, isNotNull, lt, type SQL, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
@@ -218,8 +218,8 @@ const layer = Layer.effect(
           .pipe(Effect.orDie)
       const from = (yield* newest("user"))?.seq ?? -1
       const searches = [
-        ...(yield* blocks(sessionID, from, row.seq)),
-        ...(yield* recallParts(sessionID, { from, to: row.seq })),
+        ...(yield* blocks(sessionID, from, row.seq, SEARCHES)),
+        ...(yield* recallParts(sessionID, { from, to: row.seq, newest: SEARCHES })),
       ]
         .toSorted((a, b) => b.seq - a.seq || b.ordinal - a.ordinal)
         .slice(0, SEARCHES)
@@ -234,12 +234,6 @@ const layer = Layer.effect(
       )
     })
 
-    /** The numbers of the chat's messages after `from` and before `to` that carry one of `names`. */
-    const marks = (sessionID: SessionSchema.ID, names: ReadonlyArray<string>, from: number, to: number) =>
-      SessionMark.find(db, sessionID, names, { after: from, before: to }).pipe(
-        Effect.map((found) => [...new Set(found.map((mark) => mark.seq))]),
-      )
-
     const seqOf = (messageID: SessionMessage.ID) =>
       db
         .select({ seq: SessionMessageTable.seq })
@@ -253,10 +247,14 @@ const layer = Layer.effect(
 
     /**
      * The searches of the start blocks and the prompts' messages after `from` and before `to`, and of the prompts there
-     * (from `from` on) that got no message (`MemoryPrompt`).
+     * (from `from` on) that got no message (`MemoryPrompt`); with `newest`, at least that many of the newest.
      */
-    const blocks = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, from: number, to: number) {
-      const marked = yield* marks(sessionID, [SessionMark.MEMORY, SessionMark.MEMORY_PROMPT], from, to)
+    const blocks = Effect.fnUntraced(function* (
+      sessionID: SessionSchema.ID,
+      from: number,
+      to: number,
+      newest?: number,
+    ) {
       const messages = yield* db
         .select({
           seq: SessionMessageTable.seq,
@@ -267,26 +265,24 @@ const layer = Layer.effect(
           and(
             eq(SessionMessageTable.session_id, sessionID),
             eq(SessionMessageTable.type, "synthetic"),
-            gt(SessionMessageTable.seq, from),
-            lt(SessionMessageTable.seq, to),
-            or(marked.length ? inArray(SessionMessageTable.seq, marked) : undefined, SessionMark.unmarked(sessionID)),
-            sql`coalesce(json_extract(${SessionMessageTable.data}, '$.metadata.memory.recall'), json_extract(${SessionMessageTable.data}, '$.metadata.memoryPrompt.recall')) is not null`,
+            sql`${SessionMessageTable.seq} in (${SessionMark.numbers(sessionID, "synthetic", [SessionMark.SEARCH], { after: from, before: to, newest }, searchedThere)})`,
           ),
         )
         .all()
         .pipe(Effect.orDie)
       const asked = yield* db
         .select({ seq: SessionMessageTable.seq, project: MemoryPromptTable.project, recall: MemoryPromptTable.recall })
-        // A cross join keeps this order: from the few messages there, not from every prompt of every chat.
+        // A cross join keeps this order: from the few prompts there, not from every prompt of every chat.
         .from(SessionMessageTable)
         .crossJoin(MemoryPromptTable)
         .where(
           and(
             eq(MemoryPromptTable.message_id, SessionMessageTable.id),
             eq(SessionMessageTable.session_id, sessionID),
-            inArray(SessionMessageTable.type, ["user", "synthetic"]),
-            gte(SessionMessageTable.seq, from),
-            lt(SessionMessageTable.seq, to),
+            sql`${SessionMessageTable.seq} in (
+              select ${SessionMessageTable.seq} from ${SessionMessageTable}
+              where ${and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "user"), gte(SessionMessageTable.seq, from), lt(SessionMessageTable.seq, to))}
+              union all ${SessionMark.numbers(sessionID, "synthetic", [SessionMark.AUTOMATION], { from, before: to, newest }, askedFor)})`,
             isNotNull(MemoryPromptTable.recall),
           ),
         )
@@ -334,7 +330,7 @@ const layer = Layer.effect(
             eq(SessionMessageTable.session_id, sessionID),
             eq(SessionMessageTable.type, "assistant"),
             SessionMark.unmarked(sessionID),
-            calledRecall,
+            calledRecall(),
           ),
         )
         .limit(1)
@@ -343,12 +339,13 @@ const layer = Layer.effect(
       return call !== undefined
     })
 
-    /** The completed `recall` calls of one step, or of the steps after `from` and before `to`. */
+    /** The completed `recall` calls of one step, or of the `newest` steps with one after `from` and before `to`. */
     const recallParts = Effect.fnUntraced(function* (
       sessionID: SessionSchema.ID,
-      where: { readonly only: SessionMessage.ID } | { readonly from: number; readonly to: number },
+      where:
+        | { readonly only: SessionMessage.ID }
+        | { readonly from: number; readonly to: number; readonly newest: number },
     ) {
-      const marked = "only" in where ? [] : yield* marks(sessionID, [SessionMark.RECALL], where.from, where.to)
       // A step's calls are in its row or, once written as parts, in the part table: the steps that called recall.
       const rows = yield* db
         .select({ id: SessionMessageTable.id, seq: SessionMessageTable.seq })
@@ -358,13 +355,10 @@ const layer = Layer.effect(
             eq(SessionMessageTable.session_id, sessionID),
             eq(SessionMessageTable.type, "assistant"),
             ...("only" in where
-              ? [eq(SessionMessageTable.id, where.only)]
+              ? [eq(SessionMessageTable.id, where.only), calledRecall()]
               : [
-                  gt(SessionMessageTable.seq, where.from),
-                  lt(SessionMessageTable.seq, where.to),
-                  or(marked.length ? inArray(SessionMessageTable.seq, marked) : undefined, SessionMark.unmarked(sessionID)),
+                  sql`${SessionMessageTable.seq} in (${SessionMark.numbers(sessionID, "assistant", [SessionMark.RECALL], { after: where.from, before: where.to, newest: where.newest }, calledRecall("completed"))})`,
                 ]),
-            calledRecall,
           ),
         )
         .all()
@@ -432,11 +426,26 @@ const layer = Layer.effect(
   }),
 )
 
-/** A step that called `recall`: in its row, or, once written as parts, in the part table. */
-const calledRecall = sql`(exists (select 1 from json_each(${SessionMessageTable.data}, '$.content') as part
-    where json_extract(part.value, '$.name') = 'recall')
-  or exists (select 1 from ${SessionPartTable} where ${SessionPartTable.message_id} = ${SessionMessageTable.id}
-    and json_extract(${SessionPartTable.data}, '$.name') = 'recall'))`
+/** A message that says which search it came from. */
+const searchedThere = sql`coalesce(json_extract(${SessionMessageTable.data}, '$.metadata.memory.recall'),
+  json_extract(${SessionMessageTable.data}, '$.metadata.memoryPrompt.recall')) is not null`
+
+/** A prompt whose search is kept in its `memory_prompt` row. */
+const askedFor = sql`exists (select 1 from ${MemoryPromptTable}
+  where ${MemoryPromptTable.message_id} = ${SessionMessageTable.id} and ${MemoryPromptTable.recall} is not null)`
+
+/** A step that called `recall`, with that `status` when given: in its row, or, once written as parts, in the part table. */
+const calledRecall = (status?: "completed") => {
+  const recall = (data: SQL) =>
+    and(
+      sql`json_extract(${data}, '$.name') = 'recall'`,
+      status === undefined ? undefined : sql`json_extract(${data}, '$.state.status') = ${status}`,
+    )
+  return sql`(exists (select 1 from json_each(${SessionMessageTable.data}, '$.content') as part
+      where ${recall(sql`part.value`)})
+    or exists (select 1 from ${SessionPartTable} where ${SessionPartTable.message_id} = ${SessionMessageTable.id}
+      and ${recall(sql`${SessionPartTable.data}`)}))`
+}
 
 function cut(text: string, most: number) {
   return [...text].slice(0, most).join("")

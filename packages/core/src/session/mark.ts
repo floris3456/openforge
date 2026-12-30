@@ -1,7 +1,8 @@
 export * as SessionMark from "./mark.js"
 
-import { and, desc, eq, gt, gte, inArray, lt, lte, sql } from "drizzle-orm"
+import { and, desc, eq, gt, gte, inArray, lt, lte, type SQL, sql } from "drizzle-orm"
 import { Effect } from "effect"
+import { isRecord } from "@opencode/util/record"
 import type { Database } from "../database/database.js"
 import { DatabaseBatch } from "../database/batch.js"
 import { PacerNewsWaking } from "../pacer/news-waking.js"
@@ -24,10 +25,14 @@ type Db = Database.Interface["db"]
 export const MEMORY = "memory"
 /** One with memory's entries for a prompt (`metadata.memoryPrompt`). */
 export const MEMORY_PROMPT = "memoryPrompt"
+/** A message of either that says which search it came from (`recall` in it): one of an empty memory comes from none. */
+export const SEARCH = "search"
 /** An automation's prompt (`metadata.source`). */
 export const AUTOMATION = "automation"
 /** The list of the chat's open questions (`metadata.openQuestions`). */
 export const QUESTIONS = "openQuestions"
+/** A reminder of the persistent mode (`metadata["openai.persistent-reminder"]`). */
+export const PERSISTENT = "openai.persistent-reminder"
 /** A step that called `recall`. */
 export const RECALL = "recall"
 /** The board news of this id. */
@@ -39,7 +44,12 @@ type Metadata = Readonly<Record<string, unknown>> | undefined
 export const of = (metadata: Metadata): ReadonlyArray<string> => {
   if (metadata === undefined) return []
   return [
-    ...[MEMORY, MEMORY_PROMPT, QUESTIONS].filter((key) => metadata[key] !== undefined && metadata[key] !== null),
+    ...[MEMORY, MEMORY_PROMPT, QUESTIONS, PERSISTENT].filter(
+      (key) => metadata[key] !== undefined && metadata[key] !== null,
+    ),
+    ...([metadata[MEMORY], metadata[MEMORY_PROMPT]].some((from) => isRecord(from) && typeof from.recall === "string")
+      ? [SEARCH]
+      : []),
     ...(metadata.source === AUTOMATION ? [AUTOMATION] : []),
     ...(metadata.source === PacerNewsWaking.SOURCE && Array.isArray(metadata.ids)
       ? metadata.ids.filter((id): id is string => typeof id === "string").map(news)
@@ -107,10 +117,10 @@ export interface Where {
   readonly before?: number
 }
 
-const within = (seq: typeof SessionMarkTable.seq | typeof SessionMessageTable.seq, where: Where) => [
-  where.after === undefined ? undefined : gt(seq, where.after),
-  where.from === undefined ? undefined : gte(seq, where.from),
-  where.before === undefined ? undefined : lt(seq, where.before),
+const within = (where: Where) => [
+  where.after === undefined ? undefined : gt(SessionMarkTable.seq, where.after),
+  where.from === undefined ? undefined : gte(SessionMarkTable.seq, where.from),
+  where.before === undefined ? undefined : lt(SessionMarkTable.seq, where.before),
 ]
 
 /** The chat's messages that carry one of `marks`, the newest first, at most `limit` when given. */
@@ -125,13 +135,7 @@ export const find = Effect.fnUntraced(function* (
     db
       .select({ id: SessionMarkTable.message_id, seq: SessionMarkTable.seq })
       .from(SessionMarkTable)
-      .where(
-        and(
-          eq(SessionMarkTable.session_id, sessionID),
-          eq(SessionMarkTable.mark, mark),
-          ...within(SessionMarkTable.seq, where),
-        ),
-      )
+      .where(and(eq(SessionMarkTable.session_id, sessionID), eq(SessionMarkTable.mark, mark), ...within(where)))
       .orderBy(desc(SessionMarkTable.seq))
       .limit(where.limit ?? -1)
       .all()
@@ -161,22 +165,55 @@ export const MIGRATION = "20261230033336_session_mark"
 
 /**
  * Holds for the chat's messages that may carry a mark they don't have: those from before the table that the model still
- * sees. Both ends come from the indexes, so where there are none, no message is read.
+ * sees, within `where`. Each end is one number, so SQLite starts and stops there in the index: with two conditions for
+ * an end it goes by one of them and walks all rows up to the other.
  */
-export const unmarked = (sessionID: SessionSchema.ID) =>
+export const unmarked = (sessionID: SessionSchema.ID, where: Where = {}) =>
   and(
-    gte(
-      SessionMessageTable.seq,
-      sql`coalesce(${GivenInstructions.viewStart(sessionID)}, -1)`,
-    ),
+    gte(SessionMessageTable.seq, sql`max(coalesce(${GivenInstructions.viewStart(sessionID)}, -1), ${first(where)})`),
     lte(
       SessionMessageTable.seq,
-      sql`coalesce((select max(old.seq) from ${SessionMessageTable} as old
+      sql`min(coalesce((select max(old.seq) from ${SessionMessageTable} as old
         where old.session_id = ${sessionID} and old.time_created = (
           select newest.time_created from ${SessionMessageTable} as newest
           where newest.session_id = ${sessionID}
             and newest.time_created <= (select time_completed from migration where id = ${MIGRATION})
           order by newest.time_created desc limit 1
-        )), -1)`,
+        )), -1), ${where.before === undefined ? Number.MAX_SAFE_INTEGER : where.before - 1})`,
     ),
   )
+
+/** The first number within `where`. */
+const first = (where: Where) => Math.max(where.after === undefined ? -1 : where.after + 1, where.from ?? -1)
+
+/**
+ * The numbers of the chat's messages of `type` within `where` for which `holds`, among those that carry one of `marks`
+ * or may (`unmarked`), for a statement's `seq in (…)`: it then reads these alone, however many lie between them. With
+ * `newest`, each look-up goes back from the newest and stops once it found that many, so all of them together hold at
+ * least the newest ones.
+ */
+export const numbers = (
+  sessionID: SessionSchema.ID,
+  type: SessionMessage.Type,
+  marks: ReadonlyArray<string>,
+  where: Where & { readonly newest?: number },
+  holds: SQL,
+) => {
+  const last = where.newest ?? -1
+  return sql.join(
+    [
+      ...marks.map(
+        (mark) => sql`select * from (
+          select ${SessionMarkTable.seq} from ${SessionMarkTable}
+          cross join ${SessionMessageTable} on ${SessionMessageTable.id} = ${SessionMarkTable.message_id}
+          where ${and(eq(SessionMarkTable.session_id, sessionID), eq(SessionMarkTable.mark, mark), ...within(where), eq(SessionMessageTable.type, type), holds)}
+          order by ${SessionMarkTable.seq} desc limit ${last})`,
+      ),
+      sql`select * from (
+        select ${SessionMessageTable.seq} from ${SessionMessageTable}
+        where ${and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, type), unmarked(sessionID, where), holds)}
+        order by ${SessionMessageTable.seq} desc limit ${last})`,
+    ],
+    sql` union all `,
+  )
+}

@@ -1,9 +1,10 @@
 export * as SessionAsset from "./asset.js"
 
 import { createHash } from "node:crypto"
-import { and, asc, desc, eq, inArray, lt, or, sql, type SQL } from "drizzle-orm"
+import { and, asc, desc, eq, exists, inArray, lt, or, sql, type SQL } from "drizzle-orm"
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core"
 import { Cause, Clock, Context, Effect, Layer, Option, Schema, Semaphore, Stream } from "effect"
+import { chunksOf } from "effect/Array"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import {
   ASSET_EXTENSIONS,
@@ -19,6 +20,7 @@ import type { Session } from "@opencode/schema/session"
 import { BlobV2Table } from "../blob-store/sql.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
+import { StoreApart } from "../database/store-apart.js"
 import { Environment } from "../environment/index.js"
 import { EnvironmentPath } from "../environment/path.js"
 import { Environments } from "../environments.js"
@@ -415,14 +417,17 @@ interface Diff {
   readonly removed: ReadonlyArray<Row>
 }
 
+/** How many messages one statement of {@link indexSession} looks into. */
+const PIECE = 100
+
 /** Indexes every message of a session that can hold an asset, and drops the rows of every other. */
 const indexSession = Effect.fnUntraced(function* (db: DatabaseService, sessionID: SessionSchema.ID, place: Placement) {
   const parts = db
-    .select({ id: SessionPartTable.message_id })
+    .select({ found: sql`1` })
     .from(SessionPartTable)
     .where(
       and(
-        eq(SessionPartTable.session_id, sessionID),
+        eq(SessionPartTable.message_id, SessionMessageTable.id),
         or(
           and(
             eq(SessionPartTable.type, "tool"),
@@ -436,40 +441,56 @@ const indexSession = Effect.fnUntraced(function* (db: DatabaseService, sessionID
         ),
       ),
     )
-  const rows = yield* db
-    .select()
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        or(
-          and(
-            eq(SessionMessageTable.type, "user"),
-            or(
-              sql`instr(${SessionMessageTable.data}, '"files":[{')`,
-              sql`instr(${SessionMessageTable.data}, '"attachments":[')`,
+  const kinds = ["user", "synthetic", "assistant"] as const
+  const messages = yield* Effect.forEach(kinds, (type) =>
+    db
+      .select({ seq: SessionMessageTable.seq })
+      .from(SessionMessageTable)
+      .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, type)))
+      .all(),
+  ).pipe(Effect.orDie)
+  // openforge: a few messages a statement, so that no other chat waits for all of a long one's.
+  const matching = (piece: ReadonlyArray<number>) =>
+    db
+      .select()
+      .from(SessionMessageTable)
+      .where(
+        and(
+          eq(SessionMessageTable.session_id, sessionID),
+          inArray(SessionMessageTable.seq, [...piece]),
+          or(
+            and(
+              eq(SessionMessageTable.type, "user"),
+              or(
+                sql`instr(${SessionMessageTable.data}, '"files":[{')`,
+                sql`instr(${SessionMessageTable.data}, '"attachments":[')`,
+              ),
             ),
-          ),
-          and(
-            eq(SessionMessageTable.type, "synthetic"),
-            or(...GENERATORS.map((name) => sql`instr(${SessionMessageTable.data}, ${`"${name}"`})`)),
-          ),
-          and(
-            eq(SessionMessageTable.type, "assistant"),
-            // Rows written before parts were split keep their content inline.
-            or(
-              fileContent(SessionMessageTable.data),
-              writeCall(SessionMessageTable.data),
-              namesMedia(SessionMessageTable.data),
-              inArray(SessionMessageTable.id, parts),
+            and(
+              eq(SessionMessageTable.type, "synthetic"),
+              or(...GENERATORS.map((name) => sql`instr(${SessionMessageTable.data}, ${`"${name}"`})`)),
+            ),
+            and(
+              eq(SessionMessageTable.type, "assistant"),
+              // Rows written before parts were split keep their content inline.
+              or(
+                fileContent(SessionMessageTable.data),
+                writeCall(SessionMessageTable.data),
+                namesMedia(SessionMessageTable.data),
+                exists(parts),
+              ),
             ),
           ),
         ),
-      ),
-    )
-    .orderBy(asc(SessionMessageTable.seq))
-    .all()
-    .pipe(Effect.orDie)
+      )
+      .orderBy(asc(SessionMessageTable.seq))
+      .all()
+  const seqs = messages.flat().map((message) => message.seq)
+  const pieces = chunksOf(
+    seqs.toSorted((a, b) => a - b),
+    PIECE,
+  )
+  const rows = (yield* Effect.forEach(pieces, matching).pipe(Effect.orDie, StoreApart.reading)).flat()
   const next = yield* Effect.forEach(rows, (row) => assetRows(db, sessionID, place, row), { concurrency: 4 })
   const unchecked = new Set(rows.filter((_, index) => !next[index]!.checked).map((row) => row.id))
   return {

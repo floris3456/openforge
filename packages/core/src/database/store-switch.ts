@@ -11,6 +11,7 @@ import { EventCall } from "../event/store-call.js"
 import { OwnThread } from "./own-thread.js"
 import { StatementWaits } from "./statement-waits.js"
 import { StepReads } from "./step-reads.js"
+import { StoreApart } from "./store-apart.js"
 import { StoreThread } from "./store-thread.js"
 import { StoreUnit } from "./store-unit.js"
 
@@ -24,7 +25,7 @@ import { StoreUnit } from "./store-unit.js"
 // Beside a store thread runs another one, on a connection that only reads (workspace task tsyscqmr6h05). A chat's whole
 // history (`StoreUnit.wholeOf`) that was not read lately comes from the disk, for a second or more, and is read there, so
 // that no other chat's statement waits for it. One read lately is in memory and goes along with the turn's events as
-// before. Until the other thread is ready, or without it, all are read on the store's own thread.
+// before. Long reads that no message waits for (`StoreApart`) go there too. Until the other thread is ready, or without it, all are read on the store's own thread.
 
 export interface Options {
   /** Told once when the thread in use dies. The service's default stops the service, which then starts again. */
@@ -134,10 +135,16 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       isTransaction: (connection) => connection.isTransaction(),
     })
     // A connection left in a transaction (a statement BEGIN of its own) keeps its statements one at a time.
-    const borrower: SqlConnection.Borrower = (f) => {
-      const { connection, link } = state.place
-      return StatementWaits.asking(link && !connection.isTransaction() ? f(link.pipelined) : acquirers.borrower(f))
-    }
+    const borrower: SqlConnection.Borrower = (f) =>
+      Effect.withFiber((fiber) => {
+        const { connection, link, reader } = state.place
+        if (link && reader?.link?.usable() && Context.get(fiber.context, StoreApart.Reads))
+          return Effect.andThen(
+            StatementWaits.asking(link.settled),
+            StatementWaits.asking(f(reader.link.pipelined), "reader"),
+          )
+        return StatementWaits.asking(link && !connection.isTransaction() ? f(link.pipelined) : acquirers.borrower(f))
+      })
     const client: SqlClient.SqlClient = yield* SqlClient.make({
       ...acquirers,
       borrower,

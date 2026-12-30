@@ -408,7 +408,8 @@ export const open = (
       operation: string,
     ): Effect.Effect<Array<any>, SqlError> =>
       Effect.withFiber<Array<any>, SqlError>((fiber) => {
-        const memo = StepReads.of(fiber.context)
+        // The thread that only reads doesn't see what is written, so it can't tell whether a read may be used again.
+        const memo = options.place === "reader" ? undefined : StepReads.of(fiber.context)
         const reads = memo && readsOf(sql)
         const sending = request(fiber, sql, params, values)
         const key = reads && keyOf(sending)
@@ -540,9 +541,7 @@ export const open = (
             Effect.andThen(
               Effect.suspend(() =>
                 slot.sent
-                  ? replyOf(slot.sent, (reply) =>
-                      Effect.succeed(reply[0]?.length ? { value: reply[0][0] } : undefined),
-                    )
+                  ? replyOf(slot.sent, (reply) => Effect.succeed(reply[0]?.length ? { value: reply[0][0] } : undefined))
                   : Effect.succeed(undefined),
               ),
             ),

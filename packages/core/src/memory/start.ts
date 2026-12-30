@@ -1,6 +1,6 @@
 export * as MemoryStart from "./start.js"
 
-import { and, desc, eq, gt, type SQL, sql } from "drizzle-orm"
+import { and, desc, eq, type SQL, sql } from "drizzle-orm"
 import { Clock, Context, Effect, Layer, Option, Stream, type Duration } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
@@ -237,16 +237,15 @@ const layer = Layer.effect(
           .get()
           .pipe(Effect.orDie)
       const person = yield* newest("user")
-      const [marked] = yield* SessionMark.find(db, sessionID, [SessionMark.AUTOMATION], { after: person?.seq, limit: 1 })
+      const [marked] = yield* SessionMark.find(db, sessionID, [SessionMark.AUTOMATION], {
+        after: person?.seq,
+        limit: 1,
+      })
       const automation = yield* newest(
         "synthetic",
         marked
           ? eq(SessionMessageTable.seq, marked.seq)
-          : and(
-              person && gt(SessionMessageTable.seq, person.seq),
-              SessionMark.unmarked(sessionID),
-              SessionTaskInput.row,
-            ),
+          : and(SessionMark.unmarked(sessionID, { after: person?.seq }), SessionTaskInput.row),
       )
       const text = (automation ?? person)?.text
       return typeof text === "string" ? text : undefined

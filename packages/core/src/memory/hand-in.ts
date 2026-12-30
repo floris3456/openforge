@@ -6,6 +6,7 @@ import { chunksOf } from "effect/Array"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { isRecord } from "@opencode/util/record"
 import { Database } from "../database/database.js"
+import { StoreApart } from "../database/store-apart.js"
 import { Environment } from "../environment/index.js"
 import { FileAccess } from "../file-access.js"
 import { PacerHeaders } from "../pacer/headers.js"
@@ -138,7 +139,7 @@ const layer = Layer.effect(
               .filter((call) => call.at >= since),
           )
         }),
-      )
+      ).pipe(StoreApart.reading)
       return found.flat()
     })
 

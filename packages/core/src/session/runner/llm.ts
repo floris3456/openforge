@@ -1,7 +1,7 @@
 export * as SessionRunnerLLM from "./llm.js"
 
 import { Message } from "@opencode/ai/effect"
-import { and, desc, eq, inArray, sql } from "drizzle-orm"
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm"
 import { Cause, Clock, DateTime, Effect, Exit, FiberMap, Layer } from "effect"
 import { Database } from "../../database/database.js"
 import { Bus } from "../../bus.js"
@@ -889,6 +889,8 @@ const layer = Layer.effect(
           and(
             eq(SessionMessageTable.session_id, sessionID),
             eq(SessionMessageTable.type, "compaction"),
+            // openforge: this runs before a prompt is stored, and a long chat has hundreds of summaries.
+            gt(SessionMessageTable.seq, SessionHistory.settledThrough(sessionID)),
             sql`json_extract(${SessionMessageTable.data}, '$.status') = 'running'`,
           ),
         )

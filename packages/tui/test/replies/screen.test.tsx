@@ -314,6 +314,14 @@ test("the arrows show the decisions with the standing rules, and the memories", 
   await s.shows("The stairs have 14 steps.")
 }, 20_000)
 
+test("the search shows its keys, not what was said of the question before", async () => {
+  const s = await screen()
+  s.keys.pressKey("d", { ctrl: true })
+  await s.shows("Dismissed. Ctrl+Z brings it back.")
+  s.keys.pressKey("f", { ctrl: true })
+  await s.shows("leave the search")
+}, 20_000)
+
 test("Ctrl+F searches the questions, the replies, the decisions and the memories at once", async () => {
   const s = await screen()
   s.keys.pressKey("f", { ctrl: true })

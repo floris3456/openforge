@@ -419,6 +419,10 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     const all: readonly (PersonReply.Kind | undefined)[] = [undefined, ...LABELS]
     only(all[(all.indexOf(label()) + by + all.length) % all.length])
   }
+  const startSearch = () => {
+    setSaid(undefined)
+    setSearching(true)
+  }
   const leaveSearch = () => {
     setSearching(false)
     setWords("")
@@ -450,7 +454,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
         if ((typing() && draft()) || (closed() === undefined && dismissed.length === 0)) return false
         bringBack()
       }),
-      command("ctrl+f", "Search", () => void setSearching(true)),
+      command("ctrl+f", "Search", startSearch),
       command("pagedown", "Scroll the text down", page(1)),
       command("pageup", "Scroll the text up", page(-1)),
       command("escape", "Leave the search, or close", () => {
@@ -473,7 +477,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     ...(draft() || searching() ? [] : [{ keys: ["←", "→"], words: "part", run: () => void horizontal(1)() }]),
     ...(part() === "replies" && !search() ? [{ keys: ["Tab"], words: "label", run: nextLabel(1) }] : []),
     { keys: ["PgDn"], words: "read on", run: page(1) },
-    { keys: ["Ctrl+F"], words: "search", run: () => void setSearching(true) },
+    { keys: ["Ctrl+F"], words: "search", run: startSearch },
     {
       keys: ["Esc"],
       words: words() || searching() ? "leave the search" : "close",
@@ -607,12 +611,12 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
         <Show
           when={searching() || words()}
           fallback={
-            <text fg={theme.text.muted} wrapMode="none" selectable={false} onMouseUp={() => setSearching(true)}>
+            <text fg={theme.text.muted} wrapMode="none" selectable={false} onMouseUp={startSearch}>
               Search
             </text>
           }
         >
-          <box width={Math.min(40, Math.floor(width() / 3))} height={1} onMouseUp={() => setSearching(true)}>
+          <box width={Math.min(40, Math.floor(width() / 3))} height={1} onMouseUp={startSearch}>
             <input
               ref={(value: InputRenderable) => (input = value)}
               focused={searching()}

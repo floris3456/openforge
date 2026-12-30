@@ -10,7 +10,9 @@ import { TextAttributes } from "@opentui/core"
 import "../../component/title-shimmer"
 
 import { getScrollAcceleration } from "../../util/scroll"
+import { PacerResets } from "../../pacer/resets"
 import { PacerUsage } from "../../pacer/usage"
+import { SidebarQuestions } from "../../replies/sidebar"
 import { SidebarReview } from "../../review/sidebar"
 import { useTitleColour } from "../../pacer/title-colour"
 import { sidebarModel } from "./sidebar-model"
@@ -116,7 +118,11 @@ export function Sidebar(props: { sessionID: string; width: number }) {
           <box flexShrink={0} gap={1} paddingRight={1}>
             <SnoozeLines sessionID={props.sessionID} />
             <PacerUsage sessionID={props.sessionID} model={pacerModel()} />
-            <SidebarReview sessionID={props.sessionID} width={props.width} />
+            <PacerResets />
+            <box>
+              <SidebarReview sessionID={props.sessionID} />
+              <SidebarQuestions sessionID={props.sessionID} />
+            </box>
             <Slot path="sidebar.content" input={{ sessionID: props.sessionID }} />
           </box>
         </scrollbox>

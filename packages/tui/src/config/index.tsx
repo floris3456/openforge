@@ -344,6 +344,13 @@ export const Info = Schema.Struct({
   ).annotate({ description: "System notification and sound settings" }),
   cliproxypacer: Schema.optional(
     Schema.Struct({
+      resets: Schema.optional(
+        Schema.Struct({
+          soon_days: Schema.optional(Schema.Literals([1, 3, 7, 14, 30])).annotate({
+            description: "Days before its end from which an unused usage reset stands out in the sidebar",
+          }),
+        }),
+      ),
       notices: Schema.optional(
         Schema.Struct({
           enabled: Schema.optional(Schema.Boolean).annotate({

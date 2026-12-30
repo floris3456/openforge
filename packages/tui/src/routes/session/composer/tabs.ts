@@ -4,7 +4,7 @@ import type { Plugin } from "@opencode/plugin/tui"
 import type { ComposerTab } from "./context"
 import { jobsBySession, listedJobs } from "../../../util/session"
 
-const order = ["subagents", "shell", "jobs", "terminals"]
+const order = ["subagents", "replies", "shell", "jobs", "terminals", "review"]
 
 const rank = (id: string) => {
   const index = order.indexOf(id)
@@ -32,7 +32,7 @@ export function busyCounts(input: {
   }
 }
 
-// The tab the picker opens on when nothing asks for one: Subagents while one runs, even under the Code Mode script
+// The tab a click on what runs, in the prompt footer, opens the picker on: Subagents while one runs, even under the Code Mode script
 // that started it, then the scripts and media jobs, then Shell, else Subagents.
 export function busyTab(input: { scripts: number; images: number; videos: number; subagents: number; shells: number }) {
   if (input.subagents) return "subagents"

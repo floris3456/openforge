@@ -4,11 +4,9 @@ import { useTheme } from "../../../context/theme"
 import { stringWidth } from "../../../util/string-width"
 import type { ComposerHint } from "./context"
 
-// The composer's tab bar and its hint line, each on one line at any width. CLIProxyPacer's Requests tab (spec
-// cliproxypacer-step-1, section 7) is a fourth tab, which made both wrap label by label in a narrow window. The bar
-// shows every tab while they fit beside "esc", else only the active one with ←/→; the hints show from the first while
-// they fit, "tabs ←/→" last and only beside the full bar. Chosen from the width alone, in the frame that has it, so a
-// resize draws the new layout at once.
+// The composer's tab bar and its hint line, each on one line at any width. The bar shows every tab while they fit beside
+// "esc", else only the active one with ←/→; the hints show from the first while they fit, "tabs ←/→" last and only
+// beside the full bar. Chosen from the width alone, in the frame that has it, so a resize draws the new layout at once.
 
 /** Columns the composer's frame takes from the session's width: its border and padding, and the rows' indent. */
 export const COMPOSER_FRAME = 5

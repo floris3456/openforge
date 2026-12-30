@@ -8,6 +8,7 @@ import { Keymap } from "../../../context/keymap"
 import { Locale } from "../../../util/locale"
 import { jobLabel, jobProgress, listedJobs } from "../../../util/session"
 import { useComposerTab } from "./context"
+import { followCursor } from "./follow"
 
 export function JobsTab(props: { sessionID: string }) {
   const data = useData()
@@ -50,15 +51,10 @@ export function JobsTab(props: { sessionID: string }) {
     onCleanup(() => clearInterval(timer))
   })
 
-  createEffect(() => {
-    if (!scroll || scroll.isDestroyed) return
-    const target = scroll.getChildren()[store.selected]
-    if (!target) return
-    const y = target.y - scroll.y
-    if (y >= scroll.height || y < 0) {
-      const center = Math.floor(scroll.height / 2)
-      scroll.scrollBy(y - center)
-    }
+  followCursor({
+    active: () => composer.active("jobs"),
+    selected: () => store.selected,
+    scroll: () => scroll,
   })
 
   createEffect(
@@ -124,7 +120,7 @@ export function JobsTab(props: { sessionID: string }) {
 
   return (
     <Show when={composer.active("jobs")}>
-      <scrollbox scrollbarOptions={{ visible: false }} maxHeight={5} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
+      <scrollbox scrollbarOptions={{ visible: false }} ref={(r: ScrollBoxRenderable) => (scroll = r)}>
         <For each={entries()}>
           {(entry, index) => {
             const active = createMemo(() => index() === store.selected)

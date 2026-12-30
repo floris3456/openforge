@@ -162,8 +162,32 @@ const Meter = Schema.Struct({
   /** The provider's own name of the plan (`Ultra`, `Google AI Pro`), since CPP `1bc19d1e`. */
   plan_name: maybe(Schema.String),
   windows: Items,
+  resets: maybe(Schema.Unknown),
 })
 export type Meter = typeof Meter.Type
+/**
+ * A login's usage resets: a Claude login's grants, each of some resets that refill the windows it `clears`, or how many a
+ * Codex login has, with the list of them once somebody asked CPP for it. Times in Unix ms.
+ */
+const Resets = Schema.Struct({
+  grants: Items,
+  available_count: maybe(Schema.Number),
+  credits: Items,
+})
+const Grant = Schema.Struct({
+  resets_left: Schema.Number,
+  ends_at: maybe(Schema.Number),
+  clears: maybe(Schema.Array(Schema.String)),
+})
+const Credit = Schema.Struct({ expires_at: maybe(Schema.Number) })
+/** The windows a Claude grant's `clears` names, as CPP's meters name them. */
+const CLEARS: Record<string, { readonly scope: string; readonly seconds: number }> = {
+  five_hour: { scope: "all", seconds: 18_000 },
+  seven_day: { scope: "all", seconds: 604_800 },
+  seven_day_opus: { scope: "opus", seconds: 604_800 },
+  seven_day_sonnet: { scope: "sonnet", seconds: 604_800 },
+  seven_day_overage_included: { scope: "fable", seconds: 604_800 },
+}
 /** `GET /pacer/v1/meters`. */
 export const Meters = Schema.Array(Schema.Unknown)
 
@@ -271,6 +295,9 @@ const Notice = Schema.Struct({
 
 const decodeListed = Schema.decodeUnknownOption(Listed)
 const decodeWindow = Schema.decodeUnknownOption(Window)
+const decodeResets = Schema.decodeUnknownOption(Resets)
+const decodeGrant = Schema.decodeUnknownOption(Grant)
+const decodeCredit = Schema.decodeUnknownOption(Credit)
 const decodeMeter = Schema.decodeUnknownOption(Meter)
 const decodeTree = Schema.decodeUnknownOption(Tree)
 const decodeLive = Schema.decodeUnknownOption(Live)
@@ -489,42 +516,80 @@ const windowStates = new Set<string>([
 ] satisfies Pacer.WindowState[])
 const isWindowState = (state: string): state is Pacer.WindowState => windowStates.has(state)
 
-/** Every account of the meters, by its `auth_index` and alias, with the windows that apply to it. */
+/** An account's quota windows, without those that don't apply to it. */
+function windowsOf(meter: Meter, context: Context) {
+  return each(meter.windows, decodeWindow).flatMap((item): Pacer.Window[] => {
+    if (item.not_applicable === true || item.state === "not-applicable") return []
+    const state = item.state && isWindowState(item.state) ? item.state : "unknown"
+    const readAt = local(item.usage_at, context.offset)
+    const scope = item.scope || "all"
+    const length = item.label || duration(item.seconds)
+    const left = typeof item.left === "number" ? Math.min(100, Math.max(0, item.left)) : undefined
+    const resetsAt = local(item.reset, context.offset)
+    const staleAt = readAt !== undefined ? readAt + STALE_MS : undefined
+    return [
+      {
+        label: scope === "all" ? length : `${length} ${scope}`,
+        scope,
+        seconds: count(item.seconds),
+        ...(left !== undefined ? { left } : {}),
+        ...(resetsAt !== undefined ? { resetsAt } : {}),
+        ...(readAt !== undefined ? { readAt } : {}),
+        state,
+        stale:
+          state === "unknown" || state === "awaiting-confirmation" || (staleAt !== undefined && context.now >= staleAt),
+        ...(staleAt !== undefined ? { staleAt } : {}),
+      },
+    ]
+  })
+}
+
+/** An account's unused usage resets that haven't ended, `windows` the ones it has. */
+function usageResets(
+  meter: Meter,
+  windows: ReadonlyArray<Pacer.Window>,
+  context: Context,
+): ReadonlyArray<Pacer.UsageReset> {
+  const found = Option.getOrUndefined(decodeResets(meter.resets))
+  if (!found) return []
+  const reset = (refills: Pacer.UsageReset["refills"], left: number, ends: number | null | undefined) => {
+    const endsAt = local(ends, context.offset)
+    if (left < 1 || (endsAt !== undefined && endsAt <= context.now)) return []
+    return [{ refills, left: Math.floor(left), ...(endsAt !== undefined ? { endsAt } : {}) }]
+  }
+  // A Codex login's refill its main windows, whichever its plan has.
+  const main = windows
+    .filter((window) => window.scope === "all")
+    .map((window) => ({ scope: window.scope, seconds: window.seconds }))
+  const ends = each(found.credits, decodeCredit).flatMap((credit) => credit.expires_at ?? [])
+  return [
+    ...each(found.grants, decodeGrant).flatMap((grant) =>
+      reset(
+        (grant.clears ?? []).map((id) => CLEARS[id] ?? { scope: id }),
+        grant.resets_left,
+        grant.ends_at,
+      ),
+    ),
+    ...reset(main, found.available_count ?? 0, ends.length > 0 ? Math.min(...ends) : undefined),
+  ]
+}
+
+/** Every account of the meters, by its `auth_index` and alias, with the windows that apply to it and its unused resets. */
 export function accounts(items: ReadonlyArray<Meter>, context: Context): Pacer.Accounts {
   return {
-    items: items.map((meter) => ({
-      id: meter.auth_index,
-      alias: meter.label || meter.auth_index,
-      provider: meter.provider,
-      ...(meter.plan ? { plan: meter.plan } : {}),
-      ...(meter.plan_name ? { planName: meter.plan_name } : {}),
-      windows: each(meter.windows, decodeWindow).flatMap((item): Pacer.Window[] => {
-        if (item.not_applicable === true || item.state === "not-applicable") return []
-        const state = item.state && isWindowState(item.state) ? item.state : "unknown"
-        const readAt = local(item.usage_at, context.offset)
-        const scope = item.scope || "all"
-        const length = item.label || duration(item.seconds)
-        const left = typeof item.left === "number" ? Math.min(100, Math.max(0, item.left)) : undefined
-        const resetsAt = local(item.reset, context.offset)
-        const staleAt = readAt !== undefined ? readAt + STALE_MS : undefined
-        return [
-          {
-            label: scope === "all" ? length : `${length} ${scope}`,
-            scope,
-            seconds: count(item.seconds),
-            ...(left !== undefined ? { left } : {}),
-            ...(resetsAt !== undefined ? { resetsAt } : {}),
-            ...(readAt !== undefined ? { readAt } : {}),
-            state,
-            stale:
-              state === "unknown" ||
-              state === "awaiting-confirmation" ||
-              (staleAt !== undefined && context.now >= staleAt),
-            ...(staleAt !== undefined ? { staleAt } : {}),
-          },
-        ]
-      }),
-    })),
+    items: items.map((meter) => {
+      const windows = windowsOf(meter, context)
+      const resets = usageResets(meter, windows, context)
+      return {
+        id: meter.auth_index,
+        alias: meter.label || meter.auth_index,
+        provider: meter.provider,
+        ...(meter.plan ? { plan: meter.plan } : {}),
+        ...(meter.plan_name ? { planName: meter.plan_name } : {}),
+        windows,
+        ...(resets.length > 0 ? { resets } : {}),
+      }
+    }),
     asOf: context.now,
   }
 }

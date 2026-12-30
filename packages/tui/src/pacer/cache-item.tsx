@@ -5,8 +5,7 @@ import { cacheLabel, clockTime, formatRemaining, remainingHours } from "./format
 
 // The toolbar's cache item (spec cliproxypacer-step-1, section 4), after the context and cost. While CPP is
 // unreachable it keeps the last text, greyed, as it read when CPP last answered, with "as of 14:02"; it counts no
-// more, so nothing ticks. It shows only while the chat's model is CPP's; one moved to another provider keeps the
-// Requests tab. Clicking it opens the footer at the Requests tab. Greyed is the theme's faint text, dimmed
+// more, so nothing ticks. It shows only while the chat's model is CPP's. Greyed is the theme's faint text, dimmed
 // as the toolbar dims what can't be used: a theme that sets no faint text has its muted text there, the item's own.
 
 export interface PacerCacheText {
@@ -65,9 +64,8 @@ export function usePacerCache(
   })
 }
 
-export function PacerCacheItem(props: { sessionID?: string; item: PacerCacheText; separated: boolean }) {
+export function PacerCacheItem(props: { item: PacerCacheText; separated: boolean }) {
   const theme = useTheme()
-  const pacer = usePacer()
   const fg = () =>
     props.item.tone === "warning"
       ? theme.text.feedback.warning.base
@@ -75,14 +73,7 @@ export function PacerCacheItem(props: { sessionID?: string; item: PacerCacheText
         ? theme.text.faint
         : theme.text.muted
   return (
-    <text
-      fg={theme.text.muted}
-      wrapMode="none"
-      flexShrink={0}
-      onMouseUp={() => {
-        if (props.sessionID) pacer?.openRequests(props.sessionID)
-      }}
-    >
+    <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
       <Show when={props.separated}> · </Show>
       <span style={{ fg: fg(), dim: props.item.tone === "faint" }}>{props.item.text}</span>
     </text>

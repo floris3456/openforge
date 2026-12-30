@@ -78,7 +78,7 @@ describe("the cache item", () => {
       })
       if (shown) await setup.app.waitForFrame((frame) => frame.includes("warm 23:41"))
       else {
-        // Its first answer went through CPP: its view is read for the Requests tab, and the item still draws nothing.
+        // Its first answer went through CPP: its view is read, and the item still draws nothing.
         await until(() => fake.calls.some((call) => call.path === `chat/${CHAT}`), 5_000)
         await setup.settle()
         expect(line(setup)).not.toContain("warm")
@@ -264,17 +264,6 @@ describe("the cache item", () => {
       if (input.state === "unset") expect(setup.fake.calls.map((call) => call.path)).toEqual(["status"])
       expect(setup.fake.calls.filter((call) => call.path.startsWith("chat"))).toEqual([])
     }
-  })
-
-  test("clicking it opens the footer at the Requests tab", async () => {
-    await using setup = await toolbar({})
-    await setup.app.waitForFrame((frame) => frame.includes("warm 23:41"))
-    const opened: string[] = []
-    const detach = setup.pacer.attach(CHAT, { open: () => opened.push(CHAT) })
-    const column = line(setup).indexOf("warm 23:41")
-    await setup.app.mockMouse.click(column + 2, 0)
-    expect(opened).toEqual([CHAT])
-    detach()
   })
 })
 

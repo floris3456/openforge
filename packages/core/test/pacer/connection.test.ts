@@ -359,7 +359,9 @@ const fakeCpp = (now: () => number) =>
           const found = cpp.prompts.get(prompt)
           // As CPP: the request's own columns, without its chat's and its account's.
           const { session_ext, subagent, account, ...request } = cpp.rows.find((item) => item.ext === prompt) ?? {}
-          return found ? answer({ request, ...found }) : answer({ error: { type: "not_found", message: "no prompt" } }, 404)
+          return found
+            ? answer({ request, ...found })
+            : answer({ error: { type: "not_found", message: "no prompt" } }, 404)
         }
         return answer({ error: { type: "not_found", message: "no route" } }, 404)
       }
@@ -584,6 +586,7 @@ const memoryCatalog = (
       badges,
       personReview: false,
       reviewRefs: false,
+      questions: false,
       news,
       newsHeld: news && held,
       newsSteps: news && steps,
@@ -712,6 +715,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
       Pacer.Event.RequestsUpdated,
       Pacer.Event.AttentionRaised,
       Pacer.Event.BadgeUpdated,
+      Pacer.Event.QuestionsUpdated,
     ])
     .pipe(
       Stream.runForEach((event) => Effect.sync(() => void published.push({ type: event.type, data: event.data }))),
@@ -1335,6 +1339,17 @@ describe("PacerConnection states", () => {
       h.cpp.release()
       h.cpp.quiet = false
       yield* ahead(h, "on again", () => status(h).state === "on" && h.cpp.streams() >= 1)
+    }),
+  )
+
+  it.effect("tells that the questions waiting for the person changed when CPP says so", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const told = () => h.published.filter((event) => event.type === "pacer.questions.updated").length
+      expect(told()).toBe(0)
+      h.cpp.notice("questions", { kind: "questions", at: 1 })
+      yield* until("told", () => told() === 1)
     }),
   )
 
@@ -4613,11 +4628,11 @@ describe("PacerConnection cache notices", () => {
         "after=1&limit=500&from=0&totals=0",
         "request=1&limit=1&from=0&totals=0",
       ])
-      // At the time the Requests tab lists that request at.
+      // At the time CLIProxyPacer has that request at.
       h.cpp.views.set(uuid, chatView(uuid, h.cpp.time(), { session_id: 7 }))
       const listed = yield* h.connection.requests(id, { filter: "all" })
       const copy = { id: "req-1", at: listed.items.find((item) => item.id === "req-1")!.at }
-      expect(added[0]?.cause).toBe(Pacer.causeWords({ cause: "provider", copy }).full)
+      expect(added[0]?.cause).toBe(Pacer.causeWords({ cause: "provider", copy }))
       expect(added[0]?.cause).toStartWith("The provider read an older copy of the chat, from ")
     }),
   )

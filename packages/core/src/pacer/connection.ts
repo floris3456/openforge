@@ -1571,6 +1571,7 @@ export const layer = Layer.effect(
       }
       if (event === "attention") return readAttention()
       if (event === "reviews") return readReviews()
+      if (event === "questions") return yield* bus.publish(Pacer.Event.QuestionsUpdated, {})
       if (event === "news") {
         for (const named of PacerNews.notice(data)) newsNamed.set(named.session.toLowerCase(), named)
         return readNews()

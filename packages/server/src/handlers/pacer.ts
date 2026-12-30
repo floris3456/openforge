@@ -179,6 +179,16 @@ export const makePacer = Effect.gen(function* () {
       if (project === undefined) return relayed(refusal(NO_CLIPS, 404))
       return yield* call(project).pipe(Effect.catch((error) => Effect.succeed(relayed(clipRefused(error)))))
     })
+  /** The main chat of a chat's tree; none for one this service doesn't have, or that has no name yet. */
+  const mainOf = (sessionID: Session.ID): Effect.Effect<PacerReview.Main | undefined> =>
+    sessions.get(sessionID).pipe(
+      Effect.flatMap((session) =>
+        session.parentID
+          ? mainOf(session.parentID)
+          : Effect.succeed(session.title ? { sessionID: session.id, title: session.title } : undefined),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    )
   /** A review call with the chat as CPP names it ({@link identityChat}); its errors as the routes give them. */
   const reviewed = <A>(
     sessionID: Session.ID,
@@ -255,7 +265,8 @@ export const makePacer = Effect.gen(function* () {
         reviewed(sessionID, (chat) => reviews.known(chat, ids)),
       refs: (sessionID: Session.ID, ids: ReadonlyArray<string>) =>
         reviewed(sessionID, (chat) => reviews.refs(chat, ids)),
-      waiting: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.waiting(chat)),
+      waiting: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.waiting(chat, mainOf)),
+      questions: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.questions(chat)),
       read: (sessionID: Session.ID, task: string) => reviewed(sessionID, (chat) => reviews.read(chat, task)),
       mark: (sessionID: Session.ID, task: string, n: number, mark: Pacer.ReviewMark) =>
         reviewed(sessionID, (chat) => reviews.mark(chat, task, n, mark)),
@@ -351,10 +362,13 @@ export const makePacer = Effect.gen(function* () {
       ),
     // What CPP knows of a file by its checksum is the same whatever the project.
     clip: (sha256: string) =>
-      clips.server("").known(sha256).pipe(
-        Effect.map((known) => said({ known })),
-        Effect.catch((error) => Effect.succeed(relayed(clipRefused(error)))),
-      ),
+      clips
+        .server("")
+        .known(sha256)
+        .pipe(
+          Effect.map((known) => said({ known })),
+          Effect.catch((error) => Effect.succeed(relayed(clipRefused(error)))),
+        ),
     clipRegister: (sha256: string, payload: From & { readonly clip: unknown }) =>
       forClips(payload, (project) =>
         clips
@@ -369,9 +383,7 @@ export const makePacer = Effect.gen(function* () {
           .store(project)(call, payload.body)
           .pipe(
             Effect.map(said),
-            Effect.catch((message) =>
-              Effect.succeed(relayed(refusal({ type: "unreachable", message }, 502))),
-            ),
+            Effect.catch((message) => Effect.succeed(relayed(refusal({ type: "unreachable", message }, 502)))),
           ),
       ),
     /**
@@ -444,8 +456,7 @@ const ANOTHER_CHAT = {
 const NO_CLIPS = { type: "no_clips", message: "This project's reviews take no videos or sound files." }
 const NO_CHAT = {
   type: "no_chat",
-  message:
-    "Only a command that a chat itself runs may do this, on openforge's own computer.",
+  message: "Only a command that a chat itself runs may do this, on openforge's own computer.",
 }
 const ENDED_COMMAND = {
   type: "command_ended",
@@ -479,7 +490,10 @@ function notUploaded(name: string, error: PacerHttp.Error) {
   if (error._tag === "PacerHttp.Unreachable") return refusal({ type: "unreachable", message }, 502)
   if (error._tag === "PacerHttp.Refused") return refusal({ type: "refused", message })
   if (error._tag !== "PacerHttp.Unexpected") return refusal({ type: "not_uploaded", message }, 404)
-  return refusal({ type: "not_uploaded", message }, error.status !== undefined && error.status >= 400 ? error.status : 502)
+  return refusal(
+    { type: "not_uploaded", message },
+    error.status !== undefined && error.status >= 400 ? error.status : 502,
+  )
 }
 
 /** A route's query fields, with where the call comes from. */

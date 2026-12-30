@@ -4,7 +4,6 @@ import type {
   PacerModels,
   PacerPromptChange,
   PacerPromptItem,
-  PacerRequest,
   PacerWindow,
   SessionMessageInfo,
 } from "@opencode/client"
@@ -291,6 +290,81 @@ function planIDName(plan: string) {
     .replace(/[_-]+/g, " ")
     .trim()
   return (words || plan).replace(/\b([a-z])/g, (letter) => letter.toUpperCase())
+}
+
+/** Percent of a window left, at or under which it is nearly used up. */
+const LOW = 20
+const WEEK_S = 604_800
+const DAY_MS = 86_400_000
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/** A part of a usage reset's line; `out`: it is why the reset stands out. */
+export type ResetPart = { readonly text: string; readonly out: boolean }
+export type ResetLine = { readonly account: string; readonly refills: ResetPart; readonly until?: ResetPart }
+
+/**
+ * The accounts' unused usage resets (the workspace's spec `docs/specs/usage-resets.md`), a line each: the account, what
+ * it refills, until when. One stands out that refills a week, or a longer window, that is nearly used up, or that ends
+ * within `soonDays`; those come first, then the first to end.
+ */
+export function resetLines(input: {
+  readonly accounts: readonly PacerAccount[]
+  readonly now: number
+  readonly soonDays: number
+}): ResetLine[] {
+  return input.accounts
+    .flatMap((account) =>
+      (account.resets ?? [])
+        .filter((reset) => reset.endsAt === undefined || reset.endsAt > input.now)
+        .map((reset) => {
+          const low = reset.refills.some((refill) =>
+            account.windows.some(
+              (window) =>
+                window.scope === refill.scope &&
+                window.seconds === refill.seconds &&
+                window.seconds >= WEEK_S &&
+                window.left !== undefined &&
+                window.left <= LOW &&
+                !windowStale(window, input.now),
+            ),
+          )
+          const soon = reset.endsAt !== undefined && reset.endsAt - input.now <= input.soonDays * DAY_MS
+          const windows = reset.refills
+            .map((refill) =>
+              refill.seconds === undefined
+                ? refill.scope.replaceAll("_", " ")
+                : refill.scope === "all"
+                  ? windowLength(refill.seconds)
+                  : `${refill.scope} ${windowLength(refill.seconds)}`,
+            )
+            .join(" + ")
+          return {
+            endsAt: reset.endsAt ?? Infinity,
+            line: {
+              account: account.alias,
+              refills: { text: `${reset.left > 1 ? `${reset.left}× ` : ""}${windows || "unknown"}`, out: low },
+              ...(reset.endsAt === undefined
+                ? {}
+                : { until: { text: `until ${untilTime(reset.endsAt, input.now)}`, out: soon } }),
+            },
+            out: low || soon,
+          }
+        }),
+    )
+    .toSorted(
+      (a, b) =>
+        Number(b.out) - Number(a.out) ||
+        (a.endsAt === b.endsAt ? 0 : a.endsAt - b.endsAt) ||
+        a.line.account.localeCompare(b.line.account),
+    )
+    .map((item) => item.line)
+}
+
+/** `14:05` today, else `9 Mar`. */
+function untilTime(at: number, now: number) {
+  const date = new Date(at)
+  if (date.toDateString() === new Date(now).toDateString()) return clockTime(at)
+  return `${date.getDate()} ${MONTHS[date.getMonth()]}`
 }
 
 /** A window's length in its largest whole unit: 18000 s → `5h`, 604800 s → `7d`, 2592000 s → `30d`. */
@@ -630,7 +704,7 @@ function strip(
   const tone = ((): MeterTone => {
     if (input.greyed || !current) return "muted"
     if (left <= 10) return "error"
-    if (left <= 20) return "warning"
+    if (left <= LOW) return "warning"
     return "success"
   })()
   const filled = left === undefined ? 0 : left >= 100 ? input.width : Math.round((left / 100) * input.width)
@@ -733,192 +807,12 @@ export function usageText(line: readonly UsageSpan[]) {
   return line.map((span) => span.text).join("")
 }
 
-/** What a request was: the subagent's agent for a subagent's step. */
-export function requestKind(request: PacerRequest) {
-  if (request.kind === "step" && request.subagent) return request.agent ?? "subagent"
-  return request.kind
-}
-
-/** The verdict column: the verdict and a miss's cause in a few words (`partial: new system prompt`), or why it failed. */
-export function requestVerdict(request: PacerRequest) {
-  if (request.refusal !== undefined) return `refused: ${request.refusal}`
-  if (request.failed) return `failed ${request.status}`
-  if (request.verdict === undefined) return ""
-  if (!request.miss) return request.verdict
-  // One wording with the cache notices, which the service builds.
-  return `${request.verdict}: ${Pacer.causeWords(request).short}`
-}
-
-/**
- * openforge (spec row-help): a request row's help, `?` in the Requests tab: every column of the row in full, which a
- * narrow window drops or cuts, then what a row is and what its keys do.
- */
-export function requestHelp(request: PacerRequest) {
-  const cells = requestCells(request)
-  // As the column: a failure or a refusal says so instead.
-  const miss = request.miss && !request.failed && request.refusal === undefined
-  return [
-    [
-      `${cells.time} · ${cells.kind} · ${cells.model}`,
-      `Account: ${cells.account}`,
-      `Read from / written to the cache: ${cells.cache} tokens`,
-      `Verdict: ${(miss ? request.verdict : cells.verdict) || "none yet"}`,
-      ...(miss ? [`Why: ${Pacer.causeWords(request).full}`] : []),
-      ...(cells.cost ? [`${request.realCost === undefined ? "Cost" : "Real cost"}: ${cells.cost}`] : []),
-    ].join("\n"),
-    "Each row is one request this chat or one of its subagents sent through CLIProxyPacer, newest first. Read/write is how many prompt tokens the provider read from its cache and wrote to it. The verdict says whether the cache was reused, partly reused or missed, and for a miss what caused it. A miss names a message by its place in the prompt as sent to the provider, counting from 1: message 4 is messages[3] in what changed.",
-    "A narrow window drops the model, account and read/write columns and cuts long values; this help shows them in full. Enter moves the chat to where the request ended; Ctrl+Enter shows what changed in its prompt. The records come from CLIProxyPacer and show only while it answers.",
-  ].join("\n\n")
-}
-
-/** How a row is drawn: misses as warnings, failures as errors. */
-export function requestTone(request: PacerRequest): "base" | "warning" | "error" {
-  if (request.failed || request.refusal !== undefined) return "error"
-  if (request.miss) return "warning"
-  return "base"
-}
-
-// Columns two spaces apart, sized to the rows (section 7). Each column first gets what its widest value needs, so a
-// value is cut only when the line has no blank room left for it; a narrow window drops the model first, then the
-// account, then the cache read and write, keeping the verdict room for a miss's cause when one needs it. Room to
-// spare widens the columns to their usual widths, so a longer value arriving later still fits, and the rest goes to
-// the verdict, which keeps the cost at the right edge.
-const TIME = 8
-const GAP = 2
-/** The kind column at most: a subagent's agent name is cut beyond it. */
-const KIND = 12
-/** The room the verdict keeps for a miss's cause, when a verdict needs it, before a column is added. */
-const VERDICT = 28
-/** The fewest cells the account and the model are shown in, cut. */
-const ACCOUNT = 10
-const MODEL = 12
-/** The usual widths, which room to spare widens the columns to, in this order. */
-const USUAL = { verdict: 28, kind: 10, account: 12, model: 18, cache: 12, cost: 7 } as const
-
-/** The width of each column of a row `width` cells wide; a column 0 cells wide isn't shown. */
-export interface RequestLayout {
-  readonly width: number
-  readonly kind: number
-  readonly model: number
-  readonly account: number
-  readonly cache: number
-  readonly verdict: number
-  readonly cost: number
-  /** The rows' costs are real ones, none a price. */
-  readonly real?: true
-}
-
-type Cells = Record<"time" | "kind" | "model" | "account" | "cache" | "verdict" | "cost", string>
-
-const HEADER: Cells = {
-  time: "time",
-  kind: "kind",
-  model: "model",
-  account: "account",
-  cache: "read/write",
-  verdict: "verdict",
-  cost: "cost",
-}
-
-function header(real: boolean): Cells {
-  return real ? { ...HEADER, cost: "real cost" } : HEADER
-}
-
-function requestCells(request: PacerRequest): Cells {
-  const cost = request.realCost ?? request.cost
-  return {
-    time: clockSeconds(request.at),
-    kind: requestKind(request),
-    model: request.model,
-    account: request.account ?? "–",
-    cache: `${Locale.number(request.tokens.cacheRead)}/${Locale.number(request.tokens.cacheWrite)}`,
-    verdict: requestVerdict(request),
-    cost: cost === undefined ? "" : formatCost(cost),
-  }
-}
-
-/** The columns of rows `width` cells wide for `requests`: their widest values, as far as the width allows. */
-export function requestLayout(width: number, requests: readonly PacerRequest[]): RequestLayout {
-  const widest = { kind: 0, model: 0, account: 0, cache: 0, verdict: 0, cost: 0 }
-  const keys = Object.keys(widest) as (keyof typeof widest)[]
-  const real =
-    requests.some((request) => request.realCost !== undefined) &&
-    requests.every((request) => request.realCost !== undefined || request.cost === undefined)
-  for (const cells of [header(real), ...requests.map(requestCells)])
-    for (const key of keys) widest[key] = Math.max(widest[key], stringWidth(cells[key]))
-  const layout = {
-    width,
-    kind: Math.min(widest.kind, KIND),
-    model: 0,
-    account: 0,
-    cache: 0,
-    verdict: Math.min(widest.verdict, VERDICT),
-    cost: widest.cost,
-    ...(real ? { real: true as const } : {}),
-  }
-  const shown = () => [layout.model, layout.account, layout.cache].filter((size) => size > 0).length
-  const left = () =>
-    width -
-    (TIME + layout.kind + layout.model + layout.account + layout.cache + layout.verdict + layout.cost) -
-    GAP * (3 + shown())
-  // The columns a narrow window drops, in the order they are kept, each while it fits.
-  for (const [key, least] of [
-    ["cache", widest.cache],
-    ["account", Math.min(widest.account, ACCOUNT)],
-    ["model", Math.min(widest.model, MODEL)],
-  ] as const) {
-    if (left() < least + GAP) break
-    layout[key] = least
-  }
-  const grow = (key: keyof typeof widest, to: number) => {
-    if (layout[key] > 0) layout[key] = Math.max(layout[key], Math.min(to, layout[key] + left()))
-  }
-  grow("verdict", widest.verdict)
-  grow("account", widest.account)
-  grow("model", widest.model)
-  for (const key of Object.keys(USUAL) as (keyof typeof USUAL)[]) grow(key, USUAL[key])
-  layout.verdict = Math.max(0, layout.verdict + left())
-  return layout
-}
-
-/** The header over the rows, in the same columns. */
-export function requestHeader(layout: RequestLayout) {
-  return requestLine(layout, header(layout.real === true))
-}
-
-/** One row of the Requests tab, exactly `layout.width` cells wide (section 7). */
-export function requestRow(request: PacerRequest, layout: RequestLayout) {
-  return requestLine(layout, requestCells(request))
-}
-
-function requestLine(layout: RequestLayout, cells: Cells) {
-  const fit = (text: string, size: number) => pad(Locale.truncateWidth(text, size), size)
-  const line = [
-    fit(cells.time, TIME),
-    fit(cells.kind, layout.kind),
-    ...(layout.model ? [fit(cells.model, layout.model)] : []),
-    ...(layout.account ? [fit(cells.account, layout.account)] : []),
-    ...(layout.cache ? [fit(cells.cache, layout.cache)] : []),
-    fit(cells.verdict, layout.verdict),
-    padStart(Locale.truncateWidth(cells.cost, layout.cost), layout.cost),
-  ].join(" ".repeat(GAP))
-  return fit(line, layout.width)
-}
-
-function pad(text: string, size: number) {
-  return text + " ".repeat(Math.max(0, size - stringWidth(text)))
-}
-
-function padStart(text: string, size: number) {
-  return " ".repeat(Math.max(0, size - stringWidth(text))) + text
-}
-
 /** What changed in a request's prompt (section 7): the lines above its items, then one line per item. */
 export function promptChangeLines(change: PacerPromptChange) {
   const request = change.request
   const verdict =
     request.verdict === "miss" || request.verdict === "partial"
-      ? `${missKind(request.verdict)}. ${Pacer.causeWords(request).full}`
+      ? `${missKind(request.verdict)}. ${Pacer.causeWords(request)}`
       : (request.verdict ?? (request.failed ? `failed ${request.status}` : "no verdict"))
   const cost = [
     request.rewritten === undefined ? undefined : `${Locale.number(request.rewritten)} tokens written again`,
@@ -952,18 +846,6 @@ export function promptChangeLines(change: PacerPromptChange) {
       ...tail.map((text) => ({ text, tone: "muted" as const })),
     ],
   }
-}
-
-/**
- * What changed for a request that goes by its row (`Pacer.promptless`; spec cliproxypacer-step-2, section 4): a web
- * tool call, or any other request CPP recorded without a request ID. It sent no prompt, so nothing is read.
- */
-export function promptlessLines(request: Pick<PacerRequest, "kind"> | undefined) {
-  const text =
-    request?.kind === "search"
-      ? "A web tool call sends no prompt, so there is nothing to compare"
-      : "CLIProxyPacer recorded this request without a request ID, so it keeps no prompt to compare"
-  return { head: [{ text, tone: "muted" as const }], items: [] }
 }
 
 // Cache notices (spec cliproxypacer-cache-notices, section 3): OpenCodePlus's cards, their texts and their stacking.

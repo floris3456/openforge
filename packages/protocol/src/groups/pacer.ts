@@ -742,7 +742,11 @@ const InspectEndpoints = [
     query: Schema.Struct({ ...from }),
     success: InspectAnswer,
   }).annotateMerge(
-    guard("guard", "What the owner allowed", "Each with when, what, its cost, his words and who asked, the newest first."),
+    guard(
+      "guard",
+      "What the owner allowed",
+      "Each with when, what, its cost, his words and who asked, the newest first.",
+    ),
   ),
   HttpApiEndpoint.post("pacer.inspect.guardAsk", "/api/experimental/pacer/inspect/guard/ask", {
     payload: Schema.Struct({
@@ -838,6 +842,17 @@ const ReviewEndpoints = [
       "Of up to 200 tasks named by references (`review:<project>/<task>`), those that are there in any project the person can see, each with its title and state, and its project when that isn't the chat's own. From a CPP that can't say (`memory.review_refs`), the chat's own project's alone.",
     ),
   ),
+  HttpApiEndpoint.get("pacer.questions", "/api/experimental/pacer/chat/:sessionID/questions", {
+    params: ChatParams,
+    success: Schema.Struct({ data: Pacer.Questions }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "questions",
+      "List the questions waiting for the person",
+      "The questions the main chats of the chat's project asked the person that he has neither answered nor dismissed, the newest first: those of labelled replies and those in reviews, each with where it is asked. The workspace's spec `docs/specs/toolbar.md`. Unavailable without `memory.questions` in CLIProxyPacer's capabilities. No agent tool reaches it.",
+    ),
+  ),
   HttpApiEndpoint.get("pacer.review.waiting", "/api/experimental/pacer/chat/:sessionID/review/waiting", {
     params: ChatParams,
     success: Schema.Struct({ data: Pacer.ReviewWaiting }),
@@ -845,8 +860,8 @@ const ReviewEndpoints = [
   }).annotateMerge(
     review(
       "waiting",
-      "List the reviews waiting for the person by a chat",
-      "The tasks and steps with items waiting for the person's review that the chat or a chat under it made or handed in, the one waiting longest first.",
+      "List the reviews waiting for the person in a chat's project",
+      "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in.",
     ),
   ),
   HttpApiEndpoint.get("pacer.review.get", "/api/experimental/pacer/chat/:sessionID/review/task/:task", {
@@ -1036,7 +1051,7 @@ export const PacerEndpoints = [
     annotations(
       "features",
       "Get what CLIProxyPacer offers the TUI's commands",
-      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`. Never waits on CPP.",
+      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review; `questions`, whether it keeps which questions wait for the person. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`. Never waits on CPP.",
     ),
   ),
   HttpApiEndpoint.post("pacer.badges", "/api/experimental/pacer/badges", {

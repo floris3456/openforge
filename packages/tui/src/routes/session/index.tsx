@@ -97,11 +97,11 @@ import {
   compactionRunning,
 } from "../../pacer/compaction"
 import { runTime } from "../../component/run-timer"
-import { usePacerSession } from "../../pacer/jump"
+import { useReplyJump } from "../../replies/jump"
 import { usePacer } from "../../context/pacer"
 import { webTool, webToolJobRunning, webToolProvider, webToolSubject, webToolTitle } from "../../pacer/web-tools"
 import { useTitleColour } from "../../pacer/title-colour"
-import { busyCounts, busyTab } from "./composer/tabs"
+import { useBoxHeight } from "./composer/height"
 import { filetype } from "../../util/filetype"
 import parsers from "../../parsers-config"
 import { errorMessage } from "../../util/error"
@@ -315,7 +315,6 @@ export function Session(props: {
       item.delivery === "queue" ? [{ id: item.id, text: item.payload.text, payload: item.payload }] : [],
     ),
   )
-  const openingTab = () => busyTab(busyCounts({ data, sessionID: route.sessionID, location: location() }))
   const mediaSources = useMediaSources()
   const client = useClient()
   const visible = createMemo(() =>
@@ -335,6 +334,7 @@ export function Session(props: {
     tab: route.subagent !== undefined ? "subagents" : (undefined as string | undefined),
     prompt: false,
   })
+  const boxHeight = useBoxHeight()
   const composerVisible = createMemo(
     () =>
       promptedPermissions().length === 0 &&
@@ -1111,43 +1111,16 @@ export function Session(props: {
       dialog.clear()
     })
 
-  /** Where the view starts when the message's last part ends at its bottom. */
-  const topForEnd = (messageID: string) => {
-    const last = anchors
-      .list()
-      .findLast((anchor) => anchor.target.type === "part" && anchor.target.ref.messageID === messageID)
-    if (!last) return 0
-    return scroll.scrollTop + last.node.y + last.node.height - scroll.viewport.y - scroll.viewport.height
-  }
-  let shownEnd: { messageID: string; top: number } | undefined
-  /** A view that shrinks after a jump to a message's end (a longer prompt, the tab strip) keeps it, until a scroll. */
-  const keepShownEnd = () =>
-    afterLayout(() => {
-      if (!shownEnd || navigationMessage() !== shownEnd.messageID || scroll.scrollTop !== shownEnd.top) return
-      const top = topForEnd(shownEnd.messageID)
-      if (top <= shownEnd.top) return
-      shownEnd.top = top
-      scroll.scrollTo(top)
-    })
-
-  const jumpToMessage = (messageID: string, end = false) =>
+  const jumpToMessage = (messageID: string) =>
     ensureAllRows(() => {
       const child = anchors.forMessage(messageID)
       if (!child) return
       const y = scroll.scrollTop + child.node.y - scroll.viewport.y
       const message = data.session.message.get(route.sessionID, messageID)
-      // `end`: a message taller than the view shows its last part's end, where its step ended.
-      const top = Math.max(0, y - (message?.type === "assistant" ? 1 : 0), end ? topForEnd(messageID) : 0)
-      shownEnd = end ? { messageID, top } : undefined
+      const top = Math.max(0, y - (message?.type === "assistant" ? 1 : 0))
       alignMessage(messageID, top)
     })
-  usePacerSession({
-    sessionID: route.sessionID,
-    ready: () => synced() && rowsSynced(),
-    open: () => setComposer({ open: true, tab: "requests" }),
-    jump: (messageID) => jumpToMessage(messageID, true),
-    bottom: toBottom,
-  })
+  useReplyJump({ sessionID: route.sessionID, ready: () => synced() && rowsSynced(), jump: jumpToMessage })
 
   // Find, like the web app's: plain case-insensitive text over the loaded prompts and assistant
   // text. A new query selects the first match; a selected match that goes away falls back to it.
@@ -1886,7 +1859,7 @@ export function Session(props: {
         if (tab === "shell" || tab === "subagents" || tab === "jobs") setComposer({ open: true, tab })
         else if (session()?.parentID && composer.prompt) setComposer({ prompt: false, tab: "subagents" })
         else if (composer.open || session()?.parentID) setComposer("open", false)
-        else setComposer({ open: true, tab: openingTab() })
+        else setComposer({ open: true, tab: "subagents" })
         dialog.clear()
       },
     },
@@ -1981,8 +1954,7 @@ export function Session(props: {
   }))
 
   // Leaving a chat closes the composer. Deferred: the route is mounted again for each chat (keyed by its ID in
-  // app.tsx), with the composer closed and nothing to clear, and a run at mount would close the Requests tab a cache
-  // notice of this chat has just opened (usePacerSession, above).
+  // app.tsx), with the composer closed and nothing to clear.
   createEffect(
     on(
       () => route.sessionID,
@@ -2073,7 +2045,6 @@ export function Session(props: {
                   props.scrollRef?.(r)
                   scroll.verticalScrollBar.on("change", updateAwayFromBottom)
                   scroll.content.on("resize", contentResized)
-                  scroll.viewport.on("resize", keepShownEnd)
                 }}
                 viewportOptions={{
                   paddingRight: showScrollbar() ? 1 : 0,
@@ -2227,6 +2198,7 @@ export function Session(props: {
                       return mutatePending("steer", next.id)
                     }}
                     sessionID={route.sessionID}
+                    onHeight={boxHeight.drawn}
                   />
                 </Match>
               </Switch>

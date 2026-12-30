@@ -2459,6 +2459,7 @@ export type EventSubscribeInput = {
         | "pacer.chat.updated"
         | "pacer.badge.updated"
         | "pacer.requests.updated"
+        | "pacer.questions.updated"
         | "pacer.notice.added"
         | "pacer.notice.dismissed"
         | "pacer.attention.raised"
@@ -3392,6 +3393,12 @@ export type ExperimentalPacerReviewRefsOperation<E = never> = (
   input: ExperimentalPacerReviewRefsInput,
 ) => Effect.Effect<ExperimentalPacerReviewRefsOutput, E>
 
+export type ExperimentalPacerQuestionsInput = { readonly sessionID: Session.ID }
+export type ExperimentalPacerQuestionsOutput = Pacer.Questions
+export type ExperimentalPacerQuestionsOperation<E = never> = (
+  input: ExperimentalPacerQuestionsInput,
+) => Effect.Effect<ExperimentalPacerQuestionsOutput, E>
+
 export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: Session.ID }
 export type ExperimentalPacerReviewWaitingOutput = Pacer.ReviewWaiting
 export type ExperimentalPacerReviewWaitingOperation<E = never> = (
@@ -3873,6 +3880,7 @@ export interface ExperimentalApi<E = never> {
       readonly undo: ExperimentalPacerReviewUndoOperation<E>
       readonly file: ExperimentalPacerReviewFileOperation<E>
     }
+    readonly questions: ExperimentalPacerQuestionsOperation<E>
     readonly notices: {
       readonly list: ExperimentalPacerNoticesListOperation<E>
       readonly dismiss: ExperimentalPacerNoticesDismissOperation<E>

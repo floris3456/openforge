@@ -6,7 +6,7 @@ import { waitForHighlightedFrame } from "../fixture/frame"
 import { recordFrames, type RecordedFrame } from "../fixture/frames"
 import { json } from "../fixture/tui-client"
 import { until } from "../fixture/wait"
-import { CHAT, chat, accounts, NOW, pacerFake, request, sessionInfo, status } from "./fixture"
+import { CHAT, chat, accounts, NOW, pacerFake, sessionInfo, status } from "./fixture"
 
 // The fixture's chats and accounts are as of NOW, and the whole app's countdowns run on the wall clock (WallClock):
 // it stands at NOW, or the chat's 5 minutes of warmth would have run out since 2026-11-06 14:07.
@@ -15,7 +15,7 @@ afterEach(() => setSystemTime())
 
 // The first frame drawn at a new size has the new width's layout (backlog cpp-step-1-tui, item 13). The session's
 // width came from its pane's onSizeChange, which OpenTUI calls while it draws that frame, and text and <Show> branches
-// changed then are drawn only in the next frame: the first one had the old width's column header and hints, and where
+// changed then are drawn only in the next frame: the first one had the old width's hints, and where
 // the tab bar changed form, only "esc" over the list (round-3 fix3-main frames 427 and 431).
 
 const HEIGHT = 40
@@ -40,7 +40,6 @@ async function app(input: { width: number; config: Config.Info }) {
   fake.status = status("on")
   fake.chats[CHAT] = chat()
   fake.accounts = accounts()
-  fake.requests[CHAT] = Array.from({ length: 3 }, (_, index) => request(index, { at: NOW - 10_000 - index * 1000 }))
   const setup = await createAppFixture({
     width: input.width,
     height: HEIGHT,
@@ -60,43 +59,21 @@ async function app(input: { width: number; config: Config.Info }) {
   return setup
 }
 
-const FULL_BAR = /^Subagents {2}Shell {2}Terminals {2}Requests +esc$/
-const ACTIVE_BAR = /^Requests ←\/→ +esc$/
-const ALL_HINTS = "go to enter  what changed ctrl+enter  show misses ctrl+a  mute model m  help ?  tabs ←/→"
-/** The Requests tab at each width of the session's pane: its tab bar, the list's column header and its hints. */
+const FULL_BAR = /^Subagents {2}Replies {2}Shell {2}Terminals +esc$/
+const ACTIVE_BAR = /^Subagents ←\/→ +esc$/
+const ALL_HINTS = "show inactive ctrl+a  tabs ←/→"
+/**
+ * The toolbar at each width of the session's pane: its tab bar and its hints. 38 and 60 columns: the sidebar, when shown
+ * in a window this narrow, lies over the session. 88 and 118: 130 and 160 columns less the docked sidebar's 42; 100: no
+ * sidebar docked at 100 columns; 116: 200 columns less the vertical tabs' 42 and the sidebar's 42.
+ */
 const LAYOUTS = {
-  // 38 and 60 columns: the sidebar, when shown in a window this narrow, lies over the session.
-  38: { bar: ACTIVE_BAR, header: "time      kind  ve…     cost", hints: "go to enter" },
-  60: {
-    bar: FULL_BAR,
-    header: "time      kind  read/write   verdict          cost",
-    hints: "go to enter  what changed ctrl+enter",
-  },
-  // 88 and 118: 130 and 160 columns less the docked sidebar's 42; 100: no sidebar docked at 100 columns; 116: 200
-  // columns less the vertical tabs' 42 and the sidebar's 42.
-  88: {
-    bar: FULL_BAR,
-    header: "time      kind  model            account  read/write   verdict            cost",
-    // "tabs ←/→" goes first: it shows only beside every other hint.
-    hints: "go to enter  what changed ctrl+enter  show misses ctrl+a  mute model m  help ?",
-  },
-  100: {
-    bar: FULL_BAR,
-    header: "time      kind  model            account  read/write   verdict                        cost",
-    hints: ALL_HINTS,
-  },
-  116: {
-    bar: FULL_BAR,
-    header:
-      "time      kind        model               account       read/write   verdict                          cost",
-    hints: ALL_HINTS,
-  },
-  118: {
-    bar: FULL_BAR,
-    header:
-      "time      kind        model               account       read/write    verdict                           cost",
-    hints: ALL_HINTS,
-  },
+  38: { bar: ACTIVE_BAR, hints: "show inactive ctrl+a" },
+  60: { bar: FULL_BAR, hints: ALL_HINTS },
+  88: { bar: FULL_BAR, hints: ALL_HINTS },
+  100: { bar: FULL_BAR, hints: ALL_HINTS },
+  116: { bar: FULL_BAR, hints: ALL_HINTS },
+  118: { bar: FULL_BAR, hints: ALL_HINTS },
 } as const
 
 type Case = { name: string; config: Config.Info; sizes: readonly (readonly [number, keyof typeof LAYOUTS])[] }
@@ -151,7 +128,7 @@ const settled = (text: string) =>
 const widthOf = (frame: RecordedFrame) => frame.text.split("\n")[0]!.length
 
 describe.each(cases)("the first frame after a resize, $name", (input) => {
-  test("has the new width's tab bar, column header and hints", async () => {
+  test("has the new width's tab bar and hints", async () => {
     const [start, ...resizes] = input.sizes
     await using setup = await app({ width: start![0], config: input.config })
     // The chat's name is on its tab too, which comes once its file is written, and beside the chat in a docked sidebar.
@@ -163,11 +140,8 @@ describe.each(cases)("the first frame after a resize, $name", (input) => {
         frame.includes("Latest reply") &&
         (frame.match(/ses_chat/g)?.length ?? 0) >= named,
     )
-    // A click on the toolbar's cache item opens the composer at the Requests tab.
-    const lines = setup.captureCharFrame().split("\n")
-    const row = lines.findIndex((line) => /warm \d+:\d\d/.test(line))
-    await setup.mockMouse.click(lines[row]!.search(/warm \d/) + 2, row)
-    await setup.waitForFrame((frame) => frame.includes("Requests") && frame.includes("go to"))
+    setup.mockInput.pressArrow("down")
+    await setup.waitForFrame((frame) => frame.includes("No subagents"))
 
     using recorder = recordFrames(setup)
     for (const [width, pane] of resizes) {
@@ -190,11 +164,7 @@ describe.each(cases)("the first frame after a resize, $name", (input) => {
         at,
       ).toMatch(layout.bar)
       expect(
-        composer.find((line) => line.startsWith("time")),
-        at,
-      ).toBe(layout.header)
-      expect(
-        composer.find((line) => line.startsWith("go to")),
+        composer.find((line) => line.startsWith("show ")),
         at,
       ).toBe(layout.hints)
       // And it is the whole of what the next frame draws.

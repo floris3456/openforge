@@ -40,7 +40,7 @@ const reviewOf = (id: string, title: string, project: string, rounds: PacerRevie
 function fakeOf(offered = true, references = true) {
   const fake = pacerFake()
   fake.status = status("on")
-  fake.features = { identities: false, badges: false, review: offered, reviewLinks: references }
+  fake.features = { identities: false, badges: false, review: offered, reviewLinks: references, questions: false }
   fake.review.refs[OWN] = { id: OWN, title: "Badge card", state: "review" }
   fake.review.refs[AWAY] = {
     id: AWAY,

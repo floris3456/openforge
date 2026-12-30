@@ -148,7 +148,7 @@ it.live("reads a task's review and writes the person's answer with the chat's pr
     })
     const svc = yield* service(stand.origin, true)
     expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
-      data: { identities: false, badges: false, review: true, reviewLinks: true },
+      data: { identities: false, badges: false, review: true, reviewLinks: true, questions: false },
     })
     const chat = yield* svc.session(repo)
     const read = yield* svc.call("GET", `/api/experimental/pacer/chat/${chat}/review/task/${TASK}`)
@@ -192,7 +192,7 @@ it.live("links from references to reviews are on until the service's flag takes 
     ] as const) {
       const svc = yield* service(stand.origin, true).pipe(Effect.provideService(Flag.Overrides, overrides))
       expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
-        data: { identities: false, badges: false, review: true, reviewLinks },
+        data: { identities: false, badges: false, review: true, reviewLinks, questions: false },
       })
     }
   }),
@@ -210,12 +210,35 @@ it.live("reading pacer features reads review_links from global config without bo
       [emptyDir, true],
       [configDir, false],
     ] as const) {
-      const svc = yield* service(stand.origin, true, { directory }).pipe(Effect.provideService(Flag.Overrides, undefined))
+      const svc = yield* service(stand.origin, true, { directory }).pipe(
+        Effect.provideService(Flag.Overrides, undefined),
+      )
       expect((yield* svc.call("GET", "/api/experimental/pacer/features")).body).toEqual({
-        data: { identities: false, badges: false, review: true, reviewLinks: expected },
+        data: { identities: false, badges: false, review: true, reviewLinks: expected, questions: false },
       })
       expect(yield* svc.locations.keys).toEqual([])
     }
+  }),
+)
+
+it.live("a review that waits from another main chat comes with that chat's name", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const chats: string[] = []
+    const entry = { task: { id: TASK, title: "Draw the counter" }, round: 1, since: 1_000, items: 1, waiting: 1 }
+    const stand = yield* cpp(() =>
+      Response.json({ items: chats.map((chat) => ({ ...entry, by: { person: "floris", role: "build", chat } })) }),
+    )
+    const svc = yield* service(stand.origin, true)
+    chats.push(yield* svc.session(repo), yield* svc.session(repo), "ses_gone")
+    const read = yield* svc.call("GET", `/api/experimental/pacer/chat/${chats[0]}/review/waiting`)
+    expect(read.status).toBe(200)
+    expect(read.body.data.items.map((item: { chat?: unknown }) => item.chat)).toEqual([
+      undefined,
+      { sessionID: chats[1], title: "Review" },
+      undefined,
+    ])
   }),
 )
 

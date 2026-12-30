@@ -363,6 +363,8 @@ import type {
   ExperimentalPacerReviewKnownOutput,
   ExperimentalPacerReviewRefsInput,
   ExperimentalPacerReviewRefsOutput,
+  ExperimentalPacerQuestionsInput,
+  ExperimentalPacerQuestionsOutput,
   ExperimentalPacerReviewWaitingInput,
   ExperimentalPacerReviewWaitingOutput,
   ExperimentalPacerReviewGetInput,
@@ -2448,6 +2450,15 @@ const EndpointExperimentalPacerReviewRefs =
       ),
     )
 
+const EndpointExperimentalPacerQuestions =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerQuestionsInput) =>
+    preserveEffect<ExperimentalPacerQuestionsOutput>()(
+      raw["pacer.questions"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalPacerReviewWaiting =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewWaitingInput) =>
     preserveEffect<ExperimentalPacerReviewWaitingOutput>()(
@@ -2898,6 +2909,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
       undo: EndpointExperimentalPacerReviewUndo(raw),
       file: EndpointExperimentalPacerReviewFile(raw),
     },
+    questions: EndpointExperimentalPacerQuestions(raw),
     notices: { list: EndpointExperimentalPacerNoticesList(raw), dismiss: EndpointExperimentalPacerNoticesDismiss(raw) },
   },
   permission: { request: { list: EndpointExperimentalPermissionRequestList(raw) } },

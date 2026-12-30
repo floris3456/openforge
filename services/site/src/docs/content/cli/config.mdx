@@ -321,11 +321,13 @@ automatic opening; the command still works manually when available.
 ## CLIProxyPacer
 
 Configure this TUI's [cache notices](/cli/cliproxypacer#cache-notices), the cards for cache misses of chats on
-CLIProxyPacer. Each TUI shows the cards its own settings let through:
+CLIProxyPacer, and its [usage resets](/cli/cliproxypacer#usage-resets). Each TUI shows the cards its own settings let
+through:
 
 ```json title="cli.json"
 {
   "cliproxypacer": {
+    "resets": { "soon_days": 7 },
     "notices": {
       "enabled": true,
       "from": "all",
@@ -349,11 +351,12 @@ CLIProxyPacer. Each TUI shows the cards its own settings let through:
 | `cliproxypacer.notices.minimum`  | `0`, `1000`, `10000`, `50000`, or `100000` | Sets the fewest tokens not reused that show a card; `0`, the default, shows any loss.                                                  |
 | `cliproxypacer.notices.kinds`    | `all` or `misses`                          | Shows misses and partial reuse, or misses only. `all` by default.                                                                      |
 | `cliproxypacer.notices.dismiss`  | `every-tui` or `this-tui`                  | Removes an opened or dismissed card from every TUI, or only from this one, which keeps it dismissed for a day. `every-tui` by default. |
+| `cliproxypacer.resets.soon_days` | `1`, `3`, `7`, `14`, or `30`               | Sets how many days before its end an unused usage reset stands out in the sidebar. `7` by default.                                     |
 | `cliproxypacer.notices.muted`    | `{ provider, model }` list                 | Hides the cards of losses the provider caused on these [muted models](/cli/cliproxypacer#muted-models). None by default.               |
 
 </div>
 
-**Settings** shows the same seven rows under CLIProxyPacer while CLIProxyPacer answers. Its other CLIProxyPacer rows,
+**Settings** shows the same eight rows under CLIProxyPacer while CLIProxyPacer answers. Its other CLIProxyPacer rows,
 such as **Compact cold chats first**, are CLIProxyPacer's settings for all your chats, kept by CLIProxyPacer and not in
 `cli.json`: see [CLIProxyPacer settings](/cli/cliproxypacer#settings).
 

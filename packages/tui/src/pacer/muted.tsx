@@ -8,9 +8,9 @@ import { useToast } from "../ui/toast"
 import { providerName } from "./format"
 
 // Muted models (spec cliproxypacer-cache-notices, section 4): a provider's model whose cache losses the provider caused
-// show no card, kept in this TUI's config (`cliproxypacer.notices.muted`). A key in the Requests tab mutes the model of
-// the request under it, and Settings › CLIProxyPacer › Muted models lists the muted ones beside every model CLIProxyPacer
-// serves. A loss openforge, CLIProxyPacer or the chat caused still shows, and the Requests tab still lists every request.
+// show no card, kept in this TUI's config (`cliproxypacer.notices.muted`). A key in an opened notice mutes its model, and
+// Settings › CLIProxyPacer › Muted models lists the muted ones beside every model CLIProxyPacer
+// serves. A loss openforge, CLIProxyPacer or the chat caused still shows.
 
 export interface MutedModel {
   /** The provider of the account that served it, as CLIProxyPacer names it: `commandcode`. */

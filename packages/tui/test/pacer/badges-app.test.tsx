@@ -109,7 +109,13 @@ async function app(input: {
 }) {
   const fake = pacerFake()
   fake.status = status("on")
-  fake.features = { identities: true, badges: input.offered ?? true, review: false, reviewLinks: false }
+  fake.features = {
+    identities: true,
+    badges: input.offered ?? true,
+    review: false,
+    reviewLinks: false,
+    questions: false,
+  }
   fake.badges = input.badges
   const state = await tmpdir()
   await mkdir(`${state.path}/test/tui`, { recursive: true })

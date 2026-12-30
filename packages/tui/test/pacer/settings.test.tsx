@@ -116,7 +116,7 @@ test("under the new designs too: opened at a row, Enter flips it, and the row sa
   await setup.frame((frame) => row("Compact before cold", "on").test(frame))
 })
 
-test("one CLIProxyPacer heading over Needs attention's two rows, the cache notices' seven and these two, all shown only while it answers", async () => {
+test("one CLIProxyPacer heading over Needs attention's two rows, the cache notices' seven, the usage resets' one and these two, all shown only while it answers", async () => {
   await using setup = await settings()
   setup.open()
   const lines = (await setup.frame((frame) => frame.includes("Compact cold chats first")))
@@ -134,6 +134,7 @@ test("one CLIProxyPacer heading over Needs attention's two rows, the cache notic
     "Cache notice minimum",
     "Cache notices for",
     "Opened cache notice disappears",
+    "Usage reset ends soon",
     "Muted models",
     "Compact cold chats first",
     "Compact before cold",
@@ -237,6 +238,7 @@ test("Summaries written by and Keep my messages in summaries, after the other tw
     "Cache notice minimum",
     "Cache notices for",
     "Opened cache notice disappears",
+    "Usage reset ends soon",
     "Muted models",
     "Compact cold chats first",
     "Compact before cold",

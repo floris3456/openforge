@@ -200,7 +200,7 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
       ask("refs", sessionID, id)
       return undefined
     },
-    /** What waits for the person by the chat's tree, the newest first; read while some screen watches it ({@link watch}). */
+    /** What waits for the person in the chat's project, the newest first; read while some screen watches it ({@link watch}). */
     waiting: (sessionID: string) => (on() ? waiting[sessionID] : undefined),
     /** Whether that couldn't be read yet: nothing is known of it then, not even that nothing waits. */
     unread: (sessionID: string) => on() && unread[sessionID] === true,

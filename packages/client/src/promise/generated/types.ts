@@ -626,10 +626,13 @@ export type PacerFeatures = {
   review: boolean
   reviewLinks: boolean
   questions: boolean
+  replies: boolean
   names: boolean
 }
 
 export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; since: number; current: boolean }
+
+export type PacerQuestionsLeft = { open: number; unread: number; newest?: number; unknown: Array<string> }
 
 export type PacerNamedPlace = {
   start: number
@@ -831,16 +834,28 @@ export type AutomationTarget =
   | { session: SessionID; subagent?: never; model?: never }
   | { subagent: AgentID; session?: never; model?: string }
 
-export type PacerQuestions = {
-  open: number
-  newest?: number
-  items: Array<{
-    id: string
-    sessionID?: SessionID
-    at: number
-    messageID?: string
-    review?: { task: string; item?: number }
-  }>
+export type PacerQuestion = {
+  id: string
+  sessionID?: SessionID
+  title?: string
+  at: number
+  read?: number
+  line: string
+  text: string
+  messageID?: string
+  options?: Array<string>
+  review?: { task: string; title: string; step?: { id: string; title: string }; round?: number; item?: number }
+}
+
+export type PacerEntry = {
+  id: string
+  kind: "decision" | "rule" | "memory"
+  headline?: string
+  text: string
+  basis?: string
+  by?: string
+  sessionID?: SessionID
+  at: number
 }
 
 export type PacerReviewWaiting = {
@@ -1189,6 +1204,17 @@ export type EventLogSynced = { type: "log.synced"; aggregateID: string; seq?: Ev
 export type LocationRef = { directory: AbsolutePath; workspaceID?: WorkspaceID }
 
 export type PersonReplyInfo = { kind: PersonReplyKind; messageID: SessionMessageID; line: string }
+
+export type PacerReply = {
+  id: string
+  sessionID?: SessionID
+  title?: string
+  label?: PersonReplyKind
+  text: string
+  messageID?: string
+  question?: { id: string; state: "open" | "answered" | "dismissed" }
+  at: number
+}
 
 export type SessionMessageAssistantText1 = { type: "text"; text: string; native?: SessionMessageNative1 }
 
@@ -1898,6 +1924,10 @@ export type ContinuityPauseResult =
   | { paused: false; waiting: Array<ContinuityWork> }
 
 export type AutomationActionPrompt = { type: "prompt"; prompt: string; to: AutomationTarget }
+
+export type PacerQuestions = { open: number; unread: number; newest?: number; items: Array<PacerQuestion> }
+
+export type PacerEntries = { items: Array<PacerEntry>; next?: string }
 
 export type UsageLimitsBudget = {
   id: string
@@ -2943,15 +2973,6 @@ export type PacerBadgeUpdated = {
   data: { sessionID: SessionID; badge: PacerBadge | null }
 }
 
-export type PacerRequestsUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "pacer.requests.updated"
-  location?: LocationRef
-  data: { sessionID?: SessionID }
-}
-
 export type PacerQuestionsUpdated = {
   id: EventID
   created: number
@@ -2959,6 +2980,15 @@ export type PacerQuestionsUpdated = {
   type: "pacer.questions.updated"
   location?: LocationRef
   data: {}
+}
+
+export type PacerRequestsUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "pacer.requests.updated"
+  location?: LocationRef
+  data: { sessionID?: SessionID }
 }
 
 export type PacerNoticeAdded = {
@@ -3246,6 +3276,8 @@ export type SessionExecutionSucceeded = {
   location?: LocationRef
   data: { sessionID: SessionID; reply?: PersonReplyInfo; told?: true }
 }
+
+export type PacerReplies = { items: Array<PacerReply>; next?: string }
 
 export type SessionToolSuccess = {
   id: EventID
@@ -4452,8 +4484,8 @@ export type V2Event =
   | PacerModelsUpdated
   | PacerChatUpdated
   | PacerBadgeUpdated
-  | PacerRequestsUpdated
   | PacerQuestionsUpdated
+  | PacerRequestsUpdated
   | PacerNoticeAdded
   | PacerNoticeDismissed
   | PacerAttentionRaised
@@ -6198,8 +6230,8 @@ export type EventSubscribeInput = {
         | "pacer.models.updated"
         | "pacer.chat.updated"
         | "pacer.badge.updated"
-        | "pacer.requests.updated"
         | "pacer.questions.updated"
+        | "pacer.requests.updated"
         | "pacer.notice.added"
         | "pacer.notice.dismissed"
         | "pacer.attention.raised"
@@ -6762,6 +6794,36 @@ export type ExperimentalPacerChatIdentityInput = {
 
 export type ExperimentalPacerChatIdentityOutput = { data: PacerIdentityLinked }["data"]
 
+export type ExperimentalPacerQuestionsInput = { readonly sessionID: string }
+
+export type ExperimentalPacerQuestionsOutput = { data: PacerQuestions }["data"]
+
+export type ExperimentalPacerQuestionMarkInput = {
+  readonly sessionID: string
+  readonly ids: ReadonlyArray<string>
+  readonly what: "read" | "dismissed" | "open" | "answered"
+}
+
+export type ExperimentalPacerQuestionMarkOutput = { data: PacerQuestionsLeft }["data"]
+
+export type ExperimentalPacerEntriesInput = {
+  readonly sessionID: string
+  readonly part?: "decisions" | "memories" | undefined
+  readonly search?: string | undefined
+  readonly cursor?: string | undefined
+}
+
+export type ExperimentalPacerEntriesOutput = { data: PacerEntries }["data"]
+
+export type ExperimentalPacerRepliesInput = {
+  readonly sessionID: string
+  readonly label?: ("done" | "look" | "question" | "blocked") | undefined
+  readonly search?: string | undefined
+  readonly cursor?: string | undefined
+}
+
+export type ExperimentalPacerRepliesOutput = { data: PacerReplies }["data"]
+
 export type ExperimentalPacerNamesInput = { readonly sessionID: string; readonly texts: ReadonlyArray<string> }
 
 export type ExperimentalPacerNamesOutput = { data: PacerNames }["data"]
@@ -6773,10 +6835,6 @@ export type ExperimentalPacerReviewKnownOutput = { data: PacerReviewKnown }["dat
 export type ExperimentalPacerReviewRefsInput = { readonly sessionID: string; readonly ids: ReadonlyArray<string> }
 
 export type ExperimentalPacerReviewRefsOutput = { data: PacerReviewRefs }["data"]
-
-export type ExperimentalPacerQuestionsInput = { readonly sessionID: string }
-
-export type ExperimentalPacerQuestionsOutput = { data: PacerQuestions }["data"]
 
 export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string }
 

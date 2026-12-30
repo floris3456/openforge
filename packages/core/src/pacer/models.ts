@@ -180,9 +180,11 @@ export interface Memory {
   readonly reviewRefs: boolean
   /**
    * Whether the server keeps which questions wait for the person (workspace spec `docs/specs/toolbar.md`): the sidebar's
-   * lines count those and the reviews of the whole project only then (`PacerReview`).
+   * lines count those and the reviews of the whole project only then, and they are answered in place (`PacerQuestions`).
    */
   readonly questions: boolean
+  /** Whether the server gives the replies of a project's main chats, for the Replies screen (`PacerReplies`). */
+  readonly projectReplies: boolean
   /**
    * Whether the server finds in a text what its ids and addresses name (CLIENT-GUIDE 4.14a): the TUI then shows each by
    * its kind and name (`PacerNames`).
@@ -477,6 +479,7 @@ const MemoryBlock = Schema.Struct({
   person_review: Schema.optional(Schema.Unknown),
   review_refs: Schema.optional(Schema.Unknown),
   questions: Schema.optional(Schema.Unknown),
+  project_replies: Schema.optional(Schema.Unknown),
   names: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
   news_held: Schema.optional(Schema.Unknown),
@@ -694,6 +697,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           personReview: memory.person_review === true,
           reviewRefs: memory.person_review === true && memory.review_refs === true,
           questions: memory.questions === true,
+          projectReplies: memory.project_replies === true,
           names: memory.names === true,
           news: memory.news === true,
           newsHeld: memory.news === true && memory.news_held === true,

@@ -421,6 +421,8 @@ function createPacer(input: { clock: Clock }) {
     reviewLinks: () => state() !== "unset" && store.features?.reviewLinks === true,
     /** CPP keeps which questions wait for the person (the workspace's spec `docs/specs/toolbar.md`). */
     questions: () => state() !== "unset" && store.features?.questions === true,
+    /** CPP gives the replies of the project's main chats (the workspace's spec `docs/specs/questions.md`). */
+    replies: () => state() !== "unset" && store.features?.replies === true,
     /** CPP reads what the chats' texts name (its CLIENT-GUIDE 4.14a): each then shows by its kind and name. */
     names: () => state() !== "unset" && store.features?.names === true,
     /** Counts up each time the service has a CPP again. */

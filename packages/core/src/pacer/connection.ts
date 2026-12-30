@@ -1589,6 +1589,7 @@ export const layer = Layer.effect(
       if (event === "resync") {
         readAttention()
         readReviews()
+        yield* bus.publish(Pacer.Event.QuestionsUpdated, {})
         return everything()
       }
       // A login may serve again (CPP since 2026-11-19): the catalog is read again, then a step waiting for one tries
@@ -1673,7 +1674,8 @@ export const layer = Layer.effect(
         newestAsked = false
         readAttention()
         readReviews()
-        // The change stream replays nothing: the chats with news are listed at each connect.
+        // The change stream replays nothing: the questions are read anew, and the chats with news listed, at each connect.
+        yield* bus.publish(Pacer.Event.QuestionsUpdated, {})
         newsListed = true
         readNews()
         // CPP keeps the wakes in memory only: each is told again, and it is asked again whether it takes them.

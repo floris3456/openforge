@@ -587,6 +587,7 @@ const memoryCatalog = (
       personReview: false,
       reviewRefs: false,
       questions: false,
+      projectReplies: false,
       names: false,
       news,
       newsHeld: news && held,
@@ -1348,9 +1349,10 @@ describe("PacerConnection states", () => {
       const h = yield* harness()
       yield* online(h)
       const told = () => h.published.filter((event) => event.type === "pacer.questions.updated").length
-      expect(told()).toBe(0)
+      // Once as it connected: the stream replays nothing.
+      expect(told()).toBe(1)
       h.cpp.notice("questions", { kind: "questions", at: 1 })
-      yield* until("told", () => told() === 1)
+      yield* until("told", () => told() === 2)
     }),
   )
 

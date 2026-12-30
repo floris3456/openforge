@@ -137,6 +137,7 @@ async function screen(
     review: input.offered ?? true,
     reviewLinks: false,
     questions: false,
+    replies: false,
     names: false,
   }
   fake.review.reviews[TASK] = review()

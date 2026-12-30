@@ -25,7 +25,7 @@ async function shown(
     input.named === false
       ? []
       : [{ start: 0, end: 12, kind: "review", word: "Review", name: "Rear lamps", id: TASK, url: page(text) }]
-  fake.questions = { open: input.questions?.length ?? 0, items: input.questions ?? [] }
+  fake.questions = { open: input.questions?.length ?? 0, unread: 0, items: input.questions ?? [] }
   fake.review.waiting[CHAT] = [{ task: { id: TASK, title: "Rear lamps" }, round: 2, since: NOW, items: 1, waiting: 1 }]
   fake.review.reviews[TASK] = {
     task: { id: TASK, title: "Rear lamps", state: "review" },
@@ -71,31 +71,43 @@ for (const [where, content, words] of [
     expect(opened.urls).toHaveLength(1)
   })
 
-test("the sidebar's Questions line opens a review's question and a chat's on the dashboard, and here without a page", async () => {
-  for (const [question, text] of [
-    [{ id: "q1", at: NOW, review: { task: TASK, item: 1 } }, `${TASK}, item 1`],
-    [{ id: "q2", at: NOW, sessionID: OTHER, messageID: "msg_1" }, OTHER],
-  ] as const) {
+const asked = { at: NOW, line: "Which lamps?", text: "Which lamps?" }
+
+test("the sidebar's Questions line opens a review's question on the dashboard, and here without a page", async () => {
+  const questions = [{ ...asked, id: "q1", review: { task: TASK, title: "Rear lamps", item: 1 } }]
+  for (const named of [true, false]) {
     using opened = openedAddresses()
     const { setup, click } = await shown(() => <SidebarQuestions sessionID={CHAT} />, {
       fetch: opened.fetch,
-      questions: [question],
+      questions,
+      named,
     })
     await using _ = setup
     setup.configure((draft) => (draft.links = { open: "browser" }))
     await click(/Questions +1 open/)
-    await until(() => opened.urls.length === 1, 5_000)
-    expect(opened.urls).toEqual([page(text)])
+    if (named) await until(() => opened.urls.length === 1, 5_000)
+    else await setup.frame((frame) => frame.includes("summary.md"))
+    expect(opened.urls).toEqual(named ? [page(`${TASK}, item 1`)] : [])
   }
+})
+
+test("a chat's question opens on the Replies screen whatever the setting says, and a review's from there follows it", async () => {
   using opened = openedAddresses()
   const { setup, click } = await shown(() => <SidebarQuestions sessionID={CHAT} />, {
     fetch: opened.fetch,
-    questions: [{ id: "q2", at: NOW, sessionID: OTHER, messageID: "msg_1" }],
-    named: false,
+    questions: [
+      { ...asked, id: "q2", sessionID: OTHER as never, title: "Floors", messageID: "msg_1" },
+      { ...asked, id: "q1", line: "Which side?", review: { task: TASK, title: "Rear lamps", item: 1 } },
+    ],
   })
   await using _ = setup
   setup.configure((draft) => (draft.links = { open: "browser" }))
-  await click(/Questions +1 open/)
-  await until(() => setup.route.data.type === "session" && setup.route.data.sessionID === OTHER, 5_000)
+  await click(/Questions +2 open/)
+  await setup.frame((frame) => frame.includes("Your answer to Floors"))
   expect(opened.urls).toEqual([])
+  setup.app.mockInput.pressArrow("down")
+  await setup.frame((frame) => frame.includes("QUESTION IN A REVIEW"))
+  setup.app.mockInput.pressEnter()
+  await until(() => opened.urls.length === 1, 5_000)
+  expect(opened.urls).toEqual([page(`${TASK}, item 1`)])
 })

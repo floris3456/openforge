@@ -52,6 +52,7 @@ async function transcript(offered: boolean, show: { text?: string; redrawn?: str
     review: offered,
     reviewLinks: false,
     questions: false,
+    replies: false,
     names: false,
   }
   fake.review.known[TASK] = { id: TASK, title: "Review inside openforge", state: "active", round: 1, waiting: 0 }

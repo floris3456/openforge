@@ -359,14 +359,20 @@ import type {
   ExperimentalPacerChatIdentitiesOutput,
   ExperimentalPacerChatIdentityInput,
   ExperimentalPacerChatIdentityOutput,
+  ExperimentalPacerQuestionsInput,
+  ExperimentalPacerQuestionsOutput,
+  ExperimentalPacerQuestionMarkInput,
+  ExperimentalPacerQuestionMarkOutput,
+  ExperimentalPacerEntriesInput,
+  ExperimentalPacerEntriesOutput,
+  ExperimentalPacerRepliesInput,
+  ExperimentalPacerRepliesOutput,
   ExperimentalPacerNamesInput,
   ExperimentalPacerNamesOutput,
   ExperimentalPacerReviewKnownInput,
   ExperimentalPacerReviewKnownOutput,
   ExperimentalPacerReviewRefsInput,
   ExperimentalPacerReviewRefsOutput,
-  ExperimentalPacerQuestionsInput,
-  ExperimentalPacerQuestionsOutput,
   ExperimentalPacerReviewWaitingInput,
   ExperimentalPacerReviewWaitingOutput,
   ExperimentalPacerReviewGetInput,
@@ -2434,6 +2440,51 @@ const EndpointExperimentalPacerChatIdentity =
       ),
     )
 
+const EndpointExperimentalPacerQuestions =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerQuestionsInput) =>
+    preserveEffect<ExperimentalPacerQuestionsOutput>()(
+      raw["pacer.questions"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalPacerQuestionMark =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerQuestionMarkInput) =>
+    preserveEffect<ExperimentalPacerQuestionMarkOutput>()(
+      raw["pacer.question.mark"]({
+        params: { sessionID: input["sessionID"] },
+        payload: { ids: input["ids"], what: input["what"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalPacerEntries =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerEntriesInput) =>
+    preserveEffect<ExperimentalPacerEntriesOutput>()(
+      raw["pacer.entries"]({
+        params: { sessionID: input["sessionID"] },
+        query: { part: input["part"], search: input["search"], cursor: input["cursor"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalPacerReplies =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerRepliesInput) =>
+    preserveEffect<ExperimentalPacerRepliesOutput>()(
+      raw["pacer.replies"]({
+        params: { sessionID: input["sessionID"] },
+        query: { label: input["label"], search: input["search"], cursor: input["cursor"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalPacerNames =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerNamesInput) =>
     preserveEffect<ExperimentalPacerNamesOutput>()(
@@ -2456,15 +2507,6 @@ const EndpointExperimentalPacerReviewRefs =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewRefsInput) =>
     preserveEffect<ExperimentalPacerReviewRefsOutput>()(
       raw["pacer.review.refs"]({ params: { sessionID: input["sessionID"] }, payload: { ids: input["ids"] } }).pipe(
-        Effect.mapError(mapClientError),
-        Effect.map((value) => value.data),
-      ),
-    )
-
-const EndpointExperimentalPacerQuestions =
-  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerQuestionsInput) =>
-    preserveEffect<ExperimentalPacerQuestionsOutput>()(
-      raw["pacer.questions"]({ params: { sessionID: input["sessionID"] } }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
       ),
@@ -2907,6 +2949,10 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     settings: { get: EndpointExperimentalPacerSettingsGet(raw), update: EndpointExperimentalPacerSettingsUpdate(raw) },
     features: EndpointExperimentalPacerFeatures(raw),
     badges: EndpointExperimentalPacerBadges(raw),
+    questions: EndpointExperimentalPacerQuestions(raw),
+    question: { mark: EndpointExperimentalPacerQuestionMark(raw) },
+    entries: EndpointExperimentalPacerEntries(raw),
+    replies: EndpointExperimentalPacerReplies(raw),
     names: EndpointExperimentalPacerNames(raw),
     review: {
       known: EndpointExperimentalPacerReviewKnown(raw),
@@ -2921,7 +2967,6 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
       undo: EndpointExperimentalPacerReviewUndo(raw),
       file: EndpointExperimentalPacerReviewFile(raw),
     },
-    questions: EndpointExperimentalPacerQuestions(raw),
     notices: { list: EndpointExperimentalPacerNoticesList(raw), dismiss: EndpointExperimentalPacerNoticesDismiss(raw) },
   },
   permission: { request: { list: EndpointExperimentalPermissionRequestList(raw) } },

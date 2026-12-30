@@ -155,6 +155,9 @@ export interface Input {
   readonly threshold?: number
   /** openforge: who sent the message that started the turn (`SessionSender`), which a step tells CPP. */
   readonly sender?: SessionInbox.Sender
+  /** openforge: the assistant message a step writes, and the questions its turn answers (`PacerHeaders.Input`). */
+  readonly message?: SessionMessage.ID
+  readonly answers?: ReadonlyArray<string>
   /** openforge: the stored messages `messages` was made from, by which CPP is told who sent each text. */
   readonly stored?: ReadonlyArray<SessionMessage.Info>
   /** Whether the chat compacts automatically, which a step tells a proxy that asks for compactions. */
@@ -850,6 +853,8 @@ export const layer = Layer.effect(
               agent: input.agent,
               judges: input.judges,
               sender: input.sender,
+              message: input.message,
+              answers: input.answers,
               senders:
                 input.stored && String(model.ref.providerID) === PacerEndpoint.id
                   ? SessionSender.list(supported, input.stored)
@@ -969,8 +974,7 @@ export const layer = Layer.effect(
                   .map((r) => (Cause.isDieReason(r) ? r.defect : Cause.isFailReason(r) ? r.error.error : undefined))
                   .find(
                     (value): value is InteractionError =>
-                      value instanceof Permission.DeclinedError ||
-                      value instanceof Permission.CancelledError,
+                      value instanceof Permission.DeclinedError || value instanceof Permission.CancelledError,
                   )
                 return interaction ? Result.succeed(interaction) : Result.fail(cause)
               },

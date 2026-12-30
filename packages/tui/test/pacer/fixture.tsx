@@ -4,12 +4,14 @@ import type {
   PacerAccounts,
   PacerBadge,
   PacerChat,
+  PacerEntries,
   PacerFeatures,
   PacerIdentities,
   PacerIdentityLinked,
   PacerModels,
   PacerNames,
   PacerNotice,
+  PacerReply,
   PacerPromptChange,
   PacerRequest,
   PacerSettings,
@@ -233,6 +235,15 @@ export function pacerFake(input: { delay?: number } = {}) {
     accounts: null as PacerAccounts | null,
     /** The questions that wait for the person, while the features say CPP keeps them; null: they can't be read. */
     questions: null as PacerQuestions | null,
+    /** The project's decisions and memories, and what a search finds. */
+    entries: { decisions: { items: [] }, memories: { items: [] }, search: { items: [] } } as Record<
+      "decisions" | "memories" | "search",
+      PacerEntries
+    >,
+    /** The replies of the project's main chats, the newest first, how many a page has, and which of them a search finds. */
+    replies: [] as PacerReply[],
+    repliesPage: 50,
+    finds: (_one: PacerReply): boolean => false,
     /** The providers serving each of CPP's models (spec cliproxypacer-usage-meters). */
     models: null as PacerModels | null,
     chats: {} as Record<string, PacerChat | null>,
@@ -248,6 +259,7 @@ export function pacerFake(input: { delay?: number } = {}) {
       review: false,
       reviewLinks: false,
       questions: false,
+      replies: false,
       names: false,
     } as PacerFeatures,
     /**
@@ -342,8 +354,21 @@ export function pacerFake(input: { delay?: number } = {}) {
       const linked = fake.link(call.body)
       return typeof linked === "string" ? refused(linked) : json({ data: linked })
     }
-    if (parts[0] === "chat" && parts[2] === "questions")
-      return fake.questions ? json({ data: fake.questions }) : refuse()
+    if (parts[0] === "chat" && parts[2] === "questions") {
+      if (!fake.questions) return refuse()
+      if (call.method === "GET") return json({ data: fake.questions })
+      return json({ data: { open: fake.questions.open, unread: fake.questions.unread, unknown: [] } })
+    }
+    if (parts[0] === "chat" && parts[2] === "replies") {
+      const { label, search, cursor } = call.query
+      if (!fake.features.replies) return refuse()
+      const of = fake.replies.filter((one) => (label ? one.label === label : search ? fake.finds(one) : true))
+      const from = Number(cursor ?? 0)
+      const next = from + fake.repliesPage
+      return json({ data: { items: of.slice(from, next), ...(next < of.length ? { next: String(next) } : {}) } })
+    }
+    if (parts[0] === "chat" && parts[2] === "entries")
+      return json({ data: fake.entries[call.query.search ? "search" : (call.query.part as "decisions")] })
     if (parts[0] === "chat" && parts[2] === "names") {
       if (fake.namesDown) return refuse()
       const { texts } = call.body as { texts: string[] }

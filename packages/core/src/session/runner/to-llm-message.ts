@@ -12,6 +12,7 @@ import {
 import { StartBinding } from "@opencode/ai/openforge"
 import type { Credential } from "@opencode/schema/credential"
 import type { Model } from "@opencode/schema/model"
+import { QuestionAnswer } from "@opencode/util/question-answer"
 import { Option, Schema } from "effect"
 import { fileURLToPath } from "url"
 import { ImageBudget } from "../../image/budget.js"
@@ -335,7 +336,12 @@ function toLLMMessage(
         }),
       ]
     case "user":
-      const content = userContent(message, withPastes(message), ImageBudget.userLines(message))
+      // openforge: the question it answers in a part of its own, so that the person's words stay as he sent them.
+      const answers = QuestionAnswer.quote(message.metadata)
+      const content = [
+        ...(answers === undefined ? [] : [TextPart.make(answers)]),
+        ...userContent(message, withPastes(message), ImageBudget.userLines(message)),
+      ]
       if (content.length === 0) return []
       return [
         Message.make({

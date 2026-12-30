@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
 import { SessionInbox } from "@opencode/schema/session-inbox"
 import { Hash } from "@opencode/util/hash"
+import { QuestionAnswer } from "@opencode/util/question-answer"
 import type { Database } from "../database/database.js"
 import type { SessionMessage } from "./message.js"
 import { systemReminder, withPastes } from "./runner/to-llm-message.js"
@@ -16,7 +17,7 @@ import { SessionMessageTable, SessionPartTable } from "./sql.js"
 // took a message knows whether a person typed it, so the client says so when it sends it and the message keeps it in
 // its metadata, through the inbox, a restart and a fork. The turn's sender is read from the stored messages at each
 // step, so a resumed turn has the one it started with. A turn can hold messages of several senders, so a request also
-// lists who sent each of its texts (`list`, `X-Pacer-Senders`).
+// lists who sent each of its texts (`list`, `X-Pacer-Senders`). The same messages say which questions the turn answers.
 
 /** The metadata key a message keeps its sender under. */
 export const KEY = "openforge_sender"
@@ -44,6 +45,18 @@ export interface Received {
   readonly after: number | null
   /** Whether that step had ended its turn: it finished with no call left to answer, not cut by a limit, stop or error. */
   readonly ended: boolean
+  /** Its metadata's `QuestionAnswer`, as JSON. */
+  readonly answers?: unknown
+}
+
+/** A chat's turn as its messages tell it. */
+export interface Turn {
+  /** Who started it; none when it can't be told. */
+  readonly sender?: SessionInbox.Sender
+  /** The questions its messages answer, by their ids. */
+  readonly answers: ReadonlyArray<string>
+  /** No step of it has run yet. */
+  readonly starts: boolean
 }
 
 const known = Schema.decodeUnknownOption(SessionInbox.Sender)
@@ -58,37 +71,66 @@ const senderOf = (message: Pick<Received, "type" | "sender">): Mark =>
 const RANK = { person: 3, unknown: 2, script: 1, agent: 0 } satisfies Record<Mark, number>
 
 /**
- * The sender of the latest turn among the messages since the chat was last idle; undefined when it can't be told. A
+ * The latest turn among the messages since the chat was last idle; its sender is left out when it can't be told. A
  * message after a step that ended its turn starts the next one. During a turn a person's message makes it a person's,
- * and one nobody can place makes it unknown; others leave it as it started.
+ * and one nobody can place makes it unknown; others leave it as it started. `step` is the latest step since then.
  */
-export const fold = (messages: ReadonlyArray<Received>): SessionInbox.Sender | undefined => {
-  const turn = messages.reduce<{ readonly after: number | null; readonly sender: Mark } | undefined>(
-    (turn, message) => {
-      const sender = senderOf(message)
-      // A step ran before any message: the turn was resumed without one, by whom nobody said.
-      if (turn === undefined && message.after !== null && !message.ended)
-        return { after: null, sender: sender === "person" ? sender : "unknown" }
-      if (turn === undefined || (message.ended && message.after !== turn.after)) return { after: message.after, sender }
-      const joins = message.after === turn.after || sender === "person" || sender === "unknown"
-      return joins && RANK[sender] > RANK[turn.sender] ? { ...turn, sender } : turn
-    },
-    undefined,
-  )
-  return turn === undefined || turn.sender === "unknown" ? undefined : turn.sender
+export const fold = (messages: ReadonlyArray<Received>, step?: number | null): Turn => {
+  const turn = messages.reduce<
+    { readonly after: number | null; readonly sender: Mark; readonly answers: ReadonlyArray<string> } | undefined
+  >((turn, message) => {
+    const sender = senderOf(message)
+    const answer = Option.getOrUndefined(answered(message.answers))
+    const answers = answer === undefined ? [] : [answer]
+    // A step ran before any message: the turn was resumed without one, by whom nobody said.
+    if (turn === undefined && message.after !== null && !message.ended)
+      return { after: null, sender: sender === "person" ? sender : "unknown", answers }
+    if (turn === undefined || (message.ended && message.after !== turn.after))
+      return { after: message.after, sender, answers }
+    const joins = message.after === turn.after || sender === "person" || sender === "unknown"
+    return {
+      after: turn.after,
+      sender: joins && RANK[sender] > RANK[turn.sender] ? sender : turn.sender,
+      answers: [...turn.answers, ...answers],
+    }
+  }, undefined)
+  if (turn === undefined) return { answers: [], starts: false }
+  return {
+    ...(turn.sender === "unknown" ? {} : { sender: turn.sender }),
+    answers: turn.answers,
+    starts: step === turn.after,
+  }
 }
 
-/** The sender of the turn the chat's next step belongs to. */
-export const current = Effect.fn("SessionSender.current")(function* (
+const answered = (metadata: unknown) =>
+  Option.flatMap(decodeAnswer(metadata), (answer) =>
+    Option.fromUndefinedOr(QuestionAnswer.read({ [QuestionAnswer.KEY]: answer })?.question),
+  )
+const decodeAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+
+/** The turn the chat's next step belongs to. */
+export const turn = Effect.fn("SessionSender.turn")(function* (
   db: Database.Interface["db"],
   sessionID: SessionSchema.ID,
 ) {
   const idle = sql`(select coalesce(max(${SessionMessageTable.seq}), -1) from ${SessionMessageTable} where ${SessionMessageTable.session_id} = ${sessionID} and ${SessionMessageTable.type} = 'idle')`
   const rows = yield* db
-    .all<{ type: string; sender: unknown; after: number | null; ended: number | null }>(
+    .all<{
+      type: string
+      sender: unknown
+      answers: unknown
+      after: number | null
+      ended: number | null
+      step: number | null
+    }>(
       sql`
         select message.type as type,
           json_extract(message.data, ${`$.metadata.${KEY}`}) as sender,
+          json_extract(message.data, ${`$.metadata.${QuestionAnswer.KEY}`}) as answers,
+          (
+            select max(latest.seq) from ${SessionMessageTable} as latest
+            where latest.session_id = ${sessionID} and latest.type = 'assistant' and latest.seq > ${idle}
+          ) as step,
           step.seq as after,
           json_extract(step.data, '$.finish') is not null
             and json_extract(step.data, '$.finish') not in ('length', 'error')
@@ -110,7 +152,10 @@ export const current = Effect.fn("SessionSender.current")(function* (
         order by message.seq`,
     )
     .pipe(Effect.orDie)
-  return fold(rows.map((row) => ({ ...row, ended: row.ended === 1 })))
+  return fold(
+    rows.map((row) => ({ ...row, ended: row.ended === 1 })),
+    rows[0]?.step,
+  )
 })
 
 /** How many texts a request lists: under 2 KB of header. Each step lists them anew, so what is new in it is there. */

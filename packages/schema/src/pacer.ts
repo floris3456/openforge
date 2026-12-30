@@ -4,6 +4,7 @@ import { Schema } from "effect"
 import { Agent } from "./agent.js"
 import { ephemeral, inventory } from "./event.js"
 import { Money } from "./money.js"
+import { PersonReply } from "./person-reply.js"
 import { NonNegativeInt, optional } from "./schema.js"
 import { SessionID } from "./session-id.js"
 
@@ -330,6 +331,8 @@ export const Features = Schema.Struct({
    * chat's project only then, else the shown chat's own, by its replies.
    */
   questions: Schema.Boolean,
+  /** CPP gives the replies of a project's main chats, by label and by search ({@link Replies}). */
+  replies: Schema.Boolean,
   /** What a chat's text names shown by its kind and name ({@link Names}): it then takes the place of the two before. */
   names: Schema.Boolean,
 }).annotate({ identifier: "Pacer.Features" })
@@ -611,32 +614,6 @@ export const ReviewWaiting = Schema.Struct({
   ),
 }).annotate({ identifier: "Pacer.ReviewWaiting" })
 
-/** The questions of a chat's project that wait for the person, from all its main chats. */
-export interface Questions extends Schema.Schema.Type<typeof Questions> {}
-export const Questions = Schema.Struct({
-  /** How many he has neither answered nor dismissed. */
-  open: NonNegativeInt,
-  /** When the newest of them was asked; absent without one. */
-  newest: Instant.pipe(optional),
-  /** Those, the newest first. */
-  items: Schema.Array(
-    Schema.Struct({
-      /** CPP's name of it, handed back as it came. */
-      id: Schema.String,
-      /** The chat that asked; absent while CPP doesn't know openforge's ID of it. */
-      sessionID: SessionID.pipe(optional),
-      at: Instant,
-      /** A reply's: the message that asks; absent for one from before CPP was told it. */
-      messageID: Schema.String.pipe(optional),
-      /** A review's: its task, and its item by the number people know it by. */
-      review: Schema.Struct({
-        task: Schema.String,
-        item: Schema.Finite.pipe(optional),
-      }).pipe(optional),
-    }),
-  ),
-}).annotate({ identifier: "Pacer.Questions" })
-
 /** The person's answer to one item: `null` clears it; `choice` a decision's option. */
 export interface ReviewMark extends Schema.Schema.Type<typeof ReviewMark> {}
 export const ReviewMark = Schema.Struct({
@@ -674,6 +651,133 @@ export const ReviewWritten = Schema.Struct({
   state: Schema.String.pipe(optional),
   moved: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewWritten" })
+
+/**
+ * A question that waits for the person (the workspace's `docs/specs/questions.md`): one a reply asks, labelled
+ * `[person: question]`, or one a review holds (`review`), which is answered there.
+ */
+export interface Question extends Schema.Schema.Type<typeof Question> {}
+export const Question = Schema.Struct({
+  /** CPP's name of it, handed back as it came. */
+  id: Schema.String,
+  /** The chat that asked, and its title; absent while CPP doesn't know openforge's ID of it. */
+  sessionID: SessionID.pipe(optional),
+  title: Schema.String.pipe(optional),
+  at: Instant,
+  /** When the person opened it: it stays open and only looks calmer. */
+  read: Instant.pipe(optional),
+  /** Its first line, and all of it, both without the label. */
+  line: Schema.String,
+  text: Schema.String,
+  /** A reply's: the message that asks; absent for one from before CPP was told it. */
+  messageID: Schema.String.pipe(optional),
+  options: Schema.Array(Schema.String).pipe(optional),
+  /** A review's: its task with its title, its step when that holds it, its round, and its item by the number people know it by. */
+  review: Schema.Struct({
+    task: Schema.String,
+    title: Schema.String,
+    step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+    round: Schema.Finite.pipe(optional),
+    item: Schema.Finite.pipe(optional),
+  }).pipe(optional),
+}).annotate({ identifier: "Pacer.Question" })
+
+const questionsLeft = {
+  /** How many he has neither answered nor dismissed. */
+  open: NonNegativeInt,
+  /** How many of them he hasn't opened. */
+  unread: NonNegativeInt,
+  /** When the newest of them was asked; absent without one. */
+  newest: Instant.pipe(optional),
+}
+
+/** The questions of a chat's project that wait for the person, from all its main chats, the newest first. */
+export interface Questions extends Schema.Schema.Type<typeof Questions> {}
+export const Questions = Schema.Struct({ ...questionsLeft, items: Schema.Array(Question) }).annotate({
+  identifier: "Pacer.Questions",
+})
+
+/**
+ * What the person did with questions: `read` opened them, `dismissed` closed them without an answer, `answered` sent an
+ * answer just now, `open` takes either back.
+ */
+export interface QuestionsChange extends Schema.Schema.Type<typeof QuestionsChange> {}
+export const QuestionsChange = Schema.Struct({
+  ids: Schema.Array(Schema.String),
+  what: Schema.Literals(["read", "dismissed", "open", "answered"]),
+}).annotate({ identifier: "Pacer.QuestionsChange" })
+
+/** What is left open after a change, and the ids CPP doesn't know. */
+export interface QuestionsLeft extends Schema.Schema.Type<typeof QuestionsLeft> {}
+export const QuestionsLeft = Schema.Struct({ ...questionsLeft, unknown: Schema.Array(Schema.String) }).annotate({
+  identifier: "Pacer.QuestionsLeft",
+})
+
+/** The final reply of a turn in one of a project's main chats, as CPP's log has it. */
+export interface Reply extends Schema.Schema.Type<typeof Reply> {}
+export const Reply = Schema.Struct({
+  id: Schema.String,
+  /** The chat that wrote it, if it is openforge's, and its title. */
+  sessionID: SessionID.pipe(optional),
+  title: Schema.String.pipe(optional),
+  label: PersonReply.Kind.pipe(optional),
+  /** Without the header its label comes from. */
+  text: Schema.String,
+  /** Its message; not known of an older one. */
+  messageID: Schema.String.pipe(optional),
+  /** For one labelled Question: its id among the questions, and what became of it. */
+  question: Schema.Struct({
+    id: Schema.String,
+    state: Schema.Literals(["open", "answered", "dismissed"]),
+  }).pipe(optional),
+  at: Instant,
+}).annotate({ identifier: "Pacer.Reply" })
+
+/** A page of them, the newest first; `next` names the page after it. */
+export interface Replies extends Schema.Schema.Type<typeof Replies> {}
+export const Replies = Schema.Struct({ items: Schema.Array(Reply), next: Schema.String.pipe(optional) }).annotate({
+  identifier: "Pacer.Replies",
+})
+
+/** Which of them: those with a label, or what `search` finds by words and meaning, the best first; else all. */
+export interface RepliesQuery extends Schema.Schema.Type<typeof RepliesQuery> {}
+export const RepliesQuery = Schema.Struct({
+  label: PersonReply.Kind.pipe(optional),
+  search: Schema.String.pipe(optional),
+  cursor: Schema.String.pipe(optional),
+}).annotate({ identifier: "Pacer.RepliesQuery" })
+
+/**
+ * One of a project's decisions or memories on CPP. A `rule` is a decision too: one of the standing rules every chat it is
+ * for gets.
+ */
+export interface Entry extends Schema.Schema.Type<typeof Entry> {}
+export const Entry = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["decision", "rule", "memory"]),
+  headline: Schema.String.pipe(optional),
+  text: Schema.String,
+  /** What it rests on. */
+  basis: Schema.String.pipe(optional),
+  /** Who wrote it down, and in which chat of openforge's. */
+  by: Schema.String.pipe(optional),
+  sessionID: SessionID.pipe(optional),
+  at: Instant,
+}).annotate({ identifier: "Pacer.Entry" })
+
+/** A page of them, the newest first; `next` names the page after it. */
+export interface Entries extends Schema.Schema.Type<typeof Entries> {}
+export const Entries = Schema.Struct({ items: Schema.Array(Entry), next: Schema.String.pipe(optional) }).annotate({
+  identifier: "Pacer.Entries",
+})
+
+/** Which of them: a page of one part, or what `search` finds in both by words and meaning, the best first. */
+export interface EntriesQuery extends Schema.Schema.Type<typeof EntriesQuery> {}
+export const EntriesQuery = Schema.Struct({
+  part: Schema.Literals(["decisions", "memories"]).pipe(optional),
+  search: Schema.String.pipe(optional),
+  cursor: Schema.String.pipe(optional),
+}).annotate({ identifier: "Pacer.EntriesQuery" })
 
 /**
  * A chat's agent's badge as the TUI uses it (the workspace's spec `docs/specs/agent-badges.md`, section 3, item 3): the
@@ -1110,7 +1214,7 @@ const RequestsUpdated = ephemeral({
   schema: { sessionID: SessionID.pipe(optional) },
 })
 
-/** CPP's `questions` notice: which questions wait for the person changed, in any project. */
+/** Which questions wait for the person changed, in any project, or may have while CPP wasn't reached. */
 const QuestionsUpdated = ephemeral({ type: "pacer.questions.updated", schema: {} })
 
 /**
@@ -1149,8 +1253,8 @@ export const Event = {
   ModelsUpdated,
   ChatUpdated,
   BadgeUpdated,
-  RequestsUpdated,
   QuestionsUpdated,
+  RequestsUpdated,
   NoticeAdded,
   NoticeDismissed,
   AttentionRaised: AttentionRaisedEvent,
@@ -1161,8 +1265,8 @@ export const Event = {
     ModelsUpdated,
     ChatUpdated,
     BadgeUpdated,
-    RequestsUpdated,
     QuestionsUpdated,
+    RequestsUpdated,
     NoticeAdded,
     NoticeDismissed,
     AttentionRaisedEvent,

@@ -2458,8 +2458,8 @@ export type EventSubscribeInput = {
         | "pacer.models.updated"
         | "pacer.chat.updated"
         | "pacer.badge.updated"
-        | "pacer.requests.updated"
         | "pacer.questions.updated"
+        | "pacer.requests.updated"
         | "pacer.notice.added"
         | "pacer.notice.dismissed"
         | "pacer.attention.raised"
@@ -3381,6 +3381,44 @@ export type ExperimentalPacerChatIdentityOperation<E = never> = (
   input: ExperimentalPacerChatIdentityInput,
 ) => Effect.Effect<ExperimentalPacerChatIdentityOutput, E>
 
+export type ExperimentalPacerQuestionsInput = { readonly sessionID: Session.ID }
+export type ExperimentalPacerQuestionsOutput = Pacer.Questions
+export type ExperimentalPacerQuestionsOperation<E = never> = (
+  input: ExperimentalPacerQuestionsInput,
+) => Effect.Effect<ExperimentalPacerQuestionsOutput, E>
+
+export type ExperimentalPacerQuestionMarkInput = {
+  readonly sessionID: Session.ID
+  readonly ids: ReadonlyArray<string>
+  readonly what: "read" | "dismissed" | "open" | "answered"
+}
+export type ExperimentalPacerQuestionMarkOutput = Pacer.QuestionsLeft
+export type ExperimentalPacerQuestionMarkOperation<E = never> = (
+  input: ExperimentalPacerQuestionMarkInput,
+) => Effect.Effect<ExperimentalPacerQuestionMarkOutput, E>
+
+export type ExperimentalPacerEntriesInput = {
+  readonly sessionID: Session.ID
+  readonly part?: "decisions" | "memories" | undefined
+  readonly search?: string | undefined
+  readonly cursor?: string | undefined
+}
+export type ExperimentalPacerEntriesOutput = Pacer.Entries
+export type ExperimentalPacerEntriesOperation<E = never> = (
+  input: ExperimentalPacerEntriesInput,
+) => Effect.Effect<ExperimentalPacerEntriesOutput, E>
+
+export type ExperimentalPacerRepliesInput = {
+  readonly sessionID: Session.ID
+  readonly label?: ("done" | "look" | "question" | "blocked") | undefined
+  readonly search?: string | undefined
+  readonly cursor?: string | undefined
+}
+export type ExperimentalPacerRepliesOutput = Pacer.Replies
+export type ExperimentalPacerRepliesOperation<E = never> = (
+  input: ExperimentalPacerRepliesInput,
+) => Effect.Effect<ExperimentalPacerRepliesOutput, E>
+
 export type ExperimentalPacerNamesInput = { readonly sessionID: Session.ID; readonly texts: ReadonlyArray<string> }
 export type ExperimentalPacerNamesOutput = Pacer.Names
 export type ExperimentalPacerNamesOperation<E = never> = (
@@ -3398,12 +3436,6 @@ export type ExperimentalPacerReviewRefsOutput = Pacer.ReviewRefs
 export type ExperimentalPacerReviewRefsOperation<E = never> = (
   input: ExperimentalPacerReviewRefsInput,
 ) => Effect.Effect<ExperimentalPacerReviewRefsOutput, E>
-
-export type ExperimentalPacerQuestionsInput = { readonly sessionID: Session.ID }
-export type ExperimentalPacerQuestionsOutput = Pacer.Questions
-export type ExperimentalPacerQuestionsOperation<E = never> = (
-  input: ExperimentalPacerQuestionsInput,
-) => Effect.Effect<ExperimentalPacerQuestionsOutput, E>
 
 export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: Session.ID }
 export type ExperimentalPacerReviewWaitingOutput = Pacer.ReviewWaiting
@@ -3873,6 +3905,10 @@ export interface ExperimentalApi<E = never> {
     }
     readonly features: ExperimentalPacerFeaturesOperation<E>
     readonly badges: ExperimentalPacerBadgesOperation<E>
+    readonly questions: ExperimentalPacerQuestionsOperation<E>
+    readonly question: { readonly mark: ExperimentalPacerQuestionMarkOperation<E> }
+    readonly entries: ExperimentalPacerEntriesOperation<E>
+    readonly replies: ExperimentalPacerRepliesOperation<E>
     readonly names: ExperimentalPacerNamesOperation<E>
     readonly review: {
       readonly known: ExperimentalPacerReviewKnownOperation<E>
@@ -3887,7 +3923,6 @@ export interface ExperimentalApi<E = never> {
       readonly undo: ExperimentalPacerReviewUndoOperation<E>
       readonly file: ExperimentalPacerReviewFileOperation<E>
     }
-    readonly questions: ExperimentalPacerQuestionsOperation<E>
     readonly notices: {
       readonly list: ExperimentalPacerNoticesListOperation<E>
       readonly dismiss: ExperimentalPacerNoticesDismissOperation<E>

@@ -37,6 +37,10 @@ export interface Input {
   readonly sender?: SessionInbox.Sender
   /** Who sent each text of the request (`SessionSender.list`); a step and a summary say so, also with none to list. */
   readonly senders?: ReadonlyArray<string>
+  /** The assistant message a step writes, for a CPP that keeps questions (`PacerQuestions`). */
+  readonly message?: string
+  /** The questions the turn's messages answer, by their ids (`QuestionAnswer`). */
+  readonly answers?: ReadonlyArray<string>
 }
 
 /**
@@ -59,12 +63,21 @@ export function make(input: Input): Readonly<Record<string, string>> {
       ? {
           "X-Pacer-Compact": `${input.auto ? "auto, cold, before-cold" : "before-cold"}${input.start ? ", start" : ""}`,
           ...(input.judges === false ? { "X-Pacer-Judges": "false" } : {}),
-          ...(input.sender === undefined ? {} : { "X-Pacer-Sender": input.sender }),
+          ...turn(input),
+          ...(input.message === undefined ? {} : { "X-Pacer-Message": input.message }),
         }
       : { "X-Pacer-Kind": kind }),
     ...(kind === "title" || input.senders === undefined
       ? {}
       : { "X-Pacer-Senders": ["v1", ...input.senders].join(", ") }),
+  }
+}
+
+/** Who started a chat's turn, and which questions its messages answer: on its steps, and on what is read for it. */
+export function turn(input: Pick<Input, "sender" | "answers">): Readonly<Record<string, string>> {
+  return {
+    ...(input.sender === undefined ? {} : { "X-Pacer-Sender": input.sender }),
+    ...(input.answers?.length ? { "X-Pacer-Answers": input.answers.join(", ") } : {}),
   }
 }
 

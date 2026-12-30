@@ -1,5 +1,6 @@
 export * as SessionRecentText from "./recent-text.js"
 
+import { QuestionAnswer } from "@opencode/util/question-answer"
 import type { SessionMessage } from "./message.js"
 import type { SessionStored } from "./stored.js"
 
@@ -109,7 +110,8 @@ export const messageToText = (
           const name = file.name ?? (file.source.type === "uri" ? file.source.uri : "inline attachment")
           return `[Attached ${file.mime}: ${name}]`
         }) ?? []
-      return [...skills, `[User]: ${message.text}`, ...files].join("\n")
+      const answers = QuestionAnswer.quote(message.metadata)
+      return [...skills, `[User]: ${answers ?? ""}${message.text}`, ...files].join("\n")
     }
 
     case "location-switched":

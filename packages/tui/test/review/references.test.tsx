@@ -46,6 +46,7 @@ function fakeOf(offered = true, references = true) {
     review: offered,
     reviewLinks: references,
     questions: false,
+    replies: false,
     names: false,
   }
   fake.review.refs[OWN] = { id: OWN, title: "Badge card", state: "review" }

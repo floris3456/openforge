@@ -1,0 +1,419 @@
+/** @jsxImportSource @opentui/solid */
+import { afterEach, expect, test } from "bun:test"
+import type { PacerQuestion, PacerReply, SessionMessageInfo } from "@opencode/client"
+import { RepliesKeys } from "../../src/replies/keys"
+import { json } from "../fixture/tui-client"
+import { until } from "../fixture/wait"
+import { CHAT, NOW, OTHER, pacerFake, renderPacer, status, step } from "../pacer/fixture"
+
+// The workspace's spec docs/specs/questions.md, "The Replies screen in the terminal": the open questions on top, answered
+// where they stand, and beside them the chat's replies, decisions and memories.
+
+const MINUTE = 60_000
+const open: { app: { renderer: { destroy: () => void } } }[] = []
+afterEach(() => open.splice(0).forEach((one) => one.app.renderer.destroy()))
+
+const reply = (id: string, text: string, ago: number, finish = "stop") =>
+  ({
+    ...step(id, { created: NOW - ago * MINUTE - 500, completed: NOW - ago * MINUTE }),
+    finish,
+    content: [{ type: "text", text }],
+  }) as unknown as SessionMessageInfo
+
+const wood: PacerQuestion = {
+  id: "q.wood",
+  sessionID: OTHER as PacerQuestion["sessionID"],
+  title: "Floors",
+  at: NOW - 5 * MINUTE,
+  line: "Which wood for the floor?",
+  text: "Which wood for the floor?\n\n1. Oak\n2. Ash",
+  messageID: "msg_wood",
+}
+const clip: PacerQuestion = {
+  id: "q.clip",
+  at: NOW - 120 * MINUTE,
+  line: "Keep the longer clip, or cut it?",
+  text: "Keep the longer clip, or cut it?",
+  options: ["Keep it", "Cut it"],
+  review: { task: "7rm9fa7ctm35", title: "Cheap clip previews", round: 1, item: 3 },
+}
+const doors: PacerQuestion = {
+  id: "q.doors",
+  sessionID: CHAT as PacerQuestion["sessionID"],
+  title: "House",
+  at: NOW - 180 * MINUTE,
+  read: NOW - 100 * MINUTE,
+  line: "Which doors?",
+  text: "Which doors?",
+  messageID: "msg_doors",
+}
+
+const said = (id: string, label: PacerReply["label"], text: string, more: Partial<PacerReply> = {}): PacerReply => ({
+  ...{ id, label, text, sessionID: OTHER as PacerReply["sessionID"], title: "Floors", at: NOW - 200 * MINUTE },
+  ...more,
+})
+/** What the project's main chats said, as CLIProxyPacer has it. */
+const project = [
+  said("1", "question", "Which wood for the floor?\n\n1. Oak\n2. Ash", {
+    ...{ at: wood.at, messageID: "msg_wood", question: { id: "q.wood", state: "open" } },
+  }),
+  said("2", "question", "Which nails?", { messageID: "msg_nails", question: { id: "q.nails", state: "dismissed" } }),
+  said("3", "question", "Which roof?\n\nSlate or tiles.", {
+    title: undefined,
+    question: { id: "q.roof", state: "answered" },
+  }),
+  said("4", "done", "The cellar is dry"),
+]
+
+async function screen(
+  input: {
+    width?: number
+    height?: number
+    questions?: PacerQuestion[]
+    refuse?: string
+    replies?: PacerReply[]
+    names?: boolean
+  } = {},
+) {
+  const items = input.questions ?? [wood, clip, doors]
+  const fake = pacerFake()
+  fake.status = status("on")
+  fake.features = {
+    ...fake.features,
+    ...{ questions: true, review: true, replies: input.replies !== undefined, names: input.names === true },
+  }
+  fake.replies = input.replies ?? []
+  fake.names = (text) => {
+    const start = text.indexOf("7rm9fa7ctm35")
+    return start < 0
+      ? []
+      : [{ start, end: start + 12, kind: "task", word: "Task", name: "Cheap clip previews", id: "7rm9fa7ctm35" }]
+  }
+  fake.questions = { open: items.length, unread: items.filter((one) => !one.read).length, items }
+  fake.entries.decisions = {
+    items: [
+      {
+        id: "d1",
+        kind: "decision",
+        headline: "Oak everywhere",
+        text: "Every floor is oak.",
+        basis: "Said in chat.",
+        by: "Main (planner)",
+        at: NOW - 60 * MINUTE,
+      },
+      { id: "r1", kind: "rule", headline: "No squeaks", text: "Screw every board.", at: NOW - 9_000 * MINUTE },
+    ],
+  }
+  fake.entries.memories = {
+    items: [{ id: "m1", kind: "memory", text: "The stairs have 14 steps.", at: NOW - 30 * MINUTE }],
+  }
+  fake.entries.search = {
+    items: [
+      { id: "d1", kind: "decision", headline: "Oak everywhere", text: "Every floor is oak.", at: NOW - 60 * MINUTE },
+    ],
+  }
+  const prompts: any[] = []
+  const app = await renderPacer({
+    fake,
+    width: input.width ?? 130,
+    height: input.height ?? 40,
+    sessions: {
+      [CHAT]: {
+        providerID: "cliproxypacer",
+        messages: [
+          reply("msg_doors", "[person: question] Which doors?", 180),
+          reply("msg_done", "[person: done] The stairs are finished\nThe rail as well.", 60),
+          reply("msg_call", "Looking first", 50, "tool-calls"),
+          reply("msg_plain", "Went on with the hall.", 40),
+        ],
+      },
+      [OTHER]: { providerID: "cliproxypacer" },
+    },
+    fetch: async (url, request) => {
+      if (!url.pathname.endsWith("/prompt") || request.method !== "POST") return undefined
+      prompts.push({ to: url.pathname.split("/").at(-2), ...((await request.json()) as object) })
+      return input.refuse
+        ? json({ _tag: "InvalidRequestError", message: input.refuse }, { status: 400 })
+        : json({ data: { id: "msg_new", type: "user" } })
+    },
+    content: () => <RepliesKeys />,
+  })
+  open.push(app)
+  await until(() => fake.calls.some((call) => call.path === "features"), 5_000)
+  app.dispatch("replies.open")
+  const frame = () => app.app.captureCharFrame()
+  const shows = async (text: string | RegExp) => {
+    for (let tries = 0; tries < 100; tries++) {
+      await app.app.renderOnce()
+      if (typeof text === "string" ? frame().includes(text) : text.test(frame())) return
+      await Bun.sleep(20)
+    }
+    throw new Error(`not shown: ${text}\n${frame()}`)
+  }
+  await shows("wait for you")
+  await shows("Went on with the hall.")
+  const marks = () =>
+    fake.calls.filter((call) => call.method === "POST" && call.path.endsWith("/questions")).map((call) => call.body)
+  return { ...app, fake, prompts, frame, shows, marks, keys: app.app.mockInput }
+}
+
+/** Whether `first` stands above `then` in the frame. */
+const above = (frame: string, first: string, then: string) => {
+  const row = (text: string) => frame.split("\n").findIndex((line) => line.includes(text))
+  return row(first) !== -1 && row(first) < row(then)
+}
+
+test("the open questions stand over the chat's replies, each whole beside the list", async () => {
+  const s = await screen()
+  expect(s.frame()).toContain("3 questions wait for you")
+  expect(above(s.frame(), "● Which wood for the floor?", "● Keep the longer clip, or cut it?")).toBe(true)
+  // A review's says so; one he opened before is calmer; what stands between two tools is no reply.
+  expect(s.frame()).toContain("Review  Cheap clip previews, item 3")
+  expect(s.frame()).not.toContain("● Which doors?")
+  expect(above(s.frame(), "Which doors?", "Went on with the hall.")).toBe(true)
+  expect(s.frame()).not.toContain("Looking first")
+  // The open one stands on top alone, not among the replies again.
+  expect(s.frame().split("Which doors?")).toHaveLength(2)
+  expect(s.frame()).toContain("1. Oak")
+  // The one whose text shows is read, once.
+  await until(() => s.marks().length === 1)
+  expect(s.marks()).toEqual([{ ids: ["q.wood"], what: "read" }])
+}, 20_000)
+
+test("he types, Enter sends it to the chat that asked, and the next question is up", async () => {
+  const s = await screen()
+  await s.keys.typeText("Oak, ")
+  s.keys.pressEnter({ shift: true })
+  await s.keys.typeText("please")
+  await s.shows("please")
+  s.keys.pressEnter()
+  await s.shows("Sent to Floors.")
+  expect(s.prompts).toEqual([
+    {
+      to: OTHER,
+      text: "Oak, \nplease",
+      sender: "person",
+      metadata: { openforge_answers: { question: "q.wood", message: "msg_wood", line: "Which wood for the floor?" } },
+    },
+  ])
+  await s.shows("2 questions wait for you")
+  await s.shows("QUESTION IN A REVIEW")
+  expect(s.frame()).not.toContain("Your answer to")
+}, 20_000)
+
+test("what he typed stays with its question, over other rows, a new question and closing the screen", async () => {
+  const s = await screen()
+  s.keys.pressArrow("down")
+  s.keys.pressArrow("down")
+  await s.shows("Your answer to House")
+  await s.keys.typeText("Two of them")
+  const lamp = { ...wood, id: "q.lamp", line: "Which lamp?", text: "Which lamp?", messageID: "msg_lamp", at: NOW }
+  s.fake.questions = { open: 4, unread: 3, items: [lamp, wood, clip, doors] }
+  s.events.emit({ id: "evt_q", type: "pacer.questions.updated", data: {} } as never)
+  await s.shows("4 questions wait for you")
+  await s.keys.typeText(", white")
+  await s.shows("Two of them, white")
+  s.keys.pressArrow("up")
+  await s.shows("QUESTION IN A REVIEW")
+  s.keys.pressEscape()
+  await until(() => s.dialog.stack.length === 0)
+  s.dispatch("replies.open")
+  await s.shows("4 questions wait for you")
+  for (let row = 0; row < 3; row++) s.keys.pressArrow("down")
+  await s.shows("Two of them, white")
+  // Not sent, it would come back in the next test.
+  s.keys.pressEnter()
+  await s.shows("Sent to House.")
+}, 20_000)
+
+test("an answer that is refused comes back with his words", async () => {
+  const s = await screen({ refuse: "The chat is archived." })
+  await s.keys.typeText("Ash")
+  s.keys.pressEnter()
+  await s.shows("Not sent:")
+  await s.shows("3 questions wait for you")
+  await s.shows(/│ │Ash/)
+  // Past the end of his words → goes on to the next part, and they wait for him.
+  s.keys.pressArrow("left")
+  s.keys.pressArrow("right")
+  await s.shows(/│ │Ash/)
+  s.keys.pressArrow("right")
+  await s.shows("Oak everywhere")
+  s.keys.pressArrow("left")
+  await s.shows(/│ │Ash/)
+  for (let letter = 0; letter < 3; letter++) s.keys.pressBackspace()
+  await s.shows("Type your answer")
+}, 20_000)
+
+test("a question of a review opens its review", async () => {
+  const s = await screen()
+  s.keys.pressArrow("down")
+  await s.shows("2. Cut it")
+  s.keys.pressEnter()
+  await until(() => s.fake.calls.some((call) => call.path.endsWith("/review/task/7rm9fa7ctm35")))
+}, 20_000)
+
+test("Ctrl+D dismisses a question and Ctrl+Z brings it back", async () => {
+  const s = await screen()
+  s.keys.pressKey("d", { ctrl: true })
+  await s.shows("2 questions wait for you")
+  await s.shows("Dismissed. Ctrl+Z brings it back.")
+  s.keys.pressKey("z", { ctrl: true })
+  await s.shows("3 questions wait for you")
+  await s.shows("Your answer to Floors")
+  expect(s.marks().filter((mark) => (mark as { what: string }).what !== "read")).toEqual([
+    { ids: ["q.wood"], what: "dismissed" },
+    { ids: ["q.wood"], what: "open" },
+  ])
+}, 20_000)
+
+test("after the last one in the list the cursor goes to a question that still waits, not to the replies", async () => {
+  const s = await screen()
+  s.keys.pressArrow("down")
+  s.keys.pressArrow("down")
+  await s.shows("Your answer to House")
+  s.keys.pressKey("d", { ctrl: true })
+  await s.shows("2 questions wait for you")
+  await s.shows("QUESTION IN A REVIEW")
+}, 20_000)
+
+test("opened again it shows the questions at once, before they are read anew", async () => {
+  const s = await screen()
+  await s.keys.typeText("Oak")
+  s.keys.pressEnter()
+  await s.shows("Sent to Floors.")
+  s.keys.pressEscape()
+  await until(() => s.dialog.stack.length === 0)
+  s.fake.delay = 60_000
+  s.dispatch("replies.open")
+  // Without the one he has just answered.
+  await s.shows("2 questions wait for you")
+}, 20_000)
+
+test("Tab shows one label alone, and Enter goes to a reply in its chat", async () => {
+  const s = await screen()
+  for (let label = 0; label < 4; label++) s.keys.pressTab()
+  await s.shows(/Done +The stairs are finished(?![^]*Went on with the hall)/)
+  // The questions stay on top, and the cursor is on the first of that label.
+  expect(s.frame()).toContain("3 questions wait for you")
+  await s.shows("DONE")
+  s.keys.pressEnter()
+  await until(() => s.dialog.stack.length === 0)
+  expect(s.route.data).toMatchObject({ type: "session", sessionID: CHAT, messageID: "msg_done" })
+}, 20_000)
+
+test("the arrows show the decisions with the standing rules, and the memories", async () => {
+  const s = await screen()
+  s.keys.pressArrow("right")
+  await s.shows("Oak everywhere")
+  expect(above(s.frame(), "Oak everywhere", "No squeaks")).toBe(true)
+  expect(s.frame()).toContain("Main (planner)")
+  expect(s.frame()).toContain("Said in chat.")
+  expect(s.frame()).not.toContain("wait for you")
+  s.keys.pressArrow("right")
+  await s.shows("The stairs have 14 steps.")
+}, 20_000)
+
+test("the search shows its keys, not what was said of the question before", async () => {
+  const s = await screen()
+  s.keys.pressKey("d", { ctrl: true })
+  await s.shows("Dismissed. Ctrl+Z brings it back.")
+  s.keys.pressKey("f", { ctrl: true })
+  await s.shows("leave the search")
+}, 20_000)
+
+test("Ctrl+F searches the questions, the replies, the decisions and the memories at once", async () => {
+  const s = await screen()
+  s.keys.pressKey("f", { ctrl: true })
+  await s.shows("Search all three")
+  await s.keys.typeText("oak")
+  await s.shows("2 found")
+  expect(s.frame()).toMatch(/Question +Floors/)
+  expect(s.frame()).toMatch(/Decision +Every floor is oak/)
+  s.keys.pressEscape()
+  await s.shows("3 questions wait for you")
+}, 20_000)
+
+test("under Question stand the project's, each with what became of it, and Ctrl+Z brings a dismissed one back", async () => {
+  const s = await screen({ replies: project })
+  for (let label = 0; label < 2; label++) s.keys.pressTab()
+  await s.shows(/Question +Which nails\?/)
+  expect(s.frame()).toMatch(/Dismissed +Floors/)
+  // One whose title CLIProxyPacer doesn't know has the one openforge knows.
+  expect(s.frame()).toMatch(new RegExp(`Answered +${OTHER}`))
+  // The open one stands on top alone.
+  expect(s.frame()).not.toMatch(/Question +Which wood/)
+  expect(s.frame()).toContain("3 questions wait for you")
+  expect(s.frame()).toContain("bring back")
+  const nails = { ...wood, id: "q.nails", line: "Which nails?", text: "Which nails?", messageID: "msg_nails", at: 1 }
+  s.fake.questions = { open: 4, unread: 3, items: [wood, clip, doors, nails] }
+  s.keys.pressKey("z", { ctrl: true })
+  await s.shows("4 questions wait for you")
+  await s.shows("Your answer to Floors")
+  await s.shows("Back among the open questions.")
+  expect(s.marks()).toContainEqual({ ids: ["q.nails"], what: "open" })
+  expect(s.frame()).not.toMatch(/Dismissed +Floors/)
+}, 20_000)
+
+test("under Question, while every one of them waits, it says that none is answered or dismissed", async () => {
+  const s = await screen({ replies: [project[0]!] })
+  for (let label = 0; label < 2; label++) s.keys.pressTab()
+  await s.shows("None answered or dismissed yet")
+  s.keys.pressTab()
+  await s.shows("No replies with Look")
+}, 20_000)
+
+test("a label shows the replies of all the project's main chats, a page at a time", async () => {
+  const many = Array.from({ length: 80 }, (_, index) => said(`${index}`, "done", `Room ${index} is painted`))
+  const s = await screen({ replies: many })
+  for (let label = 0; label < 4; label++) s.keys.pressTab()
+  await s.shows(/Done +Room 0 is painted/)
+  for (let row = 0; row < 52; row++) s.keys.pressArrow("down")
+  await s.shows(/Done +Room 49 is painted/)
+  await until(() => s.fake.calls.some((call) => call.query.cursor === "50"))
+  await Bun.sleep(50)
+  for (let row = 0; row < 11; row++) s.keys.pressArrow("down")
+  await s.shows(/Done +Room 60 is painted/)
+}, 20_000)
+
+test("the search finds replies no page here has, once each, and opens one in its chat", async () => {
+  const doubled = said("5", undefined, "Went on with the hall.", { sessionID: CHAT as never, title: "House" })
+  const s = await screen({ replies: [...project, doubled] })
+  s.fake.finds = (one) => ["4", "5"].includes(one.id)
+  s.keys.pressKey("f", { ctrl: true })
+  await s.shows("Search all three")
+  await s.keys.typeText("hall")
+  await s.shows("The cellar is dry")
+  await s.shows("Oak everywhere")
+  expect(s.frame().split("Went on with the hall.")).toHaveLength(3)
+  expect(s.frame()).toContain("3 found")
+  s.keys.pressArrow("down")
+  await s.shows("open its chat")
+  s.keys.pressEnter()
+  await until(() => s.route.data.type === "session" && s.route.data.sessionID === OTHER)
+}, 20_000)
+
+test("a row names a task as the texts do", async () => {
+  const s = await screen({
+    names: true,
+    questions: [{ ...wood, line: "May 7rm9fa7ctm35 go?", text: "May 7rm9fa7ctm35 go?" }, clip],
+  })
+  await s.shows(/● May Task:.Cheap clip previews go\?/)
+}, 20_000)
+
+test("in a narrow window the text stands under the list, and with many questions the replies keep their place", async () => {
+  const many = Array.from({ length: 59 }, (_, index) => ({
+    ...wood,
+    id: `q.${index}`,
+    line: `Question number ${index}?`,
+    text: `Question number ${index}?`,
+    at: NOW - index * MINUTE,
+  }))
+  const s = await screen({ width: 80, height: 30, questions: many })
+  expect(s.frame()).toContain("59 questions wait for you")
+  expect(above(s.frame(), "Question number 0?", "Went on with the hall.")).toBe(true)
+  expect(above(s.frame(), "Went on with the hall.", "Your answer to Floors")).toBe(true)
+  for (let row = 0; row < 10; row++) s.keys.pressArrow("down")
+  await s.shows("Question number 10?")
+  expect(s.frame()).toContain("Went on with the hall.")
+}, 20_000)

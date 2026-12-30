@@ -17,6 +17,9 @@ import { PacerIdentity } from "@opencode/core/pacer/identity"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
+import { PacerEntries } from "@opencode/core/pacer/entries"
+import { PacerReplies } from "@opencode/core/pacer/replies"
+import { PacerQuestions } from "@opencode/core/pacer/questions"
 import { PacerNames } from "@opencode/core/pacer/names"
 import { PacerReview } from "@opencode/core/pacer/review"
 import { PacerTools } from "@opencode/core/pacer/tools"
@@ -59,6 +62,9 @@ export const makePacer = Effect.gen(function* () {
   const identity = yield* PacerIdentity.Service
   const badges = yield* PacerBadges.Service
   const reviews = yield* PacerReview.Service
+  const questions = yield* PacerQuestions.Service
+  const entries = yield* PacerEntries.Service
+  const replies = yield* PacerReplies.Service
   const names = yield* PacerNames.Service
   const sessions = yield* Session.Service
   const locations = yield* LocationServiceMap.Service
@@ -258,6 +264,16 @@ export const makePacer = Effect.gen(function* () {
         Effect.flatMap((chat) => identity.link(chat, to).pipe(Effect.mapError(identityError))),
         Effect.map((data) => ({ data })),
       ),
+    /** What waits for the person's answer in the chat's project. */
+    questions: {
+      list: (sessionID: Session.ID) => reviewed(sessionID, questions.list),
+      mark: (sessionID: Session.ID, change: Pacer.QuestionsChange) =>
+        reviewed(sessionID, (chat) => questions.change(chat, change)),
+    },
+    entries: (sessionID: Session.ID, query: Pacer.EntriesQuery) =>
+      reviewed(sessionID, (chat) => entries.list(chat, query)),
+    replies: (sessionID: Session.ID, query: Pacer.RepliesQuery) =>
+      reviewed(sessionID, (chat) => replies.list(chat, query)),
     names: (sessionID: Session.ID, texts: ReadonlyArray<string>) =>
       identityChat(sessionID).pipe(
         Effect.flatMap((chat) => names.read(chat, texts).pipe(Effect.mapError(unavailable))),
@@ -273,7 +289,6 @@ export const makePacer = Effect.gen(function* () {
       refs: (sessionID: Session.ID, ids: ReadonlyArray<string>) =>
         reviewed(sessionID, (chat) => reviews.refs(chat, ids)),
       waiting: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.waiting(chat, mainOf)),
-      questions: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.questions(chat)),
       read: (sessionID: Session.ID, task: string) => reviewed(sessionID, (chat) => reviews.read(chat, task)),
       mark: (sessionID: Session.ID, task: string, n: number, mark: Pacer.ReviewMark) =>
         reviewed(sessionID, (chat) => reviews.mark(chat, task, n, mark)),

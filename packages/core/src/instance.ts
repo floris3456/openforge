@@ -60,6 +60,7 @@ import { Snapshot } from "./snapshot.js"
 import { InstructionDiscovery } from "./instruction-discovery.js"
 import { InstructionBuiltIns } from "./instructions/builtins.js"
 import { SessionPlaceInstructions } from "./session/place-instructions.js"
+import { SessionQuestions } from "./session/questions.js"
 import { SessionHomeRefresh } from "./session/home-refresh.js"
 import { SessionInstructions } from "./session/instructions.js"
 import { McpTool } from "./tool/mcp.js"
@@ -133,6 +134,8 @@ const nodes = [
   SessionTitle.node,
   // openforge: a helper's ancestor's location gives its own chats' project (`PacerProject.Ancestors`).
   PacerProject.node,
+  // openforge: what a prompt answers is told while it is admitted inside its Location.
+  SessionQuestions.node,
   SessionContext.node,
   Snapshot.node,
   SessionRunnerLLM.node,

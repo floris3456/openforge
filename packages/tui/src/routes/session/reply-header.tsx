@@ -114,7 +114,7 @@ export function ReplyHeaderBar(props: {
 }) {
   const ctx = use()
   const { currentSyntax: syntax, mode } = useThemes()
-  const links = useSessionLinks()
+  const links = useSessionLinks(() => props.message.time.completed === undefined)
   const math = useInlineMath()
   const colour = () => REPLY_COLOURS[mode()][props.kind]
   const ink = () => replyInk(colour())

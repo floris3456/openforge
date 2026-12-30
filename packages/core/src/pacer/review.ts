@@ -64,8 +64,6 @@ export interface Interface {
     chat: Chat,
     mainOf: (sessionID: SessionID) => Effect.Effect<Main | undefined>,
   ) => Effect.Effect<Pacer.ReviewWaiting, Error>
-  /** The questions of the chat's project that wait for the person. */
-  readonly questions: (chat: Chat) => Effect.Effect<Pacer.Questions, Error>
   readonly read: (chat: Chat, task: string) => Effect.Effect<Pacer.Review, Error>
   readonly mark: (
     chat: Chat,
@@ -285,21 +283,6 @@ const WireWaiting = Schema.Struct({
       by: Schema.optional(Actor),
       steps: Schema.optional(Schema.NullOr(Schema.Finite)),
       step: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
-    }),
-  ),
-})
-
-const WireQuestions = Schema.Struct({
-  open: Schema.Finite,
-  newest: Schema.optional(Schema.NullOr(Schema.Finite)),
-  items: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      chat: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.optional(Schema.NullOr(Schema.String)) }))),
-      at: Schema.Finite,
-      message: Schema.optional(Schema.NullOr(Schema.String)),
-      task: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String }))),
-      item: Schema.optional(Schema.NullOr(Schema.Finite)),
     }),
   ),
 })
@@ -555,33 +538,6 @@ export const layer = Layer.effect(
         }
       }),
 
-      questions: Effect.fn("PacerReview.questions")(function* (chat) {
-        if (!(yield* asks()))
-          return yield* new Unavailable({ reason: "CLIProxyPacer doesn't keep questions for openforge." })
-        const answer = yield* http
-          .get(`${base(chat.project)}/questions`, WireQuestions, { headers: headers(chat), failover: true })
-          .pipe(Effect.mapError(failure))
-        const skew = skewOf(answer.offset)
-        return {
-          open: Math.max(0, Math.floor(answer.body.open)),
-          ...(answer.body.newest == null ? {} : { newest: answer.body.newest - skew }),
-          items: answer.body.items.map((item) => ({
-            id: item.id,
-            ...(item.chat?.id && isSession(item.chat.id) ? { sessionID: item.chat.id } : {}),
-            at: item.at - skew,
-            ...(item.message ? { messageID: item.message } : {}),
-            ...(item.task
-              ? {
-                  review: {
-                    task: item.task.id,
-                    ...(item.item == null ? {} : { item: item.item }),
-                  },
-                }
-              : {}),
-          })),
-        }
-      }),
-
       read: Effect.fn("PacerReview.read")(function* (chat, task) {
         yield* refuseUnoffered
         const at = yield* place(chat, task)
@@ -634,7 +590,7 @@ export const layer = Layer.effect(
 export const node = makeGlobalNode({ service: Service, layer, deps: [PacerHttp.node, PacerModels.node] })
 
 /** CPP's clock minus this one's, from an answer's `Date`; 0 without one. */
-function skewOf(offset: PacerHttp.Offset | undefined) {
+export function skewOf(offset: PacerHttp.Offset | undefined) {
   return offset === undefined ? 0 : Math.round((offset.low + offset.high) / 2)
 }
 
@@ -862,7 +818,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
 }
 
 /** CPP's refusals in its own words, which are written for a person; the rest as unavailable. */
-function failure(error: PacerHttp.Error): Error {
+export function failure(error: PacerHttp.Error): Error {
   if (error._tag === "PacerHttp.NotFound") return new Refused({ reason: "CLIProxyPacer knows no such task." })
   if (error._tag === "PacerHttp.Unexpected" && error.status !== undefined && error.status >= 400 && error.status < 500)
     return new Refused({ reason: sentence(error.reason) })

@@ -854,17 +854,6 @@ const ReviewEndpoints = [
       "Of up to 200 tasks named by references (`review:<project>/<task>`), those that are there in any project the person can see, each with its title and state, and its project when that isn't the chat's own. From a CPP that can't say (`memory.review_refs`), the chat's own project's alone.",
     ),
   ),
-  HttpApiEndpoint.get("pacer.questions", "/api/experimental/pacer/chat/:sessionID/questions", {
-    params: ChatParams,
-    success: Schema.Struct({ data: Pacer.Questions }),
-    error: reviewErrors,
-  }).annotateMerge(
-    annotations(
-      "questions",
-      "List the questions waiting for the person",
-      "The questions the main chats of the chat's project asked the person that he has neither answered nor dismissed, the newest first: those of labelled replies and those in reviews, each with where it is asked. The workspace's spec `docs/specs/toolbar.md`. Unavailable without `memory.questions` in CLIProxyPacer's capabilities. No agent tool reaches it.",
-    ),
-  ),
   HttpApiEndpoint.get("pacer.review.waiting", "/api/experimental/pacer/chat/:sessionID/review/waiting", {
     params: ChatParams,
     success: Schema.Struct({ data: Pacer.ReviewWaiting }),
@@ -950,6 +939,57 @@ const ReviewEndpoints = [
       "file",
       "Read a review item's file",
       "A picture or text of a review item by its SHA-256, from CLIProxyPacer; `copy` a picture's copy at most that many pixels long.",
+    ),
+  ),
+] as const
+
+/** The project's open questions, replies, decisions and memories, for the chat's screens; read from and written to CLIProxyPacer as the review is. */
+const QuestionEndpoints = [
+  HttpApiEndpoint.get("pacer.questions", "/api/experimental/pacer/chat/:sessionID/questions", {
+    params: ChatParams,
+    success: Schema.Struct({ data: Pacer.Questions }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "questions",
+      "List the questions waiting for the person",
+      "The questions the main chats of the chat's project asked the person that he has neither answered nor dismissed, the newest first: those of labelled replies and those in reviews, each with where it is asked. The workspace's `docs/specs/questions.md`. Unavailable while CLIProxyPacer's capabilities don't say `memory.questions`; `pacer.questions.updated` says when to read again. An answer is a prompt to the chat that asked, with `openforge_answers` in its metadata.",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.question.mark", "/api/experimental/pacer/chat/:sessionID/questions", {
+    params: ChatParams,
+    payload: Pacer.QuestionsChange,
+    success: Schema.Struct({ data: Pacer.QuestionsLeft }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "question.mark",
+      "Mark questions as read, dismissed, answered or open",
+      "What the person did with questions of the chat's project, for every client; answers how many are left.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.entries", "/api/experimental/pacer/chat/:sessionID/entries", {
+    params: ChatParams,
+    query: Pacer.EntriesQuery,
+    success: Schema.Struct({ data: Pacer.Entries }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "entries",
+      "List the project's decisions or memories",
+      "A page of one part, the newest first; the first page of `decisions` has every standing rule in force too, however old. With `search`, what its words find in both, the best first. Unavailable while CLIProxyPacer serves no inspection.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.replies", "/api/experimental/pacer/chat/:sessionID/replies", {
+    params: ChatParams,
+    query: Pacer.RepliesQuery,
+    success: Schema.Struct({ data: Pacer.Replies }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "replies",
+      "List the replies of the project's main chats",
+      "A page of them, the newest first: with `label` those with that label, a question with whether it is open, answered or dismissed; with `search`, what its words find, the best first. `question.mark` with `open` brings a dismissed question back. Unavailable while CLIProxyPacer's capabilities don't say `memory.project_replies`.",
     ),
   ),
 ] as const
@@ -1063,7 +1103,7 @@ export const PacerEndpoints = [
     annotations(
       "features",
       "Get what CLIProxyPacer offers the TUI's commands",
-      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review; `questions`, whether it keeps which questions wait for the person. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`; `names`, whether it reads what a chat's texts name. Never waits on CPP.",
+      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review; `questions`, whether it keeps which questions wait for the person; `replies`, whether it gives the replies of a project's main chats. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`; `names`, whether it reads what a chat's texts name. Never waits on CPP.",
     ),
   ),
   HttpApiEndpoint.post("pacer.badges", "/api/experimental/pacer/badges", {
@@ -1111,6 +1151,7 @@ export const PacerEndpoints = [
       "The owner's `/identity`: from now on the chat's board actions are the named identity's (one of its project's, the one another chat is now, by its session ID, or with `new` the chat's own again), as an `identity` event on the chat's events on CLIProxyPacer. Answers the identity the chat is now. Invalid with CPP's reason in words (an unknown session or identity, another project's), unavailable when CPP can't be asked.",
     ),
   ),
+  ...QuestionEndpoints,
   ...ReviewEndpoints,
   ...InspectEndpoints,
 ] as const

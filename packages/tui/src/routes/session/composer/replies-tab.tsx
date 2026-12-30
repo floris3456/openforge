@@ -2,10 +2,12 @@ import { TextAttributes } from "@opentui/core"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { createMemo } from "solid-js"
 import { useData } from "../../../context/data"
-import { useRoute } from "../../../context/route"
 import { useThemes } from "../../../context/theme"
+import { useNamedLine } from "../../../names/line"
 import { labelled } from "../../../replies/list"
+import { openReplies } from "../../../replies/show"
 import { cut } from "../../../review/parts"
+import { useDialog } from "../../../ui/dialog"
 import { useAge } from "../../../util/age"
 import { REPLY_COLOURS, useReplyChat } from "../reply-header"
 import { useComposerTab } from "./context"
@@ -18,7 +20,8 @@ export function RepliesTab(props: { sessionID: string }) {
   const composer = useComposerTab()
   const data = useData()
   const { mode } = useThemes()
-  const navigate = useRoute().navigate
+  const dialog = useDialog()
+  const named = useNamedLine()
   const chat = useReplyChat(() => props.sessionID)
   const age = useAge(() => composer.active("replies"))
   const replies = createMemo(() =>
@@ -33,7 +36,7 @@ export function RepliesTab(props: { sessionID: string }) {
       empty="No replies with a label"
       open={(reply) => {
         composer.close()
-        navigate({ type: "session", sessionID: props.sessionID, messageID: reply.id })
+        openReplies(dialog, { sessionID: props.sessionID, on: reply.id })
       }}
       help={(reply) => ({ title: ReplyHeader.LABELS[reply.kind], help: reply.text })}
     >
@@ -49,7 +52,7 @@ export function RepliesTab(props: { sessionID: string }) {
           </text>
           <box flexGrow={1} minWidth={0} flexDirection="row">
             <text fg={ink.fg()} attributes={rowWeight(ink)} wrapMode="none">
-              {cut(reply.line, ink.width() - WIDEST - age(reply.at).length - 2)}
+              {cut(named(props.sessionID, reply.line), ink.width() - WIDEST - age(reply.at).length - 2)}
             </text>
           </box>
           <text fg={ink.soft()} wrapMode="none" flexShrink={0}>

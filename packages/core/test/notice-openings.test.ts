@@ -10,6 +10,7 @@ import { Base64, FileAttachment, SkillAttachment } from "@opencode/schema/prompt
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Shell } from "@opencode/schema/shell"
 import { Skill } from "@opencode/schema/skill"
+import { QuestionAnswer } from "@opencode/util/question-answer"
 import { DateTime } from "effect"
 import { readdirSync, readFileSync } from "fs"
 import path from "path"
@@ -226,8 +227,19 @@ describe("openforge's injected texts are what CLIProxyPacer leaves out of the pe
     // A new place that makes a user message or text part: add it to the history above, then change the count.
     expect({ users: text.split('role: "user"').length - 1, texts: text.split("TextPart.make(").length - 1 }).toEqual({
       users: 7,
-      texts: 4,
+      texts: 5,
     })
+  })
+
+  test("the question an answer was given to stays with the person's words: a short answer says nothing without it", () => {
+    const answers = { [QuestionAnswer.KEY]: { question: "a.1", line: "Which wood?" } }
+    const [message] = toLLMMessages(
+      [SessionMessage.User.make({ id: id("answer"), type: "user", text: TYPED, metadata: answers, time: { created } })],
+      model,
+    )
+    const texts = message!.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+    expect(texts).toEqual(['The person\'s answer to your question "Which wood?":\n', TYPED])
+    expect(texts.filter(dropped)).toEqual([])
   })
 
   test("every synthetic message admitted to an inbox is marked as a reminder", () => {

@@ -178,7 +178,7 @@ test("over a longer message it opens as high as that, and a longer list scrolls 
   expect(last(scrolled)).toBe(closed)
 })
 
-test("Replies lists those with a label, the newest first; Enter goes to the one under the cursor", async () => {
+test("Replies lists those with a label, the newest first; Enter opens the one under the cursor", async () => {
   await using setup = await app()
   setup.mockInput.pressArrow("down")
   await setup.waitForFrame((frame) => bar(frame) > 0)
@@ -190,6 +190,9 @@ test("Replies lists those with a label, the newest first; Enter goes to the one 
   // Cut at its end, its age whole.
   expect(under[2]).toMatch(/Done +The first part is finished(, and so on)+[^…]*… 3h /)
   setup.mockInput.pressArrow("down")
+  setup.mockInput.pressEnter()
+  // The Replies screen, on that reply, and from there its place in the chat.
+  await waitForHighlightedFrame(setup, (frame) => frame.includes("This chat") && /│ Which colour\?/.test(frame))
   setup.mockInput.pressEnter()
   const moved = await waitForHighlightedFrame(
     setup,
@@ -241,8 +244,18 @@ test("where CLIProxyPacer keeps the questions both lines count the project's mai
     kept: {
       questions: {
         open: 4,
+        unread: 4,
         newest: NOW - 12 * MINUTE,
-        items: [{ id: "q1", at: NOW - 12 * MINUTE, sessionID: "ses_lead", review: { task: "t9", item: 3 } }],
+        items: [
+          {
+            id: "q1",
+            at: NOW - 12 * MINUTE,
+            sessionID: "ses_lead",
+            line: "Keep it?",
+            text: "Keep it?",
+            review: { task: "t9", title: "Kerb stones", item: 3 },
+          },
+        ],
       },
       reviews: [review("t1", "Road signs", 1_560), review("t2", "Front cap", 120), review("t7", "Kerb stones", 60)],
     },
@@ -256,17 +269,30 @@ test("where CLIProxyPacer keeps the questions both lines count the project's mai
   // Answered meanwhile, as in the app: CLIProxyPacer says so, and the line follows.
   setup.fake.questions = {
     open: 1,
+    unread: 1,
     newest: NOW - 60 * MINUTE,
-    items: [{ id: "q2", at: NOW - 60 * MINUTE, sessionID: CHAT, messageID: "msg_a3" }],
+    items: [
+      {
+        id: "q2",
+        at: NOW - 60 * MINUTE,
+        sessionID: CHAT,
+        line: "Which colour?",
+        text: "Which colour?",
+        messageID: "msg_a3",
+      },
+    ],
   }
   setup.mockInput.pressEscape()
   told(setup)
   await waitForHighlightedFrame(setup, (frame) => /Questions +1 open · 1h/.test(frame))
   await click(setup, "Questions")
+  // The Replies screen, on that question, to answer it there.
   await waitForHighlightedFrame(
     setup,
-    (frame) => frame.includes("Which colour?") && !frame.includes("Last line of all"),
+    (frame) => frame.includes("1 question waits for you") && frame.includes("Your answer to"),
   )
+  setup.mockInput.pressEscape()
+  await waitForHighlightedFrame(setup, (frame) => !frame.includes("waits for you"))
 
   // Not to be read now: the last count stays, with its time.
   setup.fake.questions = null

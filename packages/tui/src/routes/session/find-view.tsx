@@ -63,10 +63,7 @@ export function FindBar(props: {
   // The field keeps focus while Find is open: opening it again or closing a dialog refocuses it.
   createEffect(
     on([() => props.focus, active], () => {
-      if (!active()) return
-      setTimeout(() => {
-        if (input && !input.isDestroyed) input.focus()
-      }, 1)
+      if (active()) input?.focus()
     }),
   )
 

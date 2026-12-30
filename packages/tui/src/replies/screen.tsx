@@ -271,11 +271,18 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     on([() => answerable()?.key, searching], ([id, search]) => {
       setDraft(id === undefined ? "" : (drafts.get(id) ?? ""))
       if (id === undefined || search) return textarea?.blur()
+      const take = (box: TextareaRenderable) => {
+        box.setText(drafts.get(id) ?? "")
+        box.gotoBufferEnd()
+        box.focus()
+        return box
+      }
+      // At once, as what he types before the box has the focus would be lost.
+      const taken = textarea && !textarea.isDestroyed ? take(textarea) : undefined
       setTimeout(() => {
         if (!textarea || textarea.isDestroyed || untrack(() => answerable()?.key) !== id) return
-        textarea.setText(drafts.get(id) ?? "")
-        textarea.gotoBufferEnd()
-        textarea.focus()
+        if (textarea !== taken) take(textarea)
+        else if (!textarea.focused) textarea.focus()
       }, 1)
     }),
   )

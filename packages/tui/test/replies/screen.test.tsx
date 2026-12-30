@@ -226,6 +226,19 @@ test("what he typed stays with its question, over other rows, a new question and
   await s.shows("Sent to House.")
 }, 20_000)
 
+test("what he types the moment a question comes up stays", async () => {
+  const s = await screen()
+  await s.shows("Type your answer")
+  s.keys.pressArrow("down")
+  s.keys.pressArrow("down")
+  for (const letter of "Two") s.keys.pressKey(letter)
+  await s.shows("Your answer to House")
+  await s.shows(/│ │Two/)
+  // Not kept, it would come back in the next test.
+  for (let letter = 0; letter < 3; letter++) s.keys.pressBackspace()
+  await s.shows("Type your answer")
+}, 20_000)
+
 test("an answer that is refused comes back with his words", async () => {
   const s = await screen({ refuse: "The chat is archived." })
   await s.keys.typeText("Ash")

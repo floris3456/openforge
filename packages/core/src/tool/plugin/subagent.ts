@@ -21,6 +21,7 @@ import { SessionMessage } from "../../session/message.js"
 import { SessionNamedModel } from "../../session/runner/named-model.js"
 import { SessionPlaceInstructions } from "../../session/place-instructions.js"
 import { SessionSchema } from "../../session/schema.js"
+import { SPAWNED } from "../../session/sender-key.js"
 import { SubagentCaps } from "../../session/subagent-caps.js"
 import { SubagentCompletion } from "../../session/subagent-completion.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
@@ -444,7 +445,7 @@ export const Plugin = {
                   sessionID: child.id,
                   text:
                     existing === undefined
-                      ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
+                      ? [SPAWNED, input.prompt].join("\n")
                       : running
                         ? `${input.prompt}\n\n${WHILE_WORKING}`
                         : input.prompt,

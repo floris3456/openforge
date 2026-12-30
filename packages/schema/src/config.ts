@@ -3,7 +3,7 @@ export * as Config from "./config.js"
 import { Schema } from "effect"
 import { ephemeral, inventory } from "./event.js"
 import { Permission } from "./permission.js"
-import { AbsolutePath, optional } from "./schema.js"
+import { AbsolutePath, optional, PositiveInt } from "./schema.js"
 import { ConfigAgent } from "./config/agent.js"
 import { ConfigMedia } from "./config/media.js"
 import { ConfigCompaction } from "./config/compaction.js"
@@ -178,8 +178,12 @@ const AgentPatch = Schema.Struct({
 
 export const Patch = Schema.Struct({
   shell: Schema.NullOr(Schema.String).pipe(optional),
-  /** openforge: `media.image.optimize`, Settings › Session › "Optimize images". */
-  media: Schema.Struct({ image: Schema.Struct({ optimize: Schema.Boolean }) }).pipe(optional),
+  media: Schema.Struct({
+    /** openforge: `media.image.optimize`, Settings › Session › "Optimize images". */
+    image: Schema.Struct({ optimize: Schema.Boolean }).pipe(optional),
+    /** openforge: `media.subagent_picture_days`, Settings › Service › "Keep subagents' pictures". */
+    subagent_picture_days: PositiveInt.pipe(optional),
+  }).pipe(optional),
   /** openforge: `database.own_thread`, Settings › Service › "Database on its own thread". */
   database: Schema.Struct({ own_thread: Schema.Boolean }).pipe(optional),
   agents: Schema.Record(Schema.NonEmptyString, AgentPatch).pipe(optional),

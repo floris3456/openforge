@@ -302,7 +302,7 @@ export const Plugin = {
                       : images
                           .map(
                             (image) =>
-                              `Image ${image.number}: ${image.name}, ${image.width}×${image.height}, shown at ${image.shown_width}×${image.shown_height}${image.hash === "" ? " (removed: this chat was untouched for 30 days)" : ""}`,
+                              `Image ${image.number}: ${image.name}, ${image.width}×${image.height}, shown at ${image.shown_width}×${image.shown_height}${image.hash === "" ? ` (removed: ${PictureRemoved.reason})` : ""}`,
                           )
                           .join("\n"),
                 }

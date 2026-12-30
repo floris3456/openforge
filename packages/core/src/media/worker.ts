@@ -2,6 +2,7 @@ export * as MediaWorker from "./worker.js"
 
 import type { Worker } from "node:worker_threads"
 import { Effect, Exit, Queue, Schema, Scope } from "effect"
+import type { MediaExpiry } from "./expiry.js"
 import type { Reply, Request, Start } from "./media-worker.js"
 import type { MediaMove } from "./move.js"
 
@@ -17,8 +18,16 @@ export class UnavailableError extends Schema.TaggedError<UnavailableError>()("Me
 const STOP_MILLIS = 5_000
 
 export interface Handle {
-  /** MediaExpiry.run on the worker's connection: when the next chat turns 30 days old. */
-  readonly expire: (now: number, between: Effect.Effect<void>) => Effect.Effect<number | undefined>
+  /**
+   * MediaExpiry.run on the worker's connection. While it waits for `between` the worker holds nothing, so an
+   * interruption there leaves nothing half done.
+   */
+  readonly expire: (
+    now: number,
+    subagents: number,
+    known: MediaExpiry.Persons,
+    between: Effect.Effect<void>,
+  ) => Effect.Effect<{ readonly next: number | undefined; readonly persons: MediaExpiry.Persons }>
   /** MediaMove.run on the worker's connection. */
   readonly move: (between: Effect.Effect<void>) => Effect.Effect<MediaMove.Moved>
 }
@@ -34,10 +43,10 @@ export const open = Effect.fnUntraced(function* (
 ) {
   const worker = yield* Effect.acquireRelease(spawn(start, url), stop)
   return {
-    expire: (now, between) =>
-      request(worker, { _tag: "Expire", now }, between, hold).pipe(
+    expire: (now, subagents, known, between) =>
+      request(worker, { _tag: "Expire", now, subagents, known }, between, hold).pipe(
         Effect.flatMap((reply) =>
-          reply._tag === "Expired" ? Effect.succeed(reply.next) : Effect.die(new Error(`unexpected ${reply._tag}`)),
+          reply._tag === "Expired" ? Effect.succeed(reply) : Effect.die(new Error(`unexpected ${reply._tag}`)),
         ),
       ),
     move: (between) =>

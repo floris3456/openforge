@@ -132,6 +132,45 @@ it.live("a config read right after an update gives the written value", () =>
   }),
 )
 
+it.live("sets how many days subagents' chats keep their pictures, and refuses a wrong value with the reason", () =>
+  Effect.gen(function* () {
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-config-picture-days-")))
+    const global = path.join(tmp.path, "global")
+    const config = path.join(global, "opencode.jsonc")
+    yield* Effect.promise(() => fs.mkdir(global, { recursive: true }))
+    yield* Effect.promise(() => fs.writeFile(config, `{ "media": { "image": { "optimize": true } } }\n`))
+    const server = yield* startServer(global)
+    const patch = (subagent_picture_days: unknown) =>
+      Effect.promise(async () => {
+        const response = await fetch(new URL("/api/experimental/config", server.base), {
+          method: "PATCH",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: JSON.stringify({ media: { subagent_picture_days } }),
+        })
+        return { status: response.status, text: await response.text() }
+      })
+    const media = { image: { optimize: true } }
+
+    expect((yield* patch(365)).status).toBe(204)
+    expect((yield* readConfigDoc(server, config))?.info.media).toMatchObject({ ...media, subagent_picture_days: 365 })
+    for (const [value, reason] of [
+      [0, /greater than 0/],
+      [-1, /greater than 0/],
+      [7.5, /integer/],
+      ["7", /number/],
+      [null, /number/],
+    ] as const) {
+      const refused = yield* patch(value)
+      expect(refused.status).toBe(400)
+      expect(refused.text).toContain("subagent_picture_days")
+      expect(refused.text).toMatch(reason)
+    }
+    expect(JSON.parse(yield* Effect.promise(() => fs.readFile(config, "utf8")))).toEqual({
+      media: { ...media, subagent_picture_days: 365 },
+    })
+  }),
+)
+
 it.live("sets and clears the global mcp_apps flag without replacing unrelated JSONC", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-config-mcp-apps-")))

@@ -9,6 +9,8 @@ import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Schema }
 import { TestClock } from "effect/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
+import { Config } from "@opencode/core/config"
+import { ConfigGlobal } from "@opencode/core/config/global"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -42,6 +44,8 @@ import { SessionStore } from "@opencode/core/session/store"
 import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import { ai } from "@opencode/ai/effect"
 import { compileRequest } from "@opencode/ai/testing"
+import { Document, type Entry, Event, Info } from "@opencode/schema/config"
+import { ConfigMedia } from "@opencode/schema/config/media"
 import { Tool } from "@opencode/schema/tool"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { PictureRemoved } from "@opencode/util/picture-removed"
@@ -110,9 +114,18 @@ function tool(id: string, content: readonly [Item, ...Item[]]) {
 
 const layer = (file: string) =>
   AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SessionStore.node, KV.node, MediaKeeper.node]), [
+    ConfigGlobal.node.replace(
+      Layer.effect(
+        ConfigGlobal.Service,
+        Effect.map(Config.Service, (config) => ({ ...config, entries: () => Effect.sync(() => global.entries) })),
+      ).pipe(Layer.provide(Config.testLayer())),
+    ),
     Database.node.replace(Database.configured({ path: file })),
     SessionContinuity.node.replace(SessionContinuity.noopLayer),
   ])
+
+/** What the global config holds. */
+const global: { entries: Entry[] } = { entries: [] }
 
 /** The chat's rows, its last change at `updated` (now when not given). */
 const seed = (updated?: number) =>
@@ -599,6 +612,72 @@ describe("MediaKeeper", () => {
       ),
   )
 
+  it.effect(
+    "removes the pictures of a subagent's chat by its own days, at once when the global config sets them, and no other chat's",
+    () =>
+      withDatabase(() =>
+        Effect.gen(function* () {
+          const db = (yield* Database.Service).db
+          const bus = yield* Bus.Service
+          const kv = yield* KV.Service
+          const keeper = yield* MediaKeeper.Service
+          const now = Date.now() + 40 * DAY
+          yield* TestClock.setTime(now)
+          yield* seed(now - 20 * DAY)
+          const chat = (id: string, days: number, parent?: Session.ID) =>
+            db
+              .insert(SessionTable)
+              .values({
+                id: Session.ID.make(id),
+                parent_id: parent,
+                project_id: Project.ID.global,
+                slug: id,
+                directory: "/project",
+                title: id,
+                version: "t",
+                time_updated: now - days * DAY,
+              })
+              .run()
+              .pipe(Effect.orDie)
+          yield* chat("ses_sub_29", 29, sessionID)
+          yield* chat("ses_sub_8", 8, sessionID)
+          yield* chat("ses_sub_6", 6, sessionID)
+          const cleared = db
+            .select({ id: MediaClearedTable.session_id })
+            .from(MediaClearedTable)
+            .all()
+            .pipe(
+              Effect.orDie,
+              Effect.map((rows) => rows.map((row) => String(row.id)).toSorted()),
+            )
+          const set = (days?: number) =>
+            Effect.suspend(() => {
+              global.entries = [
+                new Document({
+                  type: "document",
+                  info: new Info({ media: new ConfigMedia.Info({ subagent_picture_days: days }) }),
+                }),
+              ]
+              return bus.publish(Event.Updated, {})
+            })
+
+          const running = yield* keeper.run.pipe(Effect.forkChild({ startImmediately: true }))
+          yield* waitUntil(kv.get(MediaKeeper.MOVED).pipe(Effect.map((value) => value !== undefined)))
+          expect(yield* cleared).toEqual([])
+
+          yield* set(7)
+          yield* waitUntil(cleared.pipe(Effect.map((ids) => ids.length === 2)))
+          expect(yield* cleared).toEqual(["ses_sub_29", "ses_sub_8"])
+
+          // The next one goes when it reaches its 7 days, while the other chat has 9 of its 30 left.
+          yield* TestClock.adjust(DAY + 1)
+          yield* waitUntil(cleared.pipe(Effect.map((ids) => ids.length > 2)))
+          expect(yield* cleared).toEqual(["ses_sub_29", "ses_sub_6", "ses_sub_8"])
+          yield* Fiber.interrupt(running)
+        }).pipe(Effect.ensuring(Effect.sync(() => void (global.entries = [])))),
+      ),
+  )
+
   // Budget (task ze433w6fask0): the move must hold the service's thread no longer than 50 ms at a time. Pictures this
   // large make the work on one row take over 100 ms, so a keeper that did it on the service's thread fails by far; with
   // the work on its worker the thread runs a few milliseconds between two ticks of a 5 ms timer. What counts is the
@@ -886,7 +965,7 @@ describe("MediaWorker", () => {
                 { database: file, folder },
                 Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),
               )
-              yield* worker.expire(Date.now(), Effect.void).pipe(Effect.forkScoped)
+              yield* worker.expire(Date.now(), MediaExpiry.AGE, new Map(), Effect.void).pipe(Effect.forkScoped)
               yield* Deferred.await(asked)
               seen.worker?.once("exit", () => (seen.ended = true))
             }),

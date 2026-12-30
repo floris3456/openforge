@@ -472,6 +472,7 @@ const readStep = StoreUnit.define(
       return { ...at, text: yield* readText(db, sessionID, boundary) }
     }),
   (sessionID) => ({ tables: HISTORY_TABLES, sessionID }),
+  (sessionID, _boundary, asked) => (asked == null ? sessionID : undefined),
 )
 
 /** The history as text with the chat's instruction state, for a reader outside a step. */
@@ -479,6 +480,8 @@ const readWhole = StoreUnit.define(
   "session.history.whole",
   (db: DatabaseService, sessionID: SessionSchema.ID, boundary: Boundary) =>
     Effect.all({ text: readText(db, sessionID, boundary), state: InstructionState.row(db, sessionID) }),
+  undefined,
+  (sessionID) => sessionID,
 )
 
 /** {@link readText} with the chat's instruction state; a chat at work reads only what changed since its last step. */

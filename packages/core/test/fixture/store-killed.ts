@@ -66,7 +66,7 @@ await Effect.runPromise(
       )
       // The log goes to the same output.
       writeSync(1, `told ${last.durable.seq}\n`)
-      if (turn === 0) setTimeout(() => process.kill(process.pid, "SIGKILL"), switching ? 1_500 : 300)
+      if (turn === 0) setTimeout(() => process.kill(process.pid, "SIGKILL"), switching ? 3_000 : 300)
       // The timer that kills it gets its turn.
       yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
     }

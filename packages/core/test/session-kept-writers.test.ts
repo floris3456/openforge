@@ -2,6 +2,8 @@ import { describe, expect } from "bun:test"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
+import type { StoreSwitch } from "@opencode/core/database/store-switch"
+import type { StoreUnit } from "@opencode/core/database/store-unit"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
@@ -21,7 +23,7 @@ import { SessionTransfer } from "@opencode/core/session/transfer"
 import { Event } from "@opencode/schema/event"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { PictureRemoved } from "@opencode/util/picture-removed"
-import { and, eq } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import { DateTime, Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
 import path from "node:path"
@@ -85,6 +87,54 @@ const besideSteps = <A, E, R>(
     expect(SessionKept.checked.differed).toEqual([])
     return { result, windows: SessionKept.checked.windows - windows }
   })
+
+describe("a chat's whole history that was not read lately", () => {
+  useOwnThread(true)
+
+  it.live(
+    "keeps no statement waiting on the store's own thread, and holds what was stored right before",
+    () =>
+      onFile(
+        Effect.gen(function* () {
+          const db = yield* seed
+          const client = db.$client as unknown as StoreSwitch.Client
+          yield* waitUntil(Effect.sync(() => client.reader !== undefined))
+          yield* reply("first")
+          yield* db.run(sql`
+            with recursive n(i) as (select 1 union all select i + 1 from n where i < 5000)
+            insert into session_message (id, session_id, type, seq, time_created, time_updated, data)
+            select 'msg_old_' || i, ${sessionID}, 'synthetic', -i, 1, 1,
+              json_object('text', printf('%.1000c', 'x'), 'time', json_object('created', 1)) from n
+          `)
+          const units = (client as unknown as Record<symbol, StoreUnit.Runner>)[Symbol.for("@openforge/StoreUnit")]!
+          const order: string[] = []
+          const history = yield* units.run({ name: "session.history.whole", args: [sessionID, "latest"] }).pipe(
+            Effect.tap((found) => Effect.sync(() => order.push(found ? "history" : "none"))),
+            Effect.forkChild({ startImmediately: true }),
+          )
+          yield* db.get(sql`select 1`)
+          order.push("statement")
+          yield* Fiber.join(history)
+          expect(order).toEqual(["statement", "history"])
+
+          for (let n = 0; n < 50; n++) {
+            const id = Session.ID.make(`ses_kept_${n}`)
+            yield* db.insert(SessionTable).values({
+              id,
+              project_id: Project.ID.global,
+              slug: id,
+              directory: "/project",
+              title: id,
+              version: "test",
+            })
+            yield* reply(`of_${n}`, id)
+            expect((yield* whole(db, model, id)).map((message) => String(message.id))).toEqual([`msg_of_${n}`])
+          }
+        }),
+      ),
+    60_000,
+  )
+})
 
 for (const store of ["the main thread", "the store thread"])
   describe(`events written on ${store}`, () => {

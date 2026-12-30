@@ -166,7 +166,8 @@ export function countWords(items: readonly PacerReviewItem[], answered: number, 
 
 /** The place of the item on show among the round's, large, and how far the round is. */
 export function Count(props: {
-  readonly at: number
+  /** None while the item on show is no longer one of them. */
+  readonly at: number | undefined
   readonly of: number
   readonly words: readonly string[]
   readonly place: Bar["count"]
@@ -174,8 +175,8 @@ export function Count(props: {
   const theme = useTheme().surface("dialog")
   // Items that came while he looks can make it wider than its columns, which move for nothing: it is small then.
   const rows = () =>
-    figuresWidth(props.at, props.of) > props.place.width
-      ? ["", `${props.at} / ${props.of}`, ""]
+    props.at === undefined || figuresWidth(props.at, props.of) > props.place.width
+      ? ["", `${props.at ?? "–"} / ${props.of}`, ""]
       : figures(props.at, props.of)
   return (
     <box position="absolute" left={props.place.left} top={0} width={props.place.width} alignItems="center">
@@ -278,6 +279,8 @@ export function StripLine(props: {
   readonly brief: (width: number) => string
   /** The answer that the words beside the name tell. */
   readonly judged: PacerReviewAnswer | undefined
+  /** Set while the words tell why the item isn't among the small pictures: the name gives way to them. */
+  readonly held?: boolean
   readonly refusal?: string
   readonly dropped: boolean
   readonly ended?: Ended
@@ -298,8 +301,8 @@ export function StripLine(props: {
   // The name gives way to who answered it, which is told whole or by the answer alone; who only sent it gives way to it.
   const words = () => {
     const whole = room() - props.about.length - 2 >= ABOUT_LEAST
-    const about = props.judged && !whole ? props.brief(room() - props.name.length - 2) : props.about
-    const name = cut(props.name, props.judged ? Math.max(ABOUT_LEAST, room() - about.length - 2) : room())
+    const about = (props.judged || props.held) && !whole ? props.brief(room() - props.name.length - 2) : props.about
+    const name = cut(props.name, props.judged || props.held ? Math.max(ABOUT_LEAST, room() - about.length - 2) : room())
     const left = room() - name.length - 2
     return { name, about: left >= Math.min(ABOUT_LEAST, about.length) ? cut(about, left) : "" }
   }
@@ -318,7 +321,7 @@ export function StripLine(props: {
         fallback={
           <text wrapMode="none" height={1} flexGrow={1}>
             <b style={{ fg: theme.text.base }}>{words().name}</b>
-            <span style={{ fg: props.judged ? props.colourOf(props.judged) : theme.text.muted }}>{`  ${words().about}`}</span>
+            <span style={{ fg: props.held ? theme.text.feedback.info.base : props.judged ? props.colourOf(props.judged) : theme.text.muted }}>{`  ${words().about}`}</span>
           </text>
         }
       >

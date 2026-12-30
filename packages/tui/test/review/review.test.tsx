@@ -1456,7 +1456,7 @@ describe("the room of a round of pictures", () => {
   })
 
   test("items, notes and texts that come while he looks move nothing", async () => {
-    const { setup, fake, frame } = await pictures(3)
+    const { setup, fake, frame } = await pictures(3, {}, (at) => ({ item: `it-${at + 1}` }))
     await using _ = setup
     const before = barAt(frame)
     const round = fake.review.reviews[TASK]!.rounds[0]!
@@ -1470,6 +1470,7 @@ describe("the room of a round of pictures", () => {
             ...Array.from({ length: 9 }, (_, at) => ({
               ...round.items[0]!,
               n: at + 4,
+              item: `it-${at + 4}`,
               name: `view-${at + 4}.png`,
               ...tall,
             })),
@@ -1498,7 +1499,7 @@ describe("the room of a round of pictures", () => {
     })
     fake.review.withdrawn = NOW + 1
     setup.app.mockInput.pressKey("d")
-    const fewer = await setup.frame((frame) => / \d+ \/ 11 /.test(frame) && frame.includes("new-"))
+    const fewer = await setup.frame((frame) => / \d+ \/ 11 /.test(frame) && frame.includes("new-3"))
     expect(barAt(fewer)).toMatchObject({ panel: before.panel, frames: before.frames })
   })
 

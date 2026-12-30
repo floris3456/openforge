@@ -424,6 +424,9 @@ export const ReviewItem = Schema.Struct({
   n: Schema.Finite,
   /** The number people and agents know it by, when it isn't `n`, by which it is written to. */
   place: Schema.Finite.pipe(optional),
+  /** Which item of its task it is, in every round and version of it; absent from a CPP that doesn't say. */
+  item: Schema.String.pipe(optional),
+  version: Schema.Finite.pipe(optional),
   kind: Schema.Literals(["picture", "text", "decision"]),
   name: Schema.String,
   /** One for the whole item, its comparison too; none on a decision, nor from a CPP that doesn't send it. */

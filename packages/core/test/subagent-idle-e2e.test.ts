@@ -1257,6 +1257,45 @@ describe("subagent idle reports end to end", () => {
   )
 
   e2e.live(
+    "a marked reply reaches the parent once when a plugin's message at the end of the run makes it go on",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* h.llm.serve(
+          script({
+            reviewer: [
+              TestLLM.text("[parent: done] first answer", "turn-1"),
+              TestLLM.text("It is set done.", "turn-2"),
+            ],
+            build: [TestLLM.text("parent ack", "parent-1"), TestLLM.text("parent ack", "parent-2")],
+          }),
+        )
+        const hooks = yield* PluginHooks.Service.pipe(Effect.provide(h.locations.get(h.location)))
+        const checked = new Set<Session.ID>()
+        yield* hooks.register("session", "experimental.idle", (event) =>
+          Effect.gen(function* () {
+            if (event.sessionID === h.parent.id || checked.has(event.sessionID)) return
+            checked.add(event.sessionID)
+            yield* h.sessions.synthetic({ sessionID: event.sessionID, text: "Is it done?" }).pipe(Effect.orDie)
+          }),
+        )
+        const launched = yield* h.call("call-launch")
+        const childID = outputSessionID(launched.metadata)
+        yield* waitForReports(h, h.parent.id, 1)
+        yield* h.sessions.wait(childID)
+        yield* h.jobs.wait({ id: childID })
+        yield* h.sessions.wait(h.parent.id)
+        const reports = yield* deliveredReports(h, h.parent.id)
+        expect(checked.has(childID)).toBe(true)
+        expect(reports.filter((report) => report.text.includes("first answer"))).toMatchObject([
+          { description: "review · done", metadata: { childID, reply: "done" } },
+        ])
+        expect((yield* h.llm.requests()).filter((request) => request.model.id === "reviewer")).toHaveLength(2)
+      }),
+    30_000,
+  )
+
+  e2e.live(
     "a follow-up of the parent's that a marked reply crossed is still owed its answer",
     () =>
       Effect.gen(function* () {

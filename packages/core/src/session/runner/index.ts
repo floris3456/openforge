@@ -63,6 +63,8 @@ export interface Interface {
     readonly promotable?: Promotable
     /** openforge: told what waits in the inbox each time the drain looks for work, before it takes any. */
     readonly entered?: (items: ReadonlyArray<Promotion>) => void
+    /** openforge: run where a turn begins with what waits in the inbox, before it is delivered: a reply came before it. */
+    readonly goesOn?: (at: Position) => Effect.Effect<void>
     /** Why the execution is being interrupted, once it is: `"user"` when someone stopped it. */
     readonly interruption?: () => "user" | "shutdown" | undefined
     /** Records that the drain is about to stop itself deliberately, e.g. because the user declined a tool call. */

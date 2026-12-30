@@ -540,7 +540,7 @@ it.effect("memory's start block among what a compaction sends as itself stays in
         metadata: { keepID: prompt.id, ...(marked ? { [SessionRecentText.UNSENT]: prompt.id } : {}) },
       })
       yield* storeMessages(id, [textUser("Earlier"), reply("Done"), prompt, block, compaction])
-      expect((yield* MemoryOffer.newestBlock(db, id))?.visible).toBe(marked)
+      expect((yield* MemoryOffer.newestBlock(db, id))?.visible === true).toBe(marked)
     }
   }),
 )

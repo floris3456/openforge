@@ -5,10 +5,11 @@ import type {
   PacerReviewItem,
   PacerReviewRound,
 } from "@opencode/client"
-import { TextAttributes, type ScrollBoxRenderable, type TextareaRenderable } from "@opentui/core"
+import { TextAttributes, type ScrollBoxRenderable, type TextareaRenderable, type TimerHandle } from "@opentui/core"
 import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
+import { useConfig } from "../config"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
@@ -16,8 +17,9 @@ import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
 import { BAR, reviewLayout, rowFrom } from "./layout"
 import {
+  cellBox,
   cellPoint,
-  dragBox,
+  cover,
   gridStep,
   inCell,
   markAt,
@@ -25,8 +27,10 @@ import {
   outline,
   pan,
   POINTS_MAX,
+  REDRAW_MS,
   wholePixels,
   zoomAt,
+  viewOf,
   zoomed,
   ZOOM_STEP,
   type Box,
@@ -43,6 +47,7 @@ import { passedOf, waitingOf as waitsFor } from "./two"
 import { keyOf, numberOf, placeOf, roundNow, sameVersion } from "./stays"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
 import { ago, Comment, Count, countWords, cut, Header, KeysLine, namedBy, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
+import { edges, reached, slid, speed } from "./slide"
 import { useReview } from "./store"
 import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
 
@@ -54,12 +59,12 @@ import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words
 // the whole review, and Enter ends it. Notes go on a picture as boxes (a drag) and outlines (clicks), by keys through
 // N's grid, and on a text's lines; each is kept at once, its words typed in a box under it. Every write goes to CPP in
 // the order made while the screen shows it at once; one that fails is put back. An answer or a move works whatever is in
-// hand: an open field's words are kept, a drawing is dropped, and Ctrl+Z brings an outline of three points or more back.
+// hand: an open field's words are kept, a drawing is dropped, and Ctrl+Z brings an outline back.
 
 type Answer = { readonly verdict: PacerReviewAnswer | null; readonly choice?: number }
 type Undo = { readonly target: Target } & (
-  | { readonly kind: "answer"; readonly on: PacerReviewItem; readonly previous: Answer; readonly outline?: Outline }
-  | { readonly kind: "outline"; readonly on: PacerReviewItem; readonly outline: Outline }
+  | { readonly kind: "answer"; readonly on: PacerReviewItem; readonly previous: Answer; readonly outline?: Begun }
+  | { readonly kind: "outline"; readonly on: PacerReviewItem; readonly outline: Begun }
   | { readonly kind: "verdict"; readonly round: number }
   | { readonly kind: "note"; readonly on?: PacerReviewItem; readonly before?: Note; readonly after?: Note }
 )
@@ -89,9 +94,21 @@ type Target = {
 
 type Outline = { readonly kind: "outline"; readonly pane: "result" | "compare"; readonly points: readonly Point[] }
 
-/** What is being drawn: a box dragged (cells), an outline (the picture's pixels), N's grid, or a text's lines. */
+/** An outline let go, and how its picture was on show. */
+type Begun = Outline & { readonly zoom: number; readonly place: { readonly x: number; readonly y: number } }
+
+/**
+ * What is being drawn: a box dragged, from what its first cell covers of the picture to the cell the pointer is in, in
+ * place of an outline of one point (`over`); an outline (the picture's pixels), N's grid, or a text's lines.
+ */
 type Draft =
-  | { readonly kind: "box"; readonly pane: "result" | "compare"; readonly from: Point; readonly to: Point }
+  | {
+      readonly kind: "box"
+      readonly pane: "result" | "compare"
+      readonly from: Box
+      readonly to: Point
+      readonly over?: Outline
+    }
   | Outline
   | { readonly kind: "grid"; readonly pane: "result" | "compare"; readonly box: Box }
   | { readonly kind: "lines"; readonly pane: Pane; readonly from: number; readonly to: number; readonly keys: boolean }
@@ -111,6 +128,7 @@ export function DialogReview(props: {
   const toast = useToast()
   const theme = useTheme().surface("dialog")
   const terminal = useImageTerminal()
+  const config = useConfig()
   const dimensions = useTerminalDimensions()
 
   const [target, setTarget] = createSignal<Target>({
@@ -170,7 +188,10 @@ export function DialogReview(props: {
   const views = new Map<string, View>()
   const scrolls = new Map<string, ScrollBoxRenderable>()
   let textarea: TextareaRenderable | undefined
-  let press: { pane: "result" | "compare"; at: Point; dragged: boolean } | undefined
+  let press: { pane: "result" | "compare"; at: Point; from: Box; dragged: boolean } | undefined
+  /** Where the pointer is while a mark is made, and from how far each edge of the pane slides the picture. */
+  let pointer: { pane: "result" | "compare"; at: Point; from: readonly number[] } | undefined
+  let sliding: TimerHandle | undefined
   const now = () => store.now()
 
   /** The part of his list this review stood in when it opened, while he sees two: he stays in it though the review leaves it. */
@@ -539,10 +560,11 @@ export function DialogReview(props: {
 
   /**
    * Leaves what is in hand, for an answer, a move or another tool: an open field with its words kept, a drawing dropped.
-   * It never makes a note of one. An outline of three points or more comes back as the entry that undoes its loss.
+   * It never makes a note of one. An outline comes back as the entry that undoes its loss.
    */
   function letGo(): Extract<Undo, { kind: "outline" }> | undefined {
-    const current = draft()
+    const drawn = draft()
+    const current = drawn?.kind === "box" ? drawn.over : drawn
     const shown = item()
     if (field()) leaveField(true)
     press = undefined
@@ -551,11 +573,11 @@ export function DialogReview(props: {
       setSelected(undefined)
       setMenu(undefined)
     })
-    if (!shown || current?.kind !== "outline" || current.points.length < 3) return
-    return { kind: "outline", target: target(), on: shown, outline: current }
+    if (!shown || current?.kind !== "outline") return
+    return { kind: "outline", target: target(), on: shown, outline: { ...current, zoom: zoom(), place: place() } }
   }
 
-  function answerItem(n: number, next: Answer, undoable: { readonly outline?: Outline } | false = {}) {
+  function answerItem(n: number, next: Answer, undoable: { readonly outline?: Begun } | false = {}) {
     setJustEnded(undefined)
     setRefusal(undefined)
     const at = visit()
@@ -956,13 +978,18 @@ export function DialogReview(props: {
       )
   }
 
-  /** A dropped outline as it was, on its item, to go on with. */
-  function drawAgain(n: number, outline: Outline) {
-    if (n === HELD) return setDraft(outline)
+  /** A dropped outline as it was, on its item, as large and where that was on show, to go on with. */
+  function drawAgain(n: number, { zoom, place, ...outline }: Begun) {
     const at = items().findIndex((one) => one.n === n)
-    if (at === -1) return
-    showItem(at)
-    setDraft(outline)
+    if (n !== HELD && at === -1) return
+    if (n !== HELD) showItem(at)
+    batch(() => {
+      setZoom(zoom)
+      setPlace(place)
+      if (panes()[outline.pane] === 0)
+        setSingle(layout().beside || outline.pane === "result" ? undefined : outline.pane)
+      setDraft(outline)
+    })
   }
 
   function step(direction: number) {
@@ -1080,7 +1107,19 @@ export function DialogReview(props: {
         setZoom(next)
       })
     }
-    if (kind === "move" || locked()) return
+    if (locked()) return
+    if (kind === "out") {
+      // It says where the pointer went: from one part of the pane to another too.
+      const [far] = toEdges({ pane, at }).toSorted((a, b) => a - b)
+      if (!press && far! < 0) pointer = undefined
+      return
+    }
+    if (kind === "move") {
+      // No button is held: a release outside the terminal, which it doesn't tell, drew nothing.
+      if (press) dropPress()
+      if (draft()?.kind === "outline") point(pane, at)
+      return
+    }
     if (kind === "right") {
       const hit = markAt(
         visible(pane).flatMap((one) => (shapeOf(one.note) ? [{ id: one.note.id, shape: shapeOf(one.note)! }] : [])),
@@ -1091,16 +1130,20 @@ export function DialogReview(props: {
     }
     if (kind === "down") {
       setMenu(undefined)
-      press = { pane, at, dragged: false }
+      press = { pane, at, from: cellBox(view, picture, cell, at), dragged: false }
+      pointer = undefined
+      point(pane, at)
       return
     }
     if (!press || press.pane !== pane) return
     if (kind === "drag") {
       if (!press.dragged && at[0] === press.at[0] && at[1] === press.at[1]) return
       press.dragged = true
+      point(pane, at)
       const current = draft()
-      if (current?.kind === "outline" || current?.kind === "grid") return
-      setDraft({ kind: "box", pane, from: press.at, to: at })
+      if (current?.kind === "grid" || outlining(pane)) return
+      if (current?.kind === "box") return setDraft({ ...current, to: at })
+      setDraft({ kind: "box", pane, from: press.from, to: at, ...(current?.kind === "outline" ? { over: current } : {}) })
       return
     }
     // A release: the end of a drag makes a box; a click a point of an outline, or picks the mark under it.
@@ -1108,28 +1151,72 @@ export function DialogReview(props: {
     press = undefined
     const current = draft()
     if (pressed.dragged && current?.kind === "box") {
-      const box = dragBox(view, picture, cell, current.from, at)
-      if (!box) return setDraft(undefined)
+      const box = cover(current.from, cellBox(view, picture, cell, at))
+      if (!box) return setDraft(current.over)
+      remember(letGo())
       return newMark(pane, box)
     }
-    if (pressed.dragged) return
-    const point = cellPoint(view, picture, cell, at)
+    if (pressed.dragged && !outlining(pane)) return
+    const spot = cellPoint(view, picture, cell, at)
     if (current?.kind === "outline" && current.pane === pane) {
       if (current.points.length >= 3 && inCell(view, cell, current.points[0]!, at)) return finishOutline()
       if (current.points.length >= POINTS_MAX) return
-      return setDraft({ ...current, points: [...current.points, point] })
+      return setDraft({ ...current, points: [...current.points, spot] })
     }
     if (current) return remember(letGo())
     const hit = markAt(
       visible(pane).flatMap((one) => (shapeOf(one.note) ? [{ id: one.note.id, shape: shapeOf(one.note)! }] : [])),
-      point,
+      spot,
     )
     if (hit) return openNote(hit.id)
     batch(() => {
       setSelected(undefined)
-      setDraft({ kind: "outline", pane, points: [point] })
+      setDraft({ kind: "outline", pane, points: [spot] })
     })
   }
+
+  /** Whether an outline of two points or more is drawn in the pane: from then on a press is only ever its next one. */
+  const outlining = (pane: Pane) => {
+    const current = draft()
+    return current?.kind === "outline" && current.pane === pane && current.points.length > 1
+  }
+
+  /** The press goes, and the box it drew with it. */
+  function dropPress() {
+    const current = draft()
+    press = undefined
+    if (current?.kind === "box") setDraft(current.over)
+  }
+
+  /** The pointer's cell while a mark is made: near the pane's edge the picture slides along for as long as it is there. */
+  function point(pane: "result" | "compare", at: Point) {
+    const now = { pane, at, from: [] }
+    pointer = { ...now, from: reached(toEdges(now), pointer?.pane === pane ? pointer.from : []) }
+    if (sliding === undefined) sliding = store.clock.setTimeout(slide, REDRAW_MS)
+  }
+  const toEdges = ({ pane, at }: { readonly pane: "result" | "compare"; readonly at: Point }) => {
+    const cell = terminal.cell()
+    const room = roomOf(pane)
+    return edges((at[0] + 0.5) * cell.width, (at[1] + 0.5) * cell.height, room.width, room.height)
+  }
+  function slide() {
+    sliding = undefined
+    const current = draft()
+    if (!pointer || (current?.kind !== "outline" && current?.kind !== "box") || current.pane !== pointer.pane) return
+    const [x, y] = speed(toEdges(pointer), pointer.from)
+    if (zoom() === 1 || (x === 0 && y === 0)) return
+    const view = viewNow(pointer.pane)
+    const room = roomOf(pointer.pane)
+    setPlace((value) => ({
+      x: slid(value.x, (x * REDRAW_MS) / 1000, view.width, room.width),
+      y: slid(value.y, (y * REDRAW_MS) / 1000, view.height, room.height),
+    }))
+    sliding = store.clock.setTimeout(slide, REDRAW_MS)
+  }
+  onCleanup(() => sliding !== undefined && store.clock.clearTimeout(sliding))
+  /** How the pane shows its picture now. */
+  const viewNow = (pane: "result" | "compare") =>
+    viewOf(pictureOf(pane), roomOf(pane), zoom(), place(), clear() * terminal.cell().height)
 
   function finishOutline() {
     const current = draft()
@@ -1277,13 +1364,19 @@ export function DialogReview(props: {
     setZoom((value) => zoomed(value * factor))
   }
 
+  /** Whether the arrows move the picture: a zoomed one, unless they are to go on there too (`review.arrows_go_on`). */
+  const goesOn = () => config.data.review?.arrows_go_on === true
+  const moves = () => zoom() > 1 && !goesOn()
+
+  function movePicture(dx: number, dy: number) {
+    const pane = picturePane()
+    const view = views.get(pane)
+    if (zoom() > 1 && item()?.kind === "picture" && view)
+      setPlace((value) => pan(value, view, roomOf(pane), [dx, dy]))
+  }
+
   function arrow(dx: number, dy: number) {
-    if (zoom() > 1 && item()?.kind === "picture") {
-      const pane = picturePane()
-      const view = views.get(pane)
-      if (view) setPlace((value) => pan(value, view, roomOf(pane), [dx, dy]))
-      return
-    }
+    if (moves() && item()?.kind === "picture") return movePicture(dx, dy)
     if (dx !== 0) return move(dx)
     step(dy)
   }
@@ -1307,11 +1400,27 @@ export function DialogReview(props: {
   function togglePane() {
     const shown = item()
     if (!shown?.compare && shown?.kind !== "picture") return
-    remember(letGo())
-    if (!shown.compare) return setSingle((value) => (value === undefined ? "result" : undefined))
+    const now = single()
     // One pane at a time already: F switches between the result and its comparison.
-    if (!layout().beside) return setSingle((value) => (value === "compare" ? undefined : "compare"))
-    setSingle((value) => (value === undefined ? "result" : value === "result" ? "compare" : undefined))
+    const next = !shown.compare
+      ? now === undefined
+        ? "result"
+        : undefined
+      : !layout().beside
+        ? now === "compare"
+          ? undefined
+          : "compare"
+        : now === undefined
+          ? "result"
+          : now === "result"
+            ? "compare"
+            : undefined
+    // An outline goes on where its pane still shows.
+    const current = draft()
+    const other = current?.kind === "outline" && next !== undefined && next !== current.pane
+    if (current?.kind !== "outline" || other || (next === undefined && !layout().beside && current.pane === "compare"))
+      remember(letGo())
+    setSingle(next)
   }
 
   /** Opens the words longer than their few lines, or closes them again. */
@@ -1386,6 +1495,14 @@ export function DialogReview(props: {
       command("right", "Next item", () => arrow(1, 0)),
       command("up", "Review before", () => arrow(0, -1)),
       command("down", "Next review", () => arrow(0, 1)),
+      ...(goesOn()
+        ? [
+            command("shift+left", "Picture left", () => movePicture(-1, 0)),
+            command("shift+right", "Picture right", () => movePicture(1, 0)),
+            command("shift+up", "Picture up", () => movePicture(0, -1)),
+            command("shift+down", "Picture down", () => movePicture(0, 1)),
+          ]
+        : []),
       command("p", "Pass", () => answer("pass")),
       command("d", "Deny", () => answer("deny")),
       command("x", "Dismiss", () => answer("dismiss")),
@@ -1427,7 +1544,10 @@ export function DialogReview(props: {
     commands: [
       command("return", "Place the note", placeDraft),
       command("ctrl+z", "Take back a point", pointBack),
-      command("escape", "Drop it", () => setDraft(undefined)),
+      command("escape", "Drop it", () => {
+        press = undefined
+        setDraft(undefined)
+      }),
       // The notes are hidden meanwhile.
       command("tab", "Notes", () => {}),
       command("shift+tab", "Notes back", () => {}),
@@ -1641,13 +1761,16 @@ export function DialogReview(props: {
 
   /** ↑ and ↓, where there is somewhere to go. */
   const reviewKeys = (): Key[] =>
-    zoom() > 1 || !alone() || (target().parts?.length ?? 0) > 1
-      ? [{ keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) }]
+    moves() || !alone() || (target().parts?.length ?? 0) > 1
+      ? [{ keys: ["↑ ↓"], words: moves() ? "move" : "reviews", run: () => step(1) }]
       : []
 
   /** ← and →, where there are items. */
   const itemKeys = (): Key[] =>
-    items().length > 0 ? [{ keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) }] : []
+    items().length > 0 ? [{ keys: ["← →"], words: moves() ? "move" : "items", run: () => move(1) }] : []
+
+  /** Shift with the arrows on a zoomed picture, where they go on by themselves. */
+  const pictureKeys = (): Key[] => (zoom() > 1 && goesOn() ? [{ keys: ["Shift ←→↑↓"], words: "move" }] : [])
 
   // The line of keys: what each key does now, those of the drawing while one is drawn.
   const keys = (): Key[] => {
@@ -1717,6 +1840,7 @@ export function DialogReview(props: {
       return [
         ...itemKeys(),
         ...reviewKeys(),
+        ...pictureKeys(),
         ...whole,
         ...(moved() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
         ...(picture
@@ -1732,6 +1856,7 @@ export function DialogReview(props: {
       ...(!held() && endable() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
       ...itemKeys(),
       ...reviewKeys(),
+      ...pictureKeys(),
       ...whole,
       ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0
         ? [{ keys: [(shown.options ?? []).map((_, at) => String(at + 1)).join(" ")], words: "option" }]
@@ -1828,9 +1953,7 @@ export function DialogReview(props: {
         points: current.points,
         closing: current.points.length >= 3,
       }
-    const view = views.get(pane)
-    if (!view) return
-    const shape = dragBox(view, pictureOf(pane), terminal.cell(), current.from, current.to)
+    const shape = cover(current.from, cellBox(viewNow(pane), pictureOf(pane), terminal.cell(), current.to))
     return shape ? { shape } : undefined
   }
 

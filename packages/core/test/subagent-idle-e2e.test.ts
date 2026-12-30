@@ -1190,6 +1190,236 @@ describe("subagent idle reports end to end", () => {
     30_000,
   )
 
+  // openforge (workspace task bckrrvjt4aeh): only the run's last reply was reported, so a message that waited for the child
+  // took a marked reply's place, and its parent heard of it with the child's next report, or never.
+  e2e.live(
+    "a marked reply reaches the parent once when a message waits and the run goes on, and so does the next one",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        const turns = yield* Effect.forEach(
+          [
+            "[parent: done] first answer",
+            "Noted, it changes nothing.",
+            "[parent: decision] second answer",
+            "Nothing more.",
+          ],
+          (text) =>
+            Effect.all({ text: Effect.succeed(text), started: Deferred.make<void>(), release: Deferred.make<void>() }),
+        )
+        const asked = { count: 0 }
+        yield* h.llm.serve((request) => {
+          const turn = request.model.id === "reviewer" ? turns[asked.count++] : undefined
+          if (!turn) return TestLLM.text("parent ack", `parent-${crypto.randomUUID()}`)
+          return Stream.unwrap(
+            Deferred.succeed(turn.started, undefined).pipe(
+              Effect.andThen(Deferred.await(turn.release)),
+              Effect.as(Stream.fromIterable(TestLLM.text(turn.text, `turn-${asked.count}`))),
+            ),
+          )
+        })
+        const launched = yield* h.call("call-launch")
+        const childID = outputSessionID(launched.metadata)
+        // Each message comes while the child writes, so its run goes on after the reply.
+        const goOn = Effect.fnUntraced(function* (turn: (typeof turns)[number]) {
+          yield* Deferred.await(turn.started)
+          yield* h.sessions.synthetic({ sessionID: childID, text: "A command ended." })
+          yield* Deferred.succeed(turn.release, undefined)
+        })
+        yield* goOn(turns[0]!)
+        yield* Deferred.await(turns[1]!.started)
+        // The first reply is there before the child has answered the message.
+        yield* waitForReports(h, h.parent.id, 1)
+        expect(yield* deliveredReports(h, h.parent.id)).toMatchObject([
+          { description: "review · done", metadata: { childID, state: "completed", reply: "done" } },
+        ])
+        yield* goOn(turns[1]!)
+        yield* goOn(turns[2]!)
+        yield* Deferred.succeed(turns[3]!.release, undefined)
+        yield* waitForReports(h, h.parent.id, 2)
+        yield* h.sessions.wait(childID)
+        yield* h.jobs.wait({ id: childID })
+        yield* h.sessions.wait(h.parent.id)
+
+        const reports = yield* deliveredReports(h, h.parent.id)
+        expect(reports.map((report) => report.description)).toEqual(["review · done", "review · decision"])
+        expect(reports[0]!.text).toContain("first answer")
+        expect(reports[1]!.text).toContain("second answer")
+        // The parent has its word: the end without a header is a silent note, which wakes nobody.
+        expect(yield* h.sessions.inbox(h.parent.id)).toMatchObject([
+          { payload: { description: "review · idle", metadata: { silent: true } } },
+        ])
+        expect(asked.count).toBe(4)
+        expect((yield* h.llm.requests()).filter((request) => request.model.id === "build")).toHaveLength(2)
+        expect(yield* h.jobs.pendingBackground).toEqual([])
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a marked reply reaches the parent once when a plugin's message at the end of the run makes it go on",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* h.llm.serve(
+          script({
+            reviewer: [
+              TestLLM.text("[parent: done] first answer", "turn-1"),
+              TestLLM.text("It is set done.", "turn-2"),
+            ],
+            build: [TestLLM.text("parent ack", "parent-1"), TestLLM.text("parent ack", "parent-2")],
+          }),
+        )
+        const hooks = yield* PluginHooks.Service.pipe(Effect.provide(h.locations.get(h.location)))
+        const checked = new Set<Session.ID>()
+        yield* hooks.register("session", "experimental.idle", (event) =>
+          Effect.gen(function* () {
+            if (event.sessionID === h.parent.id || checked.has(event.sessionID)) return
+            checked.add(event.sessionID)
+            yield* h.sessions.synthetic({ sessionID: event.sessionID, text: "Is it done?" }).pipe(Effect.orDie)
+          }),
+        )
+        const launched = yield* h.call("call-launch")
+        const childID = outputSessionID(launched.metadata)
+        yield* waitForReports(h, h.parent.id, 1)
+        yield* h.sessions.wait(childID)
+        yield* h.jobs.wait({ id: childID })
+        yield* h.sessions.wait(h.parent.id)
+        const reports = yield* deliveredReports(h, h.parent.id)
+        expect(checked.has(childID)).toBe(true)
+        expect(reports.filter((report) => report.text.includes("first answer"))).toMatchObject([
+          { description: "review · done", metadata: { childID, reply: "done" } },
+        ])
+        expect((yield* h.llm.requests()).filter((request) => request.model.id === "reviewer")).toHaveLength(2)
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a follow-up of the parent's that a marked reply crossed is still owed its answer",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* h.llm.serve(
+          script({
+            reviewer: [
+              TestLLM.text("[parent: done] first answer", "turn-1"),
+              TestLLM.text("The follow-up's answer", "turn-2"),
+            ],
+            build: [TestLLM.text("parent ack", "parent-1"), TestLLM.text("parent ack", "parent-2")],
+          }),
+        )
+        const gate = yield* h.llm.gate()
+        const launched = yield* h.call("call-launch")
+        const childID = outputSessionID(launched.metadata)
+        yield* gate.started
+        yield* h.call("call-follow-up", { sessionID: childID })
+        yield* gate.release
+        yield* waitForReports(h, h.parent.id, 2)
+        const reports = yield* deliveredReports(h, h.parent.id)
+        expect(reports.map((report) => report.description)).toEqual(["review · done", expect.any(String)])
+        expect(reports[0]!.text).toContain("first answer")
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a call that waits for the child gets a marked reply the run went on past as a message, and its last answer",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness()
+        yield* h.llm.serve(
+          script({
+            reviewer: [
+              TestLLM.text("[parent: question] first answer", "turn-1"),
+              TestLLM.text("last answer", "turn-2"),
+            ],
+            build: [TestLLM.text("parent ack", "parent-1"), TestLLM.text("parent ack", "parent-2")],
+          }),
+        )
+        const gate = yield* h.llm.gate()
+        const call = yield* h.call("call-wait", { background: false }).pipe(Effect.forkScoped)
+        yield* gate.started
+        const [child] = (yield* h.sessions.list({ parentID: h.parent.id })).data
+        yield* h.sessions.synthetic({ sessionID: child!.id, text: "A command ended." })
+        yield* gate.release
+        const answer = yield* Fiber.join(call)
+        yield* h.sessions.wait(child!.id)
+        yield* h.sessions.wait(h.parent.id)
+        const reports = yield* deliveredReports(h, h.parent.id)
+        expect(reports[0]).toMatchObject({ description: "review · question" })
+        expect(reports[0]!.text).toContain("first answer")
+        // The last answer is the call's, or a message where the first one moved the call to the background.
+        const all = [JSON.stringify(answer.content), ...reports.map((report) => report.text)].join("\n")
+        expect(all.split("first answer")).toHaveLength(2)
+        expect(all.split("last answer")).toHaveLength(2)
+      }),
+    30_000,
+  )
+
+  e2e.live(
+    "a marked reply recorded before a crash is sent by the next start, once, though its run goes on",
+    () =>
+      Effect.gen(function* () {
+        const crashed = yield* Deferred.make<void>()
+        const base = yield* setup()
+        const input = { database: path.join(base.dir.path, "ahead.sqlite"), global: base.global, llm: base.llmContext }
+        const firstScope = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(firstScope, Exit.void))
+        const first = yield* boot(firstScope, { ...input, inbox: crashInbox(crashed) })
+        yield* prepareLocation(first, base.location)
+        const registry = yield* Tool.Service.pipe(Effect.provide(first.locations.get(base.location)))
+        const parent = yield* first.sessions.create({
+          location: base.location,
+          model: Model.Ref.make({ id: Model.ID.make("parent"), providerID: Provider.ID.make("test") }),
+        })
+        yield* base.llm.serve(
+          script({
+            reviewer: [
+              TestLLM.text("[parent: done] crash-safe answer", "turn-1"),
+              TestLLM.text("cut off", "turn-2"),
+              TestLLM.text("Nothing more.", "turn-3"),
+            ],
+            build: [TestLLM.text("parent ack", "parent-1"), TestLLM.text("parent ack", "parent-2")],
+          }),
+        )
+        const gate = yield* base.llm.gate()
+        const launched = yield* executeTool(registry, {
+          sessionID: parent.id,
+          ...toolIdentity,
+          call: {
+            type: "tool-call",
+            id: "call-launch",
+            name: SubagentTool.name,
+            input: { background: true, agent: "reviewer", description: "review", prompt: "review this" },
+          },
+        })
+        const childID = outputSessionID(launched.metadata)
+        yield* gate.started
+        yield* first.sessions.prompt({ sessionID: childID, text: "And the doors?" })
+        const second = yield* base.llm.gate()
+        yield* gate.release
+        yield* Deferred.await(crashed)
+        yield* second.started
+        expect(yield* deliveredReports(first, parent.id)).toEqual([])
+        yield* Scope.close(firstScope, Exit.void)
+        yield* second.release
+
+        const next = yield* boot(yield* Effect.scope, input)
+        yield* prepareLocation(next, base.location)
+        yield* next.restart.resumeSuspendedSessions
+        yield* waitForReports(next, parent.id, 1)
+        yield* next.sessions.wait(childID)
+        yield* next.sessions.wait(parent.id)
+        yield* next.restart.resumeSuspendedSessions
+        yield* next.sessions.wait(parent.id)
+        const reports = yield* deliveredReports(next, parent.id)
+        expect(reports.filter((report) => report.text.includes("crash-safe answer"))).toHaveLength(1)
+        expect(yield* next.jobs.pendingBackground).toEqual([])
+      }),
+    30_000,
+  )
+
   e2e.live(
     "deleting a parent mid-run settles cleanly without leftover job rows",
     () => {

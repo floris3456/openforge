@@ -861,7 +861,7 @@ describe("whatever is in hand, an answer and a move do what they say", () => {
         await until(() => writes(fake).length > 0, 5_000)
         expect(answers(fake)).toEqual([[1, verdict]])
         expect(noteWrites(fake)).toEqual([])
-        expect(frame.includes(DROPPED)).toBe(points === 3)
+        expect(frame.includes(DROPPED)).toBe(true)
       })
 
   test("so do the header's buttons, the arrows and the small pictures", async () => {
@@ -891,7 +891,7 @@ describe("whatever is in hand, an answer and a move do what they say", () => {
     setup.app.mockInput.pressArrow("left")
     const frame = await setup.frame((frame) => frame.includes("Click  outline"))
     expect(frame).toContain("Result · after.png")
-    expect(frame).not.toContain(DROPPED)
+    expect(frame).toContain(DROPPED)
   })
 
   test("Ctrl+Z brings a dropped outline back on its item with the answer taken back, and Enter keeps it then", async () => {

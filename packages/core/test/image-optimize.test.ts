@@ -317,7 +317,7 @@ describe("conversion on arrival", () => {
 describe("zoom", () => {
   test("a region's pixels are the original's, cut where the shown pixels map to", async () => {
     const source = await gradient(4000, 3000)
-    const cut = await ImageFit.crop(source, { x: 100, y: 200, width: 300, height: 150 }, opus)
+    const cut = await Effect.runPromise(ImageFit.crop(source, { x: 100, y: 200, width: 300, height: 150 }, opus))
     if (typeof cut === "string") throw new Error(cut)
     // Shown at 2212×1659: one shown pixel is 4000/2212 original pixels across and 3000/1659 down.
     expect(cut.original).toEqual({
@@ -345,13 +345,13 @@ describe("zoom", () => {
 
   test("a region outside the image as shown is refused with its size", async () => {
     const source = await gradient(4000, 3000)
-    expect(await ImageFit.crop(source, { x: 2000, y: 0, width: 300, height: 10 }, opus)).toBe(
+    expect(await Effect.runPromise(ImageFit.crop(source, { x: 2000, y: 0, width: 300, height: 10 }, opus))).toBe(
       "The zoom must lie within the image as shown, 2212×1659 pixels.",
     )
   })
   test("deepseek-v4.1-flash: a region is in pixels of the image as fitted to it, cut from the original", async () => {
     const source = await gradient(4000, 3000)
-    const cut = await ImageFit.crop(source, { x: 100, y: 200, width: 300, height: 150 }, deepseek)
+    const cut = await Effect.runPromise(ImageFit.crop(source, { x: 100, y: 200, width: 300, height: 150 }, deepseek))
     if (typeof cut === "string") throw new Error(cut)
     // Shown at 1512×1134: one shown pixel is 4000/1512 original pixels across and 3000/1134 down.
     expect(cut.shown).toEqual({ width: 1512, height: 1134 })
@@ -363,7 +363,7 @@ describe("zoom", () => {
     })
     // That region, 795×397 of the original, is within what DeepSeek reads: shown at full resolution.
     expect(ImageFit.shownAs(cut.original.width, cut.original.height, deepseek)).toBe("shown at full resolution")
-    expect(await ImageFit.crop(source, { x: 1300, y: 0, width: 300, height: 10 }, deepseek)).toBe(
+    expect(await Effect.runPromise(ImageFit.crop(source, { x: 1300, y: 0, width: 300, height: 10 }, deepseek))).toBe(
       "The zoom must lie within the image as shown, 1512×1134 pixels.",
     )
   })

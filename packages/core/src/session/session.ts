@@ -28,6 +28,7 @@ import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
 import { SessionPrompt } from "./prompt.js"
+import { PromptTimes } from "./prompt-times.js"
 import { SessionQuestions } from "./questions.js"
 import { CodeModeRepl } from "../codemode/repl.js"
 import { SessionRevert } from "./revert.js"
@@ -187,6 +188,21 @@ export const make = Effect.fn("Session.make")(function* () {
         Effect.gen(function* () {
           const messageID = input.id ?? SessionMessage.ID.create()
           const poked = { already: false }
+          // openforge (task rtnfxfdc42c5): how long a person's message waits is measured from here to the answer.
+          const measured =
+            input.sender === "person" &&
+            PromptTimes.came(
+              sessionID,
+              messageID,
+              !(yield* execution.isActive(sessionID))
+                ? "at rest"
+                : input.delivery === "queue"
+                  ? "at work, queued"
+                  : "at work",
+            )
+          const unmeasured = () => {
+            if (measured) PromptTimes.forget(messageID)
+          }
           // openforge (task hwhy5dzpn3xr): the chat's row and whether the message is there are asked for several times.
           const admitted = yield* Effect.gen(function* () {
             const session = yield* get(sessionID)
@@ -197,16 +213,22 @@ export const make = Effect.fn("Session.make")(function* () {
               type: "user",
               delivery: input.delivery ?? "steer",
             })
-            if (existing) return existing
+            PromptTimes.part(messageID, "looking the chat up")
+            if (existing) {
+              unmeasured()
+              return existing
+            }
             // Preparation, the staged revert commit and admission share one acquisition of the session's location
             // services, so projections see its config whoever called prompt.
             return yield* Effect.gen(function* () {
               const item = yield* restore(SessionPrompt.prepare({ session, messageID, input }))
+              PromptTimes.part(messageID, "preparing it")
               // Commit a staged revert only after preparation succeeds, before admitting new work.
               if (session.revert) yield* SessionRevert.commit(bus, session)
               // openforge (task e6satmz6yr7f): at rest, the prompt is stored in one commit with its turn's start and its
               // delivery. A subagent's turn starts bound to its job, which is read as that start is stored.
               const rests = input.resume !== false && !session.parentID && !(yield* execution.isActive(sessionID))
+              PromptTimes.handed(messageID)
               const admitted = yield* admission.admit({
                 id: messageID,
                 sessionID: session.id,
@@ -232,6 +254,7 @@ export const make = Effect.fn("Session.make")(function* () {
           }).pipe(
             Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
             (work) => StepReads.request("session.prompt", [sessionID, messageID], work),
+            Effect.onError(() => Effect.sync(unmeasured)),
           )
           if (input.resume !== false && !poked.already) yield* execution.poke(sessionID)
           // Checkpoint an accepted handoff before observing cancellation. Prompt preparation above stays interruptible.

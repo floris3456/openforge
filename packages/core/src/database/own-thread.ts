@@ -6,8 +6,14 @@ import type { SqlError } from "effect/sql/SqlError"
 // openforge (spec database-off-main-thread): what a store's SQL client offers when its statements can run on a thread of
 // their own (StoreSwitch). A module of its own, as light as it is: a store of another runtime offers nothing.
 
-/** Whether a store file opened on the main thread uses a thread of its own where `database.own_thread` says nothing. */
-export const usual = { on: false }
+/** Whether a service's store works on a thread of its own where `database.own_thread` says nothing. */
+export const usual = { on: true }
+
+/**
+ * Whether a store file opened on the main thread has a thread of its own from its opening on. A service sets it from its
+ * config files before it opens the store, so that no statement of its start holds the main thread.
+ */
+export const start = { on: false }
 
 export interface Switch {
   readonly on: () => boolean

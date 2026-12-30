@@ -40,6 +40,30 @@ test("a chat's unit goes once it came twice alike, for that chat alone, and stop
   expect(at("ses_a")).toEqual([])
 })
 
+test("a read from a number on goes only for the chat that asked for it, and one with a limit or an exact number for any", () => {
+  const plan = ReadAhead.make()
+  const since = (id: string, seq: number): ReadAhead.Read => [
+    "select … where s = ? and seq >= ? limit ?",
+    [id, seq, 1],
+    1,
+  ]
+  const within = (id: string, seq: number): ReadAhead.Read => ["select … where s = ? and seq > max(a, ?)", [id, seq], 1]
+  const newest = (id: string): ReadAhead.Read => [
+    "select … where s = ? and removed = ? order by seq limit ?",
+    [id, 0, 20],
+    1,
+  ]
+  // Two new chats ask from the same number on: it's no other chat's place all the same.
+  for (const id of ["ses_a", "ses_b", "ses_a"])
+    ReadAhead.learn(plan, "started", [id], [since(id, 7), within(id, 7), newest(id)])
+  const at = (id: string) => ReadAhead.at(plan, "started", [id])
+  expect(at("ses_c")).toEqual([newest("ses_c")])
+  expect(at("ses_b")).toEqual([newest("ses_b")])
+  expect(at("ses_a")).toEqual([newest("ses_a"), since("ses_a", 7), within("ses_a", 7)])
+  ReadAhead.learn(plan, "started", ["ses_a"], [since("ses_a", 9), newest("ses_a")])
+  expect(at("ses_a")).toEqual([newest("ses_a")])
+})
+
 test("a read that comes after its place was learned counts as asked for", () => {
   const plan = ReadAhead.make()
   for (const id of ["ses_a", "ses_b", "ses_a", "ses_b", "ses_a"]) {

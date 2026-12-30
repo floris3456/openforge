@@ -6,10 +6,12 @@ import { Deferred, Effect, Exit, Fiber } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { OwnThread } from "@opencode/core/database/own-thread"
 import { StepReads } from "@opencode/core/database/step-reads"
+import { StoreApart } from "@opencode/core/database/store-apart"
 import { StoreSwitch } from "@opencode/core/database/store-switch"
 import { StoreThread } from "@opencode/core/database/store-thread"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
+import { waitUntil } from "./lib/eventually"
 
 // A store in use moves its statements to a thread of its own and back (OwnThread.use): nothing is lost, nothing runs
 // twice or out of order, and a transaction ends where it began.
@@ -115,6 +117,32 @@ live("a long statement on its way ends, and those behind it follow it, while the
   }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
 )
 
+live("a long read that no message waits for keeps no statement waiting, and sees what was written before it", () =>
+  Effect.gen(function* () {
+    const { client, own } = yield* store
+    yield* own.use(true)
+    yield* waitUntil(Effect.sync(() => client.reader !== undefined))
+    const order: string[] = []
+    yield* client`INSERT INTO probe (writer, seq) VALUES ('before', 1)`.pipe(
+      Effect.forkChild({ startImmediately: true }),
+    )
+    const long = yield* StoreApart.reading(
+      Effect.flatMap(client`SELECT writer FROM probe`, (rows) => Effect.as(client.unsafe(LONG), rows)),
+    ).pipe(
+      Effect.tap(() => Effect.sync(() => order.push("long"))),
+      Effect.forkChild({ startImmediately: true }),
+    )
+    yield* Effect.sleep("50 millis")
+    yield* client`INSERT INTO probe (writer, seq) VALUES ('meanwhile', 1)`
+    order.push("meanwhile")
+    expect(yield* Fiber.join(long)).toEqual([{ writer: "before" }])
+    expect(order).toEqual(["meanwhile", "long"])
+    // Without a thread of its own the store runs it as any other.
+    yield* own.use(false)
+    expect(yield* StoreApart.reading(client`SELECT count(*) AS n FROM probe`)).toEqual([{ n: 2 }])
+  }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
+)
+
 for (const on of [true, false])
   live(`a transaction under way ends where it began when the store moves ${on ? "to its own thread" : "back"}`, () =>
     Effect.gen(function* () {
@@ -182,6 +210,30 @@ live("a connection takes over the settings of the one before", () =>
       yield* own.use(on)
       expect(yield* settings).toEqual([1, -64000, 1, 1234])
     }
+  }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
+)
+
+live("a store that should open on its own thread opens on this one when that thread can't start", () =>
+  Effect.gen(function* () {
+    const before = StoreThread.entry.url
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        StoreThread.entry.url = pathToFileURL("/nowhere/store-worker.js")
+        OwnThread.start.on = true
+      }),
+      () =>
+        Effect.sync(() => {
+          StoreThread.entry.url = before
+          OwnThread.start.on = false
+        }),
+    )
+    const { client, own } = yield* store
+    expect(own.on()).toBe(false)
+    yield* client`INSERT INTO probe (writer, seq) VALUES ('one', 1)`
+    expect(yield* client`SELECT seq FROM probe`).toEqual([{ seq: 1 }])
+    StoreThread.entry.url = before
+    yield* own.use(true)
+    expect(yield* client`SELECT seq FROM probe`).toEqual([{ seq: 1 }])
   }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
 )
 

@@ -61,7 +61,8 @@ export type Failure = {
 
 /**
  * A statement's answer: its rows or its failure, and whether the connection is in a transaction after it. An event's
- * also names what it wrote; `ahead` are the rows of each read that went with it, null for one that failed.
+ * also names what it wrote; `ahead` are the rows of each read that went with it, null for one that failed. `ran`: how long
+ * the thread was at it, unless that was too short to tell of (`StatementWaits.COUNTED_MS`).
  */
 export type Answer =
   | readonly [
@@ -70,8 +71,12 @@ export type Answer =
       failure?: undefined,
       written?: ReadonlyArray<Written>,
       ahead?: ReadonlyArray<ReadonlyArray<unknown> | null>,
+      ran?: Ran,
     ]
-  | readonly [rows: null, inTransaction: boolean, failure: Failure]
+  | readonly [rows: null, inTransaction: boolean, failure: Failure, written?: undefined, ahead?: undefined, ran?: Ran]
+
+/** How many milliseconds, and the longest statement of it when that one was slow. */
+export type Ran = readonly [took: number, sql?: string]
 
 export type Reply =
   | { readonly _tag: "Ready" }

@@ -12,6 +12,7 @@ import { isReadonlyArrayNonEmpty } from "effect/Array"
 import { Bus } from "../../bus.js"
 import { SessionEvent } from "../event.js"
 import { SessionMessage } from "../message.js"
+import { PromptTimes } from "../prompt-times.js"
 import { SessionSchema } from "../schema.js"
 import { SessionError } from "@opencode/schema/session-error"
 import { Money } from "@opencode/schema/money"
@@ -284,6 +285,7 @@ export const createStreamEventPublisher = (
   const firstToken = Effect.fnUntraced(function* () {
     if (firstTokenPublished) return
     firstTokenPublished = true
+    PromptTimes.words(input.sessionID, input.reached?.())
     // What begins the output follows at once, in the same event of the provider's.
     yield* hold(SessionEvent.Step.FirstToken, {
       sessionID: input.sessionID,

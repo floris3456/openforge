@@ -44,7 +44,7 @@ const killing = (bus: Bus.Interface): Bus.Interface => ({
       : bus.publish(definition, data, options),
 })
 
-if (import.meta.main) OwnThread.usual.on = process.env.TEST_OWN_THREAD === "1"
+if (import.meta.main) OwnThread.start.on = OwnThread.usual.on = process.env.TEST_OWN_THREAD === "1"
 if (import.meta.main)
   await Effect.runPromise(
     Effect.gen(function* () {

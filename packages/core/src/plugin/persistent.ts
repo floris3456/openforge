@@ -2,10 +2,12 @@ import { Message } from "@opencode/ai/effect"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionRequest } from "@opencode/plugin/effect/session"
 import { Clock, Effect, Option, Schema, Stream } from "effect"
+import { Database } from "../database/database.js"
 import { Model } from "../model.js"
 import { Provider } from "../provider.js"
 import { ProviderPackages } from "../provider-packages.js"
 import { Session } from "../session.js"
+import { SessionMark } from "../session/mark.js"
 import { SessionMessage } from "../session/message.js"
 import { Variant } from "../variant.js"
 
@@ -18,7 +20,7 @@ Before finishing, consider what you would do if the user said "keep going". If a
 
 // HACK: Persistent mode's deadline and clock are recorded as hidden synthetic messages, then rewritten to developer
 // messages on the way out. A proper mechanism replaces this later this week; do not copy it.
-const PERSISTENT_REMINDER = "openai.persistent-reminder"
+const PERSISTENT_REMINDER = SessionMark.PERSISTENT
 // OpenAI's turn budget for gpt-6.3-astra, minus its pointer to a clock tool opencode doesn't have.
 const PERSISTENT_BUDGET = `# Instructions
 
@@ -91,23 +93,20 @@ export const PersistentPlugin = define({
     // HACK: core's own session service, until plugins can read history (planned with this hack's replacement). Every
     // reminder carries the state after it, so the newest one survives compaction, restarts and reloads.
     const sessions = yield* Session.Service
+    const database = yield* Database.Service
     const reminderOf = (message: SessionMessage.Info) =>
       message.type === "synthetic" ? decodeReminder(message.metadata?.[PERSISTENT_REMINDER]) : Option.none()
-    const lastReminder = Effect.fn("Persistent.last")(function* (sessionID: Session.ID, pages: number) {
-      let cursor: SessionMessage.ID | undefined
-      for (let page = 0; page < pages; page++) {
-        const messages = yield* sessions.messages({
-          sessionID,
-          type: "synthetic",
-          order: "desc",
-          limit: 20,
-          cursor: cursor === undefined ? undefined : { id: cursor, direction: "next" },
-        })
-        const found = Option.firstSomeOf(messages.map(reminderOf))
-        if (Option.isSome(found) || messages.length < 20) return Option.getOrUndefined(found)
-        cursor = messages.at(-1)?.id
-      }
-      return undefined
+    // Among the newest synthetic messages: a persistent step leaves one.
+    const lately = Effect.fn("Persistent.lately")(function* (sessionID: Session.ID) {
+      const messages = yield* sessions.messages({ sessionID, type: "synthetic", order: "desc", limit: 20 })
+      return Option.getOrUndefined(Option.firstSomeOf(messages.map(reminderOf)))
+    })
+    // openforge: found by its mark, so a chat that never had one isn't read whole to see that.
+    const lastReminder = Effect.fn("Persistent.last")(function* (sessionID: Session.ID) {
+      const [marked] = yield* SessionMark.find(database.db, sessionID, [SessionMark.PERSISTENT], { limit: 1 })
+      if (marked === undefined) return yield* lately(sessionID)
+      const message = yield* sessions.message({ sessionID, messageID: marked.id })
+      return message && Option.getOrUndefined(reminderOf(message))
     })
     yield* ctx.session.hook("experimental.step", (event) =>
       Effect.gen(function* () {
@@ -120,7 +119,7 @@ export const PersistentPlugin = define({
           !(yield* ctx.session.get({ sessionID: event.sessionID })).parentID
         if (!active) {
           // Persistent steps each leave a reminder, so a live budget is among the newest synthetic messages.
-          const last = yield* lastReminder(event.sessionID, 1)
+          const last = yield* lately(event.sessionID)
           if (last?.budget)
             remind(["The previous reasoning budget and deadline no longer apply."], { clock: last.clock })
           else if (!entries.some((entry) => entry.key === PERSISTENT_KEY)) without.add(event.sessionID)
@@ -129,7 +128,7 @@ export const PersistentPlugin = define({
         // The newest reminder in the window since the last compaction is the session's newest one.
         const window = yield* sessions.context(event.sessionID)
         const shown = Option.getOrUndefined(Option.firstSomeOf(window.toReversed().map(reminderOf)))
-        const last = shown ?? (yield* lastReminder(event.sessionID, Number.POSITIVE_INFINITY))
+        const last = shown ?? (yield* lastReminder(event.sessionID))
         const now = yield* Clock.currentTimeMillis
         // Nothing happened since the last reminders, as when a control or a move takes over the boundary: no new turn.
         const idle = window.length > 0 && Option.isSome(reminderOf(window[window.length - 1]))

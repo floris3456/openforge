@@ -91,6 +91,7 @@ import m88 from "./migration/20261220222646_prompt_start_images_cut.js"
 import m89 from "./migration/20261222151804_prompt_start_marks.js"
 import m90 from "./migration/20261224060000_owed_notes_ring.js"
 import m91 from "./migration/20261224073547_session_indexes_at_rest.js"
+import m92 from "./migration/20261230033336_session_mark.js"
 
 export const migrations = [
   m00,
@@ -185,4 +186,5 @@ export const migrations = [
   m89,
   m90,
   m91,
+  m92,
 ] satisfies DatabaseMigration.Migration[]

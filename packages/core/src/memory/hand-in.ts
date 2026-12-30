@@ -1,10 +1,12 @@
 export * as MemoryHandIn from "./hand-in.js"
 
-import { and, asc, eq, gte } from "drizzle-orm"
+import { and, asc, eq, gte, inArray } from "drizzle-orm"
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
+import { chunksOf } from "effect/Array"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { isRecord } from "@opencode/util/record"
 import { Database } from "../database/database.js"
+import { StoreApart } from "../database/store-apart.js"
 import { Environment } from "../environment/index.js"
 import { FileAccess } from "../file-access.js"
 import { PacerHeaders } from "../pacer/headers.js"
@@ -40,6 +42,8 @@ import { MemoryTask } from "./task.js"
 
 /** How long the read of the chat's task may take; without an answer the call goes as before. */
 export const READ = "5 seconds"
+/** How many of the chat's answers one statement reads. */
+const PIECE = 16
 /** How many pictures a refusal names. */
 export const NAMED = 20
 /** The most characters a note may hold, as CPP counts them (code points). */
@@ -103,24 +107,40 @@ const layer = Layer.effect(
     /** The chat's tool calls made since `since`, in order, a Code Mode script's own calls after it. */
     const callsSince = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, since: number) {
       // A step's calls are in its row or, once written as parts, in the part table: `withParts` puts them together.
-      const rows = yield* db
-        .select()
+      const answers = yield* db
+        .select({ seq: SessionMessageTable.seq })
         .from(SessionMessageTable)
-        .where(
-          and(
-            eq(SessionMessageTable.session_id, sessionID),
-            eq(SessionMessageTable.type, "assistant"),
-            gte(SessionMessageTable.time_updated, since),
-          ),
-        )
+        .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "assistant")))
         .orderBy(asc(SessionMessageTable.seq))
         .all()
         .pipe(Effect.orDie)
-      return (yield* SessionHistory.withParts(db, rows)).flatMap((row) =>
-        ("content" in row.data && Array.isArray(row.data.content) ? row.data.content : [])
-          .flatMap(callsOf)
-          .filter((call) => call.at >= since),
-      )
+      // A few answers a statement: a long chat's in one held every other chat for up to 4 s.
+      const found = yield* Effect.forEach(chunksOf(answers, PIECE), (piece) =>
+        Effect.gen(function* () {
+          const rows = yield* db
+            .select()
+            .from(SessionMessageTable)
+            .where(
+              and(
+                eq(SessionMessageTable.session_id, sessionID),
+                inArray(
+                  SessionMessageTable.seq,
+                  piece.map((answer) => answer.seq),
+                ),
+                gte(SessionMessageTable.time_updated, since),
+              ),
+            )
+            .orderBy(asc(SessionMessageTable.seq))
+            .all()
+            .pipe(Effect.orDie)
+          return (yield* SessionHistory.withParts(db, rows)).flatMap((row) =>
+            ("content" in row.data && Array.isArray(row.data.content) ? row.data.content : [])
+              .flatMap(callsOf)
+              .filter((call) => call.at >= since),
+          )
+        }),
+      ).pipe(StoreApart.reading)
+      return found.flat()
     })
 
     /** The pictures named by `calls`, first looked at first, that are local files changed after `moment`. */

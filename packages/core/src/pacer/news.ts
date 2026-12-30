@@ -10,6 +10,7 @@ import { Database } from "../database/database.js"
 import type { Session } from "../session.js"
 import { MemoryWait } from "../memory/wait.js"
 import { SessionEvent } from "../session/event.js"
+import { SessionMark } from "../session/mark.js"
 import { SessionMessage } from "../session/message.js"
 import { SessionInboxTable, SessionMessageTable } from "../session/sql.js"
 import { PacerEndpoint } from "./endpoint.js"
@@ -166,10 +167,10 @@ export interface Interface {
    */
   readonly take: (sessionID: SessionID) => Effect.Effect<boolean>
   /**
-   * The ids of the news items the chat already holds, in its messages or waiting in its inbox: a claim may answer one
+   * Which of the news items `ids` the chat already holds, in its messages or waiting in its inbox: a claim may answer one
    * again (a step's claim not acked yet, an ack lost), and each goes in once.
    */
-  readonly known: (sessionID: SessionID) => Effect.Effect<ReadonlySet<string>>
+  readonly known: (sessionID: SessionID, ids: ReadonlyArray<string>) => Effect.Effect<ReadonlySet<string>>
   /**
    * A step's, before its request is built: the rule news of a chat held, and the news of one marked by
    * {@link Interface.defer}, claimed as a working chat's, go in at the chat's end as one synthetic message, each item
@@ -213,7 +214,7 @@ export const layer = Layer.effect(
           const body = news || lines ? { working: true, news: true } : { working: true }
           const items = (yield* http.post(path, body, Claimed, { endpoint, timeout: TIMEOUT })).body.items
           // A claim answered again after a lost ack holds items the chat already has.
-          return { endpoint, items, known: items.length ? yield* delivered(db, sessionID) : new Set<string>() }
+          return { endpoint, items, known: yield* delivered(db, sessionID, items.map((item) => item.id)) }
         }),
         since,
       ).pipe(
@@ -262,7 +263,7 @@ export const layer = Layer.effect(
       defer,
       quiet: (sessionID) => Effect.sync(() => add(quiet, sessionID)),
       take: (sessionID) => Effect.map(waking.unmark(sessionID), () => due.delete(sessionID)),
-      known: (sessionID) => delivered(db, sessionID),
+      known: (sessionID, ids) => delivered(db, sessionID, ids),
       // A help, never a condition of the step: a failure is logged and the step goes on.
       between: (sessionID, since) =>
         between(sessionID, since).pipe(
@@ -316,8 +317,16 @@ function metadataOf(items: ReadonlyArray<Item>) {
   }
 }
 
-/** The ids of the news items the chat holds, in its messages or waiting in its inbox. */
-const delivered = Effect.fnUntraced(function* (db: Database.Interface["db"], sessionID: SessionID) {
+/** Which of the news items `ids` the chat holds, in its messages or waiting in its inbox. */
+const delivered = Effect.fnUntraced(function* (
+  db: Database.Interface["db"],
+  sessionID: SessionID,
+  ids: ReadonlyArray<string>,
+) {
+  if (ids.length === 0) return new Set<string>()
+  const marked = yield* SessionMark.has(db, sessionID, ids.map(SessionMark.news))
+  const held = ids.filter((id) => marked.has(SessionMark.news(id)))
+  if (held.length === ids.length) return new Set(held)
   const messages = yield* db
     .select({ ids: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.metadata.ids')` })
     .from(SessionMessageTable)
@@ -325,6 +334,7 @@ const delivered = Effect.fnUntraced(function* (db: Database.Interface["db"], ses
       and(
         eq(SessionMessageTable.session_id, sessionID),
         eq(SessionMessageTable.type, "synthetic"),
+        SessionMark.unmarked(sessionID),
         sql`json_extract(${SessionMessageTable.data}, '$.metadata.source') = 'pacer.news'`,
       ),
     )
@@ -342,5 +352,8 @@ const delivered = Effect.fnUntraced(function* (db: Database.Interface["db"], ses
     )
     .all()
     .pipe(Effect.orDie)
-  return new Set([...messages, ...waiting].flatMap((row) => Option.getOrUndefined(decodeIds(row.ids)) ?? []))
+  return new Set([
+    ...held,
+    ...[...messages, ...waiting].flatMap((row) => Option.getOrUndefined(decodeIds(row.ids)) ?? []),
+  ])
 })

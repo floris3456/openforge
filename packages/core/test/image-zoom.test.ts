@@ -71,7 +71,7 @@ const decode = (bytes: Uint8Array) => {
 }
 
 const zoomed = async (source: Uint8Array, region: ImageFit.Region) => {
-  const cut = await ImageFit.zoom(source, region, opus, settings)
+  const cut = await Effect.runPromise(ImageFit.zoom(source, region, opus, settings))
   if (typeof cut === "string") throw new Error(cut)
   return cut
 }
@@ -107,7 +107,9 @@ describe("the factor", () => {
   test("never shrunk: a region too large is refused with the largest of its shape, in pixels as shown", async () => {
     // 4000×3000 is shown at 2212×1659: the whole of it is 4000×3000 of the original, over the box at 1×.
     const large = await picture(4000, 3000)
-    const refused = await ImageFit.zoom(large, { x: 0, y: 0, width: 2212, height: 1659 }, opus, settings)
+    const refused = await Effect.runPromise(
+      ImageFit.zoom(large, { x: 0, y: 0, width: 2212, height: 1659 }, opus, settings),
+    )
     expect(typeof refused).toBe("string")
     const found = (refused as string).match(
       /^The zoom shows a region at its own resolution or enlarged, never smaller: this one, 4000×3000 pixels of the original, is too large with its ruler\. The largest region of its shape that fits is (\d+)×(\d+) pixels of the image as shown\.$/,
@@ -129,11 +131,8 @@ describe("the factor", () => {
     }
     // A few pixels more of the same shape do not.
     expect(
-      typeof (await ImageFit.zoom(
-        large,
-        { x: 0, y: 0, width: largest.width + 8, height: largest.height + 6 },
-        opus,
-        settings,
+      typeof (await Effect.runPromise(
+        ImageFit.zoom(large, { x: 0, y: 0, width: largest.width + 8, height: largest.height + 6 }, opus, settings),
       )),
     ).toBe("string")
   })
@@ -224,7 +223,7 @@ describe("the ruler", () => {
 
 describe("deepseek-v4.1-flash: enlarged within its own limits, without a ruler", () => {
   const zoomedDeepSeek = async (source: Uint8Array, region: ImageFit.Region) => {
-    const cut = await ImageFit.zoom(source, region, deepseek, deepseek.zoom!)
+    const cut = await Effect.runPromise(ImageFit.zoom(source, region, deepseek, deepseek.zoom!))
     if (typeof cut === "string") throw new Error(cut)
     return cut
   }
@@ -267,10 +266,24 @@ describe("deepseek-v4.1-flash: enlarged within its own limits, without a ruler",
     new Set([original, crop, enlarged]).forEach((item) => item.free())
   })
 
+  test("a JPEG's region is cut from it as decoded, pixel for pixel, and the JPEG stays whole", async () => {
+    const bytes = await new Bun.Image(await source).jpeg({ quality: 80 }).bytes()
+    const before = Buffer.from(bytes)
+    const cut = await zoomedDeepSeek(bytes, { x: 400, y: 300, width: 120, height: 80 })
+    const original = photon.PhotonImage.new_from_byteslice(await new Bun.Image(bytes).png().bytes())
+    const crop = photon.crop(original, 400, 300, 520, 380)
+    const enlarged = photon.resize(crop, 480, 320, photon.SamplingFilter.Lanczos3)
+    expect(Buffer.from(decode(cut.bytes).pixels).equals(Buffer.from(enlarged.get_raw_pixels()))).toBe(true)
+    expect(Buffer.from(bytes).equals(before)).toBe(true)
+    new Set([original, crop, enlarged]).forEach((item) => item.free())
+  })
+
   test("never shrunk: a region too large is refused with the largest of its shape, no ruler named", async () => {
     // 4000×3000 is shown at 1512×1134: the whole of it is 4000×3000 of the original, over 1,024 tokens at 1×.
     const large = await picture(4000, 3000)
-    const refused = await ImageFit.zoom(large, { x: 0, y: 0, width: 1512, height: 1134 }, deepseek, deepseek.zoom!)
+    const refused = await Effect.runPromise(
+      ImageFit.zoom(large, { x: 0, y: 0, width: 1512, height: 1134 }, deepseek, deepseek.zoom!),
+    )
     const found = String(refused).match(
       /^The zoom shows a region at its own resolution or enlarged, never smaller: this one, 4000×3000 pixels of the original, is too large\. The largest region of its shape that fits is (\d+)×(\d+) pixels of the image as shown\.$/,
     )
@@ -285,7 +298,7 @@ describe("deepseek-v4.1-flash: enlarged within its own limits, without a ruler",
 
 describe("gpt-6.3-astra: enlarged within its 4,800 tokens, without a ruler", () => {
   const zoomedAstra = async (source: Uint8Array, region: ImageFit.Region) => {
-    const cut = await ImageFit.zoom(source, region, astra, astra.zoom!)
+    const cut = await Effect.runPromise(ImageFit.zoom(source, region, astra, astra.zoom!))
     if (typeof cut === "string") throw new Error(cut)
     return cut
   }
@@ -324,7 +337,9 @@ describe("gpt-6.3-astra: enlarged within its 4,800 tokens, without a ruler", () 
   test("never shrunk: a region too large is refused with the largest of its shape, no ruler named", async () => {
     // 4000×3000 is shown at 2305×1728: the whole of it is 4000×3000 of the original, over 4,800 tokens at 1×.
     const large = await picture(4000, 3000)
-    const refused = await ImageFit.zoom(large, { x: 0, y: 0, width: 2305, height: 1728 }, astra, astra.zoom!)
+    const refused = await Effect.runPromise(
+      ImageFit.zoom(large, { x: 0, y: 0, width: 2305, height: 1728 }, astra, astra.zoom!),
+    )
     const found = String(refused).match(
       /^The zoom shows a region at its own resolution or enlarged, never smaller: this one, 4000×3000 pixels of the original, is too large\. The largest region of its shape that fits is (\d+)×(\d+) pixels of the image as shown\.$/,
     )
@@ -449,6 +464,26 @@ describe("the result", () => {
         "Region 363×182 of image 1 (x=100 y=200 200×100 as shown): x 180–542 and y 361–542 of the original's pixels, enlarged 4× to 1452×728. Rulers in a dark margin",
       )
       expect(JSON.stringify(zoomed.arrived)).toContain("1508×756, shown at 1508×756")
+    }).pipe(Effect.scoped, Effect.provide(registryLayer)),
+  )
+
+  it.live("a large picture's zoom leaves the main thread free for everything else", () =>
+    Effect.gen(function* () {
+      const bank = yield* chat("ses_zoom_thread")
+      yield* bankImage(bank, opus, "front-left.png", yield* Effect.promise(() => picture(5026, 3351)))
+      const turns = { last: performance.now(), longest: 0 }
+      const timer = setInterval(() => {
+        const now = performance.now()
+        turns.longest = Math.max(turns.longest, now - turns.last)
+        turns.last = now
+      }, 1)
+      const started = performance.now()
+      const zoomed = yield* show(bank, opus, { id: 1, zoom: { x: 100, y: 100, width: 600, height: 400 } })
+      const took = performance.now() - started
+      clearInterval(timer)
+      expect(zoomed.file).toBeDefined()
+      // Against the zoom's own time, so it holds on a busy machine: on the main thread one turn took most of it.
+      expect(Math.max(turns.longest, performance.now() - turns.last)).toBeLessThan(took / 3)
     }).pipe(Effect.scoped, Effect.provide(registryLayer)),
   )
 

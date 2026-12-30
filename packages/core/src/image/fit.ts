@@ -1,8 +1,9 @@
 export * as ImageFit from "./fit.js"
 
 import { claudeVersion, protocolOf } from "@opencode/ai/openforge"
+import { Effect } from "effect"
 import type { SessionRunnerModel } from "../session/runner/model.js"
-import { ImageRuler } from "./ruler.js"
+import type { PhotonCut } from "./photon-cut.js"
 
 // Optimized images (spec images): what each model reads, and an image fitted to it once, the same bytes every time.
 // A model without an entry keeps today's handling.
@@ -252,34 +253,24 @@ export interface Region {
  * Cuts `region`, in the pixels of the image as shown, out of the original at full resolution, as PNG. The region maps
  * to the original's pixels by the scale it was shown at; one outside the image, or empty, is refused with the reason.
  */
-export const crop = async (source: Uint8Array, region: Region, model: Model) => {
-  const placed = await place(source, region, model)
+export const crop = Effect.fnUntraced(function* (source: Uint8Array, region: Region, model: Model) {
+  const placed = yield* Effect.promise(() => place(source, region, model))
   if (typeof placed === "string") return placed
   const original = placed.original
-  const opened = await open(source, placed.format)
-  const cut = opened.photon.crop(
-    opened.image,
-    original.left,
-    original.top,
-    original.left + original.width,
-    original.top + original.height,
-  )
-  const bytes = cut.get_bytes()
-  opened.image.free()
-  cut.free()
-  return { bytes, shown: placed.shown, original }
-}
+  const drawn = yield* cutOut(source, placed.format, { region: original, size: original })
+  return { bytes: drawn.bytes, shown: placed.shown, original }
+})
 
 /**
  * The enlarging zoom (spec image-zoom): `region`, in the pixels of the image as shown, cut out of the original at full
  * resolution and enlarged with Lanczos3 by the largest whole factor from `settings.enlarge` down to 2 at which it fits the
  * zoom's box and the model's limits, with the ruler's margin when it has one, else shown at its own resolution; the
- * ruler, when it has one, drawn around it ({@link ImageRuler}); as PNG. Never shrunk: a region too large at its own
+ * ruler, when it has one, drawn around it (`ImageRuler`); as PNG. Never shrunk: a region too large at its own
  * resolution is refused with the largest region of its shape that fits, in pixels as shown. One outside the image, or
  * empty, is refused as by {@link crop}.
  */
-export const zoom = async (source: Uint8Array, region: Region, model: Model, settings: Zoom) => {
-  const placed = await place(source, region, model)
+export const zoom = Effect.fnUntraced(function* (source: Uint8Array, region: Region, model: Model, settings: Zoom) {
+  const placed = yield* Effect.promise(() => place(source, region, model))
   if (typeof placed === "string") return placed
   const original = placed.original
   const ruler = settings.ruler
@@ -296,21 +287,13 @@ export const zoom = async (source: Uint8Array, region: Region, model: Model, set
       fits(original.width * factor, original.height * factor),
     ) ?? 1
   const size = { width: original.width * factor, height: original.height * factor }
-  const opened = await open(source, placed.format)
-  const photon = opened.photon
-  const cut = photon.crop(
-    opened.image,
-    original.left,
-    original.top,
-    original.left + original.width,
-    original.top + original.height,
-  )
-  const scaled = factor === 1 ? cut : photon.resize(cut, size.width, size.height, photon.SamplingFilter.Lanczos3)
-  const ruled = ruler ? ImageRuler.draw(photon, scaled, original, margin, model.grid.cell) : undefined
-  const bytes = (ruled?.image ?? scaled).get_bytes()
-  new Set([opened.image, cut, scaled, ruled?.image ?? scaled]).forEach((item) => item.free())
-  return { bytes, shown: placed.shown, original, factor, size, margin, ticks: ruled?.ticks ?? [] }
-}
+  const drawn = yield* cutOut(source, placed.format, {
+    region: original,
+    size,
+    ruler: ruler && { margin, cell: model.grid.cell },
+  })
+  return { bytes: drawn.bytes, shown: placed.shown, original, factor, size, margin, ticks: drawn.ticks }
+})
 
 /** Where `region`, in pixels of the image as shown, lies in the original; the reason when it is outside or empty. */
 const place = async (source: Uint8Array, region: Region, model: Model) => {
@@ -339,13 +322,14 @@ const place = async (source: Uint8Array, region: Region, model: Model) => {
   }
 }
 
-// Photon reads no EXIF orientation, so a JPEG is first turned the way it is shown, losslessly.
-const open = async (source: Uint8Array, format: string) => {
-  const upright = format === "jpeg" ? await new Bun.Image(source).png({ compressionLevel: 1 }).bytes() : source
-  const { PhotonNormalize } = await import("./photon-normalize.js")
-  const photon = await PhotonNormalize.load()
-  return { photon, image: photon.PhotonImage.new_from_byteslice(upright) }
-}
+// In photon's worker, off the main thread (task zkq6qt624qm0). Photon reads no EXIF orientation, so a JPEG is first
+// turned the way it is shown, losslessly, by Bun's own threads.
+const cutOut = Effect.fnUntraced(function* (source: Uint8Array, format: string, job: Omit<PhotonCut.Job, "source">) {
+  const { Photon } = yield* Effect.promise(() => import("./photon.js"))
+  if (format !== "jpeg") return yield* Photon.cut({ ...job, source })
+  const upright = yield* Effect.promise(() => new Bun.Image(source).png({ compressionLevel: 1 }).bytes())
+  return yield* Photon.cut({ ...job, source: upright }, upright.buffer instanceof ArrayBuffer ? [upright.buffer] : [])
+})
 
 /** Whether an image of this size is within the zoom's box and what the model reads without downscaling it. */
 const within = (width: number, height: number, model: Model, zoom: Zoom) => {

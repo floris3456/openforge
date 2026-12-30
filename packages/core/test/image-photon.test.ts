@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test"
 import photon from "@silvia-odwyer/photon-node"
 import { createHash } from "node:crypto"
 import { fileURLToPath } from "node:url"
-import { Deferred, Effect, Exit, Fiber, Logger, Ref } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Logger, Ref } from "effect"
 import { Photon } from "@opencode/core/image/photon"
+import { PhotonCut } from "@opencode/core/image/photon-cut"
 import { it } from "./lib/effect"
 
 const limits = { autoResize: true, maxWidth: 2_000, maxHeight: 2_000, maxBase64Bytes: 5 * 1024 * 1024 }
@@ -174,6 +175,56 @@ describe("Image.Photon", () => {
       expect(PhotonNormalize.normalize(photon, { ...content, content: "not!valid!base64" }, limits)).toEqual({
         _tag: "DecodeError",
       })
+    }),
+  )
+
+  // openforge (task zkq6qt624qm0): a region cut out in the worker, for `ImageFit.zoom` and `ImageFit.crop`.
+  const source = Buffer.from(content.content, "base64")
+  const region = { left: 1000, top: 300, width: 500, height: 250 }
+  const cuts: ReadonlyArray<PhotonCut.Job> = [
+    { source, region, size: region },
+    { source, region, size: { width: 1000, height: 500 } },
+    { source, region, size: { width: 1000, height: 500 }, ruler: { margin: { top: 28, left: 56 }, cell: 28 } },
+  ]
+
+  it.live("cuts in the worker to the same bytes as in-process, each request its own answer", () =>
+    Effect.gen(function* () {
+      const spawned = yield* Ref.make(0)
+      const thread = Photon.makeThread(counted(spawned))
+      const [resized, ...drawn] = yield* Effect.all(
+        [Photon.normalizeOn(thread)("fixture.png", content, limits), ...cuts.map((cut) => Photon.cutOn(thread)(cut))],
+        { concurrency: "unbounded" },
+      )
+      expect(yield* Ref.get(spawned)).toBe(1)
+      expect(digest(resized)).toEqual(expected)
+      for (const [index, cut] of cuts.entries()) {
+        const here = PhotonCut.cut(photon, cut)
+        expect(Buffer.from(drawn[index]!.bytes).equals(Buffer.from(here.bytes))).toBe(true)
+        expect(drawn[index]!.ticks).toEqual(here.ticks)
+      }
+    }),
+  )
+
+  it.live("cuts in-process when the worker cannot start", () =>
+    Effect.gen(function* () {
+      const thread = Photon.makeThread(Photon.spawnWorker(new URL("./missing-photon-worker.js", import.meta.url)))
+      const drawn = yield* Photon.cutOn(thread)(cuts[1]!)
+      expect(Buffer.from(drawn.bytes).equals(Buffer.from(PhotonCut.cut(photon, cuts[1]!).bytes))).toBe(true)
+    }).pipe(Effect.provide(Logger.layer([]))),
+  )
+
+  it.live("a broken picture fails its own cut as in-process, and the next is cut", () =>
+    Effect.gen(function* () {
+      const broken = { ...cuts[0]!, source: source.subarray(0, source.length / 2) }
+      const here = yield* Effect.sync(() => PhotonCut.cut(photon, broken)).pipe(Effect.exit)
+      const cut = Photon.cutOn(Photon.makeThread(Photon.spawnWorker()))
+      const [failed, next] = yield* Effect.all([cut(broken).pipe(Effect.exit), cut(cuts[0]!).pipe(Effect.exit)], {
+        concurrency: "unbounded",
+      })
+      const said = (exit: Exit.Exit<unknown>) => (Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : undefined)
+      expect(said(here)).toBeDefined()
+      expect(said(failed)).toBe(said(here))
+      expect(Exit.isSuccess(next)).toBe(true)
     }),
   )
 

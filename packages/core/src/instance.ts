@@ -23,6 +23,7 @@ import { FileSystemSearch } from "./filesystem/search.js"
 import { Generate } from "./generate.js"
 import { Voice } from "./voice.js"
 import { UsageLimits } from "./usage-limits.js"
+import { FolderTimes } from "./folder-times.js"
 import { Form } from "./form.js"
 import { Image } from "./image.js"
 import { LocationWatcher } from "./filesystem/location-watcher.js"
@@ -242,6 +243,7 @@ export function layer(ref: Location.Ref, options: Options = {}): Layer.Layer<Ser
         ),
       ),
     ),
+    Layer.tap(() => Effect.sync(() => FolderTimes.loaded(ref.directory, performance.now() - startedAt))),
     Layer.tap(() =>
       Effect.logInfo("location services booted", {
         directory: ref.directory,

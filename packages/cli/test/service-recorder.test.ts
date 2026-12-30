@@ -175,6 +175,43 @@ test("writes how long a person's message waited, and what for", () => {
   expect(ServiceRecorder.trimmed(many, 2_000)).toContain("start: 0.0.1: first")
 })
 
+test("writes how long a step waited before its request, and what for, also where no person wrote", () => {
+  const parts = [
+    { what: "the chat's context", ms: 300, database: 250 },
+    { what: "building the request", ms: 4, database: 0 },
+    { what: "the .env files", ms: 201_500, database: 0 },
+  ]
+  expect(ServiceRecorder.stepWaited({ chat: "ses_a", waited: 201_804, parts }, 118_700)).toBe(
+    "ses_a 201.8 s before its request: the .env files 201.5 s, the chat's context 0.3 s (database 0.3 s)" +
+      "; file calls waited up to 118.7 s for a free thread meanwhile",
+  )
+  const statement = { sql: "select 'secret' from session where id = 'ses_b'", took: 1_200, chat: "ses_b" }
+  expect(
+    ServiceRecorder.stepWaited({ chat: "ses_a", waited: 1_300, parts, statement: { ...statement, during: "news" } }),
+  ).toContain("; longest statement 1.2 s in news, another chat's (ses_b): select ? from session where id = ?")
+  expect(ServiceRecorder.folderWaited({ folder: "/work", took: 118_749, statement }, 118_700)).toBe(
+    "/work 118.7 s to load; longest statement meanwhile 1.2 s: select ? from session where id = ?" +
+      "; file calls waited up to 118.7 s for a free thread meanwhile",
+  )
+})
+
+test("sees that file calls find no free thread, while it lasts and after", async () => {
+  const told: number[] = []
+  const call = Promise.withResolvers<void>()
+  const files = ServiceRecorder.fileCalls(
+    "registration",
+    (took) => told.push(took),
+    () => call.promise,
+  )
+  expect(files.longest(60_000)).toBeUndefined()
+  while (files.longest(60_000) === undefined) await Bun.sleep(20)
+  expect(told).toEqual([])
+  call.resolve()
+  while (told.length === 0) await Bun.sleep(1)
+  expect(files.longest(60_000)).toBe(told[0]!)
+  files.stop()
+})
+
 test("keeps the record bounded while it runs: its starts and ends, and the newest stalls", async () => {
   const at = "2026-12-06T00:00:00.000Z 1"
   const stalls = Array.from({ length: 2_000 }, (_, index) => `${at} stall: number ${index}\n`)

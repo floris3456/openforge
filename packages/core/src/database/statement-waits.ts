@@ -49,6 +49,10 @@ const watches = new Set<Watch>()
 const recent: Array<Statement & { readonly ended: number }> = []
 const MOST_RECENT = 32
 
+/** The longest of the latest slow statements that ended since `from`, in Unix ms. */
+export const longestSince = (from: number): Statement | undefined =>
+  recent.filter((statement) => statement.ended >= from).toSorted((a, b) => b.took - a.took)[0]
+
 /** Watches a message that came in at `now` and was sent at `sent`, both Unix ms. */
 export const watch = (chat: string, message: string, sent: number, now: number): Watch => {
   const made: Watch = { chat, message, handed: false, asking: { store: 0, reader: 0 }, since: performance.now(), ms: 0 }
@@ -125,5 +129,6 @@ export const ran = (sql: string | undefined, took: number, by: Asker, place: Pla
   if (watches.size === 0) return
   const now = performance.now()
   for (const watch of watches)
-    if (place === "main" || watch.asking[place] > 0) add(watch, { ...statement, took: Math.min(took, now - watch.since) })
+    if (place === "main" || watch.asking[place] > 0)
+      add(watch, { ...statement, took: Math.min(took, now - watch.since) })
 }

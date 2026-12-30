@@ -26,6 +26,11 @@ const measured = Effect.gen(function* () {
     Effect.sync(() => PromptTimes.listen((times) => lines.push(times))),
     (stop) => Effect.sync(stop),
   )
+  const steps = new Array<PromptTimes.StepTimes>()
+  yield* Effect.acquireRelease(
+    Effect.sync(() => PromptTimes.listenSteps((times) => steps.push(times))),
+    (stop) => Effect.sync(stop),
+  )
   const asked = new Array<string>()
   const it = yield* chat(
     (tmp) => path.join(tmp, "store.db"),
@@ -73,8 +78,8 @@ const measured = Effect.gen(function* () {
   // Another thing was measured before: what a chat does once is over.
   yield* it.turn("first")
   yield* it.settled
-  lines.length = asked.length = 0
-  return { ...it, reach, lines, asked, send, line }
+  lines.length = steps.length = asked.length = 0
+  return { ...it, reach, lines, steps, asked, send, line }
 })
 
 const spent = (times: PromptTimes.Times, what: string) => times.parts.find((part) => part.what === what)?.ms ?? 0
@@ -144,6 +149,36 @@ for (const thread of [true, false]) {
       expect(times.words! - times.recorded).toBeGreaterThanOrEqual(1_200)
       expect(times.recorded).toBeLessThan(times.words! - 1_200)
     }),
+  )
+
+  live(
+    "a step that waits long before its request is told of, also where no person wrote; a slow model's isn't",
+    ({ reach, asked, send, line, lines, steps, settled, sessionID }) =>
+      Effect.gen(function* () {
+        reach.model = Bun.sleep(PromptTimes.LONG_MS + 200)
+        yield* send("to a slow model", { sender: "agent" })
+        yield* waitUntil(Effect.sync(() => asked.length === 1))
+        yield* settled
+        expect(steps).toEqual([])
+
+        reach.model = undefined
+        reach.delivering = Effect.sleep(PromptTimes.LONG_MS + 200)
+        yield* send("held before the request", { sender: "agent" })
+        yield* waitUntil(Effect.sync(() => steps.length > 0))
+        yield* settled
+        expect(steps).toHaveLength(1)
+        expect(steps[0]!.chat).toBe(sessionID)
+        expect(steps[0]!.waited).toBeGreaterThanOrEqual(PromptTimes.LONG_MS)
+        expect(steps[0]!.parts.map((part) => part.what)).not.toContain("the model")
+        expect(lines).toEqual([])
+        steps.length = 0
+
+        // A person's message has its own line.
+        reach.delivering = Effect.sleep(PromptTimes.LONG_MS + 200)
+        yield* line(yield* send("held too"))
+        yield* settled
+        expect(steps).toEqual([])
+      }),
   )
 
   live(

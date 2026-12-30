@@ -659,7 +659,7 @@ export const layer = Layer.effect(
         projected.project !== undefined && projected.repository !== undefined
           ? { root: projected.repository, deep: true }
           : { root: session.location.directory, deep: false }
-      const envHttp = pacer && Option.isSome(env) ? env.value.http(envPlace) : undefined
+      const envHttp = pacer && Option.isSome(env) ? env.value.http(envPlace, session.id) : undefined
       return { project: projected.headers, place, envPlace, envHttp }
     })
 
@@ -966,7 +966,10 @@ export const layer = Layer.effect(
             (execution) => (input.images ? bankImages(execution, session.id, input.images, call.call.name) : execution),
             (execution) =>
               envHttp && Option.isSome(env)
-                ? Effect.ensuring(execution, env.value.named(envPlace, call.call.input, session.location.directory))
+                ? Effect.ensuring(
+                    execution,
+                    env.value.named(envPlace, call.call.input, session.location.directory, session.id),
+                  )
                 : execution,
             Effect.catchCauseFilter(
               (cause) => {

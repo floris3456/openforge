@@ -4,6 +4,7 @@ import { Effect, Exit, Schema, Semaphore } from "effect"
 import type { Worker } from "node:worker_threads"
 import type { FileSystem } from "../filesystem.js"
 import { DecodeError, ResizerUnavailableError, SizeError, type Limits } from "../image.js"
+import { PhotonCut } from "./photon-cut.js"
 import { PhotonNormalize } from "./photon-normalize.js"
 import type { Reply, Request } from "./photon-worker.js"
 
@@ -45,14 +46,15 @@ export const spawnWorker = (url?: URL) =>
 
 // A panic or an unreadable reply fails the request the way an in-process
 // photon throw would. The worker is only ref'd while a request is pending.
-const request = (worker: Worker, content: PhotonNormalize.Content, limits: Readonly<Limits>) =>
-  Effect.callback<PhotonNormalize.Result>((resume) => {
-    const settle = (effect: Effect.Effect<PhotonNormalize.Result>) => {
+const request = <A>(worker: Worker, job: Job<A>) =>
+  Effect.callback<A>((resume) => {
+    const settle = (effect: Effect.Effect<A>) => {
       cleanup()
       resume(effect)
     }
     const reply = (reply: Reply) => {
-      if (reply._tag === "Done") settle(Effect.succeed(reply.result))
+      const answer = job.answer(reply)
+      if (answer) settle(answer)
     }
     const error = (error: Error) => settle(Effect.die(new Error(error.message)))
     const exit = (code: number) => settle(Effect.die(new Error(`photon worker exited with code ${code}`)))
@@ -62,11 +64,20 @@ const request = (worker: Worker, content: PhotonNormalize.Content, limits: Reado
     }
     worker.on("message", reply).on("messageerror", error).on("error", error).on("exit", exit)
     worker.ref()
-    worker.postMessage({ content, limits } satisfies Request)
+    worker.postMessage(job.request, job.transfer ?? [])
     return Effect.sync(cleanup)
   })
 
-export function makeWith(spawn: Effect.Effect<Worker, WorkerUnavailableError>, idleMillis = WORKER_IDLE_MILLIS) {
+// openforge (task zkq6qt624qm0): what one use of the worker asks it, and the same done in-process.
+export type Job<A> = {
+  readonly request: Request
+  readonly transfer?: ReadonlyArray<ArrayBuffer>
+  readonly answer: (reply: Reply) => Effect.Effect<A> | undefined
+  readonly inProcess: (photon: PhotonNormalize.Photon) => A
+}
+export type Thread = ReturnType<typeof makeThread>
+
+export function makeThread(spawn: Effect.Effect<Worker, WorkerUnavailableError>, idleMillis = WORKER_IDLE_MILLIS) {
   // One request at a time, so a worker never holds a queue that a panic could
   // take down with it, and a stale reply can never answer the next request.
   const permit = Semaphore.makeUnsafe(1)
@@ -94,12 +105,12 @@ export function makeWith(spawn: Effect.Effect<Worker, WorkerUnavailableError>, i
   // moment a worker exists it is either tracked with an idle timer or discarded.
   // A failed or interrupted request takes its worker down: the heap may be
   // poisoned, or the worker is still busy with a reply nobody will read.
-  const inWorker = (content: PhotonNormalize.Content, limits: Readonly<Limits>) =>
+  const inWorker = <A>(job: Job<A>) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         clearTimeout(idle)
         const worker = current ?? (yield* restore(spawn).pipe(Effect.flatMap(track)))
-        return yield* restore(request(worker, content, limits)).pipe(
+        return yield* restore(request(worker, job)).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => {
               if (Exit.isFailure(exit)) return discard(worker)
@@ -111,13 +122,30 @@ export function makeWith(spawn: Effect.Effect<Worker, WorkerUnavailableError>, i
         )
       }),
     ).pipe(permit.withPermits(1))
-  const inProcess = (content: PhotonNormalize.Content, limits: Readonly<Limits>) =>
+  const inProcess = <A>(job: Job<A>) =>
     Effect.tryPromise({
       try: () => (photon ??= PhotonNormalize.load()),
       catch: () => new ResizerUnavailableError(),
-    }).pipe(Effect.map((photon) => PhotonNormalize.normalize(photon, content, limits)))
+    }).pipe(Effect.map(job.inProcess))
 
-  return Effect.fn("Image.Photon.normalize")(function* (
+  return <A>(job: Job<A>) =>
+    Effect.suspend(() =>
+      useWorker
+        ? inWorker(job).pipe(
+            Effect.catchTag("Image.Photon.WorkerUnavailableError", (error) => {
+              if (!useWorker) return inProcess(job)
+              useWorker = false
+              return Effect.logWarning("photon worker unavailable, resizing images on the main thread", {
+                cause: error.cause,
+              }).pipe(Effect.andThen(inProcess(job)))
+            }),
+          )
+        : inProcess(job),
+    )
+}
+
+export const normalizeOn = (thread: Thread) =>
+  Effect.fn("Image.Photon.normalize")(function* (
     resource: string,
     content: FileSystem.Content & { readonly encoding: "base64" },
     limits: Readonly<Limits>,
@@ -126,17 +154,11 @@ export function makeWith(spawn: Effect.Effect<Worker, WorkerUnavailableError>, i
     // no photon artifact, and a throw outside the typed path (its undefined
     // import.meta.url was one) turns any image-bearing prompt into a 500.
     if (!PhotonNormalize.available) return yield* new ResizerUnavailableError()
-    const result = useWorker
-      ? yield* inWorker(content, limits).pipe(
-          Effect.catchTag("Image.Photon.WorkerUnavailableError", (error) => {
-            if (!useWorker) return inProcess(content, limits)
-            useWorker = false
-            return Effect.logWarning("photon worker unavailable, resizing images on the main thread", {
-              cause: error.cause,
-            }).pipe(Effect.andThen(inProcess(content, limits)))
-          }),
-        )
-      : yield* inProcess(content, limits)
+    const result = yield* thread<PhotonNormalize.Result>({
+      request: { _tag: "Normalize", content, limits },
+      answer: (reply) => (reply._tag === "Done" ? Effect.succeed(reply.result) : undefined),
+      inProcess: (photon) => PhotonNormalize.normalize(photon, content, limits),
+    })
     switch (result._tag) {
       case "Unchanged":
         return content
@@ -150,7 +172,24 @@ export function makeWith(spawn: Effect.Effect<Worker, WorkerUnavailableError>, i
       }
     }
   })
-}
+
+export const makeWith = (spawn: Effect.Effect<Worker, WorkerUnavailableError>, idleMillis?: number) =>
+  normalizeOn(makeThread(spawn, idleMillis))
+
+/** {@link PhotonCut.cut} in the worker, its failure the same defect as in-process; `transfer` as postMessage takes it. */
+export const cutOn = (thread: Thread) => (cut: PhotonCut.Job, transfer?: ReadonlyArray<ArrayBuffer>) =>
+  thread<PhotonCut.Drawn>({
+    request: { _tag: "Cut", cut },
+    transfer,
+    answer: (reply) => {
+      if (reply._tag === "Cut") return Effect.succeed(reply.drawn)
+      if (reply._tag === "Failed") return Effect.die(Object.assign(new Error(reply.message), { name: reply.name }))
+      return undefined
+    },
+    inProcess: (photon) => PhotonCut.cut(photon, cut),
+  }).pipe(Effect.orDie)
 
 // One worker per process, shared by every Location.
-export const make = Effect.succeed(makeWith(spawnWorker()))
+const shared = makeThread(spawnWorker())
+export const make = Effect.succeed(normalizeOn(shared))
+export const cut = cutOn(shared)

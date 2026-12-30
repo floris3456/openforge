@@ -3455,6 +3455,7 @@ export type ExperimentalPacerReviewMarkInput = {
   readonly n: number
   readonly verdict: Pacer.ReviewAnswer | null
   readonly choice?: number | undefined
+  readonly version?: number | undefined
 }
 export type ExperimentalPacerReviewMarkOutput = Pacer.ReviewWritten
 export type ExperimentalPacerReviewMarkOperation<E = never> = (
@@ -3476,6 +3477,7 @@ export type ExperimentalPacerReviewNoteInput = {
   readonly line?: number | undefined
   readonly to?: number | undefined
   readonly quote?: string | undefined
+  readonly version?: number | undefined
 }
 export type ExperimentalPacerReviewNoteOutput = Pacer.ReviewWritten
 export type ExperimentalPacerReviewNoteOperation<E = never> = (
@@ -3501,6 +3503,16 @@ export type ExperimentalPacerReviewCommentOutput = Pacer.ReviewWritten
 export type ExperimentalPacerReviewCommentOperation<E = never> = (
   input: ExperimentalPacerReviewCommentInput,
 ) => Effect.Effect<ExperimentalPacerReviewCommentOutput, E>
+
+export type ExperimentalPacerReviewTaskNoteInput = {
+  readonly sessionID: Session.ID
+  readonly task: string
+  readonly note: string
+}
+export type ExperimentalPacerReviewTaskNoteOutput = Pacer.ReviewWritten
+export type ExperimentalPacerReviewTaskNoteOperation<E = never> = (
+  input: ExperimentalPacerReviewTaskNoteInput,
+) => Effect.Effect<ExperimentalPacerReviewTaskNoteOutput, E>
 
 export type ExperimentalPacerReviewVerdictInput = {
   readonly sessionID: Session.ID
@@ -3919,6 +3931,7 @@ export interface ExperimentalApi<E = never> {
       readonly note: ExperimentalPacerReviewNoteOperation<E>
       readonly unnote: ExperimentalPacerReviewUnnoteOperation<E>
       readonly comment: ExperimentalPacerReviewCommentOperation<E>
+      readonly taskNote: ExperimentalPacerReviewTaskNoteOperation<E>
       readonly verdict: ExperimentalPacerReviewVerdictOperation<E>
       readonly undo: ExperimentalPacerReviewUndoOperation<E>
       readonly file: ExperimentalPacerReviewFileOperation<E>

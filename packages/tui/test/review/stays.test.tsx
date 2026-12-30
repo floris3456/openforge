@@ -186,14 +186,13 @@ describe("the item he is on stays while he judges", () => {
     expect(typed(made)).toBe("the handle is")
     const before = writes(made).length
     await keep(made)
-    // Its words can't be kept there, which it says; they stay in sight.
-    const said = await setup.frame((frame) => frame.includes("Not saved"))
+    // Nothing of it is sent, which it says; his words stay in sight (words-kept.test.tsx).
+    const said = await setup.frame((frame) => frame.includes("yours is kept"))
     expect(said).toContain("the handle is too low")
     expect(on("door")(said)).toBe(true)
     // An answer has nowhere to go either: it goes on, to the next one.
     setup.app.mockInput.pressKey("p")
-    const next = await setup.frame((frame) => on("lamp")(frame) && barOf(frame).counts(2, 2))
-    expect(next).not.toContain("no longer")
+    await setup.frame((frame) => on("lamp")(frame) && barOf(frame).counts(2, 2) && !frame.includes("no longer"))
     expect(writes(made)).toHaveLength(before)
     setup.app.mockInput.pressArrow("left")
     await setup.frame(on("roof"))
@@ -212,16 +211,13 @@ describe("the item he is on stays while he judges", () => {
       expect(barOf(frame).counts(1, 2)).toBe(true)
       expect(typed(made)).toBe("the handle is")
       await keep(made)
-      // His words are on the item, which is the new version by now.
-      await until(() => lastWrite(made, /notes/) !== undefined, 5_000)
-      expect(lastWrite(made, /notes/)![1]).toMatchObject({ item: 1, text: "the handle is too low" })
-      // Nor an answer for a picture he hasn't seen: that one shows first, as with Enter.
+      // Neither his words nor an answer go to a picture he hasn't seen: that one shows first, as with Enter.
+      await setup.frame((frame) => frame.includes("yours is kept"))
       if (key === "p") setup.app.mockInput.pressKey("p")
       if (key === "Enter") setup.app.mockInput.pressEnter()
       const now = await setup.frame(on("door-2"))
       expect(writes(made).filter(([to]) => to.includes("/items/"))).toHaveLength(1)
-      expect(now).toContain("the handle is too low")
-      expect(now).not.toContain("has a new version")
+      expect(lastWrite(made, /notes/)).toBeUndefined()
       expect(now.includes("Not answered")).toBe(key === "p")
       setup.app.mockInput.pressKey("p")
       await until(() => writes(made).filter(([to]) => to.includes("/items/")).length === 2, 5_000)

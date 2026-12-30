@@ -190,6 +190,33 @@ it.live("reads a task's review and writes the person's answer with the chat's pr
   }),
 )
 
+it.live("a write on a version that no longer stands is refused by that kind; his note on a task goes to the task", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const stand = yield* cpp((seen) => {
+      if (seen.path.endsWith("/note")) return Response.json({ heard: [], reached: false })
+      const version = seen.path.endsWith("/items/1") ? 2 : null
+      return Response.json(
+        { error: { type: "conflict", message: "Nothing was saved." }, stands: { item: 1, version } },
+        { status: 409 },
+      )
+    })
+    const svc = yield* service(stand.origin, true)
+    const base = `/api/experimental/pacer/chat/${yield* svc.session(repo)}/review/task/${TASK}`
+    for (const [n, kind] of [
+      [1, "review.newer"],
+      [2, "review.left"],
+    ] as const) {
+      const refused = yield* svc.call("PUT", `${base}/items/${n}`, { verdict: "pass", version: 1 })
+      expect(refused).toMatchObject({ status: 400, body: { message: "Nothing was saved.", kind } })
+    }
+    expect((yield* svc.call("POST", `${base}/note`, { note: "On the door" })).status).toBe(200)
+    expect(stand.seen.at(-1)).toMatchObject({ method: "POST", body: { note: "On the door" } })
+    expect(stand.seen.at(-1)!.path).toEndWith(`/tasks/${TASK}/review/note`)
+  }),
+)
+
 it.live("links from references to reviews are on until the service's flag takes them away", () =>
   Effect.gen(function* () {
     const stand = yield* cpp(() => Response.json(REVIEW))

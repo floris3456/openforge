@@ -46,10 +46,13 @@ const identityError = (error: PacerIdentity.Error) =>
     ? new InvalidRequestError({ message: error.message, kind: "identity" })
     : new ServiceUnavailableError({ message: error.message, service: "cliproxypacer" })
 
-/** The review's refusals in CPP's words for the person, the rest as unavailable. */
+/**
+ * The review's refusals in CPP's words for the person, by their kind where the item he saw isn't there any more; the
+ * rest as unavailable.
+ */
 const reviewError = (error: PacerReview.Error) =>
   error._tag === "PacerReview.Refused"
-    ? new InvalidRequestError({ message: error.message, kind: "review" })
+    ? new InvalidRequestError({ message: error.message, kind: error.stands ? `review.${error.stands}` : "review" })
     : new ServiceUnavailableError({ message: error.message, service: "cliproxypacer" })
 
 /** `pacer.*` in the `server.experimental` group: the service's connection to CLIProxyPacer. */
@@ -298,6 +301,8 @@ export const makePacer = Effect.gen(function* () {
         reviewed(sessionID, (chat) => reviews.unnote(chat, task, note)),
       comment: (sessionID: Session.ID, task: string, text: string) =>
         reviewed(sessionID, (chat) => reviews.comment(chat, task, text)),
+      taskNote: (sessionID: Session.ID, task: string, note: string) =>
+        reviewed(sessionID, (chat) => reviews.taskNote(chat, task, note)),
       verdict: (sessionID: Session.ID, task: string, verdict: Pacer.ReviewVerdict) =>
         reviewed(sessionID, (chat) => reviews.verdict(chat, task, verdict)),
       undo: (sessionID: Session.ID, task: string, round: number) =>

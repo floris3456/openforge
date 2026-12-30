@@ -282,6 +282,10 @@ export function StripLine(props: {
   /** Set while the words tell why the item isn't among the small pictures: the name gives way to them. */
   readonly held?: boolean
   readonly refusal?: string
+  /** What a key of his just did, where nothing else shows it. */
+  readonly told?: string
+  /** What he wrote that isn't on the server (kept.ts), in so many columns; `refused` when the server didn't take it. */
+  readonly kept?: { readonly line: (width: number) => string; readonly refused: boolean }
   readonly dropped: boolean
   readonly ended?: Ended
   /** Whether more of them stand before and after those in view. */
@@ -290,12 +294,20 @@ export function StripLine(props: {
   readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
 }) {
   const theme = useTheme().surface("dialog")
-  const over = () =>
-    props.refusal === undefined
-      ? (props.dropped || props.ended !== undefined) && props.place.width < saidLeast(props.ended)
-      : props.refusal.length > props.place.width
+  const over = () => {
+    const words = props.refusal ?? props.told
+    if (words !== undefined) return words.length > props.place.width
+    if (props.dropped || props.ended !== undefined) return props.place.width < saidLeast(props.ended)
+    // Without small pictures the line has no place of its own.
+    return props.kept !== undefined && props.place.width === 0
+  }
   const width = () => (over() ? props.whole : props.place.width)
-  const said = () => props.refusal !== undefined || props.dropped || props.ended !== undefined
+  const said = () =>
+    props.refusal !== undefined ||
+    props.told !== undefined ||
+    props.dropped ||
+    props.ended !== undefined ||
+    props.kept !== undefined
   const more = () => (said() ? "" : [props.before ? "‹" : "", props.after ? "›" : ""].filter(Boolean).join(" "))
   const room = () => width() - (more() ? more().length + 2 : 0)
   // The name gives way to who answered it, which is told whole or by the answer alone; who only sent it gives way to it.
@@ -332,6 +344,13 @@ export function StripLine(props: {
             </text>
           )}
         </Match>
+        <Match when={props.told}>
+          {(told) => (
+            <text fg={theme.text.feedback.info.base} wrapMode="none" height={1} flexGrow={1}>
+              {cut(told(), room())}
+            </text>
+          )}
+        </Match>
         <Match when={props.dropped}>
           <text fg={theme.text.feedback.info.base} wrapMode="none" height={1} flexGrow={1}>
             {droppedWords(room())}
@@ -341,6 +360,18 @@ export function StripLine(props: {
           {(ended) => (
             <text fg={props.colourOf(ended().verdict)} wrapMode="none" height={1} flexGrow={1}>
               {endedWords(ended(), room())}
+            </text>
+          )}
+        </Match>
+        <Match when={props.kept}>
+          {(kept) => (
+            <text
+              fg={kept().refused ? theme.text.feedback.error.base : theme.text.feedback.info.base}
+              wrapMode="none"
+              height={1}
+              flexGrow={1}
+            >
+              {kept().line(room())}
             </text>
           )}
         </Match>

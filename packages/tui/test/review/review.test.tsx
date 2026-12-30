@@ -2337,7 +2337,7 @@ describe("a review with nothing attached", () => {
     await setup.frame((frame) => frame.includes("Comment on the whole review"))
     await setup.app.mockInput.typeText("Larger, please.")
     setup.app.mockInput.pressEscape()
-    await setup.frame((frame) => frame.includes("Not saved: CLIProxyPacer is restarting."))
+    await setup.frame((frame) => frame.includes("Not saved on the whole review, “CLIProxyPacer is restarting”: Larger"))
     fake.review.refuse = undefined
     setup.app.mockInput.pressKey("d")
     const asked = await setup.frame((frame) => frame.includes("Comment on the whole review: Enter denies it"))

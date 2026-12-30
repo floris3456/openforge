@@ -385,6 +385,8 @@ import type {
   ExperimentalPacerReviewUnnoteOutput,
   ExperimentalPacerReviewCommentInput,
   ExperimentalPacerReviewCommentOutput,
+  ExperimentalPacerReviewTaskNoteInput,
+  ExperimentalPacerReviewTaskNoteOutput,
   ExperimentalPacerReviewVerdictInput,
   ExperimentalPacerReviewVerdictOutput,
   ExperimentalPacerReviewUndoInput,
@@ -2535,7 +2537,7 @@ const EndpointExperimentalPacerReviewMark =
     preserveEffect<ExperimentalPacerReviewMarkOutput>()(
       raw["pacer.review.mark"]({
         params: { sessionID: input["sessionID"], task: input["task"], n: input["n"] },
-        payload: { verdict: input["verdict"], choice: input["choice"] },
+        payload: { verdict: input["verdict"], choice: input["choice"], version: input["version"] },
       }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
@@ -2559,6 +2561,7 @@ const EndpointExperimentalPacerReviewNote =
           line: input["line"],
           to: input["to"],
           quote: input["quote"],
+          version: input["version"],
         },
       }).pipe(
         Effect.mapError(mapClientError),
@@ -2583,6 +2586,18 @@ const EndpointExperimentalPacerReviewComment =
       raw["pacer.review.comment"]({
         params: { sessionID: input["sessionID"], task: input["task"] },
         payload: { text: input["text"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalPacerReviewTaskNote =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewTaskNoteInput) =>
+    preserveEffect<ExperimentalPacerReviewTaskNoteOutput>()(
+      raw["pacer.review.taskNote"]({
+        params: { sessionID: input["sessionID"], task: input["task"] },
+        payload: { note: input["note"] },
       }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
@@ -2963,6 +2978,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
       note: EndpointExperimentalPacerReviewNote(raw),
       unnote: EndpointExperimentalPacerReviewUnnote(raw),
       comment: EndpointExperimentalPacerReviewComment(raw),
+      taskNote: EndpointExperimentalPacerReviewTaskNote(raw),
       verdict: EndpointExperimentalPacerReviewVerdict(raw),
       undo: EndpointExperimentalPacerReviewUndo(raw),
       file: EndpointExperimentalPacerReviewFile(raw),

@@ -7,6 +7,7 @@ import { reviewText, useOpenLinked } from "../names/open"
 import { useDialog } from "../ui/dialog"
 import { openReview } from "./open"
 import { handedIn, useReview, type Review } from "./store"
+import { waitingOf } from "./two"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, section 3): the sidebar's Review line, under the
 // usage bars: how many tasks and steps of the chat's project wait for the person's review, and when the last came in. A
@@ -18,7 +19,8 @@ function useOpenNewest() {
   const dialog = useDialog()
   const open = useOpenLinked()
   return (review: Review, sessionID: string) => {
-    const items = review.waiting(sessionID)?.list.items ?? []
+    const held = review.waiting(sessionID)
+    const items = held ? waitingOf(held.list) : []
     const list = items.map((item) => item.task.id)
     if (items[0])
       open(sessionID, reviewText(items[0].task.id, { round: items[0].round }), () =>
@@ -36,12 +38,13 @@ function Line(props: { review: Review; sessionID: string }) {
   const openNewest = useOpenNewest()
   createEffect(() => onCleanup(props.review.watch(props.sessionID)))
   const held = () => props.review.waiting(props.sessionID)
-  const newest = () => held()?.list.items[0]
+  const items = () => held() && waitingOf(held()!.list)
+  const newest = () => items()?.[0]
   return (
     <Show when={held() || props.review.unread(props.sessionID)}>
       <OpenLine
         name="Review"
-        open={held()?.list.items.length}
+        open={items()?.length}
         last={newest() && handedIn(newest()!)}
         note={held()?.failed ? `as of ${clock(held()!.asOf)}` : undefined}
         onOpen={() => openNewest(props.review, props.sessionID)}

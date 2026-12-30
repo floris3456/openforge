@@ -1,4 +1,5 @@
 import type { PacerReviewFile } from "@opencode/client"
+import { lineTo, markedLines, type Line } from "./markdown"
 import { firstWords } from "./notes"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version): the words over a pane's top
@@ -38,19 +39,27 @@ export const wordsRoom = (width: number) => Math.max(4, Math.min(width - 2, 80))
 const counted = (lines: number, words = "") => `${lines}${words} ${lines === 1 ? "line" : "lines"}`
 
 /** Every line of the words, wrapped to the pane. */
-const allLines = (words: Words, width: number) => words.lines.flatMap((line) => wrap(line, wordsRoom(width), "break"))
+const allLines = (words: Words, width: number) => words.lines.flatMap((line) => markedLines(line, wordsRoom(width)))
 
 /** The words wrapped to the pane, at most `most` lines: a longer text's last one says how many more there are. */
 export const wordsLines = (words: Words, width: number, most: number) =>
   shortened(allLines(words, width), wordsRoom(width), most)
 
 /** At most `most` of the lines, the last then saying how many follow; where there is only one, after its first words. */
-export function shortened(all: readonly string[], width: number, most: number): readonly string[] {
+export function shortened(all: readonly Line[], width: number, most: number): readonly Line[] {
   if (all.length <= most) return all
-  if (most > 1) return [...all.slice(0, most - 1), `↓ ${counted(all.length - most + 1, " more")}`]
+  if (most > 1) return [...all.slice(0, most - 1), { text: `↓ ${counted(all.length - most + 1, " more")}` }]
   const rest = `↓ ${counted(all.length - 1, " more")}`
   const room = Math.max(0, width - rest.length - 2)
-  return [`${all[0]!.length > room ? `${all[0]!.slice(0, Math.max(0, room - 1))}…` : all[0]!}  ${rest}`]
+  const long = all[0]!.text.length > room
+  const first = long ? lineTo(all[0]!, Math.max(0, room - 1)) : all[0]!
+  const after = `${long ? "…" : ""}  ${rest}`
+  return [
+    {
+      text: `${first.text}${after}`,
+      runs: [...(first.runs ?? [{ text: first.text, looks: [] }]), { text: after, looks: [] }],
+    },
+  ]
 }
 
 /** Whether the pane shows only the first of the words. */
@@ -64,14 +73,18 @@ export const wordsWhole = (words: Words, width: number, rows: number, from: numb
   paged(allLines(words, width), rows, from)
 
 /** The same of any lines. */
-export function paged(all: readonly string[], rows: number, from: number) {
+export function paged(
+  all: readonly Line[],
+  rows: number,
+  from: number,
+): { readonly lines: readonly Line[]; readonly last: number } {
   if (all.length <= rows) return { lines: all, last: 0 }
   const page = Math.max(1, rows - 1)
   const last = all.length - page
   const at = Math.max(0, Math.min(last, from))
   const left = last - at
   return {
-    lines: [...all.slice(at, at + page), left > 0 ? `↓ ${counted(left, " more")}` : `↑ ${counted(at)} above`],
+    lines: [...all.slice(at, at + page), { text: left > 0 ? `↓ ${counted(left, " more")}` : `↑ ${counted(at)} above` }],
     last,
   }
 }
@@ -80,26 +93,7 @@ export function paged(all: readonly string[], rows: number, from: number) {
 export function wordsSize(words: Words, width: number, most: number) {
   const title = titleWords(words, width).length + (words.key ? words.key.length + 2 : 0)
   const lines = wordsLines(words, width, most)
-  return { width: Math.max(title, ...lines.map((line) => line.length)) + 1, height: 1 + lines.length }
-}
-
-/** A line of words wrapped at spaces to `width` columns; a longer word is cut, or broken where nothing may be lost. */
-export function wrap(text: string, width: number, long: "cut" | "break" = "cut") {
-  return text.split("\n").flatMap((paragraph) =>
-    paragraph.split(" ").reduce<string[]>((rows, word) => {
-      const last = rows.at(-1)
-      if (last !== undefined && last.length + 1 + word.length <= width) {
-        rows[rows.length - 1] = `${last} ${word}`
-        return rows
-      }
-      if (word.length <= width) return [...rows, word]
-      if (long === "cut") return [...rows, `${word.slice(0, width - 1)}…`]
-      return [
-        ...rows,
-        ...Array.from({ length: Math.ceil(word.length / width) }, (_, at) => word.slice(at * width, (at + 1) * width)),
-      ]
-    }, []),
-  )
+  return { width: Math.max(title, ...lines.map((line) => line.text.length)) + 1, height: 1 + lines.length }
 }
 
 /** A text's lines as its pane numbers them: no empty one for the end of the last. */
@@ -114,9 +108,8 @@ export function textColumns(width: number, lines: number) {
 }
 
 /** A row of a decision's pane: its question, the agent's words, how many more of those there are, or an option. */
-export type DecisionRow = {
+export type DecisionRow = Line & {
   readonly kind: "question" | "words" | "more" | "option" | "gap"
-  readonly text: string
   /** The option's place, from 1. */
   readonly option?: number
 }
@@ -138,18 +131,17 @@ export function decisionView(
 ): { readonly rows: readonly DecisionRow[]; readonly last: number; readonly page: number } {
   const width = Math.max(8, pane.width - 2)
   const gap: DecisionRow = { kind: "gap", text: "" }
-  const question = wrap(item.question ?? item.name, width, "break").map(
-    (text): DecisionRow => ({ kind: "question", text }),
+  const question = markedLines(item.question ?? item.name, width).map(
+    (line): DecisionRow => ({ kind: "question", ...line }),
   )
   const words = item.comment
-    ? wrap(item.comment, width, "break").map((text): DecisionRow => ({ kind: "words", text }))
+    ? markedLines(item.comment, width).map((line): DecisionRow => ({ kind: "words", ...line }))
     : []
   const options = (item.options ?? []).map((option, at) =>
-    wrap(
+    markedLines(
       `${pane.chosen === at + 1 ? "●" : "○"} ${at + 1}. ${option}${at === 0 ? "  (recommended)" : ""}`,
       width,
-      "break",
-    ).map((text): DecisionRow => ({ kind: "option", text, option: at + 1 })),
+    ).map((line): DecisionRow => ({ kind: "option", ...line, option: at + 1 })),
   )
   const all = (words: readonly DecisionRow[], apart: boolean) => [
     ...[gap, ...question],

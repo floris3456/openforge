@@ -5,6 +5,7 @@ import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
+import type { Pacer } from "@opencode/schema/pacer"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Stream } from "effect"
 import { it } from "../../core/test/lib/effect"
@@ -190,6 +191,33 @@ it.live("reads a task's review and writes the person's answer with the chat's pr
   }),
 )
 
+it.live("a write on a version that no longer stands is refused by that kind; his note on a task goes to the task", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const stand = yield* cpp((seen) => {
+      if (seen.path.endsWith("/note")) return Response.json({ heard: [], reached: false })
+      const version = seen.path.endsWith("/items/1") ? 2 : null
+      return Response.json(
+        { error: { type: "conflict", message: "Nothing was saved." }, stands: { item: 1, version } },
+        { status: 409 },
+      )
+    })
+    const svc = yield* service(stand.origin, true)
+    const base = `/api/experimental/pacer/chat/${yield* svc.session(repo)}/review/task/${TASK}`
+    for (const [n, kind] of [
+      [1, "review.newer"],
+      [2, "review.left"],
+    ] as const) {
+      const refused = yield* svc.call("PUT", `${base}/items/${n}`, { verdict: "pass", version: 1 })
+      expect(refused).toMatchObject({ status: 400, body: { message: "Nothing was saved.", kind } })
+    }
+    expect((yield* svc.call("POST", `${base}/note`, { note: "On the door" })).status).toBe(200)
+    expect(stand.seen.at(-1)).toMatchObject({ method: "POST", body: { note: "On the door" } })
+    expect(stand.seen.at(-1)!.path).toEndWith(`/tasks/${TASK}/review/note`)
+  }),
+)
+
 it.live("links from references to reviews are on until the service's flag takes them away", () =>
   Effect.gen(function* () {
     const stand = yield* cpp(() => Response.json(REVIEW))
@@ -263,6 +291,112 @@ it.live("a review that waits from another main chat comes with that chat's name"
       { sessionID: chats[1], title: "Review" },
       undefined,
     ])
+  }),
+)
+
+it.live("the list says whether he sees it in two parts, each entry's part and why it needs him", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const entry = { task: { id: TASK, title: "Draw the counter" }, round: 1, since: 1_000, items: 3, waiting: 3 }
+    const needs = [
+      { why: "denied_before", items: 1 },
+      { why: "his_own", items: 2 },
+    ]
+    let answer: object = {
+      in_two: true,
+      items: [
+        { ...entry, part: "waiting", needs },
+        { ...entry, part: "passed", needs: [] },
+        { ...entry, part: null },
+      ],
+    }
+    const stand = yield* cpp(() => Response.json(answer))
+    const svc = yield* service(stand.origin, true)
+    const chat = yield* svc.session(repo)
+    const read = Effect.map(
+      svc.call("GET", `/api/experimental/pacer/chat/${chat}/review/waiting`),
+      ({ body }) => body.data as { inTwo?: boolean; items: { part?: string; needs?: unknown }[] },
+    )
+    const two = yield* read
+    expect(two.inTwo).toBe(true)
+    expect(two.items.map(({ part, needs }) => ({ part, needs }))).toEqual([
+      { part: "waiting", needs },
+      { part: "passed", needs: [] },
+      { part: undefined, needs: undefined },
+    ])
+    answer = { items: [entry] }
+    const one = yield* read
+    expect(one).not.toHaveProperty("inTwo")
+    expect(one.items[0]).not.toHaveProperty("part")
+  }),
+)
+
+it.live("a review says which items need him and why, and his end asks for those alone", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const passed = { answer: "pass", by: { role: "reviewer" } }
+    const item = (n: number, extra: { needs: string | null; judged?: object }) => ({
+      n,
+      kind: "picture",
+      name: `${n}.png`,
+      item: `it-${n}`,
+      ...extra,
+    })
+    const items = [item(1, { needs: null, judged: passed }), item(2, { needs: "denied_before" }), item(3, { needs: null })]
+    const round = (extra: object) => ({ round: 1, opened: 1_000, items, notes: [], ...extra })
+    let answer: object = {
+      in_two: true,
+      task: { id: TASK, title: "Draw the counter", state: "review" },
+      project: { id: "p", name: "QuettaForge" },
+      rounds: [round({})],
+      stream: { parts: [{ task: "s1", title: "Its step", round: 1, items }] },
+    }
+    const asked: unknown[] = []
+    const stand = yield* cpp((seen) => {
+      if (seen.method === "POST" && seen.path.endsWith("/review/verdict")) asked.push(seen.body)
+      return Response.json(seen.method === "GET" ? answer : {})
+    })
+    const svc = yield* service(stand.origin, true)
+    const chat = yield* svc.session(repo)
+    const at = `/api/experimental/pacer/chat/${chat}/review/task/${TASK}`
+    const read = Effect.map(svc.call("GET", at), ({ body }) => body.data as Pacer.Review)
+    const two = yield* read
+    expect(two.inTwo).toBe(true)
+    expect(two.rounds[0]!.items.map((one) => one.needs)).toEqual([null, "denied_before", null])
+    expect(two.waiting).toEqual([
+      {
+        task: "s1",
+        title: "Its step",
+        round: 1,
+        items: [1, 2, 3],
+        needs: [{ n: 2, item: "it-2", why: "denied_before" }],
+        passed: [1],
+      },
+    ])
+    // Its lead closed the round; while his list shows it, its items are his to answer in place.
+    const closed = { verdict: "closed", closed: { why: "task" }, decided: 2_000 }
+    answer = { ...answer, rounds: [round({ round: 0, ...closed, items: [item(1, {} as { needs: null })] }), round(closed)] }
+    const [before, his] = (yield* read).rounds
+    expect(before!.closed).toEqual({ why: "task" })
+    expect(his).not.toHaveProperty("closed")
+    answer = { ...answer, in_two: false }
+    expect((yield* read).rounds[1]!.closed).toEqual({ why: "task" })
+    yield* svc.call("POST", `${at}/verdict`, { verdict: "pass", needed: true })
+    expect(asked).toEqual([{ verdict: "pass", needed: true }])
+    // An older CPP says none of it.
+    const plain = items.map(({ needs: _, ...one }) => one)
+    answer = {
+      ...answer,
+      in_two: undefined,
+      rounds: [round({ items: plain })],
+      stream: { parts: [{ task: "s1", title: "Its step", round: 1, items: plain }] },
+    }
+    const old = yield* read
+    expect(old).not.toHaveProperty("inTwo")
+    expect(old.rounds[0]!.items[0]).not.toHaveProperty("needs")
+    expect(old.waiting).toEqual([{ task: "s1", title: "Its step", round: 1, items: [1, 2, 3] }])
   }),
 )
 

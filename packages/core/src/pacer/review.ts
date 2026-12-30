@@ -32,8 +32,14 @@ export const KEPT = 5_000
 /** Bytes of files kept; past it the oldest goes. */
 export const FILE_BYTES = 64 * 1024 * 1024
 
-/** CPP said why not, in words for the person. */
-export class Refused extends Schema.TaggedError<Refused>()("PacerReview.Refused", { reason: Schema.String }) {
+/**
+ * CPP said why not, in words for the person; `stands` when it is that the item he saw has a newer version by now, or has
+ * left the review.
+ */
+export class Refused extends Schema.TaggedError<Refused>()("PacerReview.Refused", {
+  reason: Schema.String,
+  stands: Schema.optional(Schema.Literals(["newer", "left"])),
+}) {
   override get message() {
     return this.reason
   }
@@ -79,6 +85,8 @@ export interface Interface {
   ) => Effect.Effect<Pacer.ReviewWritten, Error>
   readonly unnote: (chat: Chat, task: string, note: string) => Effect.Effect<Pacer.ReviewWritten, Error>
   readonly comment: (chat: Chat, task: string, text: string) => Effect.Effect<Pacer.ReviewWritten, Error>
+  /** The person's note on the task itself, in its history and told to who works on it. */
+  readonly taskNote: (chat: Chat, task: string, note: string) => Effect.Effect<Pacer.ReviewWritten, Error>
   readonly verdict: (
     chat: Chat,
     task: string,
@@ -155,6 +163,8 @@ const WireItem = Schema.Struct({
   // When its judge handed it to the person, and when his answer on it was settled.
   handed: Schema.optional(Schema.NullOr(Schema.Finite)),
   settled: Schema.optional(Schema.NullOr(Schema.Finite)),
+  // Why it needs the person, null for one that doesn't; left out on a round his list doesn't show.
+  needs: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 const WireNote = Schema.Struct({
@@ -177,6 +187,7 @@ const WireNote = Schema.Struct({
 })
 
 const WireReview = Schema.Struct({
+  in_two: Schema.optional(Schema.NullOr(Schema.Boolean)),
   task: Schema.Struct({
     id: Schema.String,
     title: Schema.String,
@@ -268,6 +279,7 @@ const WireRefs = Schema.Struct({
 })
 
 const WireWaiting = Schema.Struct({
+  in_two: Schema.optional(Schema.NullOr(Schema.Boolean)),
   items: Schema.Array(
     Schema.Struct({
       task: Schema.Struct({ id: Schema.String, title: Schema.String, parent: Parent }),
@@ -281,6 +293,8 @@ const WireWaiting = Schema.Struct({
       // Those without the person's answer; `kinds` has the answered ones too, from a CPP that doesn't tell them apart.
       questions: Schema.optional(Schema.NullOr(Schema.Finite)),
       kinds: Schema.optional(Schema.NullOr(Schema.Struct({ decision: Schema.Finite }))),
+      part: Schema.optional(Schema.NullOr(Schema.String)),
+      needs: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ why: Schema.String, items: Schema.Finite })))),
       by: Schema.optional(Actor),
       steps: Schema.optional(Schema.NullOr(Schema.Finite)),
       step: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
@@ -296,7 +310,12 @@ const WireWritten = Schema.Struct({
 })
 const decodeWritten = Schema.decodeUnknownOption(Schema.fromJsonString(WireWritten))
 const decodeError = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ message: Schema.optional(Schema.String) }) })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({ message: Schema.optional(Schema.String) }),
+      stands: Schema.optional(Schema.Struct({ version: Schema.NullOr(Schema.Finite) })),
+    }),
+  ),
 )
 
 /** An ID openforge gave a chat, not another client's or the dashboard's. */
@@ -380,7 +399,11 @@ export const layer = Layer.effect(
         const reason = said._tag === "Some" ? said.value.error.message : undefined
         if (answer.status >= 500 || reason === undefined)
           return yield* new Unavailable({ reason: reason ?? `CLIProxyPacer answered ${answer.status}.` })
-        return yield* new Refused({ reason: sentence(reason) })
+        const stands = said._tag === "Some" ? said.value.stands : undefined
+        return yield* new Refused({
+          reason: sentence(reason),
+          ...(stands ? { stands: stands.version === null ? ("left" as const) : ("newer" as const) } : {}),
+        })
       })
 
     const known = Effect.fn("PacerReview.known")(function* (chat: Chat, ids: ReadonlyArray<string>) {
@@ -445,16 +468,30 @@ export const layer = Layer.effect(
       })
     })
 
-    /** What CPP alone knows of a review's rounds: the one to open, and which a lead judges first. */
-    const withStates = Effect.fnUntraced(function* (read: Pacer.Review) {
+    /**
+     * What CPP alone knows of a review's rounds: the one to open, which a lead judges first, and which still waits for
+     * the person though its lead or its task closed it.
+     */
+    const withStates = Effect.fnUntraced(function* (read: Pacer.Review, wire: typeof WireReview.Type) {
       if (!(yield* named())) return read
-      const open = read.rounds.filter((round) => round.verdict === undefined && round.closed === undefined)
+      const unsettled = new Set(wire.rounds.filter(isUnsettled).map((round) => round.round))
+      const open = read.rounds.filter(
+        (round) => round.verdict === undefined && (round.closed === undefined || unsettled.has(round.round)),
+      )
       const task = read.task.id
       const [first, ...states] = yield* askRefs([{ task }, ...open.map(({ round }) => ({ task, round }))])
-      const lead = new Set(states.flatMap((ref) => (ref?.round?.state === "lead" ? [ref.round.round] : [])))
+      const inState = (state: string) =>
+        new Set(states.flatMap((ref) => (ref?.round?.state === state ? [ref.round.round] : [])))
+      const lead = inState("lead")
+      const waits = inState("open")
       return {
         ...read,
-        rounds: read.rounds.map((round) => (lead.has(round.round) ? { ...round, lead: true as const } : round)),
+        rounds: read.rounds.map((round) => {
+          if (lead.has(round.round)) return { ...round, lead: true as const }
+          if (!round.closed || !waits.has(round.round)) return round
+          const { closed: _, decided: __, ...open } = round
+          return open
+        }),
         ...(first?.opens == null ? {} : { opens: first.opens }),
       }
     })
@@ -518,6 +555,7 @@ export const layer = Layer.effect(
           return main && main.sessionID !== own ? { chat: main } : {}
         }
         return {
+          ...(answer.body.in_two ? { inTwo: true } : {}),
           items: answer.body.items.map((item) => ({
             ...mainFor(item.by?.chat),
             task: {
@@ -533,6 +571,10 @@ export const layer = Layer.effect(
             ...((item.questions ?? item.kinds?.decision) == null
               ? {}
               : { questions: Math.max(0, Math.floor(item.questions ?? item.kinds!.decision)) }),
+            ...(item.part === "waiting" || item.part === "passed" ? { part: item.part } : {}),
+            ...(item.needs
+              ? { needs: item.needs.map(({ why, items }) => ({ why, items: Math.max(0, Math.floor(items)) })) }
+              : {}),
             ...(item.steps ? { steps: Math.max(0, Math.floor(item.steps)) } : {}),
             ...(item.step ? { step: item.step } : {}),
           })),
@@ -547,17 +589,19 @@ export const layer = Layer.effect(
           .pipe(Effect.mapError(failure))
         const read = reviewOf(answer.body, skewOf(answer.offset))
         // The review opens without them too, by its rounds alone.
-        return yield* withStates(read).pipe(Effect.orElseSucceed(() => read))
+        return yield* withStates(read, answer.body).pipe(Effect.orElseSucceed(() => read))
       }),
 
       mark: (chat, task, n, mark) =>
         write(chat, task, `/review/items/${n}`, "PUT", {
           verdict: mark.verdict,
           ...(mark.choice === undefined ? {} : { choice: mark.choice }),
+          ...(mark.version === undefined ? {} : { version: mark.version }),
         }),
       note: (chat, task, note, body) => write(chat, task, `/review/notes/${encodeURIComponent(note)}`, "PUT", body),
       unnote: (chat, task, note) => write(chat, task, `/review/notes/${encodeURIComponent(note)}`, "DELETE", {}),
       comment: (chat, task, text) => write(chat, task, "/review/comment", "PUT", { text }),
+      taskNote: (chat, task, note) => write(chat, task, "/review/note", "POST", { note }),
       verdict: (chat, task, verdict) => write(chat, task, "/review/verdict", "POST", verdict),
       undo: (chat, task, round) => write(chat, task, "/review/undo", "POST", { round }),
 
@@ -678,6 +722,16 @@ function placeOf(note: typeof WireNote.Type) {
   return { x: note.x, y: note.y, w: note.w, h: note.h, ...(points && points.length >= 3 ? { points } : {}) }
 }
 
+/**
+ * Whether the person's list shows this round, while he sees it in two parts: he answers its items in place then, though
+ * its lead or its task ended it, and his own end settles them.
+ */
+const isHis = (round: WireRound, wire: typeof WireReview.Type) =>
+  wire.in_two === true && round.items.some((item) => item.needs !== undefined)
+
+/** Whether an item of the round was handed to the person and his answer on it isn't settled. */
+const isUnsettled = (round: WireRound) => round.items.some((item) => item.handed != null && item.settled == null)
+
 /** How a round ended: the person's verdict, or closed without one, as every word not known here is; nothing while open. */
 function endOf(round: WireRound): Pick<Pacer.ReviewRound, "verdict" | "closed"> {
   if (!round.verdict) return {}
@@ -734,6 +788,17 @@ function unattachedOf(wire: typeof WireReview.Type, skew: number): Pacer.Review[
   }
 }
 
+/** Which of a part's items need the person, and which their reviewer passed; nothing from a CPP that doesn't say. */
+function needsOf(items: readonly (typeof WireItem.Type)[]) {
+  if (items.every((item) => item.needs === undefined)) return {}
+  return {
+    needs: items.flatMap((item) =>
+      item.needs ? [{ n: item.n, ...(item.item ? { item: item.item } : {}), why: item.needs }] : [],
+    ),
+    passed: items.flatMap((item) => (item.judged?.answer === "pass" ? [item.n] : [])),
+  }
+}
+
 export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
   const unattached = unattachedOf(wire, skew)
   return {
@@ -745,6 +810,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
     },
     project: wire.project,
     ...(wire.goal ? { goal: wire.goal } : {}),
+    ...(wire.in_two ? { inTwo: true } : {}),
     rounds: wire.rounds.map((round) => {
       const by = sender(round.by)
       return {
@@ -753,8 +819,9 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
         ...(by === undefined ? {} : { by }),
         ...(round.notice?.trim() ? { notice: round.notice.trim() } : {}),
         ...(round.comment ? { comment: round.comment } : {}),
-        ...endOf(round),
-        ...(round.decided == null ? {} : { decided: round.decided - skew }),
+        ...(isHis(round, wire)
+          ? {}
+          : { ...endOf(round), ...(round.decided == null ? {} : { decided: round.decided - skew }) }),
         items: round.items.map((item) => {
           const file = fileOf(item.file)
           const compare = fileOf(item.compare)
@@ -787,6 +854,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
             ...(item.compare_comment ? { compareComment: item.compare_comment } : {}),
             ...(item.question ? { question: item.question } : {}),
             ...(item.options ? { options: item.options } : {}),
+            ...(item.needs === undefined ? {} : { needs: item.needs }),
             ...(newer ? { newer } : {}),
           } satisfies Pacer.ReviewItem
         }),
@@ -812,6 +880,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
             title: part.title,
             round: part.round,
             items: part.items.map((item) => item.n),
+            ...needsOf(part.items),
           })),
         }
       : {}),

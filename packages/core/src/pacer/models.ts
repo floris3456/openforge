@@ -178,6 +178,8 @@ export interface Memory {
    * spec `docs/specs/links-to-review-items.md`): without it only references to the chat's own project are links.
    */
   readonly reviewRefs: boolean
+  /** Whether the server takes the person's note on a task itself from a client (`PacerReview.taskNote`). */
+  readonly personTaskNote: boolean
   /**
    * Whether the server keeps which questions wait for the person (workspace spec `docs/specs/toolbar.md`): the sidebar's
    * lines count those and the reviews of the whole project only then, and they are answered in place (`PacerQuestions`).
@@ -190,6 +192,8 @@ export interface Memory {
    * its kind and name (`PacerNames`).
    */
   readonly names: boolean
+  /** The person sees his review list in two parts, by the server's setting: its change has the list read again. */
+  readonly reviewInTwo?: true
   /**
    * Whether the server keeps blocker news for the chats to tell (workspace spec `docs/specs/blocker-tasks.md`): the
    * connection then claims the news of the chats this install holds and wakes them with it (`PacerNews`).
@@ -478,9 +482,11 @@ const MemoryBlock = Schema.Struct({
   badges: Schema.optional(Schema.Unknown),
   person_review: Schema.optional(Schema.Unknown),
   review_refs: Schema.optional(Schema.Unknown),
+  person_task_note: Schema.optional(Schema.Unknown),
   questions: Schema.optional(Schema.Unknown),
   project_replies: Schema.optional(Schema.Unknown),
   names: Schema.optional(Schema.Unknown),
+  review_in_two: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
   news_held: Schema.optional(Schema.Unknown),
   news_steps: Schema.optional(Schema.Unknown),
@@ -696,6 +702,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           badges: memory.badges === true,
           personReview: memory.person_review === true,
           reviewRefs: memory.person_review === true && memory.review_refs === true,
+          personTaskNote: memory.person_review === true && memory.person_task_note === true,
           questions: memory.questions === true,
           projectReplies: memory.project_replies === true,
           names: memory.names === true,
@@ -706,6 +713,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           posts: memory.posts === true,
           datasets: memory.datasets === true,
           handIn: memory.hand_in === true,
+          ...(memory.review_in_two === true ? { reviewInTwo: true as const } : {}),
           ...(memory.keep_going === true ? { keepGoing: true as const } : {}),
         },
       }),

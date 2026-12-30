@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import type { PacerReview, PacerReviewWaiting } from "@opencode/client"
 import { createSignal } from "solid-js"
 import { lineOf } from "../../src/review/lines"
+import { openReview } from "../../src/review/open"
 import { WAITING_MS } from "../../src/review/store"
 import { Composer } from "../../src/routes/session/composer"
 import { until } from "../fixture/wait"
@@ -33,11 +34,12 @@ const review = (id: string, title: string): PacerReview => ({
   ],
 })
 
-async function tab(items: PacerReviewWaiting["items"], width = 90) {
+async function tab(items: PacerReviewWaiting["items"], width = 90, inTwo = false) {
   const fake = pacerFake()
   fake.status = status("on")
   fake.features = { ...fake.features, review: true }
   fake.review.waiting[CHAT] = items
+  fake.review.inTwo = inTwo
   items.forEach((item) => (fake.review.reviews[item.task.id] = review(item.task.id, item.task.title)))
   const [open, setOpen] = createSignal(true)
   const setup = await renderPacer({
@@ -231,5 +233,131 @@ describe("the toolbar's Review tab", () => {
       5_000,
       "the empty list",
     )
+  })
+})
+
+describe("the Review tab in two parts, by CLIProxyPacer's setting", () => {
+  const caps = entry("t1", "Caps", { since: NOW - 4 * HOUR, part: "passed", needs: [] })
+  const lamps = entry("t2", "Lamps", {
+    ...{ since: NOW - 3 * HOUR, items: 5, waiting: 5, part: "waiting" as const },
+    needs: [
+      { why: "denied_before", items: 1 },
+      { why: "handed", items: 2 },
+    ],
+  })
+  const signs = entry("t3", "Signs", { since: NOW - 2 * HOUR, part: "passed", needs: [] })
+  const kerbs = entry("t4", "Kerbs", { questions: 1, part: "waiting", needs: [{ why: "question", items: 1 }] })
+  const later = entry("t5", "Walls", { since: NOW - 5 * HOUR, part: "waiting", needs: [{ why: "his_own", items: 1 }] })
+  const all = [caps, lamps, signs, kerbs, later]
+
+  test("while it is off nothing of the parts shows, whatever the entries say", async () => {
+    const { setup } = await tab(all)
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("Walls"))
+    expect(rows(frame)).toEqual([
+      expect.stringMatching(/^Kerbs +Question · 1 · 2h$/),
+      expect.stringMatching(/^Signs +1 · 2h$/),
+      expect.stringMatching(/^Lamps +5 · 3h$/),
+      expect.stringMatching(/^Caps +1 · 4h$/),
+      expect.stringMatching(/^Walls +1 · 5h$/),
+    ])
+  })
+
+  test("what needs him is listed with why, the newest first; what the reviewer passed is its number", async () => {
+    const { setup } = await tab(all, 90, true)
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("Waiting for you"))
+    expect(rows(frame)).toEqual([
+      expect.stringMatching(/^Waiting for you 3 +Passed by the reviewer 2$/),
+      expect.stringMatching(/^Kerbs +Question · 1 · 2h$/),
+      // Of its five items the three that need him.
+      expect.stringMatching(/^Lamps +You denied an earlier version · 3 · 3h$/),
+      // A reason yet to come has no words.
+      expect.stringMatching(/^Walls +1 · 5h$/),
+    ])
+    expect(frame).toMatch(/open enter +help \? +passed tab/)
+    setup.app.mockInput.pressArrow("down")
+    setup.app.mockInput.pressKey("?")
+    const help = await setup.frame((frame) => frame.includes("You denied an earlier version: 1"))
+    expect(help).toContain("Handed to you: 2")
+  })
+
+  test("Tab or a click shows the other part, and a review opened there goes on within it", async () => {
+    const { setup, fake } = await tab(all, 90, true)
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Kerbs"))
+    setup.app.mockInput.pressTab()
+    const passed = await setup.frame((frame) => frame.includes("Caps"))
+    expect(rows(passed)).toEqual([
+      expect.stringMatching(/^Waiting for you 3 +Passed by the reviewer 2$/),
+      expect.stringMatching(/^Signs +1 · 2h$/),
+      expect.stringMatching(/^Caps +1 · 4h$/),
+    ])
+    setup.app.mockInput.pressTab()
+    const back = await setup.frame((frame) => frame.includes("Kerbs"))
+    const at = back.split("\n").findIndex((line) => line.includes("Passed by the reviewer"))
+    await setup.app.mockMouse.click(back.split("\n")[at]!.indexOf("Passed") + 1, at)
+    await setup.frame((frame) => frame.includes("Caps"))
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Passed 1 of 2") && frame.includes("About Signs?"))
+    // It needs him meanwhile: he stays where he was.
+    fake.review.waiting[CHAT] = [caps, lamps, { ...signs, part: "waiting" }, kerbs, later]
+    setup.events.emit({ id: "evt_two", type: "pacer.reviews.updated", data: {} } as never)
+    await until(() => fake.calls.filter((call) => call.path.endsWith("/waiting")).length > 1)
+    setup.app.mockInput.pressArrow("down")
+    await setup.frame((frame) => frame.includes("Passed 2 of 2") && frame.includes("About Caps?"))
+    setup.app.mockInput.pressEscape()
+    await setup.frame((frame) => frame.includes("Passed by the reviewer 1") && frame.includes("Caps"))
+  })
+
+  test("a review opened by a link goes on within the part it stood in", async () => {
+    const { setup, fake } = await tab(all, 90, true)
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Kerbs"))
+    openReview(setup.dialog, { sessionID: CHAT, task: "t3", linked: true })
+    await setup.frame((frame) => frame.includes("Passed 1 of 2") && frame.includes("About Signs?"))
+    fake.review.waiting[CHAT] = [caps, lamps, { ...signs, part: "waiting" }, kerbs, later]
+    setup.events.emit({ id: "evt_two", type: "pacer.reviews.updated", data: {} } as never)
+    await until(() => fake.calls.filter((call) => call.path.endsWith("/waiting")).length > 1)
+    setup.app.mockInput.pressArrow("down")
+    await setup.frame((frame) => frame.includes("Passed 2 of 2") && frame.includes("About Caps?"))
+  })
+
+  test("a review opened from the first part goes on among those that need him", async () => {
+    const { setup } = await tab(all, 90, true)
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Waiting for you"))
+    setup.app.mockInput.pressEnter()
+    await setup.frame((frame) => frame.includes("Review 1 of 3") && frame.includes("About Kerbs?"))
+    setup.app.mockInput.pressArrow("down")
+    await setup.frame((frame) => frame.includes("Review 2 of 3") && frame.includes("About Lamps?"))
+  })
+
+  test("with nothing for him it says so beside what the reviewer passed; without that there is no second part", async () => {
+    const { setup, fake } = await tab([caps], 90, true)
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("Passed by the reviewer"))
+    expect(rows(frame)).toEqual([
+      expect.stringMatching(/^Waiting for you 0 +Passed by the reviewer 1$/),
+      "Nothing waits for you",
+    ])
+    fake.review.waiting[CHAT] = [kerbs]
+    setup.events.emit({ id: "evt_two", type: "pacer.reviews.updated", data: {} } as never)
+    const one = await setup.frame((frame) => frame.includes("Kerbs"))
+    expect(rows(one)).toEqual(["Waiting for you 1", expect.stringMatching(/^Kerbs +Question · 1 · 2h$/)])
+  })
+
+  test("in a narrow line the reason gives way before the name", () => {
+    const line = lineOf(lamps, "3h", 40, true)
+    expect(line.name).toBe("Lamps")
+    expect(line.label!.length).toBeLessThanOrEqual(16)
+    expect(lineOf(kerbs, "2h", 24, true).label).toBe("Question")
+  })
+
+  test("in a narrow toolbar the parts keep their numbers under shorter names", async () => {
+    const { setup } = await tab(all, 44, true)
+    await using _ = setup
+    const frame = await setup.frame((frame) => frame.includes("Kerbs"))
+    expect(rows(frame)[0]).toMatch(/^For you 3 +Passed 2$/)
   })
 })

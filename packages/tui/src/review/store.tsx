@@ -9,6 +9,7 @@ import type { Pacer } from "../context/pacer"
 import { NamesContext } from "../names/context"
 import { createNames } from "../names/store"
 import type { NamedTask } from "./names"
+import { waitingOf } from "./two"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`): the TUI's one store of the person's review on
 // CLIProxyPacer. Which words of the chats are tasks, asked in batches of up to 200 words and kept (a task for the run,
@@ -121,7 +122,9 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
         const list = { ...read, items: read.items.toReversed().toSorted((a, b) => handedIn(b) - handedIn(a)) }
         setWaiting(sessionID, reconcile({ list, asOf: input.clock.now(), failed: false }))
         setUnread(sessionID, false)
-        list.items.slice(0, AHEAD).forEach((item) => readAhead(sessionID, item.task.id))
+        waitingOf(list)
+          .slice(0, AHEAD)
+          .forEach((item) => readAhead(sessionID, item.task.id))
       },
       () => {
         if (waiting[sessionID]) return setWaiting(sessionID, "failed", true)
@@ -171,10 +174,14 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     }),
   )
 
+  onCleanup(event.on("pacer.reviews.updated", () => watched.forEach((_, sessionID) => readWaiting(sessionID))))
+
   return {
     on,
     /** Whether references to reviews are links; task ids are while {@link on}. */
     references,
+    /** Whether his note on a task itself can be sent: what he wrote on an item that left its review. */
+    notesTasks: () => on() && input.pacer.taskNote(),
     /** The time on the TUI's clock. */
     now: () => input.clock.now(),
     /** The TUI's clock, for what waits on time. */

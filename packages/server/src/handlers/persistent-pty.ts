@@ -195,6 +195,9 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("pacer.review.comment", (ctx) =>
           pacer.review.comment(ctx.params.sessionID, ctx.params.task, ctx.payload.text),
         )
+        .handle("pacer.review.taskNote", (ctx) =>
+          pacer.review.taskNote(ctx.params.sessionID, ctx.params.task, ctx.payload.note),
+        )
         .handle("pacer.review.verdict", (ctx) =>
           pacer.review.verdict(ctx.params.sessionID, ctx.params.task, ctx.payload),
         )

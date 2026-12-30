@@ -7,7 +7,7 @@ import { coveredWords, type Covered } from "./asked"
 import { BAR, figuresWidth, TILE, type Bar } from "./layout"
 import { coverOf, type Point, type Stroke } from "./marks"
 import { MarkedPicture } from "./picture"
-import { wrap } from "./words"
+import { wrap } from "./markdown"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version, "Same layout as the dashboard"):
 // the review screen's header, the bar under the panel (the large count, the strip of items, the comment box) and the
@@ -204,6 +204,8 @@ export type Mark = { readonly verdict: PacerReviewAnswer; readonly sign: string 
 /** An item as the strip shows it: its number, its answers, its notes, and a picture's small copy. */
 export type Tile = {
   readonly at: number
+  /** One of the others, which don't need him: apart after his, and quieter. */
+  readonly aside: boolean
   readonly item: PacerReviewItem
   readonly answer: Mark | undefined
   /** What its reviewer answered, an agent. */
@@ -282,6 +284,10 @@ export function StripLine(props: {
   /** Set while the words tell why the item isn't among the small pictures: the name gives way to them. */
   readonly held?: boolean
   readonly refusal?: string
+  /** What a key of his just did, where nothing else shows it. */
+  readonly told?: string
+  /** What he wrote that isn't on the server (kept.ts), in so many columns; `refused` when the server didn't take it. */
+  readonly kept?: { readonly line: (width: number) => string; readonly refused: boolean }
   readonly dropped: boolean
   readonly ended?: Ended
   /** Whether more of them stand before and after those in view. */
@@ -290,12 +296,20 @@ export function StripLine(props: {
   readonly colourOf: (verdict: PacerReviewAnswer | null | undefined) => RGBA
 }) {
   const theme = useTheme().surface("dialog")
-  const over = () =>
-    props.refusal === undefined
-      ? (props.dropped || props.ended !== undefined) && props.place.width < saidLeast(props.ended)
-      : props.refusal.length > props.place.width
+  const over = () => {
+    const words = props.refusal ?? props.told
+    if (words !== undefined) return words.length > props.place.width
+    if (props.dropped || props.ended !== undefined) return props.place.width < saidLeast(props.ended)
+    // Without small pictures the line has no place of its own.
+    return props.kept !== undefined && props.place.width === 0
+  }
   const width = () => (over() ? props.whole : props.place.width)
-  const said = () => props.refusal !== undefined || props.dropped || props.ended !== undefined
+  const said = () =>
+    props.refusal !== undefined ||
+    props.told !== undefined ||
+    props.dropped ||
+    props.ended !== undefined ||
+    props.kept !== undefined
   const more = () => (said() ? "" : [props.before ? "‹" : "", props.after ? "›" : ""].filter(Boolean).join(" "))
   const room = () => width() - (more() ? more().length + 2 : 0)
   // The name gives way to who answered it, which is told whole or by the answer alone; who only sent it gives way to it.
@@ -332,6 +346,13 @@ export function StripLine(props: {
             </text>
           )}
         </Match>
+        <Match when={props.told}>
+          {(told) => (
+            <text fg={theme.text.feedback.info.base} wrapMode="none" height={1} flexGrow={1}>
+              {cut(told(), room())}
+            </text>
+          )}
+        </Match>
         <Match when={props.dropped}>
           <text fg={theme.text.feedback.info.base} wrapMode="none" height={1} flexGrow={1}>
             {droppedWords(room())}
@@ -341,6 +362,18 @@ export function StripLine(props: {
           {(ended) => (
             <text fg={props.colourOf(ended().verdict)} wrapMode="none" height={1} flexGrow={1}>
               {endedWords(ended(), room())}
+            </text>
+          )}
+        </Match>
+        <Match when={props.kept}>
+          {(kept) => (
+            <text
+              fg={kept().refused ? theme.text.feedback.error.base : theme.text.feedback.info.base}
+              wrapMode="none"
+              height={1}
+              flexGrow={1}
+            >
+              {kept().line(room())}
             </text>
           )}
         </Match>
@@ -383,6 +416,11 @@ export function Strip(props: {
       .slice(Math.max(0, props.first - beside), props.first + props.place.places + beside)
       .map((tile) => tile.item.n)
   })
+  /** The column between his and the others, where both are in view. */
+  const between = () => {
+    const at = props.tiles.findIndex((tile) => tile.aside) - props.first
+    return at > 0 && at < props.place.places ? at * (TILE.width + 1) - 1 : undefined
+  }
   return (
     <box
       position="absolute"
@@ -391,6 +429,19 @@ export function Strip(props: {
       width={Math.max(0, props.place.places * (TILE.width + 1) - 1)}
       height={TILE.height}
     >
+      <Show when={between()}>
+        {(left) => (
+          <box
+            position="absolute"
+            left={left()}
+            top={0}
+            width={1}
+            height={TILE.height}
+            border={["left"]}
+            borderColor={theme.border.base}
+          />
+        )}
+      </Show>
       <For each={numbers()}>
         {(n) => {
           // Each item keeps a drawing of its own, and what it had last until it goes: in 0.0.167 a place went from a
@@ -454,7 +505,7 @@ export function Strip(props: {
                 left={0}
                 top={TILE.height - 1}
                 zIndex={1}
-                fg={lit() ? theme.background.base : theme.text.base}
+                fg={lit() ? theme.background.base : tile()!.aside ? theme.text.muted : theme.text.base}
                 bg={lit() ? theme.text.base : theme.background.base}
                 attributes={TextAttributes.BOLD}
                 wrapMode="none"
@@ -508,6 +559,42 @@ export function Strip(props: {
           )
         }}
       </For>
+    </box>
+  )
+}
+
+/** The items that don't need him: how many, the place of the one on show among them, what holds for all, and their key. */
+export function Others(props: {
+  readonly place: NonNullable<Bar["others"]>
+  /** Set while one of them is on show. */
+  readonly at: number | undefined
+  readonly of: number
+  readonly words: readonly string[]
+  readonly onOpen: () => void
+}) {
+  const theme = useTheme().surface("dialog")
+  const colour = () => (props.at === undefined ? theme.text.muted : theme.text.base)
+  return (
+    <box
+      position="absolute"
+      left={props.place.left}
+      top={1}
+      width={props.place.width}
+      height={TILE.height}
+      onMouseUp={() => props.onOpen()}
+    >
+      <text wrapMode="none" height={1} selectable={false}>
+        <b style={{ fg: theme.text.base }}>{props.at === undefined ? props.of : `${props.at} / ${props.of}`}</b>
+        {" "}
+        <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}>{" O "}</span>
+      </text>
+      <Index each={props.words}>
+        {(line) => (
+          <text fg={colour()} wrapMode="none" height={1} selectable={false}>
+            {line()}
+          </text>
+        )}
+      </Index>
     </box>
   )
 }

@@ -628,6 +628,7 @@ export type PacerFeatures = {
   questions: boolean
   replies: boolean
   names: boolean
+  taskNote?: boolean
 }
 
 export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; since: number; current: boolean }
@@ -859,6 +860,7 @@ export type PacerEntry = {
 }
 
 export type PacerReviewWaiting = {
+  inTwo?: boolean
   items: Array<{
     task: { id: string; title: string; parent?: { id: string; title: string } }
     round?: number
@@ -867,6 +869,8 @@ export type PacerReviewWaiting = {
     items: number
     waiting: number
     questions?: number
+    part?: "waiting" | "passed"
+    needs?: Array<{ why: string; items: number }>
     steps?: number
     step?: { id: string; title: string }
     chat?: { sessionID: SessionID; title: string }
@@ -1750,6 +1754,7 @@ export type PacerReviewItem = {
   compareComment?: string
   question?: string
   options?: Array<string>
+  needs?: string | null
   newer?: { task: string; title: string; round: number; n: number }
 }
 
@@ -2984,6 +2989,15 @@ export type PacerQuestionsUpdated = {
   data: {}
 }
 
+export type PacerReviewsUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "pacer.reviews.updated"
+  location?: LocationRef
+  data: {}
+}
+
 export type PacerRequestsUpdated = {
   id: EventID
   created: number
@@ -4132,9 +4146,17 @@ export type PacerReview = {
   task: PacerReviewTask
   project: { id: string; name: string }
   goal?: { id: string; title: string }
+  inTwo?: boolean
   rounds: Array<PacerReviewRound>
   opens?: number
-  waiting?: Array<{ task: string; title: string; round: number; items: Array<number> }>
+  waiting?: Array<{
+    task: string
+    title: string
+    round: number
+    items: Array<number>
+    needs?: Array<{ n: number; item?: string; why: string }>
+    passed?: Array<number>
+  }>
   summary?: string
   unattached?: { description?: string; notes: Array<{ text: string; by?: string; at: number }> }
 }
@@ -4488,6 +4510,7 @@ export type V2Event =
   | PacerChatUpdated
   | PacerBadgeUpdated
   | PacerQuestionsUpdated
+  | PacerReviewsUpdated
   | PacerRequestsUpdated
   | PacerNoticeAdded
   | PacerNoticeDismissed
@@ -6234,6 +6257,7 @@ export type EventSubscribeInput = {
         | "pacer.chat.updated"
         | "pacer.badge.updated"
         | "pacer.questions.updated"
+        | "pacer.reviews.updated"
         | "pacer.requests.updated"
         | "pacer.notice.added"
         | "pacer.notice.dismissed"
@@ -6853,6 +6877,7 @@ export type ExperimentalPacerReviewMarkInput = {
   readonly n: string
   readonly verdict: ("pass" | "deny" | "dismiss") | null
   readonly choice?: number | undefined
+  readonly version?: number | undefined
 }
 
 export type ExperimentalPacerReviewMarkOutput = { data: PacerReviewWritten }["data"]
@@ -6872,6 +6897,7 @@ export type ExperimentalPacerReviewNoteInput = {
   readonly line?: number | undefined
   readonly to?: number | undefined
   readonly quote?: string | undefined
+  readonly version?: number | undefined
 }
 
 export type ExperimentalPacerReviewNoteOutput = { data: PacerReviewWritten }["data"]
@@ -6892,12 +6918,21 @@ export type ExperimentalPacerReviewCommentInput = {
 
 export type ExperimentalPacerReviewCommentOutput = { data: PacerReviewWritten }["data"]
 
+export type ExperimentalPacerReviewTaskNoteInput = {
+  readonly sessionID: string
+  readonly task: string
+  readonly note: string
+}
+
+export type ExperimentalPacerReviewTaskNoteOutput = { data: PacerReviewWritten }["data"]
+
 export type ExperimentalPacerReviewVerdictInput = {
   readonly sessionID: string
   readonly task: string
   readonly verdict: "pass" | "deny"
   readonly comment?: string | undefined
   readonly unexplained?: boolean | undefined
+  readonly needed?: boolean | undefined
 }
 
 export type ExperimentalPacerReviewVerdictOutput = { data: PacerReviewWritten }["data"]

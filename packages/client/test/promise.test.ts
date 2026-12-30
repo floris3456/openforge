@@ -137,6 +137,7 @@ test("exposes every standard HTTP API group", () => {
     "note",
     "unnote",
     "comment",
+    "taskNote",
     "verdict",
     "undo",
     "file",

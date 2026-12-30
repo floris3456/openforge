@@ -12634,6 +12634,7 @@
                     "pacer.chat.updated",
                     "pacer.badge.updated",
                     "pacer.questions.updated",
+                    "pacer.reviews.updated",
                     "pacer.requests.updated",
                     "pacer.notice.added",
                     "pacer.notice.dismissed",
@@ -12772,6 +12773,7 @@
                           "pacer.chat.updated",
                           "pacer.badge.updated",
                           "pacer.questions.updated",
+                          "pacer.reviews.updated",
                           "pacer.requests.updated",
                           "pacer.notice.added",
                           "pacer.notice.dismissed",
@@ -19559,7 +19561,7 @@
             }
           }
         },
-        "description": "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "description": "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. With `inTwo` the person sees those whose `part` is `passed` apart, and only the others count; `pacer.reviews.updated` says when that changed. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
         "summary": "List the reviews waiting for the person in a chat's project"
       }
     },
@@ -19767,7 +19769,7 @@
             }
           }
         },
-        "description": "The person's answer to item `n` of the task's open round: pass, deny or dismiss, a decision's option, or null to clear it. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "description": "The person's answer to item `n` of the task's open round: pass, deny or dismiss, a decision's option, or null to clear it. With `version`, the item's he saw, it lands on that one alone: else it is refused with the kind `review.newer`, or `review.left` once the item is no longer in the review. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
         "summary": "Answer a review item",
         "requestBody": {
           "content": {
@@ -19885,7 +19887,7 @@
             }
           }
         },
-        "description": "The person's comment on an item, made or replaced by its note id. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "description": "The person's comment on an item, made or replaced by its note id; with `version` on that version alone, as an answer. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
         "summary": "Write an item's comment",
         "requestBody": {
           "content": {
@@ -20114,6 +20116,123 @@
                   }
                 },
                 "required": ["text"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/chat/{sessionID}/review/task/{task}/note": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.review.taskNote",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.ReviewWritten"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError | LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "The person's note on the task or step itself, kept in its history in his name and told to who works on it: what he wrote on an item that left the review. Only while CLIProxyPacer's capabilities say `memory.person_task_note`. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "summary": "Note on a review's task",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": ["note"],
                 "additionalProperties": false
               }
             }
@@ -38633,6 +38752,9 @@
           },
           "names": {
             "type": "boolean"
+          },
+          "taskNote": {
+            "type": "boolean"
           }
         },
         "required": ["identities", "badges", "review", "reviewLinks", "questions", "replies", "names"],
@@ -39437,6 +39559,9 @@
             "required": ["id", "title"],
             "additionalProperties": false
           },
+          "inTwo": {
+            "type": "boolean"
+          },
           "rounds": {
             "type": "array",
             "items": {
@@ -39461,6 +39586,31 @@
                   "type": "number"
                 },
                 "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "needs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "n": {
+                        "type": "number"
+                      },
+                      "item": {
+                        "type": "string"
+                      },
+                      "why": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["n", "why"],
+                    "additionalProperties": false
+                  }
+                },
+                "passed": {
                   "type": "array",
                   "items": {
                     "type": "number"
@@ -39619,6 +39769,16 @@
               "type": "string"
             }
           },
+          "needs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "newer": {
             "type": "object",
             "properties": {
@@ -39717,6 +39877,9 @@
             ]
           },
           "choice": {
+            "type": "number"
+          },
+          "version": {
             "type": "number"
           }
         },
@@ -39834,6 +39997,9 @@
           },
           "quote": {
             "type": "string"
+          },
+          "version": {
+            "type": "number"
           }
         },
         "required": ["item", "pane", "text"],
@@ -40026,6 +40192,9 @@
           },
           "unexplained": {
             "type": "boolean"
+          },
+          "needed": {
+            "type": "boolean"
           }
         },
         "required": ["verdict"],
@@ -40034,6 +40203,9 @@
       "Pacer.ReviewWaiting": {
         "type": "object",
         "properties": {
+          "inTwo": {
+            "type": "boolean"
+          },
           "items": {
             "type": "array",
             "items": {
@@ -40090,6 +40262,28 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
+                },
+                "part": {
+                  "type": "string",
+                  "enum": ["waiting", "passed"]
+                },
+                "needs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "why": {
+                        "type": "string"
+                      },
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": ["why", "items"],
+                    "additionalProperties": false
+                  }
                 },
                 "steps": {
                   "type": "integer",
@@ -46164,6 +46358,9 @@
             "$ref": "#/components/schemas/pacer.questions.updated"
           },
           {
+            "$ref": "#/components/schemas/pacer.reviews.updated"
+          },
+          {
             "$ref": "#/components/schemas/pacer.requests.updated"
           },
           {
@@ -48033,6 +48230,34 @@
               }
             },
             "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "pacer.reviews.updated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["pacer.reviews.updated"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "not": {
+              "type": "null"
+            }
           }
         },
         "required": ["id", "created", "type", "data"],

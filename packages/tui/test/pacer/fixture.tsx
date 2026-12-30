@@ -37,6 +37,7 @@ import { LocationProvider } from "../../src/context/location"
 import { PacerProvider, usePacer, type Pacer } from "../../src/context/pacer"
 import { RouteProvider, useRoute } from "../../src/context/route"
 import { TuiAppProvider } from "../../src/context/runtime"
+import type { ClipboardService } from "../../src/context/clipboard"
 import { StorageProvider } from "../../src/context/storage"
 import { ThemeProvider, useTheme } from "../../src/context/theme"
 import { PromptFooter } from "../../src/feature-plugins/prompt/footer"
@@ -283,11 +284,15 @@ export function pacerFake(input: { delay?: number } = {}) {
       refs: {} as Record<string, PacerReviewRefs["items"][number]>,
       refsAnswered: Promise.resolve() as Promise<unknown>,
       waiting: {} as Record<string, PacerReviewWaiting["items"]>,
+      /** He sees them in two parts, by CLIProxyPacer's setting. */
+      inTwo: false,
       /** Set, what waits can't be read, as while CLIProxyPacer doesn't answer. */
       waitingDown: false,
       reviews: {} as Record<string, PacerReview>,
       files: {} as Record<string, Uint8Array<ArrayBuffer>>,
       refuse: undefined as string | undefined,
+      /** What a write alone is refused with, by the call: its message and kind, or no answer from CLIProxyPacer. */
+      refusal: (_call: Call): { message: string; kind?: string } | "no answer" | undefined => undefined,
       /** Set, each write answers that the round had been ended since, which makes the screen read it again. */
       withdrawn: undefined as number | undefined,
       /** When a review's read and a write of one may answer: until then they are under way. */
@@ -393,7 +398,10 @@ export function pacerFake(input: { delay?: number } = {}) {
         )
       }
       if (parts[3] === "waiting" && fake.review.waitingDown) return refuse()
-      if (parts[3] === "waiting") return json({ data: { items: fake.review.waiting[parts[1]!] ?? [] } })
+      if (parts[3] === "waiting")
+        return json({
+          data: { items: fake.review.waiting[parts[1]!] ?? [], ...(fake.review.inTwo ? { inTwo: true } : {}) },
+        })
       if (parts[3] === "task") {
         const task = decodeURIComponent(parts[4]!)
         if (call.method === "GET" && parts.length === 5) {
@@ -405,6 +413,9 @@ export function pacerFake(input: { delay?: number } = {}) {
                 { status: 400 },
               )
         }
+        const refusal = fake.review.refusal(call)
+        if (refusal === "no answer") return refuse()
+        if (refusal) return json({ _tag: "InvalidRequestError", kind: "review", ...refusal }, { status: 400 })
         if (fake.review.refuse)
           return json({ _tag: "InvalidRequestError", message: fake.review.refuse, kind: "review" }, { status: 400 })
         const { withdrawn } = fake.review
@@ -534,6 +545,8 @@ export async function renderPacer(input: {
   fetch?: (url: URL, request: Request) => Promise<Response | undefined>
   /** Where images go: inside tmux through placeholders, or OpenTUI's own (none given). */
   imageTerminal?: ImageTerminal
+  /** Where copies go; nowhere without one. */
+  clipboard?: ClipboardService
 }) {
   const state = await tmpdir()
   // One config for the first render and for what Settings write, so a write keeps the "new-designs" experiment.
@@ -605,7 +618,7 @@ export async function renderPacer(input: {
 
   const app = await testRender(
     () => (
-      <TestTuiContexts directory={directory} paths={{ state: state.path }}>
+      <TestTuiContexts directory={directory} paths={{ state: state.path }} clipboard={input.clipboard}>
         <TuiAppProvider value={{ name: "test", version: "test", channel: "test" }}>
           <StorageProvider>
             <ConfigProvider config={createTuiResolvedConfig(initial)} service={service}>

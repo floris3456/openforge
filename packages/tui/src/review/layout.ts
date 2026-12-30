@@ -22,6 +22,8 @@ export const TILE = { width: 8, height: 3 }
 const COMMENT = 2 / 5
 /** The columns the count's words need: "12 answered", "2 decisions". */
 const COUNT_WORDS = 11
+/** The columns of the others' block: "321 / 321  O" over "the reviewer". */
+const OTHERS = 12
 /** Below this many rows a pane's words keep one line, so a picture keeps its room. */
 const WORDS_FULL_ROWS = 20
 
@@ -54,17 +56,20 @@ export interface Bar {
   readonly count: { readonly left: number; readonly width: number }
   /** The small pictures in view under a line of words `width` columns wide. */
   readonly row: { readonly left: number; readonly width: number; readonly places: number }
+  /** After them, under the same line, the number of the others where only some items need him. */
+  readonly others?: { readonly left: number; readonly width: number }
   readonly comment: { readonly left: number; readonly width: number }
 }
 
 /**
  * The layout of a round of `count` items in a window of `width` × `height` cells; the screen is the full dialog's, two
- * columns and a row less. Without `count` nothing is handed in: the comment box has the bar to itself.
+ * columns and a row less. Without `count` nothing is handed in: the comment box has the bar to itself. With `others`, the
+ * row holds `count` items that need him and at times as many others after them.
  */
 export function reviewLayout(
   width: number,
   height: number,
-  input: { readonly notice?: string; readonly count?: number } = {},
+  input: { readonly notice?: string; readonly count?: number; readonly others?: number } = {},
 ): Layout {
   const columns = width - 2
   const said = input.notice === undefined ? undefined : noticeIn(input.notice, columns)
@@ -79,7 +84,7 @@ export function reviewLayout(
     panel,
     inner: { width: Math.max(0, columns - 2), height: panel - 2 },
     words: panel - 2 < WORDS_FULL_ROWS ? 1 : 4,
-    bar: barIn(columns, input.count),
+    bar: barIn(columns, input.count, input.others),
     ...(said ? { notice: said } : {}),
   }
 }
@@ -87,7 +92,7 @@ export function reviewLayout(
 /** The columns of the count's figures: three a digit and one between two, the stroke between its numbers three. */
 export const figuresWidth = (at: number, of: number) => 4 * (String(at).length + String(of).length) + 1
 
-function barIn(columns: number, count: number | undefined): Bar {
+function barIn(columns: number, count: number | undefined, others = 0): Bar {
   if (count === undefined)
     return { count: { left: 0, width: 0 }, row: { left: 0, width: 0, places: 0 }, comment: { left: 0, width: columns } }
   // A column in: figures at the window's edge look cut.
@@ -95,9 +100,11 @@ function barIn(columns: number, count: number | undefined): Bar {
   const comment = Math.round(columns * COMMENT)
   const left = counted.left + counted.width + 1
   const width = columns - comment - 2 - left
+  const room = others > 0 ? width - OTHERS - 1 : width
   return {
     count: counted,
-    row: { left, width, places: Math.min(count, Math.max(1, Math.floor((width + 1) / (TILE.width + 1)))) },
+    row: { left, width, places: Math.min(count + others, Math.max(1, Math.floor((room + 1) / (TILE.width + 1)))) },
+    ...(others > 0 ? { others: { left: left + width - OTHERS, width: OTHERS } } : {}),
     comment: { left: columns - comment, width: comment },
   }
 }

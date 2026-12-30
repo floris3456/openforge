@@ -335,6 +335,8 @@ export const Features = Schema.Struct({
   replies: Schema.Boolean,
   /** What a chat's text names shown by its kind and name ({@link Names}): it then takes the place of the two before. */
   names: Schema.Boolean,
+  /** CPP takes the person's note on a task itself: what he wrote on an item that left its review is sent so. */
+  taskNote: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.Features" })
 
 /** Parts of a chat's texts, as written: a reply's blocks, a message. */
@@ -448,6 +450,8 @@ export const ReviewItem = Schema.Struct({
   compareComment: Schema.String.pipe(optional),
   question: Schema.String.pipe(optional),
   options: Schema.Array(Schema.String).pipe(optional),
+  /** Why it needs the person, a word that may be one yet to come; null: it doesn't. Absent on a round his list doesn't show. */
+  needs: Schema.NullOr(Schema.String).pipe(optional),
   /** On an item of a replaced round: the one that waits for the person in its place, item `n` of `task`'s `round`. */
   newer: Schema.Struct({
     task: Schema.String,
@@ -519,12 +523,14 @@ export const Review = Schema.Struct({
   task: ReviewTask,
   project: Schema.Struct({ id: Schema.String, name: Schema.String }),
   goal: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+  /** He sees what needs him apart from the rest, by the items' `needs`: CPP's setting. */
+  inTwo: Schema.Boolean.pipe(optional),
   rounds: Schema.Array(ReviewRound),
   /** The round to open when none is asked for: the newest ready for the person, else the newest; from a CPP that says. */
   opens: Schema.Finite.pipe(optional),
   /**
    * A top-level task whose steps have items waiting for the person: each part that waits, a step's round or the task's
-   * own, with its waiting items' numbers.
+   * own, with its waiting items' numbers, those that need him with why, and those their reviewer passed.
    */
   waiting: Schema.Array(
     Schema.Struct({
@@ -532,6 +538,10 @@ export const Review = Schema.Struct({
       title: Schema.String,
       round: Schema.Finite,
       items: Schema.Array(Schema.Finite),
+      needs: Schema.Array(
+        Schema.Struct({ n: Schema.Finite, item: Schema.String.pipe(optional), why: Schema.String }),
+      ).pipe(optional),
+      passed: Schema.Array(Schema.Finite).pipe(optional),
     }),
   ).pipe(optional),
   /** The summary for the person of a round without items. */
@@ -590,6 +600,8 @@ export const ReviewRefs = Schema.Struct({
  */
 export interface ReviewWaiting extends Schema.Schema.Type<typeof ReviewWaiting> {}
 export const ReviewWaiting = Schema.Struct({
+  /** He sees the list in two parts, by each entry's `part`: CPP's setting; absent while he sees one list. */
+  inTwo: Schema.Boolean.pipe(optional),
   items: Schema.Array(
     Schema.Struct({
       task: Schema.Struct({
@@ -608,6 +620,10 @@ export const ReviewWaiting = Schema.Struct({
       waiting: NonNegativeInt,
       /** How many of its items ask the person something he hasn't answered; absent from a CPP that doesn't say. */
       questions: NonNegativeInt.pipe(optional),
+      /** Whether it waits for him or its reviewer passed all of it; absent from a CPP that doesn't say: it waits then. */
+      part: Schema.Literals(["waiting", "passed"]).pipe(optional),
+      /** Why it needs him, the first reason first, each with its number of items; `why` may be one yet to come. */
+      needs: Schema.Array(Schema.Struct({ why: Schema.String, items: NonNegativeInt })).pipe(optional),
       /** A task's: how many of its steps have items waiting; and the step, when its items are all that waits. */
       steps: NonNegativeInt.pipe(optional),
       step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
@@ -617,11 +633,15 @@ export const ReviewWaiting = Schema.Struct({
   ),
 }).annotate({ identifier: "Pacer.ReviewWaiting" })
 
+/** The item's version he saw: CPP refuses the write where another stands by now, or none. */
+const SeenVersion = { version: Schema.Finite.pipe(optional) }
+
 /** The person's answer to one item: `null` clears it; `choice` a decision's option. */
 export interface ReviewMark extends Schema.Schema.Type<typeof ReviewMark> {}
 export const ReviewMark = Schema.Struct({
   verdict: Schema.NullOr(ReviewAnswer),
   choice: Schema.Finite.pipe(optional),
+  ...SeenVersion,
 }).annotate({ identifier: "Pacer.ReviewMark" })
 
 /**
@@ -635,6 +655,7 @@ export const ReviewNoteWrite = Schema.Struct({
   pane: Schema.Literals(["item", "decision", "result", "compare", "text"]),
   text: Schema.String,
   ...NotePlace,
+  ...SeenVersion,
 }).annotate({ identifier: "Pacer.ReviewNoteWrite" })
 
 /** The person's end of review. */
@@ -644,6 +665,8 @@ export const ReviewVerdict = Schema.Struct({
   comment: Schema.String.pipe(optional),
   /** He sent a deny without words after being asked why twice. */
   unexplained: Schema.Boolean.pipe(optional),
+  /** It ends what needs him alone: the others he left keep their reviewer's pass. */
+  needed: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewVerdict" })
 
 /** What a write did: a round its change opened was withdrawn; the round a verdict ended, and where it left the task. */
@@ -1220,6 +1243,9 @@ const RequestsUpdated = ephemeral({
 /** Which questions wait for the person changed, in any project, or may have while CPP wasn't reached. */
 const QuestionsUpdated = ephemeral({ type: "pacer.questions.updated", schema: {} })
 
+/** The person's review list is shown otherwise from now on, in one part or in two: it is read again. */
+const ReviewsUpdated = ephemeral({ type: "pacer.reviews.updated", schema: {} })
+
 /**
  * Something new needs the owner's attention on CLIProxyPacer (CPP's `GET /pacer/v1/attention`): one notification for
  * the new items, told once (`PacerAttention`). `batch` is what a TUI claims (`attention.claim`) before it raises it, so
@@ -1257,6 +1283,7 @@ export const Event = {
   ChatUpdated,
   BadgeUpdated,
   QuestionsUpdated,
+  ReviewsUpdated,
   RequestsUpdated,
   NoticeAdded,
   NoticeDismissed,
@@ -1269,6 +1296,7 @@ export const Event = {
     ChatUpdated,
     BadgeUpdated,
     QuestionsUpdated,
+    ReviewsUpdated,
     RequestsUpdated,
     NoticeAdded,
     NoticeDismissed,

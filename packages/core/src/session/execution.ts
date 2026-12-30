@@ -258,6 +258,8 @@ export const layer = Layer.effect(
     )
     // openforge (task e6satmz6yr7f): the starts that wait to be stored with the prompt they start for (`Bus.hold`).
     const starts = new Map<SessionSchema.ID, Effect.Effect<Event.Payload<typeof SessionEvent.Execution.Started>>>()
+    // openforge: the chats whose run has made a drain already.
+    const drained = new Set<SessionSchema.ID>()
     // Why a Session's execution is being interrupted, read from the coordinator once it exists.
     let interruption: (sessionID: SessionSchema.ID) => InterruptReason | undefined = () => undefined
     // Stops a running execution as a user's stop, silencing its doorbell without resuming control work.
@@ -294,6 +296,7 @@ export const layer = Layer.effect(
       sessionID: SessionSchema.ID,
       at: SessionRunner.Position,
       entered: (items: ReadonlyArray<SessionInbox.Promotion>) => void,
+      later: boolean,
     ): Effect.fn.Return<void, SessionRunner.RunError> {
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
@@ -309,6 +312,8 @@ export const layer = Layer.effect(
             at,
             promotable: "input",
             entered,
+            // openforge: a reply came before this work, in this drain or in an earlier one of the same run.
+            goesOn: (at) => (later || at._tag === "BetweenTurns" ? subagentReport.sendAhead(sessionID) : Effect.void),
             interruption: () => interruption(sessionID),
             stopReason: (reason) => stop(sessionID, reason),
           }),
@@ -330,8 +335,8 @@ export const layer = Layer.effect(
       )
       return yield* SessionRunner.DrainResult.$match(result, {
         Complete: () => Effect.void,
-        Moved: (result) => drain(sessionID, result.at, entered),
-        Reloaded: (result) => drain(sessionID, result.at, entered),
+        Moved: (result) => drain(sessionID, result.at, entered, later),
+        Reloaded: (result) => drain(sessionID, result.at, entered, later),
       })
     })
     const coordinator = yield* SessionRunCoordinator.make<SessionSchema.ID, SessionRunner.RunError, InterruptReason>({
@@ -408,7 +413,9 @@ export const layer = Layer.effect(
             : { _tag: "Fresh", forced: force }
           const reach = SessionRunner.reach(at, true, "input")
           const entered: { items?: ReadonlyArray<SessionInbox.Promotion> } = {}
-          const exit = yield* drain(sessionID, at, (items) => void (entered.items ??= items)).pipe(Effect.exit)
+          const later = drained.has(sessionID)
+          drained.add(sessionID)
+          const exit = yield* drain(sessionID, at, (items) => void (entered.items ??= items), later).pipe(Effect.exit)
           // openforge: a turn that delivered nothing left its prompt and its start held.
           yield* bus.flush(sessionID)
           if (Exit.isFailure(exit) && !Cause.hasInterrupts(exit.cause)) {
@@ -438,6 +445,7 @@ export const layer = Layer.effect(
           sessionID,
           Effect.gen(function* () {
             yield* continuity.end(sessionID)
+            drained.delete(sessionID)
             const outcome = terminal(exit, reason)
             const stopped = stops.delete(sessionID)
             yield* bus.flush(sessionID)

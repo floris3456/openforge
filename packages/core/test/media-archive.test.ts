@@ -139,6 +139,16 @@ describe("MediaArchive", () => {
     }),
   )
 
+  it.live("a picture that can't be read there is out of reach by itself, and every other one is read", () =>
+    Effect.gen(function* () {
+      const names = Array.from({ length: 20 }, (_, index) => `beside ${index}`)
+      const { media, archive } = yield* folders(names)
+      yield* Effect.promise(() => mkdir(MediaFiles.file(archive, hashOf("broken")), { recursive: true }))
+      expect(yield* read(media, "broken")).toBe(MediaArchive.AWAY)
+      expect(yield* Effect.forEach(names, (name) => read(media, name), { concurrency: 8 })).toEqual(names)
+    }),
+  )
+
   it.live("without its folder the disk is away, not empty; it is read again once that is back", () =>
     Effect.gen(function* () {
       const { media, archive } = yield* folders(["one"])

@@ -8,7 +8,8 @@ import { MediaFiles } from "./files.js"
 
 export type Start = { readonly media: string; readonly archive: string }
 export type Request = { readonly hash: string } | null
-export type Reply = { readonly found: Uint8Array | undefined } | { readonly away: string }
+/** `alone`: the disk is there, and this picture alone can't be read from it. */
+export type Reply = { readonly found: Uint8Array | undefined } | { readonly away: string; readonly alone: boolean }
 
 export const disk = { read: (file: string): Uint8Array => readFileSync(file), exists: existsSync }
 
@@ -20,9 +21,10 @@ if (port) {
       const bytes = disk.read(MediaFiles.file(archive, hash))
       return { found: createHash("sha256").update(bytes).digest("hex") === hash ? bytes : undefined }
     } catch (error) {
-      // Without its folder the disk isn't there, and any other failure is the disk's.
+      // Without its folder the disk isn't there.
       const { code, message } = error as NodeJS.ErrnoException
-      return code === "ENOENT" && disk.exists(archive) ? { found: undefined } : { away: message }
+      const alone = disk.exists(archive)
+      return code === "ENOENT" && alone ? { found: undefined } : { away: message, alone }
     }
   }
   port.on("message", (request: Request) => {

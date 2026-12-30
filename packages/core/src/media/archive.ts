@@ -26,7 +26,7 @@ export const entry: { url: URL; data?: object } = { url: new URL("./archive-work
 
 export type Use = {
   readonly folder: string
-  /** Told why, each time its disk didn't answer and is left alone for a while. */
+  /** Told why, each time its disk didn't answer and is left alone for a while, or couldn't give one picture. */
   readonly away?: (why: string) => void
 }
 
@@ -133,7 +133,8 @@ async function start(media: string, archive: Archive) {
   }
   worker.on("message", (reply: Reply) => {
     done("away" in reply ? AWAY : reply.found)
-    if ("away" in reply) return rest(archive, reply.away)
+    if ("away" in reply && !reply.alone) return rest(archive, reply.away)
+    if ("away" in reply) archive.away?.(reply.away)
     next(media, archive)
   })
   worker.on("error", (error) => gone(`its thread failed: ${error.message}`))

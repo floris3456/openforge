@@ -18,6 +18,7 @@ import { resolveRipgrep } from "./ripgrep"
 import { verifyWatcherLibrary, watcherLibrary } from "./watcher-library"
 import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, modelsSnapshotPlugin } from "../../core/script/models-snapshot"
+import { entrypoints } from "./entrypoints"
 import { bundleStoreWorker, storeWorkerPlugin } from "../../core/script/store-worker-bundle"
 
 const dir = path.resolve(import.meta.dirname, "..")
@@ -209,17 +210,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
   const executablePath = await compileExecutable(item)
   console.log(`building ${name}`)
   const result = await Bun.build({
-    entrypoints: [
-      "./src/index.ts",
-      "./src/photon-worker.ts",
-      "./src/database-worker.ts",
-      "./src/media-worker.ts",
-      "./src/archive-worker.ts",
-      "./src/store-worker.ts",
-      "./src/stats-worker.ts",
-      "./src/env-worker.ts",
-      "./src/claude-folder-worker.ts",
-    ],
+    ...entrypoints,
     tsconfig: "./tsconfig.json",
     plugins: [
       appAssetsPlugin,

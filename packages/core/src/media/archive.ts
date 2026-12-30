@@ -21,10 +21,11 @@ const THREADS = 4
  */
 export const limits = { read: 10_000, wait: 30_000, rest: 30_000 }
 
+/** Where its threads begin; a test puts one there whose disk doesn't answer. */
+export const entry: { url: URL; data?: object } = { url: new URL("./archive-worker.js", import.meta.url) }
+
 export type Use = {
   readonly folder: string
-  /** Where its threads begin (archive-entry.ts). */
-  readonly entry: { readonly url: URL; readonly data?: object }
   /** Told why, each time its disk didn't answer and is left alone for a while. */
   readonly away?: (why: string) => void
 }
@@ -106,8 +107,8 @@ function next(media: string, archive: Archive) {
 async function start(media: string, archive: Archive) {
   const { Worker } = await import("node:worker_threads")
   if (archive.threads.size >= THREADS) return
-  const worker = new Worker(archive.entry.url, {
-    workerData: { ...archive.entry.data, media, archive: archive.folder } satisfies Start,
+  const worker = new Worker(entry.url, {
+    workerData: { ...entry.data, media, archive: archive.folder } satisfies Start,
   })
   const thread: Thread = { worker }
   archive.threads.add(thread)

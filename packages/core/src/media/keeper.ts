@@ -14,7 +14,6 @@ import { KV } from "../kv.js"
 import { SessionKept } from "../session/kept-history.js"
 import { LegacyBlobTable } from "../session/sql.js"
 import { MediaArchive } from "./archive.js"
-import { entry } from "./archive-entry.js"
 import { MediaExpiry } from "./expiry.js"
 import { MediaFiles } from "./files.js"
 import { MediaGate } from "./gate.js"
@@ -73,7 +72,6 @@ const layer = Layer.effect(
         folder,
         other && {
           folder: other,
-          entry,
           away: (why) =>
             void away(Effect.logWarning("the pictures' second folder doesn't answer", { folder: other, why })),
         },

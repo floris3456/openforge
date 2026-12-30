@@ -10,7 +10,6 @@ import { ConfigGlobal } from "@opencode/core/config/global"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { MediaArchive } from "@opencode/core/media/archive"
-import { entry } from "@opencode/core/media/archive-entry"
 import { MediaFiles } from "@opencode/core/media/files"
 import { MediaKeeper } from "@opencode/core/media/keeper"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -25,11 +24,11 @@ import { waitUntil } from "./lib/eventually"
 // Pictures in a second folder, on a disk that may be slow or away (the workspace's task wbcbrahf1bpg).
 
 const it = testEffect(Layer.empty)
-const usual = { limits: { ...MediaArchive.limits }, entry: { ...entry } }
+const usual = { limits: { ...MediaArchive.limits }, entry: { ...MediaArchive.entry } }
 const used: string[] = []
 afterEach(() => {
   Object.assign(MediaArchive.limits, usual.limits)
-  Object.assign(entry, { data: undefined }, usual.entry)
+  Object.assign(MediaArchive.entry, { data: undefined }, usual.entry)
   for (const media of used.splice(0)) MediaArchive.use(media, undefined)
 })
 
@@ -48,7 +47,7 @@ const folders = Effect.fnUntraced(function* (names: readonly string[]) {
     await Promise.all([media, archive].map((folder) => mkdir(folder, { recursive: true })))
     for (const name of names) await write(archive, name)
   })
-  MediaArchive.use(media, { folder: archive, entry })
+  MediaArchive.use(media, { folder: archive })
   used.push(media)
   return { media, archive }
 })
@@ -57,7 +56,7 @@ const folders = Effect.fnUntraced(function* (names: readonly string[]) {
 const standing = () => {
   const gate = new Int32Array(new SharedArrayBuffer(8))
   gate[0] = 1
-  Object.assign(entry, { url: new URL("./fixture/archive-gate.ts", import.meta.url), data: { gate } })
+  Object.assign(MediaArchive.entry, { url: new URL("./fixture/archive-gate.ts", import.meta.url), data: { gate } })
   return {
     gate,
     go: () => {

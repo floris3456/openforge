@@ -110,8 +110,8 @@ export const messageToText = (
           const name = file.name ?? (file.source.type === "uri" ? file.source.uri : "inline attachment")
           return `[Attached ${file.mime}: ${name}]`
         }) ?? []
-      const answers = QuestionAnswer.quote(message.metadata)
-      return [...skills, `[User]: ${answers ?? ""}${message.text}`, ...files].join("\n")
+      const quote = QuestionAnswer.quote(message.metadata)
+      return [...skills, `[User]: ${quote ?? ""}${message.text}`, ...files].join("\n")
     }
 
     case "location-switched":

@@ -16,6 +16,8 @@ export const ServerInfo = Schema.Struct({
   capabilities: Schema.optional(
     Schema.Struct({
       persistentPty: Schema.optional(Schema.Boolean),
+      // openforge: a message's metadata may name the reply it is about (`openforge_about`).
+      aboutReply: Schema.optional(Schema.Boolean),
     }),
   ),
 }).annotate({ identifier: "ServerInfo" })

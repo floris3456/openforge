@@ -19,6 +19,7 @@ import { ago, cut, KeysLine, type Key } from "../review/parts"
 import { REPLY_COLOURS, replyInk, useReplyChat } from "../routes/session/reply-header"
 import { useDialog } from "../ui/dialog"
 import { useSessionLinks } from "../ui/session-link"
+import { useToast } from "../ui/toast"
 import { ageOf, useNow } from "../util/age"
 import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { useOpenQuestions } from "./open"
@@ -26,7 +27,7 @@ import { createPages, entryOf, holds, projectReplyOf, questionOf, readReplies, t
 
 // openforge (the workspace's spec `docs/specs/questions.md`, "The Replies screen in the terminal"): the project's open
 // questions over the chat's replies, and beside them its decisions and memories. The row under the cursor stands whole
-// beside the list, or under it in a narrow window; under a reply's question the field for the answer is ready.
+// beside the list, or under it in a narrow window, and under a reply the field for what he writes to its chat is ready.
 
 const PARTS = [
   { id: "replies", name: "Replies", empty: "No replies yet" },
@@ -44,14 +45,14 @@ const PART_OF = { question: "Question", reply: "Reply", decision: "Decision", me
 
 /** From how many columns on the text stands beside the list. */
 const BESIDE = 100
-/** The rows of the field he answers in. */
+/** The rows of the field he writes in. */
 const FIELD = 3
 /** How long after his last key the search goes out. */
 const SEARCH_MS = 250
 
-/** What he typed under each question and hasn't sent, kept while openforge runs. */
+/** What he typed under each row and hasn't sent, kept while openforge runs. */
 const drafts = new Map<string, string>()
-/** Whose draft it is: by the message that asked, as a question has another id before CLIProxyPacer's list is read. */
+/** Whose draft it is: by its message, as a question has another id before CLIProxyPacer's list is read. */
 const draftOf = (one: Written) => one.messageID ?? one.key
 
 /** The first row in view of a list, so that the one under the cursor is. */
@@ -64,6 +65,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   const event = useEvent()
   const pacer = usePacer()
   const dialog = useDialog()
+  const toast = useToast()
   const navigate = useRoute().navigate
   const open = useOpenLinked()
   const named = useNamedLine()
@@ -130,14 +132,14 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   )
   onCleanup(event.on("pacer.questions.updated", () => label() && void list().refresh()))
 
-  /** The question he is writing an answer to. It stays until he leaves it, though it may no longer wait by then. */
+  /** The row he is writing under. A question stays until he leaves it, though it may no longer wait by then. */
   const [writing, setWriting] = createSignal<Written>()
   const asked = createMemo(() => {
     const waiting = questions
       .items()
       .map((question) => questionOf(question, question.title ?? nameOf(question.sessionID)))
     const mine = writing()
-    if (!mine || waiting.some((one) => one.key === mine.key)) return waiting
+    if (!mine?.question || waiting.some((one) => one.key === mine.key)) return waiting
     return [...waiting, mine].toSorted((a, b) => b.at - a.at)
   })
   const search = () => words().trim()
@@ -215,7 +217,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   createEffect(() => {
     const shown = row()
     if (!shown) return
-    const holds = answerable() && (questions.settled() || writing())
+    const holds = writable() && (questions.settled() || writing())
     setHeld((was) => {
       const key = holds ? shown.key : was.key
       return was.key === key && was.at === at() ? was : { key, at: at() }
@@ -277,48 +279,71 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
       void shown.more()
   })
 
-  // The answer. Each question has a field of its own (`Answer`), so nothing is ever filled in over what he types.
-  function answerable() {
+  // What he writes. Each row has a field of its own (`Field`), so nothing is ever filled in over what he types.
+  function writable() {
     const shown = row()
-    return shown?.question && !shown.question.review && shown.sessionID ? shown : undefined
+    return shown && !shown.question?.review && shown.part !== "memory" && shown.sessionID ? shown : undefined
   }
-  const typing = () => answerable() !== undefined && !searching()
+  /** The question that what he writes under a row answers: only one that waits. */
+  const answers = (to: Written | undefined) =>
+    to?.question?.id ?? (to?.asked?.state === "open" ? to.asked.id : undefined)
+  const chatOf = (one: Written) =>
+    (one.question ? one.more : ((one.part === "reply" ? one.by : undefined) ?? nameOf(one.sessionID))) || "its chat"
+  const typing = () => writable() !== undefined && !searching()
   /** What stands in the field now: `draft` says so only a moment later. */
-  const answer = () => (textarea && !textarea.isDestroyed ? textarea.plainText : "")
-  onCleanup(() => input?.blur())
+  const written = () => (textarea && !textarea.isDestroyed ? textarea.plainText : "")
+  let left = false
+  onCleanup(() => {
+    left = true
+    input?.blur()
+  })
   const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-  /** To a question that waits again, unless he writes under another by now. */
+  /** To a row that has his words again or waits again, unless he writes under another by now. */
   const goBack = (id: string) => {
-    if (!answer()) setHeld({ key: id, at: 0 })
+    if (!written()) setHeld({ key: id, at: 0 })
   }
 
-  /** Sends what he typed to the chat that asked; the next question is up at once. */
+  /** Sends what he typed to the row's chat. After an answer the next question is up at once; else he stays where he is. */
   function send(to: Written) {
-    const text = answer().trim()
-    const id = to.key
+    const text = written().trim()
+    const question = answers(to)
+    const link: Record<string, string> = {
+      ...(question === undefined ? {} : { question }),
+      ...(to.messageID ? { message: to.messageID } : {}),
+      line: to.question?.line ?? to.name,
+      ...(to.part === "decision" ? { what: "decision" } : {}),
+    }
     textarea?.setText("")
     setWriting(undefined)
-    toNext()
-    questions.hide(id)
-    setSaid(`Sent to ${to.more || "its chat"}.`)
+    if (to.question) toNext()
+    if (question !== undefined) questions.hide(question)
+    setSaid(`Sent to ${chatOf(to)}.`)
     client.api.session
       .prompt({
         sessionID: to.sessionID!,
         text,
         sender: "person",
-        metadata: {
-          [QuestionAnswer.KEY]: {
-            question: id,
-            ...(to.messageID ? { message: to.messageID } : {}),
-            line: to.question!.line,
-          },
-        },
+        metadata: { [question === undefined ? QuestionAnswer.ABOUT : QuestionAnswer.KEY]: link },
       })
       .catch((error: unknown) => {
-        drafts.set(draftOf(to), text)
-        questions.show(id)
-        goBack(id)
+        const id = draftOf(to)
+        const shown = writable()
+        const here = !left && shown !== undefined && draftOf(shown) === id
+        const since = here ? written() : drafts.get(id)
+        const back = since ? `${text}\n${since}` : text
+        drafts.set(id, back)
+        if (here) {
+          textarea?.setText(back)
+          textarea?.gotoBufferEnd()
+        }
+        if (left)
+          return toast.show({
+            variant: "error",
+            message: `Not sent: ${reason(error)}. Your words to ${chatOf(to)} wait in Replies.`,
+          })
+        if (question !== undefined) questions.show(question)
+        if (to.question || rows().some((one) => one.key === to.key)) goBack(to.key)
         setSaid(`Not sent: ${reason(error)}`)
       })
   }
@@ -395,10 +420,10 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     return shown.messageID ? "go to it" : "open its chat"
   }
 
-  // Keys: within an answer the arrows go through its lines and words first.
+  // Keys: within what he typed the arrows go through its lines and words first.
   const command = (bind: string, title: string, run: () => void | false) => ({ bind, title, group: "Replies", run })
   const vertical = (by: 1 | -1) => () => {
-    if (typing() && textarea && answer()) {
+    if (typing() && textarea && written()) {
       const line = textarea.scrollY + textarea.visualCursor.visualRow
       const last = Math.max(0, textarea.editorView.getTotalVirtualLineCount() - 1)
       if (by === -1 ? line > 0 : line < last) return false
@@ -408,7 +433,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   const horizontal = (by: 1 | -1) => () => {
     if (searching() && words()) return false
     // Past the end of what he typed, or before its start.
-    if (typing() && textarea && answer()) {
+    if (typing() && textarea && written()) {
       const edge = textarea.cursorOffset
       textarea[by === 1 ? "moveCursorRight" : "moveCursorLeft"]()
       if (textarea.cursorOffset !== edge) return
@@ -417,6 +442,8 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     show(PARTS[(index + by + PARTS.length) % PARTS.length]!.id)
   }
   const nextLabel = (by: 1 | -1) => () => {
+    // From the search to the field under what it found.
+    if (searching() && search() && writable()) return void setSearching(false)
     if (part() !== "replies" || search()) return
     const all: readonly (PersonReply.Kind | undefined)[] = [undefined, ...LABELS]
     only(all[(all.indexOf(label()) + by + all.length) % all.length])
@@ -432,10 +459,10 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     setHeld({ at: 0 })
   }
   const enter = () => {
-    // From the search to what it found: a question's field, else the place itself.
-    if (searching() && answerable()) return void setSearching(false)
-    const to = answerable()
-    if (to && answer().trim()) return send(to)
+    // From the search to what it found: an open question's field, else the place itself.
+    if (searching() && writable()?.question) return void setSearching(false)
+    const to = writable()
+    if (to && written().trim()) return send(to)
     go(row())
   }
   const page = (by: 1 | -1) => () => whole?.scrollBy({ x: 0, y: by * Math.max(1, whole.height - 2) })
@@ -449,11 +476,11 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
       command("right", "Next part", horizontal(1)),
       command("tab", "Next label", nextLabel(1)),
       command("shift+tab", "Label before", nextLabel(-1)),
-      command("return", "Send the answer, or go to it", enter),
+      command("return", "Send what you wrote, or go to it", enter),
       command("shift+return", "New line", () => (typing() ? textarea?.insertText("\n") : undefined)),
       command("ctrl+d", "Dismiss the question", dismiss),
       command("ctrl+z", "Bring the question back", () => {
-        if ((typing() && answer()) || (closed() === undefined && dismissed.length === 0)) return false
+        if ((typing() && written()) || (closed() === undefined && dismissed.length === 0)) return false
         bringBack()
       }),
       command("ctrl+f", "Search", startSearch),
@@ -466,7 +493,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     ],
   }))
   const keys = (): Key[] => [
-    ...(answerable() && draft().trim() && !searching()
+    ...(writable() && draft().trim() && !searching()
       ? [{ keys: ["Enter"], words: "send", run: enter }]
       : goes()
         ? [{ keys: ["Enter"], words: goes()!, run: () => go(row()) }]
@@ -478,6 +505,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     { keys: ["↑", "↓"], words: "move" },
     ...(draft() || searching() ? [] : [{ keys: ["←", "→"], words: "part", run: () => void horizontal(1)() }]),
     ...(part() === "replies" && !search() ? [{ keys: ["Tab"], words: "label", run: nextLabel(1) }] : []),
+    ...(searching() && search() && writable() ? [{ keys: ["Tab"], words: "write", run: nextLabel(1) }] : []),
     { keys: ["PgDn"], words: "read on", run: page(1) },
     { keys: ["Ctrl+F"], words: "search", run: startSearch },
     {
@@ -757,22 +785,23 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
             fg={theme.markdown.text}
           />
         </scrollbox>
-        <Show when={answerable() && draftOf(answerable()!)} keyed>
-          {(id) => <Answer id={id} />}
+        <Show when={writable() && draftOf(writable()!)} keyed>
+          {(id) => <Field id={id} />}
         </Show>
-        <Show when={one().question && !one().question!.review && !one().sessionID}>
+        <Show when={(one().question ? !one().question!.review : one().part === "reply") && !one().sessionID}>
           <text fg={theme.text.muted} flexShrink={0}>
-            Its chat isn't known here, so it can't be answered from this screen.
+            {`Its chat isn't known here, so ${one().question ? "it can't be answered" : "you can't write to it"} from this screen.`}
           </text>
         </Show>
       </>
     )
   }
 
-  /** The field under one question, with what he typed there before, ready for the next key as it appears. */
-  function Answer(field: { id: string }) {
+  /** The field under one row, with what he typed there before, ready for the next key as it appears. */
+  function Field(field: { id: string }) {
     // Read once: as a value of the element below it would be filled in again whenever another of them changes.
     const before = drafts.get(field.id) ?? ""
+    const answering = () => answers(writable()) !== undefined
     let own: TextareaRenderable | undefined
     const keep = () => {
       if (!own || own.isDestroyed) return
@@ -780,7 +809,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
       if (text) drafts.set(field.id, text)
       else drafts.delete(field.id)
       setDraft(text)
-      setWriting((was) => (text ? (was ?? answerable()) : undefined))
+      setWriting((was) => (text ? (was ?? writable()) : undefined))
     }
     onMount(() => {
       own?.gotoBufferEnd()
@@ -800,8 +829,8 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
         height={FIELD + 2}
         flexShrink={0}
         border
-        borderColor={typing() ? colour("question") : theme.border.base}
-        title={cut(` Your answer to ${answerable()?.more || "its chat"} `, textWidth() - 4)}
+        borderColor={!typing() ? theme.border.base : answering() ? colour("question") : theme.text.muted}
+        title={writable() && cut(` Your ${answering() ? "answer" : "message"} to ${chatOf(writable()!)} `, textWidth() - 4)}
         onMouseUp={() => setSearching(false)}
       >
         <textarea
@@ -810,7 +839,11 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
           wrapMode="word"
           initialValue={before}
           focused={!searching()}
-          placeholder="Type your answer, Enter sends it"
+          placeholder={
+            answering()
+              ? "Type your answer, Enter sends it"
+              : `Write about this ${writable()?.part === "decision" ? "decision" : "reply"}, Enter sends it`
+          }
           textColor={theme.text.formfield.base}
           focusedTextColor={theme.text.formfield.base}
           cursorColor={theme.text.base}

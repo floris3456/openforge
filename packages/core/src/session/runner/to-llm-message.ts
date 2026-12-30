@@ -336,10 +336,10 @@ function toLLMMessage(
         }),
       ]
     case "user":
-      // openforge: the question it answers in a part of its own, so that the person's words stay as he sent them.
-      const answers = QuestionAnswer.quote(message.metadata)
+      // openforge: what it answers or is about in a part of its own, so that the person's words stay as he sent them.
+      const quote = QuestionAnswer.quote(message.metadata)
       const content = [
-        ...(answers === undefined ? [] : [TextPart.make(answers)]),
+        ...(quote === undefined ? [] : [TextPart.make(quote)]),
         ...userContent(message, withPastes(message), ImageBudget.userLines(message)),
       ]
       if (content.length === 0) return []

@@ -53,12 +53,12 @@ import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words
 // the whole review, and Enter ends it. Notes go on a picture as boxes (a drag) and outlines (clicks), by keys through
 // N's grid, and on a text's lines; each is kept at once, its words typed in a box under it. Every write goes to CPP in
 // the order made while the screen shows it at once; one that fails is put back. An answer or a move works whatever is in
-// hand: an open field's words are kept, a drawing is dropped, and Ctrl+Z brings an outline of three points or more back.
+// hand: an open field's words are kept, a drawing is dropped, and Ctrl+Z brings an outline back.
 
 type Answer = { readonly verdict: PacerReviewAnswer | null; readonly choice?: number }
 type Undo = { readonly target: Target } & (
-  | { readonly kind: "answer"; readonly on: PacerReviewItem; readonly previous: Answer; readonly outline?: Outline }
-  | { readonly kind: "outline"; readonly on: PacerReviewItem; readonly outline: Outline }
+  | { readonly kind: "answer"; readonly on: PacerReviewItem; readonly previous: Answer; readonly outline?: Begun }
+  | { readonly kind: "outline"; readonly on: PacerReviewItem; readonly outline: Begun }
   | { readonly kind: "verdict"; readonly round: number }
   | { readonly kind: "note"; readonly on?: PacerReviewItem; readonly before?: Note; readonly after?: Note }
 )
@@ -87,6 +87,9 @@ type Target = {
 }
 
 type Outline = { readonly kind: "outline"; readonly pane: "result" | "compare"; readonly points: readonly Point[] }
+
+/** An outline let go, and how its picture was on show. */
+type Begun = Outline & { readonly zoom: number; readonly place: { readonly x: number; readonly y: number } }
 
 /** What is being drawn: a box dragged (cells), an outline (the picture's pixels), N's grid, or a text's lines. */
 type Draft =
@@ -524,7 +527,7 @@ export function DialogReview(props: {
 
   /**
    * Leaves what is in hand, for an answer, a move or another tool: an open field with its words kept, a drawing dropped.
-   * It never makes a note of one. An outline of three points or more comes back as the entry that undoes its loss.
+   * It never makes a note of one. An outline comes back as the entry that undoes its loss.
    */
   function letGo(): Extract<Undo, { kind: "outline" }> | undefined {
     const current = draft()
@@ -536,11 +539,11 @@ export function DialogReview(props: {
       setSelected(undefined)
       setMenu(undefined)
     })
-    if (!shown || current?.kind !== "outline" || current.points.length < 3) return
-    return { kind: "outline", target: target(), on: shown, outline: current }
+    if (!shown || current?.kind !== "outline") return
+    return { kind: "outline", target: target(), on: shown, outline: { ...current, zoom: zoom(), place: place() } }
   }
 
-  function answerItem(n: number, next: Answer, undoable: { readonly outline?: Outline } | false = {}) {
+  function answerItem(n: number, next: Answer, undoable: { readonly outline?: Begun } | false = {}) {
     setJustEnded(undefined)
     setRefusal(undefined)
     const at = visit()
@@ -941,13 +944,18 @@ export function DialogReview(props: {
       )
   }
 
-  /** A dropped outline as it was, on its item, to go on with. */
-  function drawAgain(n: number, outline: Outline) {
-    if (n === HELD) return setDraft(outline)
+  /** A dropped outline as it was, on its item, as large and where that was on show, to go on with. */
+  function drawAgain(n: number, { zoom, place, ...outline }: Begun) {
     const at = items().findIndex((one) => one.n === n)
-    if (at === -1) return
-    showItem(at)
-    setDraft(outline)
+    if (n !== HELD && at === -1) return
+    if (n !== HELD) showItem(at)
+    batch(() => {
+      setZoom(zoom)
+      setPlace(place)
+      if (panes()[outline.pane] === 0)
+        setSingle(layout().beside || outline.pane === "result" ? undefined : outline.pane)
+      setDraft(outline)
+    })
   }
 
   function step(direction: number) {
@@ -1292,11 +1300,27 @@ export function DialogReview(props: {
   function togglePane() {
     const shown = item()
     if (!shown?.compare && shown?.kind !== "picture") return
-    remember(letGo())
-    if (!shown.compare) return setSingle((value) => (value === undefined ? "result" : undefined))
+    const now = single()
     // One pane at a time already: F switches between the result and its comparison.
-    if (!layout().beside) return setSingle((value) => (value === "compare" ? undefined : "compare"))
-    setSingle((value) => (value === undefined ? "result" : value === "result" ? "compare" : undefined))
+    const next = !shown.compare
+      ? now === undefined
+        ? "result"
+        : undefined
+      : !layout().beside
+        ? now === "compare"
+          ? undefined
+          : "compare"
+        : now === undefined
+          ? "result"
+          : now === "result"
+            ? "compare"
+            : undefined
+    // An outline goes on where its pane still shows.
+    const current = draft()
+    const other = current?.kind === "outline" && next !== undefined && next !== current.pane
+    if (current?.kind !== "outline" || other || (next === undefined && !layout().beside && current.pane === "compare"))
+      remember(letGo())
+    setSingle(next)
   }
 
   /** Opens the words longer than their few lines, or closes them again. */

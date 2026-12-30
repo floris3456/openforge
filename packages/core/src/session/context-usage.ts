@@ -40,6 +40,7 @@ import { SessionRecentText } from "./recent-text.js"
 import { toLLMMessages } from "./runner/to-llm-message.js"
 import type { SessionSchema } from "./schema.js"
 import type { BlobStore } from "../blob-store.js"
+import { StoreApart } from "../database/store-apart.js"
 import { SessionBlob } from "./blob.js"
 import { InstructionBlobTable, InstructionStateTable, SessionMessageTable, SessionTable } from "./sql.js"
 import { SessionStored } from "./stored.js"
@@ -840,6 +841,27 @@ const loadAndPrepare = Effect.fnUntraced(function* (sessionID: SessionSchema.ID,
     .pipe(Effect.orDie)
   const watermark = maxRow?.maxSeq
   const hi = watermark !== null && watermark !== undefined ? lte(SessionMessageTable.seq, watermark) : undefined
+  // openforge: a long chat has hundreds of summaries. One statement for each, so that no other chat waits for them all.
+  const compactions = db
+    .select({ seq: SessionMessageTable.seq })
+    .from(SessionMessageTable)
+    .where(and(byS, eq(SessionMessageTable.type, "compaction"), hi))
+    .orderBy(desc(SessionMessageTable.seq))
+    .all()
+    .pipe(
+      Effect.flatMap((all) =>
+        Effect.forEach(all, ({ seq }) =>
+          db
+            .select({ seq: SessionMessageTable.seq, model: modelCol, isNative: nativeCol })
+            .from(SessionMessageTable)
+            .where(and(completedComp, eq(SessionMessageTable.seq, seq)))
+            .all(),
+        ),
+      ),
+      Effect.map((rows) => rows.flat()),
+      Effect.orDie,
+      StoreApart.reading,
+    )
   const [lastAsst, compRows] =
     hi === undefined
       ? [undefined, []]
@@ -853,13 +875,7 @@ const loadAndPrepare = Effect.fnUntraced(function* (sessionID: SessionSchema.ID,
               .limit(1)
               .get()
               .pipe(Effect.orDie),
-            db
-              .select({ seq: SessionMessageTable.seq, model: modelCol, isNative: nativeCol })
-              .from(SessionMessageTable)
-              .where(and(completedComp, hi))
-              .orderBy(desc(SessionMessageTable.seq))
-              .all()
-              .pipe(Effect.orDie),
+            compactions,
           ],
           { concurrency: "unbounded" },
         )
@@ -888,15 +904,18 @@ const loadAndPrepare = Effect.fnUntraced(function* (sessionID: SessionSchema.ID,
       .where(where)
       .orderBy(asc(SessionMessageTable.seq))
       .all()
-      .pipe(Effect.orDie)
-    const decoded = yield* SessionHistory.decodeMessageRowsWithRefs(db, rows)
+      .pipe(Effect.orDie, StoreApart.reading)
+    const decoded = yield* SessionHistory.decodeMessageRowsWithRefs(db, rows).pipe(StoreApart.reading)
     if (bound !== undefined && (!decoded[0] || !canReplay(decoded[0]))) continue
     active = rows.map((row, i) => ({ seq: row.seq, message: decoded[i]! }))
     break
   }
   const first = active[0]
   if (first?.message.type === "compaction" && first.message.status === "completed")
-    active[0] = { ...first, message: yield* hydrateRecentText(db, sessionID, first.seq, first.message) }
+    active[0] = {
+      ...first,
+      message: yield* StoreApart.reading(hydrateRecentText(db, sessionID, first.seq, first.message)),
+    }
 
   const native = active.findLast((e) => isNative(e.message))
   const epochStart = header.epochStart ?? Number.POSITIVE_INFINITY
@@ -916,7 +935,7 @@ const loadAndPrepare = Effect.fnUntraced(function* (sessionID: SessionSchema.ID,
       ),
     ],
     { concurrency: "unbounded" },
-  )
+  ).pipe(StoreApart.reading)
   const prompt = yield* resolvePrompt(
     sessionID,
     model,

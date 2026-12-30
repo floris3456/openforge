@@ -34,6 +34,7 @@ import { Project } from "@opencode/schema/project"
 import { AbsolutePath, RelativePath } from "../schema.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionHistory } from "./history.js"
+import { SessionMark } from "./mark.js"
 import { CodeModeRepl } from "../codemode/repl.js"
 import { SessionRecentText } from "./recent-text.js"
 import { ProjectTable } from "../project/sql.js"
@@ -369,6 +370,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       values.map((value) => value.data),
     )
   }
+  yield* SessionMark.fork(db, event.data.parentID, event.data.sessionID, forkedID(0).slice(0, -1))
   if (copiedSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, copiedSeq)
   yield* repl.fork(db, event.data.parentID, event.data.sessionID, copiedSeq)
   // openforge: with a recorded start its parent keeps, the fork goes on from it, its instructions with it.
@@ -420,7 +422,7 @@ type Writes = Pick<
 
 function run(db: DatabaseService, event: MessageEvent) {
   return Effect.gen(function* () {
-    const latestTyped = <T extends "shell" | "compaction">(type: T, predicate: SQL) =>
+    const latestTyped = <T extends "shell" | "compaction">(type: T, predicate: SQL | undefined) =>
       db
         .select()
         .from(SessionMessageTable)
@@ -493,7 +495,14 @@ function run(db: DatabaseService, event: MessageEvent) {
       getShell: (shellID) =>
         latestTyped("shell", sql`json_extract(${SessionMessageTable.data}, '$.shellID') = ${shellID}`),
       getCompaction: () =>
-        latestTyped("compaction", sql`json_extract(${SessionMessageTable.data}, '$.status') = 'running'`),
+        latestTyped(
+          "compaction",
+          // openforge: with none running, every summary the chat ever had was read to find that out.
+          and(
+            gt(SessionMessageTable.seq, SessionHistory.settledThrough(event.data.sessionID)),
+            sql`json_extract(${SessionMessageTable.data}, '$.status') = 'running'`,
+          ),
+        ),
       appendMessage: (message) => insertMessage(db, event, message),
     }
     yield* SessionMessageUpdater.update(adapter, event)
@@ -865,6 +874,13 @@ const insertMessage = Effect.fnUntraced(function* (
     })
     .run()
     .pipe(Effect.orDie)
+  if (message.type === "synthetic") {
+    const marks = SessionMark.of(message.metadata)
+    if (marks.length > 0)
+      yield* SessionMark.write(db, [
+        { id: message.id, sessionID: event.data.sessionID, seq: event.durable.seq, marks },
+      ])
+  }
   const partRows = parts.map((part, ordinal) =>
     partRow(event.data.sessionID, message.id, ordinal, SessionHistory.encodePart(part), event.created, timeCreated),
   )
@@ -1237,6 +1253,12 @@ function projectSession(
         // openforge: a cold point's update starts a new epoch, as a completed compaction does (`InstructionState.rebase`).
         if (event.data.baseline) yield* InstructionState.advanceEpoch(db, event.data.sessionID, event.durable.seq)
       })
+    case SessionEvent.Tool.Input.Started.type:
+      return Effect.gen(function* () {
+        yield* run(db, event)
+        if (event.data.name === "recall")
+          yield* SessionMark.add(db, event.data.sessionID, event.data.assistantMessageID, SessionMark.RECALL)
+      })
     case SessionEvent.Step.Started.type:
       return Effect.gen(function* () {
         yield* run(db, event)
@@ -1327,7 +1349,6 @@ function projectSession(
     case SessionEvent.Step.Streamed.type:
     case SessionEvent.Text.Started.type:
     case SessionEvent.Text.Ended.type:
-    case SessionEvent.Tool.Input.Started.type:
     case SessionEvent.Tool.Input.Ended.type:
     case SessionEvent.Tool.Called.type:
     case SessionEvent.Tool.Durable.type:

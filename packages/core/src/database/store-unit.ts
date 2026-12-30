@@ -32,6 +32,7 @@ export interface Rows {
 
 const bodies = new Map<string, Body>()
 const readBy = new Map<string, (...args: ReadonlyArray<never>) => Rows>()
+const wholeBy = new Map<string, (...args: ReadonlyArray<never>) => string | undefined>()
 const key = Symbol.for("@openforge/StoreUnit")
 
 /** A unit as a read among others (ReadAhead): this before its name, and its arguments as JSON for its one parameter. */
@@ -48,14 +49,20 @@ export const fromRead = (sql: string, params: ReadonlyArray<unknown>): Call | un
 /** What a unit reads, when it said so: only such a one can be read ahead. */
 export const rowsOf = (call: Call): Rows | undefined => readBy.get(call.name)?.(...(call.args as ReadonlyArray<never>))
 
+/** The chat whose whole history a unit reads, when it does. */
+export const wholeOf = (call: Call) => wholeBy.get(call.name)?.(...(call.args as ReadonlyArray<never>))
+
 /** A unit under its name. Its arguments and its result are plain values; its module must be loaded by the thread too. */
 export const define = <A extends ReadonlyArray<unknown>, R, E>(
   name: string,
   body: (db: Db, ...args: A) => Effect.Effect<R, E>,
   /** What it reads: with it a turn's event can take the unit along. */
   rows?: (...args: A) => Rows,
+  /** The chat whose whole history it reads, when it does: from the disk, no other chat's statement may wait for it. */
+  whole?: (...args: A) => string | undefined,
 ) => {
   bodies.set(name, body as unknown as Body)
+  if (whole) wholeBy.set(name, whole as unknown as (...args: ReadonlyArray<never>) => string | undefined)
   if (rows) readBy.set(name, rows as unknown as (...args: ReadonlyArray<never>) => Rows)
   return (db: Db, ...args: A): Effect.Effect<R, E> =>
     Effect.gen(function* () {

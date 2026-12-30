@@ -1,7 +1,10 @@
 import { expect } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Logger, Queue } from "effect"
+import { mkdir } from "node:fs/promises"
 import { createConnection } from "node:net"
+import path from "node:path"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerProcess } from "../src/process"
 
@@ -412,4 +415,48 @@ it.live("advertises a 60 s HTTP/1.1 Keep-Alive timeout", () =>
     expect(head).toMatch(/\r\nconnection:\s*keep-alive\b/i)
     expect(head).toMatch(/\r\nkeep-alive:\s*timeout=60\b/i)
   }),
+)
+
+it.live(
+  "a service that stays loads the folder of the chat used last as it starts, before anything is asked of it",
+  () =>
+    Effect.gen(function* () {
+      const { path: directory } = yield* tmpdirScoped()
+      const folder = (name: string) => path.join(directory, name)
+      yield* Effect.promise(() => Promise.all(["older", "newer"].map((name) => mkdir(folder(name)))))
+      const options = {
+        hostname: "127.0.0.1",
+        port: 0,
+        password: "secret",
+        database: { path: path.join(directory, "opencode.db") },
+        models: { fetch: false },
+        fs: { filewatcher: false },
+      }
+      const headers = { authorization: `Basic ${btoa("opencode:secret")}`, "content-type": "application/json" }
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const server = yield* ServerProcess.start<never, never>(options)
+          for (const name of ["older", "newer"]) {
+            const response = yield* Effect.promise(() =>
+              fetch(new URL("/api/session", HttpServer.formatAddress(server.address)), {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ location: { directory: folder(name) } }),
+              }),
+            )
+            expect(response.status).toBe(200)
+          }
+        }),
+      )
+      const booted = yield* Queue.unbounded<string>()
+      const logger = Logger.make((entry) => {
+        const [message, about] = Array.isArray(entry.message) ? entry.message : [entry.message]
+        if (message === "location services booted") Queue.offerUnsafe(booted, about.directory)
+      })
+      yield* ServerProcess.start<never, never>(options, { onListen: () => Effect.succeed(Effect.void) }).pipe(
+        Effect.provide(Logger.layer([logger])),
+      )
+      expect(yield* Queue.take(booted)).toBe(folder("newer"))
+      expect(yield* Queue.size(booted)).toBe(0)
+    }),
 )

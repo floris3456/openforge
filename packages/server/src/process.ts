@@ -6,9 +6,11 @@ import { NodeHttpCompression, NodeStream } from "@effect/platform-node-shared"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
+import { Session } from "@opencode/core/session"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { ShellRunner } from "@opencode/core/shell/runner"
 import { Automation } from "@opencode/core/automation"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { MachineCommand } from "@opencode/core/machine/command"
 import { Machines } from "@opencode/core/machine/machines"
 import { MediaKeeper } from "@opencode/core/media/keeper"
@@ -245,6 +247,13 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       continuity.awaitOpen.pipe(Effect.andThen(Context.get(context, AutoUpdate.Service).run)),
       applicationScope,
     )
+    // openforge: the first message after a start waits for its folder's plugins and settings, so those of the chat used
+    // last are loaded by then. A service that stays does it; one that runs for a command needs what it is asked for.
+    if (lifecycle)
+      yield* Effect.forkIn(
+        continuity.awaitOpen.pipe(Effect.andThen(loadNewest), Effect.provideContext(context)),
+        applicationScope,
+      )
     if (lifecycle?.beside)
       yield* Effect.forkIn(continuity.awaitOpen.pipe(Effect.andThen(lifecycle.beside)), applicationScope)
     // openforge: machines not known to have answered are tried, as a chat is told of one only once it has. A service that
@@ -440,6 +449,17 @@ function unavailable(status: Status.State) {
     { status: 503, headers: { "retry-after": "1" } },
   )
 }
+
+/** Loads the location of the lead chat used last. A location once loaded stays for the life of the service. */
+const loadNewest = Effect.gen(function* () {
+  const locations = yield* LocationServiceMap.Service
+  const sessions = yield* Session.Service
+  const newest = (yield* sessions.list({ parentID: null, order: "desc", limit: 1 })).data[0]
+  if (newest) yield* Effect.scoped(locations.contextEffect(newest.location))
+}).pipe(
+  withoutParentSpan,
+  Effect.catchCause((cause) => Effect.logInfo("the location of the chat used last was not loaded ahead", { cause })),
+)
 
 /**
  * The managed server owns restart continuity: at boot it resumes Sessions whose execution claim was

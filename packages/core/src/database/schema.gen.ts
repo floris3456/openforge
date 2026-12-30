@@ -27,6 +27,16 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`session_mark\` (
+          \`message_id\` text NOT NULL,
+          \`session_id\` text NOT NULL,
+          \`mark\` text NOT NULL,
+          \`seq\` integer NOT NULL,
+          CONSTRAINT \`session_mark_pk\` PRIMARY KEY(\`message_id\`, \`mark\`),
+          CONSTRAINT \`fk_session_mark_message_id_session_message_id_fk\` FOREIGN KEY (\`message_id\`) REFERENCES \`session_message\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`session_prompt_start\` (
           \`session_id\` text PRIMARY KEY,
           \`agent\` text NOT NULL,
@@ -542,6 +552,9 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
         );
       `)
       yield* tx.run(`CREATE INDEX \`memory_held_lead_idx\` ON \`memory_held\` (\`lead_id\`);`)
+      yield* tx.run(
+        `CREATE INDEX \`session_mark_session_mark_seq_idx\` ON \`session_mark\` (\`session_id\`,\`mark\`,\`seq\`);`,
+      )
       yield* tx.run(`CREATE INDEX \`artifact_project_idx\` ON \`artifact\` (\`project_id\`,\`time_updated\`);`)
       yield* tx.run(`CREATE INDEX \`artifact_session_idx\` ON \`artifact\` (\`session_id\`);`)
       yield* tx.run(`CREATE INDEX \`automation_project_idx\` ON \`automation\` (\`project_id\`);`)

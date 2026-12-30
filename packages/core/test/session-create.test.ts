@@ -33,6 +33,7 @@ import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
+import { SessionMark } from "@opencode/core/session/mark"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { Workspace } from "@opencode/core/workspace"
 import { Environments } from "@opencode/core/environments"
@@ -1469,6 +1470,75 @@ describe("SessionTransfer", () => {
       })
 
       expect((yield* transfer.export({ sessionID: source.id })).messages).toMatchObject([Expected.user("Settled")])
+    }),
+  )
+
+  it.effect("what a chat's messages carry is found by its mark in an import and a fork, and goes with a revert", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const transfer = yield* SessionTransfer.Service
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const template = yield* session.create({ location, title: "Marks" })
+      const sessionID = Session.ID.create()
+      const [noticeID, stepID] = [SessionMessage.ID.create(), SessionMessage.ID.create()]
+      const carried = [SessionMark.MEMORY, SessionMark.news("news-1"), SessionMark.RECALL]
+      const marks = (id: Session.ID) => Effect.map(SessionMark.has(db, id, carried), (found) => [...found].toSorted())
+      yield* transfer.import({
+        data: {
+          info: { ...template, id: sessionID },
+          messages: [
+            {
+              id: SessionMessage.ID.create(),
+              type: "synthetic",
+              text: "Memory",
+              metadata: { memory: { project: "p", recall: "r", entries: [] } },
+              time: { created: DateTime.makeUnsafe(1) },
+            },
+            {
+              id: noticeID,
+              type: "synthetic",
+              text: "News",
+              metadata: { source: "pacer.news", ids: ["news-1"] },
+              time: { created: DateTime.makeUnsafe(2) },
+            },
+            {
+              id: stepID,
+              type: "assistant",
+              agent: Agent.ID.make("build"),
+              model: Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }),
+              content: [
+                {
+                  type: "tool",
+                  id: "call-1",
+                  name: "recall",
+                  executed: false,
+                  state: { status: "completed", input: {}, content: [{ type: "text", text: "None" }], metadata: {} },
+                  time: { created: DateTime.makeUnsafe(3), completed: DateTime.makeUnsafe(4) },
+                },
+              ],
+              time: { created: DateTime.makeUnsafe(3), completed: DateTime.makeUnsafe(4) },
+            },
+          ],
+        },
+        location,
+      })
+      expect(yield* marks(sessionID)).toEqual(carried.toSorted())
+
+      const forkID = Session.ID.create()
+      yield* bus.publish(SessionEvent.Forked, {
+        sessionID: forkID,
+        parentID: sessionID,
+        boundary: { type: "through", messageID: noticeID },
+      })
+      expect(yield* marks(forkID)).toEqual([SessionMark.MEMORY, SessionMark.news("news-1")])
+      const [found] = yield* SessionMark.find(db, forkID, [SessionMark.news("news-1")])
+      expect((yield* session.messages({ sessionID: forkID })).filter((message) => message.id === found?.id)).toMatchObject(
+        [{ type: "synthetic", text: "News" }],
+      )
+
+      yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: stepID })
+      expect(yield* marks(sessionID)).toEqual([SessionMark.MEMORY, SessionMark.news("news-1")])
     }),
   )
 

@@ -3,9 +3,11 @@ export * as ServiceRecorder from "./service-recorder"
 // The background service's side of the service record (packages/client/src/service-record.ts holds the clients'
 // side and the format). Once registered, the service writes how the service before it ended when that one left no
 // exit line, its own start with the reason its starter passed, each SIGTERM or SIGINT it gets, its exit, and each
-// stall of its event loop, seen from a worker thread with what the main thread was doing.
+// stall of its event loop, seen from a worker thread with what the main thread was doing; and how long each message a
+// person sent waited, from Enter (`fromEnter`).
 
 import { ServiceRecord } from "@opencode/client/service-record"
+import { PromptTimes } from "@opencode/server/prompt-times"
 import { takeSlowStatements, type SlowStatements } from "@opencode/server/slow-statements"
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { Worker } from "node:worker_threads"
@@ -51,7 +53,40 @@ export function begin(registration: string, version: string, reason: string | un
   process.once("exit", (code) =>
     ServiceRecord.write(registration, process.pid, "exit", `code ${code} after ${up()} up`),
   )
+  // Two words, as `stalled in`: how a service ended is read from the lines of one word (`ended`).
+  PromptTimes.listen((times) => ServiceRecord.append(registration, process.pid, "from Enter", fromEnter(times)))
   return watch(file, Number(process.env.OPENFORGE_STALL_MS) || stallMs)
+}
+
+/**
+ * How long a person's message waited: the chat, the message, whether the chat was at rest or at work, Enter to recorded,
+ * Enter to the first words, then what the time went into, in its order, what rounds to nothing left out, and the
+ * statement that held it up longest.
+ */
+export function fromEnter(times: PromptTimes.Times) {
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`
+  const shows = (ms: number) => Math.abs(ms) >= 5
+  const parts = times.parts
+    .filter((part) => shows(part.ms))
+    .map(
+      (part) =>
+        `${part.what} ${seconds(part.ms)}${shows(part.database) ? ` (database ${seconds(part.database)})` : ""}`,
+    )
+  const chat = times.chatWas === "restart" ? "taken in before a restart" : times.chatWas
+  const words = times.words === undefined ? "no words" : `first words ${seconds(times.words)}`
+  const statement = times.statement
+  return (
+    `${times.chat} ${times.message} ${chat}: recorded ${seconds(times.recorded)}, ${words}` +
+    (parts.length ? `; ${parts.join(", ")}` : "") +
+    (statement?.sql && shows(statement.took)
+      ? `; longest statement ${seconds(statement.took)} in ${statement.during}, ${whose(statement.chat, times.chat)}: ${withoutValues(statement.sql)}`
+      : "")
+  )
+}
+
+function whose(chat: string | undefined, own: string) {
+  if (chat === undefined) return "of no chat"
+  return chat === own ? "this chat's" : `another chat's (${chat})`
 }
 
 /**
@@ -166,16 +201,20 @@ export function stalledIn(traces: readonly Trace[], late: number) {
  * apart, and what one names in its text all the same goes.
  */
 export function statementsIn(slow: SlowStatements) {
-  const text = slow.longest.sql
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
+  const longest = `${seconds(slow.longest.took)}: ${withoutValues(slow.longest.sql)}`
+  return slow.count === 1
+    ? `a database statement took ${longest}`
+    : `${slow.count} database statements took ${seconds(slow.took)}, the longest ${longest}`
+}
+
+function withoutValues(sql: string) {
+  const text = sql
     .replace(/'(?:[^']|'')*'/g, "?")
     .replace(/(?<![\w"`])-?\d+(?:\.\d+)?\b/g, "?")
     .replace(/\s+/g, " ")
     .trim()
-  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
-  const longest = `${seconds(slow.longest.took)}: ${text.length > 400 ? `${text.slice(0, 399)}…` : text}`
-  return slow.count === 1
-    ? `a database statement took ${longest}`
-    : `${slow.count} database statements took ${seconds(slow.took)}, the longest ${longest}`
+  return text.length > 400 ? `${text.slice(0, 399)}…` : text
 }
 
 const plumbing = new Set([
@@ -247,12 +286,12 @@ function trim(file: string) {
 }
 
 /**
- * The record's newest lines in `kept` bytes. Its starts and ends come before the stalls, which are many: how the service
- * before ended is read from them. Runs in the watcher too, so it uses nothing from outside itself.
+ * The record's newest lines in `kept` bytes. Its starts and ends come before the stalls and the messages' times, which are
+ * many: how the service before ended is read from them. Runs in the watcher too, so it uses nothing from outside itself.
  */
 export function trimmed(text: string, kept: number) {
   const lines = text.split("\n").filter((line) => line !== "")
-  const stall = /^\S+ \d+ (?:stall|stalled in|resumed): /
+  const stall = /^\S+ \d+ (?:stall|stalled in|resumed|from Enter): /
   const keep = new Set<number>()
   let left = kept
   for (const stalls of [false, true])

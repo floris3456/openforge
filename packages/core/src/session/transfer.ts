@@ -21,6 +21,7 @@ import { Slug } from "../util/slug.js"
 import { SessionBlob } from "./blob.js"
 import { SessionEvent } from "./event.js"
 import { SessionInPieces } from "./in-pieces.js"
+import { SessionMark } from "./mark.js"
 import { SessionMessage } from "./message.js"
 import { SessionPlacement } from "./placement.js"
 import { SessionProjector } from "./projector.js"
@@ -168,6 +169,21 @@ const layer = Layer.effect(
                       : messages
                     for (const batch of DatabaseBatch.insertBatches(SessionMessageTable, stored))
                       yield* db.insert(SessionMessageTable).values(batch).run().pipe(Effect.orDie)
+                    yield* SessionMark.write(
+                      db,
+                      settled.map((message, index) => ({
+                        id: message.id,
+                        sessionID,
+                        seq: index + 1,
+                        marks:
+                          message.type === "synthetic"
+                            ? SessionMark.of(message.metadata)
+                            : message.type === "assistant" &&
+                                message.content.some((part) => part.type === "tool" && part.name === "recall")
+                              ? [SessionMark.RECALL]
+                              : [],
+                      })),
+                    )
                     if (media)
                       yield* Effect.forEach(
                         stored,

@@ -14,6 +14,8 @@ await Effect.runPromise(
     yield* client`PRAGMA synchronous = OFF`
     yield* client`CREATE TABLE probe (value TEXT)`
     yield* client`INSERT INTO probe VALUES ('one')`
+    // The thread that only reads opens beside it, in the background.
+    while (client.reader === undefined) yield* Effect.sleep("10 millis")
     console.log("ready")
     yield* Effect.promise(() => Bun.stdin.text())
     const messages = { count: 0 }

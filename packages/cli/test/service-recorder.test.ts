@@ -139,6 +139,42 @@ test("says how many slow statements a stall had, and cuts a long one", () => {
   expect(said.length).toBeLessThan(470)
 })
 
+test("writes how long a person's message waited, and what for", () => {
+  const times = {
+    chat: "ses_a",
+    message: "msg_b",
+    chatWas: "at rest" as const,
+    recorded: 4_080,
+    words: 5_100,
+    parts: [
+      { what: "the way here", ms: 10, database: 0 },
+      { what: "plugins", ms: 2, database: 0 },
+      { what: "memory", ms: 4_070, database: 3_900 },
+      { what: "the model", ms: 1_018, database: 1 },
+    ],
+  }
+  const statement = { sql: "select 'a secret'\n from t where x = 12", took: 3_800, during: "memory" }
+  const said = ServiceRecorder.fromEnter({ ...times, statement: { ...statement, chat: "ses_a" } })
+  expect(said).toBe(
+    "ses_a msg_b at rest: recorded 4.08 s, first words 5.10 s; the way here 0.01 s, memory 4.07 s (database 3.90 s), the model 1.02 s; longest statement 3.80 s in memory, this chat's: select ? from t where x = ?",
+  )
+  expect(ServiceRecorder.fromEnter({ ...times, statement: { ...statement, chat: "ses_c" } })).toContain(
+    "in memory, another chat's (ses_c): select",
+  )
+  expect(ServiceRecorder.fromEnter({ ...times, statement })).toContain("in memory, of no chat: select")
+  expect(ServiceRecorder.fromEnter({ ...times, chatWas: "at work", words: undefined, parts: [] })).toBe(
+    "ses_a msg_b at work: recorded 4.08 s, no words",
+  )
+
+  // How a service ended isn't read from it, and it goes with the stalls when the record is cut.
+  const dead = Bun.spawnSync(["true"]).pid
+  const line = (event: string, text: string) => `2026-12-06T00:00:00.000Z ${dead} ${event}: ${text}`
+  const record = [line("start", "0.0.1: first"), line("stall", "for 5.0 s"), line("from Enter", said)]
+  expect(ServiceRecorder.ended(record.join("\n"), 1)?.text).toEndWith("its last line: stall: for 5.0 s")
+  const many = [record[0], ...Array.from({ length: 100 }, () => record[2]), line("exit", "code 0")].join("\n")
+  expect(ServiceRecorder.trimmed(many, 2_000)).toContain("start: 0.0.1: first")
+})
+
 test("keeps the record bounded while it runs: its starts and ends, and the newest stalls", async () => {
   const at = "2026-12-06T00:00:00.000Z 1"
   const stalls = Array.from({ length: 2_000 }, (_, index) => `${at} stall: number ${index}\n`)

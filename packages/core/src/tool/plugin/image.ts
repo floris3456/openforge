@@ -338,7 +338,7 @@ export const Plugin = {
                   return yield* failure(
                     `Image ${input.id} is a zoom and is not zoomed again; zoom into image ${before[1]} instead.`,
                   )
-                const cut = yield* Effect.promise(() => ImageFit.zoom(found.original.data, zoom, chat.model, settings))
+                const cut = yield* ImageFit.zoom(found.original.data, zoom, chat.model, settings)
                 if (typeof cut === "string") return yield* failure(cut)
                 const o = cut.original
                 const x = `${o.left}–${o.left + o.width - 1}`
@@ -359,7 +359,7 @@ export const Plugin = {
                   ],
                 }
               }
-              const cut = yield* Effect.promise(() => ImageFit.crop(found.original.data, zoom, chat.model))
+              const cut = yield* ImageFit.crop(found.original.data, zoom, chat.model)
               if (typeof cut === "string") return yield* failure(cut)
               const size = `${cut.original.width}×${cut.original.height}`
               return {

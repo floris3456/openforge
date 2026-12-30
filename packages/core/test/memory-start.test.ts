@@ -50,7 +50,7 @@ import { PacerTools } from "@opencode/core/pacer/tools"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { Context, Effect, Fiber, Layer, Logger, Schema, SubscriptionRef } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -1783,6 +1783,63 @@ describe("Board news between steps through the runner", () => {
       expect(JSON.stringify(requests[2]?.messages.slice(0, requests[1]?.messages.length))).toBe(
         JSON.stringify(requests[1]?.messages),
       )
+    }),
+  )
+
+  it.live("a long chat's memory and news look into no message from before its latest compaction", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      const { db } = yield* Database.Service
+      // Thousands of messages of earlier days, none of which can be read as JSON: a statement that looks into one fails,
+      // and what it is for doesn't come.
+      for (const [type, from] of [
+        ["synthetic", -1_000],
+        ["assistant", -10_000],
+      ] as const)
+        yield* db.run(sql`
+          with recursive n(i) as (select 0 union all select i + 1 from n where i < 4999)
+          insert into session_message (id, session_id, type, seq, time_created, time_updated, data)
+          select ${`msg_old_${type}_${h.sessionID}_`} || i, ${h.sessionID}, ${type}, ${from} - i, 1, 1, '{' from n
+        `)
+      yield* db.run(sql`
+        insert into session_message (id, session_id, type, seq, time_created, time_updated, data)
+        values (${SessionMessage.ID.create()}, ${h.sessionID}, 'compaction', -1, 1, 1, ${JSON.stringify({
+          status: "completed",
+          reason: "auto",
+          summary: "## Objective\n- Roof",
+          recent: "",
+          time: { created: 1 },
+        })}), (${SessionMessage.ID.create()}, ${h.sessionID}, 'assistant', -2, 1, 1, ${JSON.stringify({
+          agent: "build",
+          model: { id: "model", providerID: "provider" },
+          content: [],
+          finish: "stop",
+          time: { created: 1, completed: 1 },
+        })})
+      `)
+      const path = `/pacer/v1/sessions/${PacerSessionID.make(h.sessionID)}/news`
+      const item = (id: string, text: string) => ({ id, kind: "item", task: "t1", blocked: null, summary: text, text })
+      const claims: Array<ReadonlyArray<ReturnType<typeof item>>> = [
+        [item("news-1", "The roof is through.")],
+        // The ack was lost: the first is answered again, with a new one.
+        [item("news-1", "The roof is through."), item("news-2", "The floor is through.")],
+      ]
+      server.control.answer = (request) => {
+        if (request.path === `${path}/told`) return Response.json({ told: 1 })
+        if (request.path === path) return Response.json({ items: claims.shift() ?? [] })
+        return server.pass(request)
+      }
+      const news = yield* PacerNews.Service
+      for (const text of ["first", "second"]) {
+        yield* news.defer(h.sessionID)
+        yield* h.llm.push(TestLLM.text(`Heard the ${text}.`, `heard-${text}`))
+        yield* h.prompt(text)
+      }
+      const texts = userTexts(h.requests().at(-1)).join("\n")
+      expect(texts.split("The roof is through.")).toHaveLength(2)
+      expect(texts.split("The floor is through.")).toHaveLength(2)
+      expect(blocksIn(h.requests().at(-1))).toHaveLength(1)
+      yield* eventually("what followed the search is sent", () => h.afters().length > 0)
     }),
   )
 

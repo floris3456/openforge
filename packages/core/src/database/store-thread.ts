@@ -10,6 +10,7 @@ import type { EventCall } from "../event/store-call.js"
 import { StoreUnit } from "./store-unit.js"
 import { ReadAhead } from "./read-ahead.js"
 import type { Written } from "./statement-tables.js"
+import { StatementWaits } from "./statement-waits.js"
 import { StepReads } from "./step-reads.js"
 import {
   type Answer,
@@ -38,6 +39,10 @@ export interface Options {
     params: ReadonlyArray<unknown>,
     values: boolean,
   ) => Effect.Effect<ReadonlyArray<any>, SqlError>
+  /** Whether a unit is to run on another connection now, so that it isn't read ahead here. */
+  readonly apart?: (call: StoreUnit.Call) => boolean
+  /** Which of the store's threads it is: the one of its own unless said. */
+  readonly place?: Exclude<StatementWaits.Place, "main">
 }
 
 export interface Link {
@@ -47,8 +52,13 @@ export interface Link {
   /** The same for a statement of its own, which takes the permit only to be sent. */
   readonly pipelined: SqlConnection.Connection
   readonly events: Pick<EventCall.Runner, "run" | "opened">
-  readonly units: Pick<StoreUnit.Runner, "run">
+  readonly units: Pick<StoreUnit.Runner, "run"> & {
+    /** Runs a unit that is never read ahead nor reused: this thread doesn't see what is written since. */
+    readonly alone: StoreUnit.Runner["run"]
+  }
   readonly usable: () => boolean
+  /** Waits for what was sent before, and for a transaction under way: at once when there is none. */
+  readonly settled: Effect.Effect<void>
   /** Has the thread load what runs events and units, which else the first of them waits for. */
   readonly warm: Effect.Effect<void>
   /**
@@ -135,6 +145,8 @@ export const open = (
       if (!slot) return
       state.inTransaction = reply[1] || state.begin !== undefined
       if (sent.length === 0) answers.unref()
+      // Before its fiber goes on, which waits no more then.
+      if (reply[5]) StatementWaits.ran(reply[5][1], reply[5][0], slot.asker, options.place ?? "store")
       answer(slot, reply)
       if (sent.length === 0) state.drained?.()
     }
@@ -228,6 +240,11 @@ export const open = (
     }
     // The reads that followed each of a turn's events before, which go with it (ReadAhead).
     const plan = ReadAhead.make()
+    const aheadAt = (place: string, names: ReadonlyArray<string>) =>
+      ReadAhead.at(plan, place, names).filter((read) => {
+        const unit = StoreUnit.fromRead(read[0], read[1])
+        return !unit || !options.apart?.(unit)
+      })
     const learning = (names: ReadonlyArray<string>) => (asked: StepReads.Asked) => {
       ReadAhead.learn(plan, asked.place, names, asked.reads.values())
       asked.late = (read) => ReadAhead.late(plan, asked.place, names, read)
@@ -242,7 +259,7 @@ export const open = (
       if (!request || request.begun) return []
       request.begun = true
       request.learn = learning(request.names)
-      return ReadAhead.at(plan, request.asked.place, request.names)
+      return aheadAt(request.asked.place, request.names)
     }
     /** What was read ahead with what `sent` answered. */
     const kept = (
@@ -296,7 +313,11 @@ export const open = (
     // Each answer to come has a slot, in their order.
     const slotOf = (event?: number): Slot => {
       count.sent = (count.sent + 1) | 0
-      const slot: Slot = { number: count.sent, ...(event === undefined ? {} : { event }) }
+      const slot: Slot = {
+        number: count.sent,
+        asker: StatementWaits.asker(),
+        ...(event === undefined ? {} : { event }),
+      }
       if (sent.push(slot) === 1) answers.ref()
       return slot
     }
@@ -387,7 +408,8 @@ export const open = (
       operation: string,
     ): Effect.Effect<Array<any>, SqlError> =>
       Effect.withFiber<Array<any>, SqlError>((fiber) => {
-        const memo = StepReads.of(fiber.context)
+        // The thread that only reads doesn't see what is written, so it can't tell whether a read may be used again.
+        const memo = options.place === "reader" ? undefined : StepReads.of(fiber.context)
         const reads = memo && readsOf(sql)
         const sending = request(fiber, sql, params, values)
         const key = reads && keyOf(sending)
@@ -455,7 +477,7 @@ export const open = (
         request!.learn = learn
         request!.after.push(asked)
       }
-      return { asked, reads: ReadAhead.at(plan, place, names) }
+      return { asked, reads: aheadAt(place, names) }
     }
 
     // openforge (task evak8bv5tsq2): an event sent whole goes as a statement of its own does, once no transaction holds
@@ -506,10 +528,29 @@ export const open = (
     }
 
     // A unit goes as an event does.
+    const alone: Link["units"]["alone"] = (call) =>
+      Effect.suspend(() => {
+        const slot: { sent?: Slot } = {}
+        return permit
+          .withPermit(
+            Effect.sync(() => {
+              if (sendable()) slot.sent = send({ unit: call })
+            }),
+          )
+          .pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                slot.sent
+                  ? replyOf(slot.sent, (reply) => Effect.succeed(reply[0]?.length ? { value: reply[0][0] } : undefined))
+                  : Effect.succeed(undefined),
+              ),
+            ),
+          )
+      })
     const units: Link["units"] = {
+      alone,
       run: (call) =>
         Effect.withFiber((fiber) => {
-          const slot: { sent?: Slot } = {}
           const memo = StepReads.of(fiber.context)
           const read = memo && StoreUnit.rowsOf(call) ? StoreUnit.asRead(call) : undefined
           const later = comingTo(memo?.entries, read && keyOf(read))
@@ -522,23 +563,7 @@ export const open = (
             memo!.entries.delete(keyOf(read!))
             return Effect.succeed({ value: found.rows[0] })
           }
-          return permit
-            .withPermit(
-              Effect.sync(() => {
-                if (sendable()) slot.sent = send({ unit: call })
-              }),
-            )
-            .pipe(
-              Effect.andThen(
-                Effect.suspend(() =>
-                  slot.sent
-                    ? replyOf(slot.sent, (reply) =>
-                        Effect.succeed(reply[0]?.length ? { value: reply[0][0] } : undefined),
-                      )
-                    : Effect.succeed(undefined),
-                ),
-              ),
-            )
+          return alone(call)
         }),
     }
 
@@ -558,11 +583,17 @@ export const open = (
     }
     return {
       thread,
-      connection: Object.assign(connectionOf(held), { isTransaction: () => state.inTransaction }),
+      connection: Object.assign(
+        connectionOf((...statement) => StatementWaits.asking(held(...statement))),
+        { isTransaction: () => state.inTransaction },
+      ),
       pipelined: connectionOf(borrowed),
       events,
       units,
       usable: sendable,
+      settled: Effect.suspend(() =>
+        sent.length === 0 && !state.inTransaction ? Effect.void : Effect.asVoid(alone({ name: "", args: [] })),
+      ),
       // One of no name: the thread loads what runs units, and declines it.
       warm: Effect.suspend(() => replyOf(send({ unit: { name: "", args: [] } }), () => Effect.void)),
       retire: Effect.callback<void>((resume) => {
@@ -618,7 +649,13 @@ type StatementRequest = Extract<Request, ReadonlyArray<unknown>>
 
 const isStatement = (request: NonNullable<Request>): request is StatementRequest => Array.isArray(request)
 
-type Slot = { readonly number: number; readonly event?: number; reply?: Answer; resume?: (reply: Answer) => void }
+type Slot = {
+  readonly number: number
+  readonly asker: StatementWaits.Asker
+  readonly event?: number
+  reply?: Answer
+  resume?: (reply: Answer) => void
+}
 
 const stoppedFailure: Failure = { name: "Error", message: "The store thread stopped" }
 

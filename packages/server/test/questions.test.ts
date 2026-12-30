@@ -1,3 +1,5 @@
+import path from "node:path"
+import { Database } from "bun:sqlite"
 import { expect } from "bun:test"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerModels } from "@opencode/core/pacer/models"
@@ -30,7 +32,12 @@ const entry = (id: string, kind: string, at: number) => ({
   at,
 })
 
-const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean; readonly replies?: boolean }) {
+const setup = Effect.fnUntraced(function* (options: {
+  readonly offered: boolean
+  readonly replies?: boolean
+  /** Keeps its store in a file, `store`. */
+  readonly stored?: boolean
+}) {
   const seen: Seen[] = []
   const state = { own: "", reply: ["Well."] }
   const cpp = yield* Effect.acquireRelease(
@@ -135,6 +142,7 @@ const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean;
   )
   const directory = (yield* tmpdirScoped()).path
   yield* Effect.promise(() => initRepo(directory))
+  const store = options.stored ? path.join((yield* tmpdirScoped()).path, "store.db") : ":memory:"
   const endpoint = PacerEndpoint.resolve({ baseURL: `http://127.0.0.1:${cpp.port}/v1`, apiKey: KEY }, undefined)
   const catalog = catalogOf(true, {
     questions: options.offered,
@@ -146,7 +154,7 @@ const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean;
   const { handler } = yield* ServerFetch.makeWithContext(
     {
       app: { version: "test" },
-      database: { path: ":memory:" },
+      database: { path: store },
       fs: { filewatcher: false },
       models: { fetch: false },
       config: {
@@ -245,7 +253,7 @@ const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean;
     yield* Effect.addFinalizer(() => Effect.promise(() => feed.cancel()))
     return events
   })
-  return { seen, state, session, send, say, steps, texts, replies, follow }
+  return { seen, state, store, session, send, say, steps, texts, replies, follow }
 })
 
 it.live(
@@ -296,6 +304,47 @@ it.live(
       test.state.own = `${LIST}\n2. 29 Dec 15:05 UTC: Which doors?`
       yield* test.say("four")
       expect(listed()).toHaveLength(2)
+    }),
+  60_000,
+)
+
+it.live(
+  "a long chat's turn looks for its list of open questions only since its latest compaction",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup({ offered: true, stored: true })
+      yield* test.say("one")
+      // Thousands of notices before a compaction, none of which can be read as JSON: a statement that looks into one of
+      // them fails, and with it what the turn does.
+      yield* Effect.sync(() => {
+        const db = new Database(test.store)
+        db.run("pragma busy_timeout = 5000")
+        db.run(
+          `with recursive n(i) as (select 1 union all select i + 1 from n where i < 5000)
+          insert into session_message (id, session_id, type, seq, time_created, time_updated, data)
+          select 'msg_old_' || i, ?, 'synthetic', -1 - i, 1, 1, '{' from n`,
+          [test.session],
+        )
+        db.run(
+          `insert into session_message (id, session_id, type, seq, time_created, time_updated, data)
+          values ('msg_old_compaction', ?, 'compaction', -1, 1, 1, ?)`,
+          [
+            test.session,
+            JSON.stringify({ status: "completed", reason: "auto", summary: "## Objective\n- Floors", time: { created: 1 } }),
+          ],
+        )
+        db.close()
+      })
+      test.state.own = LIST
+      test.state.reply = ["Oak it is.\n[answered: 1]"]
+      yield* test.say("two")
+      expect(test.texts(test.steps().at(-1)).filter((text) => text.includes("Your questions"))).toHaveLength(1)
+      const newest = (yield* test.send("GET", `/api/session/${test.session}/message?limit=3&order=desc`)).body.data
+      expect(newest.find((message: { type: string }) => message.type === "assistant").content).toMatchObject([
+        { type: "text", text: "Oak it is." },
+      ])
+      yield* test.say("three")
+      expect(test.texts(test.steps().at(-1)).filter((text) => text.includes("Your questions"))).toHaveLength(1)
     }),
   60_000,
 )

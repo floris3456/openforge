@@ -1,6 +1,6 @@
 export * as SessionQuestions from "./questions.js"
 
-import { and, desc, eq, sql } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Option, Scope } from "effect"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -11,6 +11,7 @@ import { MemoryWait } from "../memory/wait.js"
 import { PacerProject } from "../pacer/project.js"
 import { PacerQuestions } from "../pacer/questions.js"
 import { SessionEvent } from "./event.js"
+import { SessionMark } from "./mark.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionSender } from "./sender.js"
 import { SessionMessageTable } from "./sql.js"
@@ -25,7 +26,7 @@ import { SessionMessageTable } from "./sql.js"
 // shows.
 
 /** The metadata key the list of a chat's open questions is stored with. */
-export const NOTE = "openQuestions"
+export const NOTE = SessionMark.QUESTIONS
 
 export interface Interface {
   /** Before a step's request is built: the chat's open questions, when the step starts a turn. Never fails. */
@@ -51,23 +52,18 @@ const layer = Layer.effect(
 
     /** The list told last, and whether the chat's latest compaction leaves it in view. */
     const last = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+      const [marked] = yield* SessionMark.find(db, sessionID, [SessionMark.QUESTIONS], { limit: 1 })
+      if (marked === undefined) return undefined
       const row = yield* db
         .select({
           text: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.text')`,
-          inView: sql<number>`${SessionMessageTable.seq} > coalesce((select max(${sql.raw("before.seq")}) from ${SessionMessageTable} as before
+          inView: sql<number>`${SessionMessageTable.seq} > coalesce((select ${sql.raw("before.seq")} from ${SessionMessageTable} as before
             where ${sql.raw("before.session_id")} = ${sessionID} and ${sql.raw("before.type")} = 'compaction'
-              and json_extract(${sql.raw("before.data")}, '$.status') = 'completed'), -1)`,
+              and json_extract(${sql.raw("before.data")}, '$.status') = 'completed'
+            order by ${sql.raw("before.seq")} desc limit 1), -1)`,
         })
         .from(SessionMessageTable)
-        .where(
-          and(
-            eq(SessionMessageTable.session_id, sessionID),
-            eq(SessionMessageTable.type, "synthetic"),
-            sql`json_extract(${SessionMessageTable.data}, ${`$.metadata.${NOTE}`}) is not null`,
-          ),
-        )
-        .orderBy(desc(SessionMessageTable.seq))
-        .limit(1)
+        .where(eq(SessionMessageTable.id, marked.id))
         .get()
         .pipe(Effect.orDie)
       return row && { text: row.text, inView: row.inView === 1 }

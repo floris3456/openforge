@@ -28,6 +28,8 @@ import { NotFoundError } from "./error.js"
 import { SessionEvent } from "./event.js"
 import { SessionPlace } from "@opencode/schema/session-place"
 import { SessionBlob } from "./blob.js"
+import { PromptTimes } from "./prompt-times.js"
+import { SENDER_KEY } from "./sender-key.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStoreCommits } from "./store-commits.js"
@@ -326,7 +328,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
         sessionID: input.sessionID,
         inboxID: input.id,
       }),
-    ),
+    ).pipe(Effect.tap(() => Effect.sync(() => PromptTimes.forget(input.id)))),
   )
 
   /**
@@ -659,6 +661,8 @@ export type Prompt = {
   readonly place?: { readonly inside?: SessionPlace.Inside }
   /** openforge: when it came in. */
   readonly created?: number
+  /** openforge: a person sent it. */
+  readonly person?: true
 }
 
 /** The metadata key of a user message that takes the chat to a place as it is delivered (`Prompt.place`). */
@@ -813,6 +817,11 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
               : Effect.die(defect),
           ),
           Effect.andThen(
+            Effect.sync(() => {
+              if (item.person) PromptTimes.recorded(sessionID, item.id, item.created)
+            }),
+          ),
+          Effect.andThen(
             item.place
               ? bus.publish(SessionEvent.PlaceUpdated, {
                   sessionID,
@@ -944,5 +953,8 @@ const promotion = (
     delivery: row.delivery,
     created: row.time_created,
     ...(place ? { place } : {}),
+    ...(row.type === "user" && "metadata" in row.payload && row.payload.metadata?.[SENDER_KEY] === "person"
+      ? { person: true as const }
+      : {}),
   }
 }

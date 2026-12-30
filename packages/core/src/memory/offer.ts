@@ -4,6 +4,7 @@ import { and, desc, eq, gt, gte, lt, or, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import type { Database } from "../database/database.js"
 import { SessionHistory } from "../session/history.js"
+import { SessionMark } from "../session/mark.js"
 import type { SessionMessage } from "../session/message.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SessionMessageTable } from "../session/sql.js"
@@ -21,6 +22,7 @@ type Db = Database.Interface["db"]
  * carried (`SessionHistory.unsentFrom`), looked up only for a block before it.
  */
 export const newestBlock = Effect.fnUntraced(function* (db: Db, sessionID: SessionSchema.ID) {
+  const [marked] = yield* SessionMark.find(db, sessionID, [SessionMark.MEMORY], { limit: 1 })
   const block = yield* db
     .select({
       seq: SessionMessageTable.seq,
@@ -32,6 +34,7 @@ export const newestBlock = Effect.fnUntraced(function* (db: Db, sessionID: Sessi
       and(
         eq(SessionMessageTable.session_id, sessionID),
         eq(SessionMessageTable.type, "synthetic"),
+        marked ? eq(SessionMessageTable.seq, marked.seq) : SessionMark.unmarked(sessionID),
         sql`json_extract(${SessionMessageTable.data}, '$.metadata.memory') is not null`,
       ),
     )

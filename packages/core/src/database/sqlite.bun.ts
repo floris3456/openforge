@@ -4,6 +4,7 @@ import { Layer } from "effect"
 import type { SqlClient } from "effect/sql"
 import { EventLoop } from "@opencode/ai/openforge"
 import { noteSlowStatement, StatementTime } from "./statement-time.js"
+import { StatementWaits } from "./statement-waits.js"
 
 /**
  * openforge (task 6aghfbm2zdq2): how many statements a connection keeps prepared. The client prepares every statement
@@ -37,6 +38,7 @@ Database.prototype.query = function (this: Database, sql: string) {
             StatementTime.slow = Math.max(StatementTime.slow, took)
             noteSlowStatement(sql, took)
           }
+          if (took >= StatementWaits.COUNTED_MS) StatementWaits.ran(sql, took, StatementWaits.asker(), "main")
         }
       },
     })

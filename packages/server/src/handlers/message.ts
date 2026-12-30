@@ -1,3 +1,4 @@
+import { StoreApart } from "@opencode/core/database/store-apart"
 import { SessionMessage } from "@opencode/core/session/message"
 import { Session } from "@opencode/core/session"
 import { Effect, Option, Schema } from "effect"
@@ -68,6 +69,7 @@ export const MessageHandler = HttpApiBuilder.group(Api, "server.message", (handl
           const messages = yield* session
             .asOf(input.sessionID, session.messagesWithRefs(input))
             .pipe(
+              StoreApart.reading,
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
             )
@@ -76,6 +78,7 @@ export const MessageHandler = HttpApiBuilder.group(Api, "server.message", (handl
         const messages = yield* session
           .asOf(input.sessionID, session.messages(input))
           .pipe(
+            StoreApart.reading,
             Effect.catchTag("Session.NotFoundError", missingSession),
             Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
           )

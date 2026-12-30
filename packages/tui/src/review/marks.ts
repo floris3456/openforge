@@ -99,22 +99,20 @@ export function toRoom(view: View, x: number, y: number): Point {
   return [view.left + x * view.scale, view.top + y * view.scale]
 }
 
-/** The box a drag from one cell to another covers, both cells whole, in the picture's pixels; none outside it. */
-export function dragBox(view: View, picture: Size, cell: Size, from: Point, to: Point): Box | undefined {
-  const [x0, y0] = toPicture(
-    view,
-    picture,
-    Math.min(from[0], to[0]) * cell.width,
-    Math.min(from[1], to[1]) * cell.height,
-  )
-  const [x1, y1] = toPicture(
-    view,
-    picture,
-    (Math.max(from[0], to[0]) + 1) * cell.width,
-    (Math.max(from[1], to[1]) + 1) * cell.height,
-  )
-  if (x1 - x0 < 1 || y1 - y0 < 1) return
-  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+/** What a cell covers of the picture, in its pixels; of no size outside it. */
+export function cellBox(view: View, picture: Size, cell: Size, at: Point): Box {
+  const [x, y] = toPicture(view, picture, at[0] * cell.width, at[1] * cell.height)
+  const [right, bottom] = toPicture(view, picture, (at[0] + 1) * cell.width, (at[1] + 1) * cell.height)
+  return { x, y, w: right - x, h: bottom - y }
+}
+
+/** The box a drag from one cell to another covers, both cells whole; none outside the picture. */
+export function cover(from: Box, to: Box): Box | undefined {
+  const x = Math.min(from.x, to.x)
+  const y = Math.min(from.y, to.y)
+  const w = Math.max(from.x + from.w, to.x + to.w) - x
+  const h = Math.max(from.y + from.h, to.y + to.h) - y
+  return w < 1 || h < 1 ? undefined : { x, y, w, h }
 }
 
 /** A cell's middle in the picture's pixels: an outline's point. */

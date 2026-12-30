@@ -5,7 +5,7 @@ import type {
   PacerReviewItem,
   PacerReviewRound,
 } from "@opencode/client"
-import { TextAttributes, type ScrollBoxRenderable, type TextareaRenderable } from "@opentui/core"
+import { TextAttributes, type ScrollBoxRenderable, type TextareaRenderable, type TimerHandle } from "@opentui/core"
 import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
@@ -16,8 +16,9 @@ import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
 import { BAR, reviewLayout, rowFrom } from "./layout"
 import {
+  cellBox,
   cellPoint,
-  dragBox,
+  cover,
   gridStep,
   inCell,
   markAt,
@@ -25,8 +26,10 @@ import {
   outline,
   pan,
   POINTS_MAX,
+  REDRAW_MS,
   wholePixels,
   zoomAt,
+  viewOf,
   zoomed,
   ZOOM_STEP,
   type Box,
@@ -42,6 +45,7 @@ import { openReview } from "./open"
 import { keyOf, numberOf, placeOf, roundNow, sameVersion } from "./stays"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
 import { ago, Comment, Count, countWords, cut, Header, KeysLine, namedBy, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
+import { edges, reached, slid, speed } from "./slide"
 import { useReview } from "./store"
 import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
 
@@ -91,9 +95,18 @@ type Outline = { readonly kind: "outline"; readonly pane: "result" | "compare"; 
 /** An outline let go, and how its picture was on show. */
 type Begun = Outline & { readonly zoom: number; readonly place: { readonly x: number; readonly y: number } }
 
-/** What is being drawn: a box dragged (cells), an outline (the picture's pixels), N's grid, or a text's lines. */
+/**
+ * What is being drawn: a box dragged, from what its first cell covers of the picture to the cell the pointer is in, in
+ * place of an outline of one point (`over`); an outline (the picture's pixels), N's grid, or a text's lines.
+ */
 type Draft =
-  | { readonly kind: "box"; readonly pane: "result" | "compare"; readonly from: Point; readonly to: Point }
+  | {
+      readonly kind: "box"
+      readonly pane: "result" | "compare"
+      readonly from: Box
+      readonly to: Point
+      readonly over?: Outline
+    }
   | Outline
   | { readonly kind: "grid"; readonly pane: "result" | "compare"; readonly box: Box }
   | { readonly kind: "lines"; readonly pane: Pane; readonly from: number; readonly to: number; readonly keys: boolean }
@@ -172,7 +185,10 @@ export function DialogReview(props: {
   const views = new Map<string, View>()
   const scrolls = new Map<string, ScrollBoxRenderable>()
   let textarea: TextareaRenderable | undefined
-  let press: { pane: "result" | "compare"; at: Point; dragged: boolean } | undefined
+  let press: { pane: "result" | "compare"; at: Point; from: Box; dragged: boolean } | undefined
+  /** Where the pointer is while a mark is made, and from how far each edge of the pane slides the picture. */
+  let pointer: { pane: "result" | "compare"; at: Point; from: readonly number[] } | undefined
+  let sliding: TimerHandle | undefined
   const now = () => store.now()
 
   const list = () => props.list ?? store.waiting(props.sessionID)?.list.items.map((item) => item.task.id) ?? []
@@ -530,7 +546,8 @@ export function DialogReview(props: {
    * It never makes a note of one. An outline comes back as the entry that undoes its loss.
    */
   function letGo(): Extract<Undo, { kind: "outline" }> | undefined {
-    const current = draft()
+    const drawn = draft()
+    const current = drawn?.kind === "box" ? drawn.over : drawn
     const shown = item()
     if (field()) leaveField(true)
     press = undefined
@@ -1073,7 +1090,19 @@ export function DialogReview(props: {
         setZoom(next)
       })
     }
-    if (kind === "move" || locked()) return
+    if (locked()) return
+    if (kind === "out") {
+      // It says where the pointer went: from one part of the pane to another too.
+      const [far] = toEdges({ pane, at }).toSorted((a, b) => a - b)
+      if (!press && far! < 0) pointer = undefined
+      return
+    }
+    if (kind === "move") {
+      // No button is held: a release outside the terminal, which it doesn't tell, drew nothing.
+      if (press) dropPress()
+      if (draft()?.kind === "outline") point(pane, at)
+      return
+    }
     if (kind === "right") {
       const hit = markAt(
         visible(pane).flatMap((one) => (shapeOf(one.note) ? [{ id: one.note.id, shape: shapeOf(one.note)! }] : [])),
@@ -1084,16 +1113,20 @@ export function DialogReview(props: {
     }
     if (kind === "down") {
       setMenu(undefined)
-      press = { pane, at, dragged: false }
+      press = { pane, at, from: cellBox(view, picture, cell, at), dragged: false }
+      pointer = undefined
+      point(pane, at)
       return
     }
     if (!press || press.pane !== pane) return
     if (kind === "drag") {
       if (!press.dragged && at[0] === press.at[0] && at[1] === press.at[1]) return
       press.dragged = true
+      point(pane, at)
       const current = draft()
-      if (current?.kind === "outline" || current?.kind === "grid") return
-      setDraft({ kind: "box", pane, from: press.at, to: at })
+      if (current?.kind === "grid" || outlining(pane)) return
+      if (current?.kind === "box") return setDraft({ ...current, to: at })
+      setDraft({ kind: "box", pane, from: press.from, to: at, ...(current?.kind === "outline" ? { over: current } : {}) })
       return
     }
     // A release: the end of a drag makes a box; a click a point of an outline, or picks the mark under it.
@@ -1101,28 +1134,72 @@ export function DialogReview(props: {
     press = undefined
     const current = draft()
     if (pressed.dragged && current?.kind === "box") {
-      const box = dragBox(view, picture, cell, current.from, at)
-      if (!box) return setDraft(undefined)
+      const box = cover(current.from, cellBox(view, picture, cell, at))
+      if (!box) return setDraft(current.over)
+      remember(letGo())
       return newMark(pane, box)
     }
-    if (pressed.dragged) return
-    const point = cellPoint(view, picture, cell, at)
+    if (pressed.dragged && !outlining(pane)) return
+    const spot = cellPoint(view, picture, cell, at)
     if (current?.kind === "outline" && current.pane === pane) {
       if (current.points.length >= 3 && inCell(view, cell, current.points[0]!, at)) return finishOutline()
       if (current.points.length >= POINTS_MAX) return
-      return setDraft({ ...current, points: [...current.points, point] })
+      return setDraft({ ...current, points: [...current.points, spot] })
     }
     if (current) return remember(letGo())
     const hit = markAt(
       visible(pane).flatMap((one) => (shapeOf(one.note) ? [{ id: one.note.id, shape: shapeOf(one.note)! }] : [])),
-      point,
+      spot,
     )
     if (hit) return openNote(hit.id)
     batch(() => {
       setSelected(undefined)
-      setDraft({ kind: "outline", pane, points: [point] })
+      setDraft({ kind: "outline", pane, points: [spot] })
     })
   }
+
+  /** Whether an outline of two points or more is drawn in the pane: from then on a press is only ever its next one. */
+  const outlining = (pane: Pane) => {
+    const current = draft()
+    return current?.kind === "outline" && current.pane === pane && current.points.length > 1
+  }
+
+  /** The press goes, and the box it drew with it. */
+  function dropPress() {
+    const current = draft()
+    press = undefined
+    if (current?.kind === "box") setDraft(current.over)
+  }
+
+  /** The pointer's cell while a mark is made: near the pane's edge the picture slides along for as long as it is there. */
+  function point(pane: "result" | "compare", at: Point) {
+    const now = { pane, at, from: [] }
+    pointer = { ...now, from: reached(toEdges(now), pointer?.pane === pane ? pointer.from : []) }
+    if (sliding === undefined) sliding = store.clock.setTimeout(slide, REDRAW_MS)
+  }
+  const toEdges = ({ pane, at }: { readonly pane: "result" | "compare"; readonly at: Point }) => {
+    const cell = terminal.cell()
+    const room = roomOf(pane)
+    return edges((at[0] + 0.5) * cell.width, (at[1] + 0.5) * cell.height, room.width, room.height)
+  }
+  function slide() {
+    sliding = undefined
+    const current = draft()
+    if (!pointer || (current?.kind !== "outline" && current?.kind !== "box") || current.pane !== pointer.pane) return
+    const [x, y] = speed(toEdges(pointer), pointer.from)
+    if (zoom() === 1 || (x === 0 && y === 0)) return
+    const view = viewNow(pointer.pane)
+    const room = roomOf(pointer.pane)
+    setPlace((value) => ({
+      x: slid(value.x, (x * REDRAW_MS) / 1000, view.width, room.width),
+      y: slid(value.y, (y * REDRAW_MS) / 1000, view.height, room.height),
+    }))
+    sliding = store.clock.setTimeout(slide, REDRAW_MS)
+  }
+  onCleanup(() => sliding !== undefined && store.clock.clearTimeout(sliding))
+  /** How the pane shows its picture now. */
+  const viewNow = (pane: "result" | "compare") =>
+    viewOf(pictureOf(pane), roomOf(pane), zoom(), place(), clear() * terminal.cell().height)
 
   function finishOutline() {
     const current = draft()
@@ -1436,7 +1513,10 @@ export function DialogReview(props: {
     commands: [
       command("return", "Place the note", placeDraft),
       command("ctrl+z", "Take back a point", pointBack),
-      command("escape", "Drop it", () => setDraft(undefined)),
+      command("escape", "Drop it", () => {
+        press = undefined
+        setDraft(undefined)
+      }),
       // The notes are hidden meanwhile.
       command("tab", "Notes", () => {}),
       command("shift+tab", "Notes back", () => {}),
@@ -1837,9 +1917,7 @@ export function DialogReview(props: {
         points: current.points,
         closing: current.points.length >= 3,
       }
-    const view = views.get(pane)
-    if (!view) return
-    const shape = dragBox(view, pictureOf(pane), terminal.cell(), current.from, current.to)
+    const shape = cover(current.from, cellBox(viewNow(pane), pictureOf(pane), terminal.cell(), current.to))
     return shape ? { shape } : undefined
   }
 

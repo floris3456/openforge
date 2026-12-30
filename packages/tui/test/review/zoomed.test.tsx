@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import type { PacerReview } from "@opencode/client"
 import { openReview } from "../../src/review/open"
 import { ReviewKeys } from "../../src/review/sidebar"
+import { REDRAW_MS } from "../../src/review/marks"
 import { diffImageFixture } from "../fixture/diff-image"
 import { imageTerminal } from "../fixture/image"
 import { until } from "../fixture/wait"
@@ -147,5 +148,140 @@ describe("the keys on a zoomed picture, an outline begun too", () => {
     await made.setup.frame((frame) => !drawn(frame) && frame.includes(DROPPED))
     mockInput.pressKey("z", { ctrl: true })
     await made.setup.frame((frame) => on("one")(frame) && drawn(frame))
+  })
+})
+
+describe("a mark on a zoomed picture", () => {
+  const press = ({ setup }: Made, column: number, row: number) => setup.app.mockMouse.pressDown(2 + column, 3 + row)
+  const move = ({ setup }: Made, column: number, row: number) => setup.app.mockMouse.moveTo(2 + column, 3 + row)
+  const release = ({ setup }: Made, column: number, row: number) => setup.app.mockMouse.release(2 + column, 3 + row)
+  /** The pointer rests where it is for so many redraws. */
+  const rest = async ({ setup }: Made, redraws: number) => {
+    for (let at = 0; at < redraws; at++) {
+      setup.clock.advance(REDRAW_MS)
+      await setup.settle()
+    }
+  }
+  type Kept = { x: number; y: number; w: number; h: number; points?: [number, number][] }
+  const kept = async (made: Made, count = 1) => {
+    await until(() => writes(made, "notes").length === count, 5_000)
+    return writes(made, "notes").at(-1)!.body as unknown as Kept
+  }
+  // At 4× the pane shows 308 of the picture's 1200 pixels across, from 446 to 754.
+  const SHOWN = { from: 446, to: 754 }
+
+  for (const notches of [3, 5, 10])
+    for (const beside of [false, true])
+      test(`at ${ZOOM[notches as 3 | 5 | 10]}×, ${beside ? "beside its comparison" : "alone"}: after one click a drag draws a box; Ctrl+Z takes the box back, then brings the outline back`, async () => {
+        const made = await screen(notches, beside)
+        await using _ = made.setup
+        const { mockInput } = made.setup.app
+        await outline(made, 1)
+        await press(made, 25, 14)
+        await move(made, 30, 17)
+        await move(made, 45, 22)
+        await release(made, 45, 22)
+        const box = await kept(made)
+        expect(box.points).toBeUndefined()
+        expect(Math.min(box.w, box.h)).toBeGreaterThan(0)
+        mockInput.pressKey("z", { ctrl: true })
+        await until(() => writes(made, "notes").at(-1)!.method === "DELETE", 5_000)
+        expect(drawn(made.setup.app.captureCharFrame())).toBe(false)
+        mockInput.pressKey("z", { ctrl: true })
+        await made.setup.frame(drawn)
+        mockInput.pressKey("z", { ctrl: true })
+        await made.setup.frame((frame) => !drawn(frame) && frame.includes(`zoom ${ZOOM[notches as 3 | 5 | 10]}×`))
+      })
+
+  test("from two points on it is an outline: a press held and moved is its next point", async () => {
+    const made = await screen(5)
+    await using _ = made.setup
+    await outline(made, 2)
+    await press(made, 32, 20)
+    await move(made, 30, 24)
+    await release(made, 30, 24)
+    made.setup.app.mockInput.pressEnter()
+    expect((await kept(made)).points).toHaveLength(3)
+  })
+
+  for (const notches of [3, 5, 10])
+    test(`at ${ZOOM[notches as 3 | 5 | 10]}× the wheel zooms while a box is drawn: its first corner stays on its spot, the other at the pointer`, async () => {
+      const boxes: Kept[] = []
+      for (const turns of [0, 2]) {
+        const made = await screen(notches)
+        await using _ = made.setup
+        await press(made, 40, 15)
+        await move(made, 60, 25)
+        for (let turn = 0; turn < turns; turn++)
+          await made.setup.app.mockMouse.scroll(62, 28, notches === 10 ? "down" : "up")
+        await made.setup.settle()
+        await release(made, 60, 25)
+        boxes.push(await kept(made))
+      }
+      const [plain, wheeled] = boxes as [Kept, Kept]
+      expect([wheeled.x, wheeled.y]).toEqual([plain.x, plain.y])
+      expect(Math.abs(wheeled.x + wheeled.w - plain.x - plain.w)).toBeLessThan(6)
+      expect(Math.abs(wheeled.y + wheeled.h - plain.y - plain.h)).toBeLessThan(12)
+    })
+
+  test("the wheel between an outline's clicks leaves its points on their spots", async () => {
+    const made = await screen(5)
+    await using _ = made.setup
+    await click(made, 60, 20)
+    await made.setup.app.mockMouse.scroll(20, 10, "up")
+    await click(made, 80, 20)
+    await click(made, 70, 30)
+    made.setup.app.mockInput.pressEnter()
+    const [first] = (await kept(made)).points!
+    // Where the pane's middle was before the turn.
+    expect(first![0]).toBeCloseTo(597, -1)
+  })
+
+  test("near the pane's edge the picture slides along, so a box can be larger than what shows, to the picture's end", async () => {
+    const made = await screen(5)
+    await using _ = made.setup
+    await press(made, 60, 20)
+    await move(made, 122, 20)
+    await rest(made, 5)
+    // Past the edge with the button held it goes on, down as well.
+    await move(made, 124, 41)
+    await rest(made, 60)
+    await release(made, 124, 41)
+    const box = await kept(made)
+    expect(box.w).toBeGreaterThan(SHOWN.to - SHOWN.from)
+    expect([box.x + box.w, box.y + box.h]).toEqual([1200, 800])
+  })
+
+  test("a press near the edge slides nothing by itself", async () => {
+    const made = await screen(5)
+    await using _ = made.setup
+    await press(made, 120, 20)
+    await move(made, 119, 22)
+    await rest(made, 10)
+    await release(made, 119, 22)
+    const box = await kept(made)
+    expect(box.x + box.w).toBeLessThanOrEqual(SHOWN.to + 1)
+    expect(box.w).toBeLessThan(10)
+  })
+
+  test("between an outline's clicks it stands still, slides near the edge too, and stops once the pointer has left", async () => {
+    const made = await screen(5)
+    await using _ = made.setup
+    await click(made, 60, 20)
+    for (const column of [40, 90, 60]) await move(made, column, 12)
+    await rest(made, 5)
+    await click(made, 60, 25)
+    await move(made, 121, 25)
+    await rest(made, 10)
+    await click(made, 121, 25)
+    await move(made, 60, 44)
+    await rest(made, 40)
+    await click(made, 60, 15)
+    made.setup.app.mockInput.pressEnter()
+    const points = (await kept(made)).points!
+    expect(points[1]![0]).toBe(points[0]![0])
+    expect(points[2]![0]).toBeGreaterThan(SHOWN.to + 20)
+    // The pane shows no more of the picture's right by now than it did at the click there.
+    expect(points[3]![0]).toBeCloseTo(points[2]![0] - 153, -1)
   })
 })

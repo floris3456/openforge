@@ -279,6 +279,28 @@ describe("the item he is on stays while he judges", () => {
     expect(on("roof")(frame)).toBe(true)
   })
 
+  test("why it is still on show comes before what was said of the answer before it", async () => {
+    const made = await screen()
+    await using _ = made.setup
+    const { setup, fake } = made
+    const door = item("door", 2, { name: "door-2.png", file: picture("b") })
+    const lists = (newest: number) =>
+      (fake.review.waiting[CHAT] = [
+        { task: { id: TASK, title: "Draw the counter" }, round: 1, since: NOW, newest, items: 3, waiting: 3 },
+      ])
+    lists(NOW)
+    await meanwhile(made, review([round(1, [START[0]!, door, START[2]!])]), async () => {})
+    setup.clock.advance(WAITING_MS)
+    await setup.frame((frame) => frame.includes("has a new version") && frame.includes("Review 1 of 1"))
+    setup.app.mockInput.pressKey("p")
+    await setup.frame((frame) => frame.includes("Not answered"))
+    fake.review.reviews[TASK] = review([round(1, [START[0]!, START[2]!])])
+    lists(NOW + 1)
+    setup.clock.advance(WAITING_MS)
+    const frame = await setup.frame((frame) => frame.includes("is no longer in the review"))
+    expect(on("door-2")(frame)).toBe(true)
+  })
+
   test("as it opens: what was read ahead gives way to the newest, unless he has begun", async () => {
     for (const begun of [false, true]) {
       const made = await screen()

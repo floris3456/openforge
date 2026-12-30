@@ -364,6 +364,7 @@ export function DialogReview(props: {
       setWhole(shown.comment ?? (on ? untrack(whole) : ""))
       if (on && kept) {
         setHeld(holds ? { item: { ...on.item, n: HELD }, gone: kept.gone } : undefined)
+        if (holds) setRefusal(undefined)
         return setIndex(kept.at)
       }
       const asked = untrack(target)

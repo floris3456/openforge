@@ -216,6 +216,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       "./src/media-worker.ts",
       "./src/store-worker.ts",
       "./src/stats-worker.ts",
+      "./src/env-worker.ts",
       "./src/claude-folder-worker.ts",
     ],
     tsconfig: "./tsconfig.json",

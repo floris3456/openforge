@@ -1,11 +1,15 @@
 import { writeFileSync } from "fs"
 import fs from "fs/promises"
+import os from "os"
 import path from "path"
 import { describe, expect } from "bun:test"
 import { Context, Effect, Fiber, Layer, SubscriptionRef } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerEnv } from "@opencode/core/pacer/env"
+import { EnvFolders } from "@opencode/core/pacer/env-folders"
+import { EnvKnown } from "@opencode/core/pacer/env-known"
+import { EnvThread } from "@opencode/core/pacer/env-thread"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { withEnv } from "../fixture/env"
@@ -391,8 +395,17 @@ describe("many chats of one project at once", () => {
   )
 })
 
-describe("the first read of a repository", () => {
-  it.live("stats only the folders it will look at again, so a large repository doesn't hold up the service", () =>
+/** A disk that notes what is marked. */
+const marking = (marked: (folder: string) => void): EnvFolders.Disk => ({
+  ...EnvFolders.held,
+  mark: (file) => {
+    marked(file)
+    return EnvFolders.markOf(file)
+  },
+})
+
+describe("the walk through a repository", () => {
+  it.live("marks only the folders it will look at again, so it reads no more of the disk than it must", () =>
     Effect.gen(function* () {
       const root = (yield* tmpdirScoped()).path
       yield* write(root, {
@@ -403,16 +416,15 @@ describe("the first read of a repository", () => {
       })
       const marked: string[] = []
       const found = yield* Effect.promise(() =>
-        PacerEnv.walk(root, true, (folder) => {
-          marked.push(path.relative(root, folder))
-          return PacerEnv.markOf(folder)
-        }),
+        EnvFolders.walk(
+          marking((file) => marked.push(file)),
+          root,
+        ),
       )
-      expect(marked.toSorted()).toEqual(["", "examples", "nested"])
-      expect([...found.folders.keys()].map((folder) => path.relative(root, folder)).toSorted()).toEqual(
-        marked.toSorted(),
-      )
-      expect(found.files).toEqual([path.join(root, ".env")])
+      const names = ["", "examples", "nested"].map((name) => path.join(root, name))
+      expect(marked.toSorted()).toEqual([...names, path.join(root, ".env")].toSorted())
+      expect(found.folders.map(([folder]) => folder).toSorted()).toEqual(names)
+      expect(found.files.map((file) => file.file)).toEqual([path.join(root, ".env")])
     }),
   )
 
@@ -421,14 +433,183 @@ describe("the first read of a repository", () => {
       const root = (yield* tmpdirScoped()).path
       yield* write(root, { "app/.env": "KEY=abcdefghijklmnop\n" })
       const app = path.join(root, "app")
-      const found = yield* Effect.promise(() =>
-        PacerEnv.walk(root, true, (folder) => {
-          // Made just before the folder's time is taken: no later look would see that time change.
-          if (folder === app) writeFileSync(path.join(app, ".env.local"), "OTHER=abcdefghijklmnop\n")
-          return PacerEnv.markOf(folder)
-        }),
-      )
-      expect(found.files.toSorted()).toEqual([path.join(app, ".env"), path.join(app, ".env.local")])
+      // Made just before the folder's time is taken: no later look would see that time change.
+      const disk = marking((folder) => {
+        if (folder === app) writeFileSync(path.join(app, ".env.local"), "OTHER=abcdefghijklmnop\n")
+      })
+      const found = yield* Effect.promise(() => EnvFolders.walk(disk, root))
+      expect(found.files.map((file) => file.file).toSorted()).toEqual([
+        path.join(app, ".env"),
+        path.join(app, ".env.local"),
+      ])
     }),
+  )
+
+  it.effect("knows the mounts that answer over a network, and leaves a disk of this computer alone", () =>
+    Effect.sync(() => {
+      expect(
+        EnvFolders.distantIn(
+          [
+            "29 1 0:26 /@ / rw,noatime shared:1 - btrfs /dev/nvme0n1p2 rw,ssd",
+            "1241 1159 0:141 / /work/run/hard\\040disk rw,nosuid master:535 - fuse.sshfs me@host:/srv rw,allow_other",
+            "77 29 0:55 / /mnt/share rw shared:9 - nfs4 host:/share rw",
+            "78 29 8:1 / /mnt/second rw - ext4 /dev/sda1 rw",
+            "79 29 0:56 / /tmp rw - tmpfs tmpfs rw",
+          ].join("\n"),
+        ),
+      ).toEqual(["/work/run/hard disk", "/mnt/share"])
+      expect(
+        EnvFolders.distantOut(
+          [
+            "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)",
+            "//me@host/share on /Volumes/my share (smbfs, nodev, nosuid, mounted by me)",
+            "me@host:/srv on /Users/me/work/far (macfuse, nodev)",
+          ].join("\n"),
+        ),
+      ).toEqual(["/Volumes/my share", "/Users/me/work/far"])
+    }),
+  )
+})
+
+/** The thread that looks for .env files, with the listing of some folders held until they are let go (env-gate.ts). */
+const gated = Effect.acquireRelease(
+  Effect.sync(() => {
+    const url = EnvThread.entry.url
+    const gate = new Int32Array(new SharedArrayBuffer(8))
+    EnvThread.entry.url = new URL("../fixture/env-gate.ts", import.meta.url)
+    EnvThread.entry.data = { gate, held: `${path.sep}held` }
+    return {
+      /** Resolves once a thread stands in such a folder. */
+      reached: Effect.promise(async () => {
+        while (Atomics.load(gate, 0) === 0) await Bun.sleep(1)
+      }),
+      open: Effect.sync(() => {
+        Atomics.store(gate, 1, 1)
+        Atomics.notify(gate, 1)
+      }),
+      url,
+    }
+  }),
+  (gate) =>
+    gate.open.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          EnvThread.entry.url = gate.url
+          EnvThread.entry.data = undefined
+        }),
+      ),
+    ),
+)
+
+/** Lets what goes on behind a request come to its end: `is` turns true. */
+const until = (is: Effect.Effect<boolean>) =>
+  Effect.gen(function* () {
+    while (!(yield* is)) yield* Effect.promise(() => Bun.sleep(1))
+  })
+
+const onLinux = process.platform === "linux" ? it.live : it.live.skip
+
+describe("the first request after a start", () => {
+  const place = (root: string) => ({ root, deep: true })
+
+  it.live("holds nobody else's file call while a repository never seen before is walked", () =>
+    Effect.gen(function* () {
+      const gate = yield* gated
+      const root = (yield* tmpdirScoped()).path
+      yield* write(root, {
+        ".env": "ROOT=root-value-0123456\n",
+        ...Object.fromEntries(Array.from({ length: 64 }, (_, index) => [`held/${index}/file.ts`, ""])),
+      })
+      const env = yield* start
+      const order: string[] = []
+      const asked = yield* env.current(place(root)).pipe(
+        Effect.tap(() => Effect.sync(() => order.push("the walk"))),
+        Effect.forkChild({ startImmediately: true }),
+      )
+      yield* gate.reached
+      yield* Effect.promise(() => fs.stat(import.meta.path))
+      order.push("another folder's file")
+      yield* gate.open
+      expect(yield* Fiber.join(asked)).toEqual(["root-value-0123456"])
+      expect(order).toEqual(["another folder's file", "the walk"])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("waits only for the folders known from before, and gets what the walk behind it finds later", () =>
+    Effect.gen(function* () {
+      const root = (yield* tmpdirScoped()).path
+      yield* write(root, {
+        "app/.env": "APP=app-value-01234567\n",
+        "held/README.md": "",
+        "gone/.env": "G=gone-value-0123456\n",
+      })
+      expect(yield* (yield* start).current(place(root))).toEqual(["app-value-01234567", "gone-value-0123456"])
+      const kept = () => fs.readFile(EnvKnown.file(), "utf8")
+      yield* until(Effect.promise(async () => (await EnvKnown.of(root)) !== undefined))
+      const text = yield* Effect.promise(kept)
+      expect(text).toContain(path.join(root, "app"))
+      expect(text).not.toContain("value-0")
+      if (process.platform !== "win32")
+        expect((yield* Effect.promise(() => fs.stat(EnvKnown.file()))).mode & 0o777).toBe(0o600)
+
+      // While the service was down: a value changed, a file more in a known folder, one in a folder that held none.
+      yield* write(root, {
+        "app/.env": "APP=app-changed-012345\n",
+        "app/.env.local": "LOCAL=local-value-012345\n",
+        "held/.env": "NEW=new-value-01234567\n",
+        "named/.env": "NAMED=named-value-012345\n",
+      })
+      yield* Effect.promise(() => fs.rm(path.join(root, "gone"), { recursive: true }))
+      const gate = yield* gated
+      const env = yield* start
+      const known = ["app-changed-012345", "local-value-012345"]
+      expect(yield* env.current(place(root))).toEqual(known)
+      yield* gate.reached
+      // The walk stands still, and a file a tool call names is there at the next request all the same.
+      yield* env.named(place(root), { filePath: path.join(root, "named/.env") }, root)
+      expect(yield* env.current(place(root))).toEqual([...known, "named-value-012345"])
+      yield* gate.open
+      yield* until(env.current(place(root)).pipe(Effect.map((set) => set.includes("new-value-01234567"))))
+    }).pipe(Effect.scoped),
+  )
+
+  // Such a mount may never answer again: whoever waits for it then waits for good.
+  onLinux(
+    "waits for nothing behind a network mount that never answers, nor does the next request, another repository or the end",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* gated
+        const [root, other] = [(yield* tmpdirScoped()).path, (yield* tmpdirScoped()).path]
+        yield* write(root, { ".env": "ROOT=root-value-0123456\n", "run/held/deep/.env": "FAR=far-value-01234567\n" })
+        yield* write(other, { ".env": "OTHER=other-value-012345\n" })
+        yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            const { file } = EnvFolders.mounts
+            const list = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "mounts-")), "mountinfo")
+            await fs.writeFile(list, `41 1 0:141 / ${path.join(root, "run/held")} rw - fuse.sshfs me@host:/srv rw\n`)
+            EnvFolders.mounts.file = list
+            return file
+          }),
+          (file) => Effect.sync(() => void (EnvFolders.mounts.file = file)),
+        )
+        yield* Effect.gen(function* () {
+          const env = yield* start
+          expect(yield* env.current(place(root))).toEqual(["root-value-0123456"])
+          yield* gate.reached
+          // A folder there is known by name now, and looking at it stands still too.
+          yield* env.named(place(root), { filePath: path.join(root, "run/held/deep/.env") }, root)
+          expect(yield* env.current(place(root))).toEqual(["root-value-0123456"])
+          expect(yield* env.current(place(root))).toEqual(["root-value-0123456"])
+          expect(yield* env.current(place(other))).toEqual(["other-value-012345"])
+        }).pipe(Effect.scoped)
+
+        // The next start knows the folder from before, and doesn't wait for it either.
+        const env = yield* start
+        expect(yield* env.current(place(root))).toEqual(["root-value-0123456"])
+        yield* gate.open
+        yield* until(
+          env.current(place(root)).pipe(Effect.map((set) => set.join() === "far-value-01234567,root-value-0123456")),
+        )
+      }).pipe(Effect.scoped),
   )
 })

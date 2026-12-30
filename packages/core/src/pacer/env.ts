@@ -1,8 +1,7 @@
 export * as PacerEnv from "./env.js"
 
 import { createHmac } from "node:crypto"
-import { readdir, readFile, realpath } from "node:fs/promises"
-import { statSync, type Stats } from "node:fs"
+import { readFileSync } from "node:fs"
 import path from "path"
 import type { HttpMiddleware } from "@opencode/ai/effect"
 import { Context, Deferred, Effect, Layer, Option, Schema } from "effect"
@@ -12,6 +11,9 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { isRecord } from "@opencode/util/record"
 import { PacerEndpoint } from "./endpoint.js"
+import { EnvFolders } from "./env-folders.js"
+import { EnvKnown } from "./env-known.js"
+import { EnvThread } from "./env-thread.js"
 import { PacerHeaders } from "./headers.js"
 import { PacerHttp } from "./http.js"
 import { PacerModels } from "./models.js"
@@ -22,13 +24,17 @@ import { PacerModels } from "./models.js"
 // (428 `env_values_unknown`, nothing sent upstream), and openforge then hands it the set and sends the request once
 // more. The sets live in this process only, one per place, and are never logged.
 //
-// A place is read whole at its first request, then kept current by a look before each request at what the read found:
-// each .env file's size, modification time and inode, and the modification time of each folder that holds a .env file
+// A place is walked whole once per start, then kept current by a look before each request at what the walk found: each
+// .env file's size, modification time and inode, and the modification time of each folder that holds a .env file
 // (examples too) and of each repository's root, which a file made or removed in it changes. A changed file is read
 // again; a changed folder is listed again for .env files. A .env file made in another folder is found once a tool call
 // names it ({@link Interface.named}). openforge watches no chat's folders (only `.git/HEAD`), and a recursive watch
 // would hold one inotify watch per folder (97,661 of them on the QuettaForge workspace); a watcher's event may also
 // come after the request that carries a tool's output, where the look before it cannot.
+//
+// The folders the walk found are known over a restart (`EnvKnown`): the first request looks at those, and the walk goes
+// on behind it; only in a repository never walked before it waits for the walk. What lies on a network mount comes
+// last, and no request waits for it: neither for its walk nor for the look at what is known there.
 
 /**
  * Where a chat's .env files are read: the root of its repository's checkout, nested repositories included (`deep`), or
@@ -43,24 +49,10 @@ export interface Place {
 const PATH = "/pacer/v1/redaction/env"
 /** Shorter than this a value would match ordinary text, as CPP's layer 1 leaves it out (`Needles::MIN_LEN`). */
 const MIN_BYTES = 12
-/** A .env file larger than this is no configuration and is not read. */
-const MAX_FILE = 1024 * 1024
-/** Folders the walk never enters. */
-const SKIPPED = new Set([".git", "node_modules"])
 /** What a 428 of CPP's says when it holds no set under the request's digest. */
 const UNKNOWN = "env_values_unknown"
 
-/** Whether a file named `name` holds values CPP is handed: `.env` and `.env.<anything>`, not an example. */
-export function valueFile(name: string) {
-  return (
-    (name === ".env" || (name.startsWith(".env.") && name.length > 5)) && !/\.(example|sample|template)$/.test(name)
-  )
-}
-
-/** Whether `name` is a .env file's, its values handed over or not: a folder holding one is looked at. */
-function envName(name: string) {
-  return name === ".env" || name.startsWith(".env.")
-}
+export const valueFile = EnvFolders.valueFile
 
 /**
  * Each value of a .env file's text as a dotenv reader takes it, cut as CPP's layer 1 cuts a value it holds
@@ -202,24 +194,34 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerEnv") {}
 
-/** What a look compares: a file's or a folder's size, modification time and inode. */
-interface Mark {
-  readonly size: number
-  readonly mtime: number
-  readonly ino: number
+/** What is known of a place's folders, or of those behind one of its network mounts. */
+interface Known {
+  /** The .env files whose values are handed over, with what their read saw. */
+  readonly files: Map<string, { readonly mark: EnvFolders.Mark; readonly values: ReadonlyArray<string> }>
+  /** The folders looked at; undefined for one a tool call named, which the next look lists. */
+  readonly folders: Map<string, EnvFolders.Mark | undefined>
 }
 
-interface State {
+interface Distant extends Known {
+  /** Looks at them, one request's look after the other. */
+  thread?: EnvThread.Thread
+  looking: boolean
+}
+
+interface State extends Known {
   /** The look that began last. They go one after another, as each changes what is kept here. */
   last: Promise<unknown>
   /** The look that begins once that one ends: whoever asks before then shares it. */
   next?: Promise<ReadonlyArray<string>>
-  /** The place's root as its real path, which a linked .env file must lie within; undefined until the first read. */
+  /** The place's root as its real path, which its mounts are named by; undefined until the first read. */
   root?: string
-  /** The .env files whose values are handed over, with what their read saw. */
-  readonly files: Map<string, Mark & { readonly values: ReadonlyArray<string> }>
-  /** The folders looked at; undefined for one a tool call named, which the next look lists. */
-  readonly folders: Map<string, Mark | undefined>
+  /** The network mounts below the root, as last read, and what is known behind each. */
+  mounts: ReadonlyArray<string>
+  readonly distant: Map<string, Distant>
+  /** The folders tool calls named since the start: the walk may have passed them before. */
+  readonly named: Set<string>
+  /** Once the walk is over: whether the folders known have changed since they were kept for the next start. */
+  unkept?: boolean
   set: ReadonlyArray<string>
 }
 
@@ -242,11 +244,25 @@ export const layer = Layer.effect(
     /** The sets being handed over as the stream opened. */
     const sending: { current?: Deferred.Deferred<void> } = {}
 
+    const leave = () => {
+      for (const state of states.values()) for (const distant of state.distant.values()) distant.thread?.end()
+      states.clear()
+    }
+    yield* Effect.addFinalizer(() => Effect.sync(leave))
+
     const stateOf = (place: Place) => {
       const found = states.get(keyOf(place))
       if (found) return found
-      const made: State = { last: Promise.resolve(), files: new Map(), folders: new Map(), set: [] }
-      if (states.size >= KEPT) states.clear()
+      const made: State = {
+        last: Promise.resolve(),
+        files: new Map(),
+        folders: new Map(),
+        mounts: [],
+        distant: new Map(),
+        named: new Set(),
+        set: [],
+      }
+      if (states.size >= KEPT) leave()
       states.set(keyOf(place), made)
       return made
     }
@@ -312,7 +328,9 @@ export const layer = Layer.effect(
           for (const text of strings(input))
             for (const match of text.matchAll(NAMED)) {
               const folder = path.resolve(base, match[1] || ".")
-              if (FSUtil.contains(place.root, folder) && !state.folders.has(folder))
+              if (!FSUtil.contains(place.root, folder)) continue
+              state.named.add(folder)
+              if (!state.folders.has(folder) && !distantOf(state, folder)?.folders.has(folder))
                 state.folders.set(folder, undefined)
             }
         }),
@@ -449,120 +467,224 @@ function reasonOf(error: PacerHttp.Error) {
   return "reason" in error ? error.reason : error.message
 }
 
-/** A path's size, modification time and inode; undefined when it is gone or cannot be read. */
-export function markOf(file: string): Mark | undefined {
-  const stats = statOrUndefined(file)
-  return stats && { size: stats.size, mtime: stats.mtimeMs, ino: stats.ino }
-}
-
-function statOrUndefined(file: string): Stats | undefined {
-  try {
-    return statSync(file, { throwIfNoEntry: false })
-  } catch {
-    return undefined
-  }
-}
-
-const same = (a: Mark, b: Mark) => a.size === b.size && a.mtime === b.mtime && a.ino === b.ino
-
 /**
  * Begins the look that was next. Chats that ask at once share one: when each took its turn at a lock, every look waited
  * a whole turn of the event loop for the one before, so on a busy service 200 chats' requests left one by one.
  */
 function begin(place: Place, state: State) {
   state.next = undefined
-  const looked = state.root === undefined ? read(place, state) : look(state, state.root)
+  const looked = state.root === undefined ? read(place, state) : look(place, state)
   // One that failed fails for those who shared it, not for the next.
   state.last = looked.catch(() => undefined)
   return looked
 }
 
-/** The first read of a place: its repository walked whole, or its own folder listed. */
+/** The first read of a place: what is known of its repository, or the repository walked whole; or its own folder listed. */
 async function read(place: Place, state: State) {
-  const root = await realpath(place.root).catch(() => place.root)
-  state.root = root
-  const found = await walk(place.root, place.deep)
-  for (const [folder, mark] of found.folders) state.folders.set(folder, mark)
-  await Promise.all(found.files.map((file) => take(root, file, state)))
-  state.set = sorted([...state.files.values()].flatMap((file) => file.values))
-  return state.set
+  const root = place.root
+  if (!place.deep) {
+    absorb(state, await EnvFolders.look(EnvFolders.pooled, root, { files: [], folders: [[root, undefined]] }))
+    state.root = root
+    return gather(state)
+  }
+  const real = (await EnvFolders.pooled.real(root)) ?? root
+  state.mounts = await mountsOf(root, real)
+  const known = await EnvKnown.of(root)
+  const thread = EnvThread.open(root)
+  const walk = () =>
+    thread.ask({ _tag: "Walk", from: root, without: state.mounts }, known === undefined).then((found) => {
+      thread.end()
+      absorb(state, found)
+      forget(state, state, known, found)
+      state.unkept = true
+      for (const mount of state.mounts) walkDistant(place, state, mount, known)
+      remember(place, state)
+    })
+  if (known) {
+    const near = new Set([root])
+    for (const folder of known)
+      (distantOf(state, folder)?.folders ?? { set: () => near.add(folder) }).set(folder, undefined)
+    const folders = [...near].map((folder) => [folder, undefined] as const)
+    absorb(state, await thread.ask({ _tag: "Look", seen: { files: [], folders } }, true))
+    void walk().then(() => gather(state))
+  } else await walk()
+  state.root = real
+  lookDistant(place, state)
+  return gather(state)
 }
 
-/**
- * The .env files under `root` (`deep`: in every folder below it too), and the folders to look at again with what was
- * seen of them. Only those get `mark`, which holds up the service while it reads the disk: with one for every folder, a
- * restarted service stood still for 5 to 57 s on a workspace of 97,661 folders.
- */
-export async function walk(root: string, deep: boolean, mark: (folder: string) => Mark | undefined = markOf) {
-  const files: string[] = []
-  const folders = new Map<string, Mark>()
-  const list = (folder: string) => readdir(folder, { withFileTypes: true }).catch(() => [])
-  const visit = async (folder: string): Promise<void> => {
-    const first = await list(folder)
-    const looked = folder === root || first.some((entry) => entry.name === ".git" || envName(entry.name))
-    const seen = looked ? mark(folder) : undefined
-    if (seen) folders.set(folder, seen)
-    // Listed again after its mark: a file made between the first list and the mark would never show as a change.
-    const entries = seen ? await list(folder) : first
-    const below: string[] = []
-    for (const entry of entries) {
-      if (SKIPPED.has(entry.name)) continue
-      if (entry.isDirectory()) below.push(path.join(folder, entry.name))
-      else if ((entry.isFile() || entry.isSymbolicLink()) && valueFile(entry.name))
-        files.push(path.join(folder, entry.name))
-    }
-    if (deep) await Promise.all(below.map(visit))
-  }
-  await visit(root)
-  return { files, folders }
+/** Walks what lies behind one network mount, on a thread that nothing else waits for. */
+function walkDistant(place: Place, state: State, mount: string, known: ReadonlyArray<string> | undefined) {
+  const thread = EnvThread.open(place.root)
+  const without = state.mounts.filter((other) => other !== mount)
+  void thread.ask({ _tag: "Walk", from: mount, without }).then((found) => {
+    thread.end()
+    const distant = distantAt(state, mount)
+    absorb(distant, found)
+    forget(distant, state, known, found)
+    state.unkept = true
+    remember(place, state)
+    gather(state)
+  })
 }
 
-/** Reads one .env file into the place's files, when it lies within the place (a link out of it is not followed). */
-async function take(root: string, file: string, state: State) {
-  const real = await realpath(file).catch(() => undefined)
-  const mark = markOf(file)
-  if (!real || !mark || mark.size > MAX_FILE || !FSUtil.contains(root, real)) {
-    state.files.delete(file)
-    return
-  }
-  const text = await readFile(file, "utf8").catch(() => undefined)
-  if (text === undefined) state.files.delete(file)
-  else state.files.set(file, { ...mark, values: values(text) })
+/** Takes in what a walk found that isn't known yet: what is known was looked at since. */
+function absorb(known: Known, found: EnvFolders.Found) {
+  for (const [folder, mark] of found.folders) if (!known.folders.has(folder)) known.folders.set(folder, mark)
+  for (const { file, mark, text } of found.files)
+    if (text !== undefined && !known.files.has(file)) known.files.set(file, { mark, values: values(text) })
 }
+
+/** Leaves out the folders known from before the start that the walk no longer found worth a look. */
+function forget(known: Known, state: State, before: ReadonlyArray<string> | undefined, found: EnvFolders.Found) {
+  const now = new Set(found.folders.map(([folder]) => folder))
+  for (const folder of before ?? []) if (!now.has(folder) && !state.named.has(folder)) known.folders.delete(folder)
+}
+
+/** Keeps the folders known for the next start, once the repository was walked. */
+function remember(place: Place, state: State) {
+  if (!state.unkept) return
+  state.unkept = false
+  void EnvKnown.keep(
+    place.root,
+    [state, ...state.distant.values()].flatMap((known) => [...known.folders.keys()]),
+  )
+}
+
+const gather = (state: State) =>
+  (state.set = sorted(
+    [state, ...state.distant.values()].flatMap((known) => [...known.files.values()].flatMap((file) => file.values)),
+  ))
 
 /** The look before each request: each known file and folder against what was seen of it. */
-async function look(state: State, root: string) {
+async function look(place: Place, state: State) {
+  if (place.deep) await sortOut(place, state)
   const reads: string[] = []
   let changed = false
   for (const [file, seen] of state.files) {
-    const mark = markOf(file)
+    const mark = EnvFolders.markOf(file)
     if (!mark) {
       state.files.delete(file)
       changed = true
-    } else if (!same(mark, seen)) reads.push(file)
+    } else if (!EnvFolders.same(mark, seen.mark)) reads.push(file)
   }
   const listed: Array<Promise<void>> = []
   for (const [folder, seen] of state.folders) {
-    const mark = markOf(folder)
+    const mark = EnvFolders.markOf(folder)
     if (!mark) state.folders.delete(folder)
-    else if (!seen || !same(mark, seen)) {
+    else if (!seen || !EnvFolders.same(mark, seen)) {
       state.folders.set(folder, mark)
       listed.push(
-        readdir(folder).then(
-          (names) => {
-            for (const name of names) {
-              const file = path.join(folder, name)
-              if (valueFile(name) && !state.files.has(file)) reads.push(file)
-            }
-          },
-          () => undefined,
-        ),
+        Promise.resolve(EnvFolders.pooled.list(folder)).then((entries) => {
+          for (const { name } of entries) {
+            const file = path.join(folder, name)
+            if (valueFile(name) && !state.files.has(file)) reads.push(file)
+          }
+        }),
       )
     }
+    if ((!mark || !seen) && state.unkept !== undefined) state.unkept = true
   }
   if (listed.length > 0) await Promise.all(listed)
+  if (place.deep) {
+    lookDistant(place, state)
+    remember(place, state)
+  }
   if (reads.length === 0 && !changed) return state.set
-  await Promise.all(reads.map((file) => take(root, file, state)))
-  state.set = sorted([...state.files.values()].flatMap((file) => file.values))
-  return state.set
+  await Promise.all(
+    reads.map(async (file) => {
+      const taken = await EnvFolders.take(EnvFolders.pooled, place.root, file)
+      if (taken?.text === undefined) state.files.delete(file)
+      else state.files.set(file, { mark: taken.mark, values: values(taken.text) })
+    }),
+  )
+  return gather(state)
+}
+
+/** Has what is known behind each network mount looked at, for a later request: this one doesn't wait for it. */
+function lookDistant(place: Place, state: State) {
+  for (const distant of state.distant.values()) {
+    if (distant.looking || distant.folders.size + distant.files.size === 0) continue
+    distant.looking = true
+    distant.thread ??= EnvThread.open(place.root)
+    const seen = {
+      files: [...distant.files].map(([file, { mark }]) => [file, mark] as const),
+      folders: [...distant.folders],
+    }
+    void distant.thread.ask({ _tag: "Look", seen }).then((found) => {
+      distant.looking = false
+      const folders = new Map(found.folders)
+      for (const [folder] of seen.folders)
+        if (folders.has(folder)) distant.folders.set(folder, folders.get(folder))
+        else distant.folders.delete(folder)
+      const files = new Map(found.files.map((file) => [file.file, file]))
+      for (const [file] of seen.files) if (!files.has(file)) distant.files.delete(file)
+      for (const { file, mark, text } of found.files)
+        if (text !== undefined) distant.files.set(file, { mark, values: values(text) })
+      gather(state)
+    })
+  }
+}
+
+/** Puts what now lies behind a network mount there: a mount made since, or a folder a tool call named. */
+async function sortOut(place: Place, state: State) {
+  const mounts = await mountsOf(place.root, state.root!, state.mounts)
+  const same = mounts.length === state.mounts.length && mounts.every((mount, index) => mount === state.mounts[index])
+  state.mounts = mounts
+  if (mounts.length === 0) return
+  for (const [folder, mark] of state.folders) {
+    if (same && mark) continue
+    const distant = distantOf(state, folder)
+    if (!distant) continue
+    state.folders.delete(folder)
+    distant.folders.set(folder, mark)
+  }
+  if (same) return
+  for (const [file, seen] of state.files) {
+    const distant = distantOf(state, file)
+    if (!distant) continue
+    state.files.delete(file)
+    distant.files.set(file, seen)
+  }
+}
+
+const distantAt = (state: State, mount: string) => {
+  const found = state.distant.get(mount)
+  if (found) return found
+  const made: Distant = { files: new Map(), folders: new Map(), looking: false }
+  state.distant.set(mount, made)
+  return made
+}
+
+const distantOf = (state: State, file: string) => {
+  const mount = state.mounts.find((mount) => FSUtil.contains(mount, file))
+  return mount === undefined ? undefined : distantAt(state, mount)
+}
+
+/** The network mounts below `root`, whose real path is `real`; `before` where asking again would start a program. */
+async function mountsOf(root: string, real: string, before?: ReadonlyArray<string>) {
+  const points = await (process.platform === "linux" ? linuxMounts() : (before ?? macMounts()))
+  if (points === before) return before!
+  return points.flatMap((point) =>
+    point !== real && FSUtil.contains(real, point) ? [path.join(root, path.relative(real, point))] : [],
+  )
+}
+
+const mounted: { text?: string; points: ReadonlyArray<string> } = { points: [] }
+
+/** The kernel answers this one itself, whatever the mounts do. */
+function linuxMounts() {
+  try {
+    const text = readFileSync(EnvFolders.mounts.file, "utf8")
+    if (text !== mounted.text) Object.assign(mounted, { text, points: EnvFolders.distantIn(text) })
+  } catch {}
+  return mounted.points
+}
+
+async function macMounts() {
+  if (process.platform !== "darwin") return []
+  const { execFile } = await import("node:child_process")
+  return new Promise<ReadonlyArray<string>>((resolve) =>
+    execFile("/sbin/mount", (_, text) => resolve(EnvFolders.distantOut(text ?? ""))),
+  )
 }

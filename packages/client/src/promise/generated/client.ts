@@ -3269,6 +3269,7 @@ export function make(options: ClientOptions) {
               body: {
                 shell: input?.["shell"],
                 media: input?.["media"],
+                database: input?.["database"],
                 agents: input?.["agents"],
                 experimental: input?.["experimental"],
               },

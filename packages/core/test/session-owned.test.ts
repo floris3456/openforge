@@ -127,7 +127,8 @@ const setup = Effect.fnUntraced(function* (options?: {
       }),
     poke: (id) =>
       Effect.gen(function* () {
-        const pending = yield* SessionInbox.list(database.db, id)
+        // What a turn that starts now finds: also a prompt held for its first commit, which no row shows yet.
+        const pending = yield* SessionInbox.pending(database.db, id)
         const events = yield* database.db
           .select({ id: EventTable.id })
           .from(EventTable)
@@ -247,7 +248,7 @@ describe("Session-owned handles", () => {
     }),
   )
 
-  it.live("acquires Location only for new prompt preparation and persists before waking", () =>
+  it.live("acquires Location only for new prompt preparation and persists before answering", () =>
     Effect.gen(function* () {
       const fixture = yield* setup()
       const handle = fixture.sessions.forSession(sessionID)
@@ -288,7 +289,7 @@ describe("Session-owned handles", () => {
       expect(fixture.locations).toEqual([source])
       expect(fixture.activationWaits).toEqual([source])
       expect(fixture.wakes).toEqual([
-        { sessionID, pending: [synthetic.id, first.id], enqueued: 2 },
+        { sessionID, pending: [synthetic.id, first.id], enqueued: 1 },
         { sessionID, pending: [synthetic.id, first.id], enqueued: 2 },
       ])
       expect(yield* SessionInbox.find(fixture.db, first.id)).toEqual(first)
@@ -564,18 +565,18 @@ describe("Session-owned handles", () => {
 
       const admitted = yield* fixture.sessions.forSession(sessionID).prompt({ text: "Admit while the shell runs" })
       expect(yield* SessionInbox.find(fixture.db, admitted.id)).toEqual(admitted)
-      expect(fixture.wakes).toEqual([{ sessionID, pending: [admitted.id], enqueued: 1 }])
+      expect(fixture.wakes).toEqual([{ sessionID, pending: [admitted.id], enqueued: 0 }])
       const other = yield* fixture.sessions.forSession(otherID).prompt({ text: "Independent Session" })
       expect(fixture.wakes).toEqual([
-        { sessionID, pending: [admitted.id], enqueued: 1 },
-        { sessionID: otherID, pending: [other.id], enqueued: 1 },
+        { sessionID, pending: [admitted.id], enqueued: 0 },
+        { sessionID: otherID, pending: [other.id], enqueued: 0 },
       ])
 
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(shell)
       expect(fixture.wakes).toEqual([
-        { sessionID, pending: [admitted.id], enqueued: 1 },
-        { sessionID: otherID, pending: [other.id], enqueued: 1 },
+        { sessionID, pending: [admitted.id], enqueued: 0 },
+        { sessionID: otherID, pending: [other.id], enqueued: 0 },
       ])
       expect(yield* fixture.store.context(sessionID)).toMatchObject([
         { type: "shell", shellID: started.id, status: "exited", output: { output: "owned" } },

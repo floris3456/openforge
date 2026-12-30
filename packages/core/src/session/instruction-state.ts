@@ -405,8 +405,23 @@ const insertBlobs = Effect.fnUntraced(function* (db: DatabaseService, blobs: Rea
   yield* db.insert(InstructionBlobTable).values(rows).onConflictDoNothing().run().pipe(Effect.orDie)
 })
 
+// openforge (task hwhy5dzpn3xr): a blob never changes under its hash, and each step of a chat reads the same few, so the
+// newest read stay here for every chat of a store.
+const blobsRead = new WeakMap<DatabaseService, Map<Instructions.Hash, typeof InstructionBlobTable.$inferSelect>>()
+const BLOBS_READ = 200
+
 const loadBlobs = Effect.fnUntraced(function* (db: DatabaseService, values: ReadonlyArray<Instructions.Hash>) {
-  const hashes = [...new Set(values)]
+  const read = blobsRead.get(db) ?? new Map<Instructions.Hash, typeof InstructionBlobTable.$inferSelect>()
+  blobsRead.set(db, read)
+  const wanted = [...new Set(values)]
+  const known = wanted.flatMap((hash) => {
+    const row = read.get(hash)
+    if (row === undefined) return []
+    read.delete(hash)
+    read.set(hash, row)
+    return [row]
+  })
+  const hashes = wanted.filter((hash) => !read.has(hash))
   const batches = Array.from({ length: Math.ceil(hashes.length / 500) }, (_, index) =>
     hashes.slice(index * 500, (index + 1) * 500),
   )
@@ -416,8 +431,10 @@ const loadBlobs = Effect.fnUntraced(function* (db: DatabaseService, values: Read
       db.select().from(InstructionBlobTable).where(inArray(InstructionBlobTable.hash, batch)).all().pipe(Effect.orDie),
     { concurrency: 4 },
   )).flat()
-  const blobs = new Map(rows.map((row) => [row.hash, row.value]))
-  for (const hash of hashes) {
+  for (const row of rows) read.set(row.hash, row)
+  while (read.size > BLOBS_READ) read.delete(read.keys().next().value!)
+  const blobs = new Map([...known, ...rows].map((row) => [row.hash, row.value]))
+  for (const hash of wanted) {
     if (!blobs.has(hash)) return yield* Effect.die(new Error(`Instruction blob not found: ${hash}`))
   }
   return blobs

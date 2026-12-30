@@ -1,0 +1,162 @@
+export * as StoreSwitch from "./store-switch.js"
+
+import type { Worker } from "node:worker_threads"
+import { SqliteClient } from "@effect/sql-sqlite-bun"
+import { Context, Effect, Exit, Layer, Option, Scope, Semaphore } from "effect"
+import { Reactivity } from "effect/reactivity"
+import { SqlClient, Statement } from "effect/sql"
+import type { SqlConnection } from "effect/sql"
+import type { SqlError } from "effect/sql/SqlError"
+import { EventCall } from "../event/store-call.js"
+import { OwnThread } from "./own-thread.js"
+import { StepReads } from "./step-reads.js"
+import { StoreThread } from "./store-thread.js"
+import { StoreUnit } from "./store-unit.js"
+
+// openforge (spec database-off-main-thread): the service's one SQL client of a store file, whose statements run on this
+// thread, on upstream's connection, or on a thread of their own (StoreThread). `OwnThread.use` changes the place while
+// the store is in use. There is one permit for both, so only one of the two ever runs the store's statements: the new
+// connection opens beside the old one, takes the permit once the running transaction or statement gives it back, waits
+// for what was sent already, and only then the next statement goes to it. So statements keep their order, a transaction
+// stays where it began, and what was confirmed is in the file before anything runs at the new place.
+
+export interface Options {
+  /** Told once when the thread in use dies. The service's default stops the service, which then starts again. */
+  readonly onStop?: (error: SqlError) => void
+}
+
+export interface Client extends SqlClient.SqlClient {
+  /** The store's own thread while it has one. */
+  readonly thread: Worker | undefined
+}
+
+type Held = SqlConnection.Connection & { readonly isTransaction: () => boolean }
+
+interface Place {
+  readonly connection: Held
+  readonly link?: StoreThread.Link
+  readonly scope: Scope.Closeable
+}
+
+/** What belongs to a connection and not to the file: the next one takes it over (`Database.layer` sets it once). */
+const OF_CONNECTION = ["busy_timeout", "synchronous", "cache_size", "foreign_keys"]
+
+export const make = (config: SqliteClient.SqliteClientConfig, options: Options = {}) =>
+  Effect.gen(function* () {
+    const scope = yield* Effect.scope
+    const reactivity = yield* Reactivity.Reactivity
+    const permit = Semaphore.makeUnsafe(1)
+    const onStop = options.onStop ?? StoreThread.stopService(yield* Effect.context<never>())
+
+    const here = Effect.map(
+      SqliteClient.make(config).pipe(
+        Effect.provideService(Reactivity.Reactivity, reactivity),
+        Effect.flatMap((client) => Effect.scoped(client.reserve)),
+      ),
+      (connection) => ({ connection: connection as Held }),
+    )
+    const there = Effect.gen(function* () {
+      const link: StoreThread.Link = yield* StoreThread.open(config, {
+        permit,
+        // One that dies before it is in use only fails its opening.
+        onStop: (error) => state.place.link === link && onStop(error),
+        elsewhere: (sql, params, values) =>
+          acquirers.borrower((connection) =>
+            values ? connection.executeValues(sql, params) : connection.execute(sql, params, undefined),
+          ),
+      })
+      return { connection: link.connection, link }
+    })
+    const open = (own: boolean): Effect.Effect<Place, SqlError> =>
+      Effect.gen(function* () {
+        const inner = yield* Scope.fork(scope)
+        const place: Omit<Place, "scope"> = yield* (own ? there : here).pipe(
+          Scope.provide(inner),
+          Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(inner, exit))),
+        )
+        return { ...place, scope: inner }
+      })
+    const close = (place: Place) => Scope.close(place.scope, Exit.void)
+    const state: { place: Place } = { place: yield* open(OwnThread.usual.on) }
+
+    const acquirers = SqlClient.makeSqliteAcquirers({
+      // Asked for once the permit is held.
+      connection: Effect.sync(() => state.place.connection),
+      semaphore: permit,
+      isTransaction: (connection) => connection.isTransaction(),
+    })
+    // A connection left in a transaction (a statement BEGIN of its own) keeps its statements one at a time.
+    const borrower: SqlConnection.Borrower = (f) => {
+      const { connection, link } = state.place
+      return link && !connection.isTransaction() ? f(link.pipelined) : acquirers.borrower(f)
+    }
+    const client: SqlClient.SqlClient = yield* SqlClient.make({
+      ...acquirers,
+      borrower,
+      driver: "sqlite-bun",
+      compiler: Statement.makeCompilerSqlite(config.transformQueryNames),
+      releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
+      beginTransaction: StoreThread.beginOf(config),
+      spanAttributes: [
+        ...(config.spanAttributes ? Object.entries(config.spanAttributes) : []),
+        ["db.system.name", "sqlite"],
+      ],
+      transformRows: config.transformResultNames
+        ? Statement.defaultTransforms(config.transformResultNames).array
+        : undefined,
+    })
+
+    const takeOver = Effect.fnUntraced(function* (next: Place) {
+      const before = state.place
+      for (const name of OF_CONNECTION) {
+        const [row] = yield* before.connection.executeValues(`PRAGMA ${name}`, [])
+        yield* next.connection.execute(`PRAGMA ${name} = ${Number(row![0])}`, [], undefined)
+      }
+      if (before.link) yield* before.link.retire
+      // What a step or a request read at the old place isn't followed at the new one.
+      StepReads.unseen()
+      state.place = next
+      return before
+    })
+    const switching = Semaphore.makeUnsafe(1)
+    const on = () => state.place.link !== undefined
+    const use = (own: boolean) =>
+      Effect.suspend(() => {
+        if (on() === own) return Effect.void
+        return Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const next = yield* restore(open(own))
+            const before = yield* restore(Effect.andThen(next.link?.warm ?? Effect.void, permit.take(1))).pipe(
+              Effect.andThen(Effect.ensuring(takeOver(next), permit.release(1))),
+              Effect.onError(() => close(next)),
+            )
+            yield* close(before)
+          }),
+        )
+      }).pipe(switching.withPermit)
+
+    // A fiber in a transaction of its own keeps its events and its reads in that transaction, statement by statement.
+    const available = Effect.withFiber((fiber) =>
+      Effect.succeed(
+        state.place.link?.usable() === true &&
+          Option.isNone(Context.getOption(fiber.context, client.transactionService)),
+      ),
+    )
+    EventCall.offer(client, {
+      available,
+      run: (...call) => Effect.suspend(() => state.place.link?.events.run(...call) ?? Effect.succeed(undefined)),
+      opened: (...event) => Effect.suspend(() => state.place.link?.events.opened(...event) ?? Effect.void),
+    })
+    StoreUnit.offer(client, {
+      available,
+      run: (call) => Effect.suspend(() => state.place.link?.units.run(call) ?? Effect.succeed(undefined)),
+    })
+    OwnThread.offer(client, { on, use })
+    return Object.defineProperty(client, "thread", { get: () => state.place.link?.thread }) as Client
+  })
+
+export const layer = (
+  config: SqliteClient.SqliteClientConfig,
+  options?: Options,
+): Layer.Layer<SqlClient.SqlClient, SqlError> =>
+  Layer.effect(SqlClient.SqlClient, make(config, options)).pipe(Layer.provide(Reactivity.layer))

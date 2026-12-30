@@ -2,6 +2,7 @@ import { type StreamEvent, type NativeMetadata, type ToolResultValue } from "@op
 import { isRecord } from "@opencode/util/record"
 import type { Agent } from "@opencode/schema/agent"
 import type { Credential } from "@opencode/schema/credential"
+import type { Event } from "@opencode/schema/event"
 import type { Model } from "@opencode/schema/model"
 import type { RelativePath } from "@opencode/schema/schema"
 import type { Snapshot } from "@opencode/schema/snapshot"
@@ -45,6 +46,11 @@ type Input = {
   readonly sawThinking?: (tokens: number, came: SessionThinkingRoute.Came | undefined) => Effect.Effect<void>
   /** Told the numbers of the open questions the reply calls answered (`AnsweredLine`); without it nothing is taken out. */
   readonly answered?: (numbers: ReadonlySet<number>) => Effect.Effect<void>
+  /**
+   * openforge (task hwhy5dzpn3xr): events that come together are stored together, in one transaction: one that nothing
+   * waits for, such as the end of a text, is held for the next one, at most `HELD_MS`. The step then ends with `streamed`.
+   */
+  readonly gathers?: boolean
   /** Continues a step whose reply streamed in an earlier process: its unsettled tool calls and the provider's finish. */
   readonly resume?: {
     readonly tools: ReadonlyArray<{
@@ -66,6 +72,9 @@ const beginsOutput = (event: StreamEvent) =>
   event.type === "tool-input-start" ||
   event.type === "tool-input-error" ||
   event.type === "tool-call"
+
+/** How long an event is held for the one after it. A provider's next event nearly always came with it, or won't soon. */
+const HELD_MS = 10
 
 const INPUT_EXCERPT_LIMIT = 2048
 
@@ -136,8 +145,58 @@ const hostedContent = (result: ToolResultValue): NonEmptyContent => {
  * order: each publishing fiber is sequential, so per-source order holds by construction,
  * and consumers fold by id/ordinal rather than global position.
  */
-export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, input: Input) => {
+export const createStreamEventPublisher = (
+  bus: Pick<Bus.Interface, "publish"> & Partial<Pick<Bus.Interface, "publishAll">>,
+  input: Input,
+) => {
   const deltaBatchInterval = 100
+  type Held = { readonly event: Bus.PublishInput; readonly before?: () => void }
+  let held: Held[] = []
+  let settling = false
+  const publishHeld = Effect.fnUntraced(function* (last?: Held) {
+    // Taken before the first await: whoever publishes next takes what is held along, and nobody else does.
+    const items = last ? [...held, last] : held
+    held = []
+    for (const item of items) item.before?.()
+    const [first, ...rest] = items.map((item) => item.event)
+    if (!first) return
+    if (rest.length > 0 && bus.publishAll) return yield* bus.publishAll([first, ...rest])
+    for (const [definition, data, options] of [first, ...rest]) yield* bus.publish(definition, data, options)
+  })
+  /** Publishes an event, with what is held before it. */
+  const tell = <D extends Event.DurableDefinition>(
+    definition: D,
+    data: Event.Data<D>,
+    options?: Bus.PublishOptions,
+    before?: () => void,
+  ) => publishHeld({ event: [definition, data, options] as unknown as Bus.PublishInput, before }).pipe(Effect.asVoid)
+  /** Publishes an event nothing waits for: with the next one, if that comes at once. `before` runs as it is published. */
+  const hold = <D extends Event.DurableDefinition>(definition: D, data: Event.Data<D>, before?: () => void) =>
+    Effect.suspend(() => {
+      if (!input.gathers) return tell(definition, data, undefined, before)
+      held.push({ event: [definition, data] as unknown as Bus.PublishInput, before })
+      return Effect.void
+    })
+  /** Publishes what is held once nothing came for `HELD_MS`: in real time, whatever clock a test gives the step. */
+  const settle = Effect.suspend(() => {
+    if (held.length === 0 || settling) return Effect.void
+    settling = true
+    return Effect.callback<void>((resume) => {
+      const timer = setTimeout(() => resume(Effect.void), HELD_MS)
+      return Effect.sync(() => clearTimeout(timer))
+    }).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          const items = held
+          // One that fails is held again: the step's next event, or its end, meets the failure.
+          return publishHeld().pipe(Effect.catchCause(() => Effect.sync(() => void (held = [...items, ...held]))))
+        }).pipe(Effect.uninterruptible),
+      ),
+      Effect.ensuring(Effect.sync(() => void (settling = false))),
+      Effect.forkChild({ startImmediately: true }),
+      Effect.asVoid,
+    )
+  })
   type ToolState = {
     readonly name: string
     called: boolean
@@ -212,7 +271,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   const currentAssistantMessageID = () =>
     stepStarted ? Effect.succeed(assistantMessageID) : Effect.die(new Error("Tool event before assistant step start"))
   const streamed = Effect.fnUntraced(function* (options?: Bus.PublishOptions) {
-    yield* bus.publish(
+    yield* tell(
       SessionEvent.Step.Streamed,
       {
         sessionID: input.sessionID,
@@ -225,7 +284,8 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   const firstToken = Effect.fnUntraced(function* () {
     if (firstTokenPublished) return
     firstTokenPublished = true
-    yield* bus.publish(SessionEvent.Step.FirstToken, {
+    // What begins the output follows at once, in the same event of the provider's.
+    yield* hold(SessionEvent.Step.FirstToken, {
       sessionID: input.sessionID,
       assistantMessageID: yield* startAssistant(),
     })
@@ -342,21 +402,25 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
           const at = input.reached?.()
           const before = came && at !== undefined && SessionThinkingRoute.already(input.lateThinking, came, at)
           const reached = before ? at : undefined
-          live?.clear()
-          yield* bus.publish(events.Ended, {
-            sessionID: input.sessionID,
-            assistantMessageID: yield* currentAssistantMessageID(),
-            ordinal,
-            text: value,
-            native,
-            ...(open?.otherOutput === undefined ? {} : { completed: open.otherOutput }),
-            ...(open === undefined || (reached === undefined && open.told === open.since)
-              ? {}
-              : { since: Math.min(open.since, reached ?? open.since) }),
-          })
+          yield* hold(
+            events.Ended,
+            {
+              sessionID: input.sessionID,
+              assistantMessageID: yield* currentAssistantMessageID(),
+              ordinal,
+              text: value,
+              native,
+              ...(open?.otherOutput === undefined ? {} : { completed: open.otherOutput }),
+              ...(open === undefined || (reached === undefined && open.told === open.since)
+                ? {}
+                : { since: Math.min(open.since, reached ?? open.since) }),
+            },
+            live?.clear,
+          )
         }),
       (_id, value, ordinal, offset) =>
         Effect.gen(function* () {
+          yield* publishHeld()
           live?.append(value)
           yield* bus.publish(events.Delta, {
             sessionID: input.sessionID,
@@ -389,7 +453,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       if (!tool) return yield* Effect.die(new Error(`Tool input end before start: ${id}`))
       // Keep a bounded excerpt for recovery errors; the full argument text is persisted below.
       tool.input = inputExcerpt(value)
-      yield* bus.publish(SessionEvent.Tool.Input.Ended, {
+      yield* hold(SessionEvent.Tool.Input.Ended, {
         sessionID: input.sessionID,
         assistantMessageID,
         id,
@@ -442,7 +506,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     tools.set(event.id, tool)
     yield* toolInput.start(event.id)
     yield* publishPendingDeltas()
-    yield* bus.publish(SessionEvent.Tool.Input.Started, {
+    yield* hold(SessionEvent.Tool.Input.Started, {
       sessionID: input.sessionID,
       assistantMessageID,
       id: event.id,
@@ -484,7 +548,8 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
 
   const flush = Effect.fn("SessionRunner.flush")(function* () {
     yield* flushFragments()
-    LiveText.clear(assistantMessageID)
+    // The end of a text still held gives way itself as it is published.
+    if (held.length === 0) LiveText.clear(assistantMessageID)
     // The finish reason distinguishes invalid JSON from arguments cut off by the output limit.
     for (const [id, tool] of tools) {
       if (!tool.malformed || tool.settled) continue
@@ -497,7 +562,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     if (!tool || tool.settled) return false
     tool.settled = true
     LiveToolMetadata.clear(assistantMessageID, id)
-    yield* bus.publish(SessionEvent.Tool.Failed, {
+    yield* tell(SessionEvent.Tool.Failed, {
       sessionID: input.sessionID,
       assistantMessageID,
       id,
@@ -555,7 +620,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   ) {
     if (stepFailure === undefined) return
     const assistantMessageID = yield* startAssistant()
-    yield* bus.publish(
+    yield* tell(
       SessionEvent.Step.Failed,
       {
         sessionID: input.sessionID,
@@ -586,7 +651,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
         outputStarted = true
         const startedTextOrdinal = yield* text.start(event.id, native(event.native))
         yield* publishPendingDeltas()
-        yield* bus.publish(SessionEvent.Text.Started, {
+        yield* tell(SessionEvent.Text.Started, {
           sessionID: input.sessionID,
           assistantMessageID: yield* startAssistant(),
           ordinal: startedTextOrdinal,
@@ -630,7 +695,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
           first && shown && input.lateThinking === undefined ? Math.min(since, input.reached?.() ?? since) : since
         thinking.set(event.id, { since, told, first })
         if (first) firstReasoning = { opened, opening: 0 }
-        yield* bus.publish(SessionEvent.Reasoning.Started, {
+        yield* tell(SessionEvent.Reasoning.Started, {
           sessionID: input.sessionID,
           assistantMessageID: assistant,
           ordinal: startedReasoningOrdinal,
@@ -686,7 +751,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
         if (tool.called) return yield* Effect.die(new Error(`Duplicate tool call: ${event.id}`))
         tool.called = true
         tool.providerExecuted = event.providerExecuted === true
-        yield* bus.publish(SessionEvent.Tool.Called, {
+        yield* tell(SessionEvent.Tool.Called, {
           sessionID: input.sessionID,
           assistantMessageID,
           id: event.id,
@@ -713,7 +778,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
         LiveToolMetadata.clear(assistantMessageID, event.id)
         const executed = event.providerExecuted === true || tool.providerExecuted
         if (event.result.type === "error") {
-          yield* bus.publish(SessionEvent.Tool.Failed, {
+          yield* tell(SessionEvent.Tool.Failed, {
             sessionID: input.sessionID,
             assistantMessageID,
             id: event.id,
@@ -725,7 +790,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
           return
         }
         const providerNative = native(event.native)
-        yield* bus.publish(SessionEvent.Tool.Success, {
+        yield* tell(SessionEvent.Tool.Success, {
           sessionID: input.sessionID,
           assistantMessageID,
           id: event.id,
@@ -770,6 +835,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     if (!tool?.called || tool.settled) return yield* Effect.die(new Error(`Tool progress outside running call: ${id}`))
     tool.progress = update
     LiveToolMetadata.set(assistantMessageID, id, update)
+    yield* publishHeld()
     yield* bus.publish(SessionEvent.Tool.Progress, {
       sessionID: input.sessionID,
       assistantMessageID,
@@ -789,7 +855,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     LiveToolMetadata.clear(assistantMessageID, id)
     const content = result.content
     if (!isReadonlyArrayNonEmpty(content)) return yield* Effect.die(new Error(`Tool execution has no content: ${id}`))
-    yield* bus.publish(SessionEvent.Tool.Success, {
+    yield* tell(SessionEvent.Tool.Success, {
       sessionID: input.sessionID,
       assistantMessageID,
       id,
@@ -800,7 +866,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   })
 
   return {
-    publish: (event: StreamEvent): Effect.Effect<void> => publish(event),
+    publish: (event: StreamEvent): Effect.Effect<void> => publish(event).pipe(Effect.andThen(settle)),
     /** What the provider told of the usage before the finish, should the answer break off (`StreamOptions.told`). */
     tellUsage: (usage: NonNullable<StepRecord["usage"]>) => {
       toldUsage = usage

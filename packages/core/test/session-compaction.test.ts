@@ -1833,6 +1833,38 @@ it.effect("background summaries stay off when disabled", () =>
   }),
 )
 
+it.effect("a turn's end far below the threshold loads no history, and one near it does", () =>
+  Effect.gen(function* () {
+    requests = []
+    const compaction = yield* SessionCompaction.Service
+    const session = yield* insertSession(Session.ID.make("ses_precompute_end"))
+    const loads = { count: 0 }
+    const end = (input: number | undefined, limit: { context: number; output: number } = resolved.limit) =>
+      compaction
+        .precompute(
+          Effect.sync(() => {
+            loads.count++
+            return loaded(session, [textUser("First question"), measured("First answer", input ?? 0)])
+          }),
+          undefined,
+          {
+            limit,
+            tokens: input === undefined ? undefined : { input, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          },
+        )
+        .pipe(Effect.andThen(Effect.sync(() => loads.count)))
+    // A 200k window compacts at 170k; the summary starts at 110k at the earliest, and 30k may have come beside it.
+    expect(yield* end(79_000)).toBe(0)
+    expect(yield* end(81_000)).toBe(1)
+    // One the provider told nothing of is looked at as before.
+    expect(yield* end(undefined)).toBe(2)
+    expect(yield* end(0)).toBe(3)
+    // Nothing limits this model's prompt.
+    expect(yield* end(500_000, { context: 0, output: 32_000 })).toBe(3)
+    expect(requests).toHaveLength(0)
+  }),
+)
+
 it.effect("automatic compaction swaps in the background summary without another model call", () =>
   Effect.gen(function* () {
     requests = []

@@ -746,8 +746,11 @@ function applyPatch(text: string, patch: Patch) {
   const withMedia = patch.media
     ? editConfigJson(text, ["media", "image", "optimize"], patch.media.image.optimize)
     : text
+  const withDatabase = patch.database
+    ? editConfigJson(withMedia, ["database", "own_thread"], patch.database.own_thread)
+    : withMedia
   const withShell =
-    patch.shell !== undefined ? editConfigJson(withMedia, ["shell"], patch.shell ?? undefined) : withMedia
+    patch.shell !== undefined ? editConfigJson(withDatabase, ["shell"], patch.shell ?? undefined) : withDatabase
   const withAgents = patch.agents
     ? Object.entries(patch.agents).reduce(
         (current, [id, agent]) =>

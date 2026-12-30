@@ -1,22 +1,18 @@
 import path from "node:path"
-import { afterAll, beforeAll, expect } from "bun:test"
+import { expect } from "bun:test"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { sqliteLayer } from "#sqlite"
 import { StepReads } from "@opencode/core/database/step-reads"
-import { StoreThread } from "@opencode/core/database/store-thread"
+import { StoreSwitch } from "@opencode/core/database/store-switch"
 import { tmpdirScoped } from "./fixture/tmpdir"
+import { useOwnThread } from "./fixture/own-thread"
 import { it } from "./lib/effect"
 
 // Within one step a read the store thread answered is answered again without a round trip, while nothing it read from
 // was written since; nothing carries from one step to the next.
 
-const switched = { before: process.env.OPENFORGE_STORE_THREAD }
-beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
-afterAll(() => {
-  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
-  else process.env.OPENFORGE_STORE_THREAD = switched.before
-})
+useOwnThread(true)
 
 type Store = Effect.Success<typeof open>
 
@@ -27,7 +23,7 @@ const open = Effect.gen(function* () {
   yield* client`CREATE TABLE credential (id TEXT PRIMARY KEY, value TEXT)`
   yield* client`INSERT INTO chat VALUES ('c1', '/here')`
   yield* client`INSERT INTO credential VALUES ('k1', 'one')`
-  const thread = (client as StoreThread.Client).thread
+  const thread = (client as StoreSwitch.Client).thread!
   const post = thread.postMessage
   const sent = { count: 0 }
   thread.postMessage = (...args: Parameters<typeof post>) => {
@@ -112,6 +108,57 @@ it.live("nothing carries from one step to the next, nor outside a step", () =>
   ),
 )
 
+it.live("work a turn leaves behind reads for itself once the turn ended", () =>
+  withStore((s) =>
+    Effect.gen(function* () {
+      const counted = yield* StepReads.during(
+        "ses_left_behind",
+        Effect.gen(function* () {
+          yield* s.chat
+          const before = s.sent.count
+          yield* s.chat
+          const reused = s.sent.count - before
+          yield* StepReads.ended("ses_left_behind")
+          yield* s.chat
+          yield* s.chat
+          return { reused, after: s.sent.count - before }
+        }),
+      )
+      expect(counted).toEqual({ reused: 0, after: 2 })
+    }),
+  ),
+)
+
+it.live(
+  "a request's first read takes along what such requests asked for before, and shows what was written since",
+  () =>
+    withStore((s) =>
+      Effect.gen(function* () {
+        const request = StepReads.request("test", ["c1"], Effect.all([s.chat, s.credential, s.chat]))
+        const count = <A, E>(work: Effect.Effect<A, E>) =>
+          Effect.suspend(() => {
+            const before = s.sent.count
+            return Effect.map(work, (rows) => ({ rows, sent: s.sent.count - before }))
+          })
+        expect((yield* count(request)).sent).toBe(2)
+        expect((yield* count(request)).sent).toBe(2)
+        expect(yield* count(request)).toEqual({ rows: ["/here", "one", "/here"], sent: 1 })
+        yield* s.client`UPDATE credential SET value = ${"two"} WHERE id = ${"k1"}`
+        expect(yield* count(request)).toEqual({ rows: ["/here", "two", "/here"], sent: 1 })
+        const between = StepReads.request(
+          "test",
+          ["c1"],
+          Effect.gen(function* () {
+            const chat = yield* s.chat
+            yield* s.client`UPDATE credential SET value = ${"three"} WHERE id = ${"k1"}`
+            return [chat, yield* s.credential, yield* s.chat]
+          }),
+        )
+        expect(yield* count(between)).toEqual({ rows: ["/here", "three", "/here"], sent: 3 })
+      }),
+    ),
+)
+
 it.live("a read older than its limit goes to the store again", () =>
   withStore((s) =>
     Effect.gen(function* () {
@@ -137,5 +184,40 @@ it.effect("names what a statement reads and writes", () =>
     expect(StepReads.writtenTable(`delete from "credential" where id = ?`)).toBe("credential")
     expect(StepReads.writtenTable("COMMIT")).toBeUndefined()
     expect(StepReads.writtenTable("CREATE TABLE x (a)")).toBe("*")
+  }),
+)
+
+it.effect("knows whose rows a read reads, and whose a statement writes", () =>
+  Effect.sync(() => {
+    const own = `select "a" from "session_message" where ("session_message"."type" = ? and "session_message"."session_id" = ?)`
+    expect(StepReads.readsOf(own)).toEqual({ tables: ["session_message"], owners: [1] })
+    expect(StepReads.readsOf(`select "a" from "session_v2" where "session_v2"."id" = ?`)?.owners).toEqual([0])
+    // The rows of another table that belong to the chat's own row.
+    const joined = `select (select 1 from "session_message" where "session_message"."session_id" = "session_v2"."id") from "session_v2" where "session_v2"."id" = ?`
+    expect(StepReads.readsOf(joined)?.owners).toEqual([0])
+    // Any chat's: by a message's key, a parent's children, a choice, a table without a chat.
+    expect(
+      StepReads.readsOf(`select 1 from "session_message" where "session_message"."id" = ?`)?.owners,
+    ).toBeUndefined()
+    expect(StepReads.readsOf(`select 1 from "session_v2" where "session_v2"."parent_id" = ?`)?.owners).toBeUndefined()
+    expect(StepReads.readsOf(`${own} or 1`)?.owners).toBeUndefined()
+    expect(StepReads.readsOf(`${own.replace(" where", ` join "kv" on 1 where`)}`)?.owners).toBeUndefined()
+
+    const update = `update "session_v2" set "title" = ? where "session_v2"."id" = ?`
+    expect(StepReads.writtenBy(update, ["new", "ses_a"])).toEqual([["session_v2", "ses_a"]])
+    expect(StepReads.writtenBy(`insert into "session_v2" values (?, ?)`, ["ses_a", "ses_b"])).toEqual([
+      ["session_v2", "ses_a"],
+      ["session_v2", "ses_b"],
+    ])
+    expect(StepReads.writtenBy(`delete from "session_part" where "message_id" = ?`, ["msg_a"])).toEqual([
+      ["session_part"],
+    ])
+    expect(StepReads.writtenBy(`delete from "session_part" where "message_id" = ?`, ["msg_a"], "ses_a")).toEqual([
+      ["session_part", "ses_a"],
+    ])
+    expect(StepReads.writtenBy(`delete from "session_v2" where "session_v2"."id" <> ?`, ["ses_a"], "ses_a")).toEqual([
+      ["session_v2"],
+    ])
+    expect(StepReads.writtenBy(own, ["a", "ses_a"])).toBeUndefined()
   }),
 )

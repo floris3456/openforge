@@ -2,7 +2,9 @@ import { parentPort, workerData } from "node:worker_threads"
 import { constants, Database, SQLiteError } from "bun:sqlite"
 // Sets how many statements the connection keeps prepared, as on the main thread.
 import "./sqlite.bun.js"
-import { writtenTable } from "./statement-tables.js"
+import { type Written, writtenBy } from "./statement-tables.js"
+import type { ReadAhead } from "./read-ahead.js"
+import { StoreUnit } from "./store-unit.js"
 import type { Events } from "./store-events.js"
 import {
   type Answer,
@@ -26,15 +28,46 @@ if (port) {
   const post = (reply: Reply) => port.postMessage(reply)
   const db = open(start, post)
   if (db) {
-    // openforge (task evak8bv5tsq2): the first event sent whole loads what runs it (store-events.ts); the messages
+    // openforge (task evak8bv5tsq2): the first event or unit sent whole loads what runs it (store-events.ts); the messages
     // that come meanwhile wait behind it, in order.
     const events: { loaded?: Events; loading?: Array<Request> } = {}
-    // The tables an event sent whole wrote, for the service's reuse of a step's reads (StepReads).
-    const wrote = new Set<string>()
-    const ranWhole = (call: Parameters<Events["run"]>[0]): Answer => {
+    // What an event sent whole wrote, for the service's reuse of a step's reads (StepReads). A row it names by another
+    // key than its chat's, such as a message's, is the chat's the event is about.
+    const wrote = new Map<string, Written>()
+    const about = { sessionID: undefined as string | undefined }
+    const ranWhole = (request: Extract<Request, { readonly events: unknown }>): Answer => {
       wrote.clear()
-      const answer = events.loaded!.run(call)
-      return answer[0] === null ? answer : [answer[0], answer[1], undefined, [...wrote]]
+      const { aggregateID } = request.events[0]
+      about.sessionID = aggregateID.startsWith("ses_") ? aggregateID : undefined
+      const answer = events.loaded!.run(request.events)
+      if (answer[0] === null) return answer
+      const written = [...wrote.values()]
+      // One it declined runs on the service's thread, which reads after it.
+      const ahead = answer[0].length === 0 || request.apart ? undefined : request.ahead?.map(readAhead)
+      return [answer[0], answer[1], undefined, written, ahead]
+    }
+    const ranWith = (request: Extract<Request, ReadonlyArray<unknown>>): Answer => {
+      const answer = run(db, request)
+      if (answer[0] === null || !request[4]) return answer
+      return [answer[0], answer[1], undefined, undefined, request[4].map(readAhead)]
+    }
+    const readAhead = ([sql, params, flags]: ReadAhead.Read) => {
+      try {
+        const unit = StoreUnit.fromRead(sql, params)
+        // One that needs what isn't loaded, or that failed, is asked for again by itself.
+        if (unit) {
+          const rows = events.loaded?.unit(unit)[0]
+          return rows?.length ? rows : null
+        }
+        return execute(db, sql, params, flags)
+      } catch {
+        return null
+      }
+    }
+    const reply = (answer: Answer) => {
+      start.answers.postMessage(answer)
+      Atomics.add(start.answered, 0, 1)
+      Atomics.notify(start.answered, 0)
     }
     const handle = (request: Request) => {
       if (request === null) {
@@ -43,25 +76,35 @@ if (port) {
         port.close()
         return
       }
-      const answer = "event" in request ? ranWhole(request.event) : run(db, request)
-      start.answers.postMessage(answer)
-      Atomics.add(start.answered, 0, 1)
-      Atomics.notify(start.answered, 0)
+      const answer =
+        "unit" in request
+          ? events.loaded!.unit(request.unit)
+          : "events" in request
+            ? ranWhole(request)
+            : ranWith(request)
+      reply(answer)
+      if (!("events" in request) || !request.apart) return
+      // Nothing is read after what wasn't stored: the service runs those events itself.
+      const stored = answer[0] !== null && answer[0].length > 0
+      reply([[], db.inTransaction, undefined, undefined, stored ? request.ahead?.map(readAhead) : undefined])
     }
     port.on("message", (request: Request) => {
       if (events.loading) return void events.loading.push(request)
-      if (request === null || !("event" in request) || events.loaded) return handle(request)
+      if (request === null || Array.isArray(request) || events.loaded) return handle(request)
       events.loading = [request]
       void import("./store-events.js")
         .then((module) =>
           module.load(db, start.filename, (sql, params, flags) => {
-            const table = writtenTable(sql)
-            if (table !== undefined) wrote.add(table)
+            for (const each of writtenBy(sql, params, about.sessionID) ?? []) wrote.set(each.join(" "), each)
             return execute(db, sql, params, flags)
           }),
         )
-        // Without what runs them, every event is declined: the main thread runs each itself.
-        .catch((): Events => ({ run: () => [[], false] }))
+        // Without what runs them, every event is declined: the main thread runs each itself, which costs far more than no
+        // thread at all (load-5 of 24 Dec 2026: half again as slow), so it is said.
+        .catch((cause): Events => {
+          console.error("The store thread can't run events, so the service's thread runs them:", cause)
+          return { run: () => [[], false], unit: () => [[], false] }
+        })
         .then((loaded) => {
           events.loaded = loaded
           const waiting = events.loading!
@@ -86,7 +129,7 @@ function execute(db: Database, sql: string, params: ReadonlyArray<unknown>, flag
   )
 }
 
-function run(db: Database, request: readonly [string, ReadonlyArray<unknown>, number, string?]): Answer {
+function run(db: Database, request: Extract<Request, ReadonlyArray<unknown>>): Answer {
   try {
     if (request[3] !== undefined) db.run(request[3])
     return [execute(db, request[0], request[1], request[2]), db.inTransaction]

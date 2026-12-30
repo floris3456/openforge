@@ -9,6 +9,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Bus } from "../bus.js"
 import { CodeModeAgents } from "../codemode/agents.js"
 import { Database } from "../database/database.js"
+import { StepReads } from "../database/step-reads.js"
 import { Instance } from "../instance/service.js"
 import { KV } from "../kv.js"
 import { ShellResult } from "../shell/result.js"
@@ -184,10 +185,12 @@ export const make = Effect.fn("Session.make")(function* () {
     (sessionID: SessionSchema.ID, input: PromptRequest, onAccepted?: Effect.Effect<void>) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const session = yield* get(sessionID)
-          yield* requireOpen(session)
           const messageID = input.id ?? SessionMessage.ID.create()
+          const poked = { already: false }
+          // openforge (task hwhy5dzpn3xr): the chat's row and whether the message is there are asked for several times.
           const admitted = yield* Effect.gen(function* () {
+            const session = yield* get(sessionID)
+            yield* requireOpen(session)
             const existing = yield* admission.reconcile({
               id: messageID,
               sessionID: session.id,
@@ -201,11 +204,22 @@ export const make = Effect.fn("Session.make")(function* () {
               const item = yield* restore(SessionPrompt.prepare({ session, messageID, input }))
               // Commit a staged revert only after preparation succeeds, before admitting new work.
               if (session.revert) yield* SessionRevert.commit(bus, session)
+              // openforge (task e6satmz6yr7f): at rest, the prompt is stored in one commit with its turn's start and its
+              // delivery. A subagent's turn starts bound to its job, which is read as that start is stored.
+              const rests = input.resume !== false && !session.parentID && !(yield* execution.isActive(sessionID))
               const admitted = yield* admission.admit({
                 id: messageID,
                 sessionID: session.id,
                 item,
                 wake: input.resume === false ? undefined : true,
+                ...(rests
+                  ? {
+                      begin: Effect.suspend(() => {
+                        poked.already = true
+                        return Effect.andThen(execution.poke(sessionID), execution.isActive(sessionID))
+                      }),
+                    }
+                  : {}),
               })
               const questions = yield* Effect.serviceOption(SessionQuestions.Service)
               if (Option.isSome(questions)) yield* questions.value.taken(session, item)
@@ -217,8 +231,9 @@ export const make = Effect.fn("Session.make")(function* () {
             )
           }).pipe(
             Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
+            (work) => StepReads.request("session.prompt", [sessionID, messageID], work),
           )
-          if (input.resume !== false) yield* execution.poke(sessionID)
+          if (input.resume !== false && !poked.already) yield* execution.poke(sessionID)
           // Checkpoint an accepted handoff before observing cancellation. Prompt preparation above stays interruptible.
           if (onAccepted) yield* onAccepted
           return admitted

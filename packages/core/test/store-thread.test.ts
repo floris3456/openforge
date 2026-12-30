@@ -1,28 +1,24 @@
 import path from "node:path"
 import { chmod } from "node:fs/promises"
 import { Database } from "bun:sqlite"
-import { afterAll, beforeAll, expect } from "bun:test"
+import { expect } from "bun:test"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql"
 import type { SqlError } from "effect/sql/SqlError"
 import { Reactivity } from "effect/reactivity"
 import { sqliteLayer } from "#sqlite"
 import { sqliteLayer as onThisThread } from "@opencode/core/database/sqlite.bun"
-import { StoreThread } from "@opencode/core/database/store-thread"
+import { StoreSwitch } from "@opencode/core/database/store-switch"
 import { StorageFailure } from "@opencode/core/database/storage-failure"
 import { tmpdirScoped } from "./fixture/tmpdir"
+import { useOwnThread, withOwnThread } from "./fixture/own-thread"
 import { it } from "./lib/effect"
 
 // The service's store (spec database-off-main-thread): with its switch on, every statement on a file store runs on a
 // thread of its own, in the order sent, so the main thread answers while a statement waits on the disk or on another
 // process's lock. Off by default: the tests of the thread turn it on, and the last one sees it off.
 
-const switched = { before: process.env.OPENFORGE_STORE_THREAD }
-beforeAll(() => void (process.env.OPENFORGE_STORE_THREAD = "1"))
-afterAll(() => {
-  if (switched.before === undefined) delete process.env.OPENFORGE_STORE_THREAD
-  else process.env.OPENFORGE_STORE_THREAD = switched.before
-})
+useOwnThread(true)
 
 // No test here is about what a power cut leaves, and on a busy disk a single sync takes seconds: longer than a test's own
 // limits. So nothing syncs: the store is made before the thread opens it, and each connection that writes has its syncs off
@@ -62,20 +58,6 @@ const holdWriteLock = (file: string, millis: number) =>
         clearTimeout(timer)
         if (other.inTransaction) other.run("ROLLBACK")
         other.close()
-      }),
-  )
-
-const withSwitchOff = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const before = process.env.OPENFORGE_STORE_THREAD
-      delete process.env.OPENFORGE_STORE_THREAD
-      return before
-    }),
-    () => effect,
-    (before) =>
-      Effect.sync(() => {
-        if (before !== undefined) process.env.OPENFORGE_STORE_THREAD = before
       }),
   )
 
@@ -206,7 +188,7 @@ it.live("a transaction reads its own writes, a rollback leaves nothing, and an i
 const sentDuring = <A, E, R>(client: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
-      const thread = (client as StoreThread.Client).thread
+      const thread = (client as StoreSwitch.Client).thread!
       const post = thread.postMessage
       const sent = { count: 0 }
       thread.postMessage = (...args: Parameters<typeof post>) => {
@@ -371,7 +353,7 @@ it.live("when the store thread dies, every statement fails within a second and t
   Effect.gen(function* () {
     const file = yield* storeFile
     const stopped: SqlError[] = []
-    const client = yield* StoreThread.make({ filename: file }, { onStop: (error) => stopped.push(error) })
+    const client = yield* StoreSwitch.make({ filename: file }, { onStop: (error) => stopped.push(error) })
     yield* client`PRAGMA synchronous = OFF`
     yield* client`CREATE TABLE probe (value TEXT)`
     // Statements on their way to the thread and waiting behind each other when it dies.
@@ -380,7 +362,7 @@ it.live("when the store thread dies, every statement fails within a second and t
       (index) => client`INSERT INTO probe VALUES (${index})`.pipe(Effect.exit, Effect.forkChild),
     )
     const started = performance.now()
-    yield* Effect.promise(() => client.thread.terminate())
+    yield* Effect.promise(() => client.thread!.terminate())
     const exits = yield* Fiber.joinAll(sent)
     const after = yield* client`SELECT 1`.pipe(Effect.exit)
     expect(performance.now() - started).toBeLessThan(1_000)
@@ -430,7 +412,7 @@ it.live("nothing runs while nothing is written, whatever the test process does m
 )
 
 it.live("by default, without its switch, the store stays on the main thread", () =>
-  withSwitchOff(
+  withOwnThread(false, () =>
     Effect.gen(function* () {
       const file = yield* storeFile
       yield* Effect.gen(function* () {

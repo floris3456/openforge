@@ -19,7 +19,7 @@ import { FinishReason } from "@opencode/schema/llm"
 import { SessionError } from "@opencode/schema/session-error"
 import { Snapshot } from "@opencode/schema/snapshot"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
-import { and, eq, ne, or } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { Cause, Clock, Context, Deferred, Effect, Exit, Latch, Layer, Option, Schema, Scope, Stream } from "effect"
 import { Bus } from "./bus.js"
 import { PendingRequestTable, SessionRestTable } from "./continuity/sql.js"
@@ -81,7 +81,7 @@ export type RetryRest = typeof Retry.Type
 export type ToolsRest = typeof Tools.Type
 
 const decodeRest = Schema.decodeUnknownOption(Rest)
-const encodeRest = Schema.encodeSync(Rest)
+export const encodeRest = Schema.encodeSync(Rest)
 
 /** A tool call that a restart continues: run again from its beginning, or resumed by the tool from `data`. */
 export interface Checkpoint {
@@ -466,16 +466,7 @@ export const layer = (options: Options = {}) =>
           .run()
           .pipe(Effect.orDie)
 
-      const save: Interface["save"] = (sessionID, rest) =>
-        db
-          .insert(SessionRestTable)
-          .values({ session_id: sessionID, call_id: "", data: encodeRest(rest) })
-          .onConflictDoUpdate({
-            target: [SessionRestTable.session_id, SessionRestTable.call_id],
-            set: { data: encodeRest(rest), time_updated: Date.now() },
-          })
-          .run()
-          .pipe(Effect.orDie)
+      const save: Interface["save"] = (sessionID, rest) => SessionStoreCommits.restBody(db, sessionID, encodeRest(rest))
 
       const clearRest: Interface["clearRest"] = (sessionID) => deleteTool(sessionID, "")
 
@@ -594,31 +585,7 @@ export const layer = (options: Options = {}) =>
       })
 
       const clearStep: Interface["clearStep"] = (sessionID, messageID) =>
-        Effect.all(
-          [
-            db
-              .delete(SessionRestTable)
-              .where(
-                and(
-                  eq(SessionRestTable.session_id, sessionID),
-                  or(eq(SessionRestTable.call_id, ""), eq(SessionRestTable.message_id, messageID)),
-                ),
-              )
-              .run(),
-            // Requests a rerun call did not ask again.
-            db
-              .delete(PendingRequestTable)
-              .where(
-                and(
-                  eq(PendingRequestTable.session_id, sessionID),
-                  eq(PendingRequestTable.message_id, messageID),
-                  ne(PendingRequestTable.kind, "question"),
-                ),
-              )
-              .run(),
-          ],
-          { discard: true },
-        ).pipe(Effect.orDie)
+        SessionStoreCommits.clearStepBody(db, sessionID, messageID)
 
       const clear: Interface["clear"] = (sessionID) => SessionStoreCommits.clearBody(db, sessionID)
 

@@ -82,6 +82,7 @@ import { PhoneAttention } from "@opencode/core/attention/phone"
 import { PushList } from "@opencode/core/push/list"
 import { PushRelays } from "@opencode/core/push/relays"
 import { PushSender } from "@opencode/core/push/sender"
+import { OwnThreadSetting } from "@opencode/core/database/own-thread-setting"
 import { PushWatcher } from "@opencode/core/push/watcher"
 import { Workspace } from "@opencode/core/workspace"
 import { Environments } from "@opencode/core/environments"
@@ -195,6 +196,7 @@ const applicationServiceNodes = [
   PacerQuestions.node,
   AutoUpdate.node,
   ServiceEnvironment.node,
+  OwnThreadSetting.node,
   // openforge: its work on the media files runs in the server process (spec pictures-files).
   MediaKeeper.node,
   PushRelays.node,

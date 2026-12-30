@@ -14,7 +14,7 @@ test("Session has the row Optimize images: off or on, off by default, kept by th
     default: false,
     values: [false, true],
     labels: ["off", "on"],
-    service: true,
+    service: "optimize",
   })
   expect(row?.help).toContain("Claude Opus 5.5 and newer")
   expect(row?.title + row!.description).not.toMatch(/opus/i)
@@ -73,6 +73,8 @@ test("without the service's answer the row hides", async () => {
   setup.mockInput.pressKey("F6")
   await setup.waitForFrame((frame) => frame.includes("Settings"))
   await setup.mockInput.typeText("Optimize images")
-  await setup.waitForFrame((frame) => state.answered && frame.includes("Optimize images") && !/Optimize images\s+off/.test(frame))
+  await setup.waitForFrame(
+    (frame) => state.answered && frame.includes("Optimize images") && !/Optimize images\s+off/.test(frame),
+  )
   expect(setup.captureCharFrame()).not.toMatch(/Optimize images\s+(off|on)/)
 })

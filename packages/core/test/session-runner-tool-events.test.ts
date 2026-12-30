@@ -27,6 +27,7 @@ import { HOSTED_JSON_RESULT_KEY } from "@opencode/core/session/runner/to-llm-mes
 import { SessionUsage } from "@opencode/core/session/usage"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { it, testEffect } from "./lib/effect"
+import { waitUntil } from "./lib/eventually"
 import { TestClock } from "effect/testing"
 
 const sessionID = Session.ID.make("ses_tool_event_test")
@@ -74,6 +75,82 @@ const capture = (
     }),
   }
 }
+
+/** A publisher that gathers, as a step's does: what it published, each time together. */
+const gathering = (refuse?: () => boolean) => {
+  const together: Array<ReadonlyArray<string>> = []
+  const take = (definitions: ReadonlyArray<Event.Definition>) =>
+    Effect.suspend(() => {
+      if (refuse?.()) return Effect.die(new Error("the store refused"))
+      together.push(definitions.map((definition) => definition.type.replace("session.", "")))
+      return Effect.void
+    })
+  const bus = {
+    publish: (definition: Event.Definition) => take([definition]),
+    publishAll: (events: ReadonlyArray<Bus.PublishInput>) => take(events.map(([definition]) => definition)),
+  } as unknown as Pick<Bus.Interface, "publish" | "publishAll">
+  const publisher = createStreamEventPublisher(bus, {
+    gathers: true,
+    sessionID,
+    agent: Agent.ID.make("build"),
+    model: { id: Model.ID.make("model"), providerID: Provider.ID.opencode },
+    metadataKey: "anthropic",
+    started: 0,
+    assistantMessageID: SessionMessage.ID.create(),
+  })
+  return { together, publisher }
+}
+
+it.live("events that come at once are published together, in their order", () =>
+  Effect.gen(function* () {
+    const { together, publisher } = gathering()
+    for (const event of [
+      StreamEvent.textStart({ id: "text" }),
+      StreamEvent.textDelta({ id: "text", text: "Reading" }),
+      StreamEvent.textEnd({ id: "text" }),
+      StreamEvent.toolInputStart({ id: "call", name: "read" }),
+      StreamEvent.toolInputDelta({ id: "call", name: "read", text: "{}" }),
+      StreamEvent.toolInputEnd({ id: "call", name: "read" }),
+      StreamEvent.toolCall({ id: "call", name: "read", input: {} }),
+    ])
+      yield* publisher.publish(event)
+    // A call runs once this is stored, so nothing waits any more.
+    expect(together).toEqual([
+      ["step.started"],
+      ["step.first-token", "text.started"],
+      ["text.delta"],
+      ["text.ended", "tool.input.started", "tool.input.ended", "tool.called"],
+    ])
+    together.length = 0
+    yield* publisher.publish(StreamEvent.textStart({ id: "last" }))
+    yield* publisher.publish(StreamEvent.textEnd({ id: "last" }))
+    yield* publisher.publish(StreamEvent.finish({ reason: "stop" }))
+    yield* publisher.flush()
+    yield* publisher.streamed()
+    expect(together).toEqual([["text.started"], ["text.ended", "step.streamed"]])
+  }),
+)
+
+it.live("an event nothing follows is published by itself, and one the store refused is told with the next", () =>
+  Effect.gen(function* () {
+    const store = { refuses: false }
+    const { together, publisher } = gathering(() => store.refuses)
+    yield* publisher.publish(StreamEvent.textStart({ id: "first" }))
+    together.length = 0
+    yield* publisher.publish(StreamEvent.textEnd({ id: "first" }))
+    yield* waitUntil(Effect.sync(() => together.length > 0))
+    expect(together).toEqual([["text.ended"]])
+
+    yield* publisher.publish(StreamEvent.textStart({ id: "second" }))
+    together.length = 0
+    store.refuses = true
+    yield* publisher.publish(StreamEvent.textEnd({ id: "second" }))
+    yield* Effect.promise(() => Bun.sleep(50))
+    const met = yield* publisher.streamed().pipe(Effect.exit)
+    expect(Exit.isFailure(met) && Cause.hasDies(met.cause)).toBe(true)
+    expect(together).toEqual([])
+  }),
+)
 
 test("ignores a repeated tool input start before any input arrives", async () => {
   const { published, publisher } = capture()

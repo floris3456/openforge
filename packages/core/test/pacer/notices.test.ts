@@ -98,9 +98,13 @@ const setup = Effect.fnUntraced(function* () {
       return info.id
     }),
     /** Gives the notices rows as the connection does after a read, with the copies it read for them. */
-    read: (rows: ReadonlyArray<PacerWire.Row>, copies?: ReadonlyMap<number, { id: string; at: number }>) =>
+    read: (
+      rows: ReadonlyArray<PacerWire.Row>,
+      copies?: ReadonlyMap<number, { id: string; at: number }>,
+      offset = 0,
+    ) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) =>
-        notices.read(rows, (uuid) => held.get(uuid), { offset: 0, now }, copies),
+        notices.read(rows, (uuid) => held.get(uuid), { offset, now }, copies),
       ),
     list: () => notices.list(),
     added: () =>
@@ -445,6 +449,25 @@ describe("PacerNotices", () => {
         expect(h.added()).toHaveLength(55)
         expect((yield* h.list()).map((notice) => notice.requestID)).toEqual(listed)
       }),
+  )
+
+  it.effect("tells every notice of a read when the offset to CPP's clock moved since the read before", () =>
+    Effect.gen(function* () {
+      const h = yield* setup()
+      const uuid = PacerSessionID.make(yield* h.chat())
+      yield* h.read(Array.from({ length: 50 }, (_, index) => row(1 + index, uuid)))
+      // The same clock, known better: these are newer than those held, though half a second older on this clock.
+      yield* h.read(
+        Array.from({ length: 10 }, (_, index) => row(51 + index, uuid)),
+        undefined,
+        500,
+      )
+      yield* settle
+      expect(h.added()).toEqual(Array.from({ length: 60 }, (_, index) => `req-${1 + index}`))
+      expect((yield* h.list()).map((notice) => notice.requestID)).toEqual(
+        Array.from({ length: 50 }, (_, index) => `req-${60 - index}`),
+      )
+    }),
   )
 
   it.effect("holds none older than 2 hours, nor one CPP received before the service started", () =>

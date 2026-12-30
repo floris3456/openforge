@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect } from "bun:test"
+import { describe, expect } from "bun:test"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
@@ -27,6 +27,7 @@ import { TestClock } from "effect/testing"
 import path from "node:path"
 import { promptLocationNode } from "./fixture/prompt-location"
 import { tmpdirScoped } from "./fixture/tmpdir"
+import { useOwnThread } from "./fixture/own-thread"
 import { it } from "./lib/effect"
 import { waitUntil } from "./lib/eventually"
 import { KeptHistory } from "./lib/kept-history"
@@ -87,15 +88,7 @@ const besideSteps = <A, E, R>(
 
 for (const store of ["the main thread", "the store thread"])
   describe(`events written on ${store}`, () => {
-    const before = process.env.OPENFORGE_STORE_THREAD
-    beforeAll(() => {
-      if (store === "the store thread") process.env.OPENFORGE_STORE_THREAD = "1"
-      else delete process.env.OPENFORGE_STORE_THREAD
-    })
-    afterAll(() => {
-      if (before === undefined) delete process.env.OPENFORGE_STORE_THREAD
-      else process.env.OPENFORGE_STORE_THREAD = before
-    })
+    useOwnThread(store === "the store thread")
 
     it.live("each kind of change", () =>
       onFile(
@@ -146,6 +139,70 @@ for (const store of ["the main thread", "the store thread"])
               // Most steps took theirs from what is kept: else nothing was tried here.
               expect(beside.windows).toBeGreaterThan(50)
               yield* expectWhole(db)
+            }),
+          )
+        }),
+      ),
+    )
+
+    // The comparison itself: a history that isn't the database's any more, as a write nobody noted leaves it.
+    it.live("a wrong history kept on purpose is caught by the step that reads it, beside other changes too", () =>
+      onFile(
+        Effect.gen(function* () {
+          const db = yield* seed
+          const bus = yield* Bus.Service
+          yield* reply("first")
+          yield* reply("second")
+          const base = { sessionID, assistantMessageID: SessionMessage.ID.make("msg_second") }
+          yield* SessionKept.during(
+            db,
+            sessionID,
+            Effect.gen(function* () {
+              yield* step(db)
+              yield* step(db)
+              expect(SessionKept.checked.differed).toEqual([])
+              const behind = (text: string) =>
+                db
+                  .update(SessionPartTable)
+                  .set({ data: { type: "text", text } as never })
+                  .where(
+                    and(
+                      eq(SessionPartTable.message_id, SessionMessage.ID.make("msg_first")),
+                      eq(SessionPartTable.ordinal, 0),
+                    ),
+                  )
+                  .run()
+              yield* behind("behind its back")
+              // A step that takes its history from what is kept is caught, and only such a step.
+              const caught = Effect.gen(function* () {
+                const windows = SessionKept.checked.windows
+                const exit = yield* Effect.exit(step(db))
+                const taken = SessionKept.checked.windows - windows
+                expect(SessionKept.checked.differed.splice(0)).toEqual(Array(taken).fill(sessionID))
+                expect(exit._tag).toBe(taken > 0 ? "Failure" : "Success")
+                if (taken > 0) expect(String(exit)).toContain("isn't the one the database holds")
+                return taken > 0
+              })
+              expect(yield* caught).toBe(true)
+              // Beside other changes a step often reads everything, and then keeps the right history: before each one
+              // the wrong one is put there again.
+              const turn = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
+              const state = { done: false }
+              const beside = yield* Effect.gen(function* () {
+                for (let round = 0; !state.done; round++) {
+                  yield* bus.publish(SessionEvent.Text.Ended, { ...base, ordinal: 0, text: `beside ${round}` })
+                  for (let index = 0; index < 5; index++) yield* turn
+                }
+              }).pipe(Effect.forkChild({ startImmediately: true }))
+              const found = { caught: 0 }
+              for (let round = 0; round < 200 && found.caught < 3; round++) {
+                if (yield* caught) found.caught++
+                yield* behind(`behind its back ${round}`)
+                yield* turn
+              }
+              state.done = true
+              yield* Fiber.join(beside)
+              expect(found.caught).toBe(3)
             }),
           )
         }),

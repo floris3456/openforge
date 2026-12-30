@@ -7,6 +7,7 @@ import { AbsolutePath, optional } from "./schema.js"
 import { ConfigAgent } from "./config/agent.js"
 import { ConfigMedia } from "./config/media.js"
 import { ConfigCompaction } from "./config/compaction.js"
+import { ConfigDatabase } from "./config/database.js"
 import { ConfigCodeMode } from "./config/codemode.js"
 import { ConfigCommand } from "./config/command.js"
 import { ConfigExperimental } from "./config/experimental.js"
@@ -120,6 +121,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     description:
       "The list of background work still running that a subagent's report to its parent ends with. Read from global config only; a change holds from the next report on",
   }),
+  database: ConfigDatabase.Info.pipe(optional).annotate({
+    description: "How the service works on its database. Read from global config only; a change is in force at once",
+  }),
   skills: Schema.String.pipe(Schema.Array, optional).annotate({
     description: "Additional paths or URLs to discover skills from",
   }),
@@ -176,6 +180,8 @@ export const Patch = Schema.Struct({
   shell: Schema.NullOr(Schema.String).pipe(optional),
   /** openforge: `media.image.optimize`, Settings › Session › "Optimize images". */
   media: Schema.Struct({ image: Schema.Struct({ optimize: Schema.Boolean }) }).pipe(optional),
+  /** openforge: `database.own_thread`, Settings › Service › "Database on its own thread". */
+  database: Schema.Struct({ own_thread: Schema.Boolean }).pipe(optional),
   agents: Schema.Record(Schema.NonEmptyString, AgentPatch).pipe(optional),
   experimental: Schema.Struct({
     mcp_apps: Schema.NullOr(Schema.Boolean).pipe(optional),

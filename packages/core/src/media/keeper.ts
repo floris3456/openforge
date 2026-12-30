@@ -73,7 +73,12 @@ const layer = Layer.effect(
       // Its writes hold the service's connection, the way a transaction of the service's holds it, and it makes the
       // checkpoints the service's connection would, off the service's thread, until the round ends.
       // They have no event either, so what chats at work keep of their history goes first.
-      const hold = SessionKept.holdUnrecorded(db).pipe(Effect.andThen(db.$client.reserve))
+      const hold = SessionKept.holdUnrecorded(db).pipe(
+        Effect.andThen(db.$client.reserve),
+        // A store on a thread of its own may still run what was sent before: this one waits for it, as the worker's
+        // write, or that one, would otherwise find the database locked.
+        Effect.andThen((connection) => connection.executeValues("SELECT 1", [])),
+      )
       return yield* MediaWorker.open({ database, folder }, hold).pipe(
         Effect.tap(() => Checkpoints.handOver(db)),
         Effect.catch((error) =>

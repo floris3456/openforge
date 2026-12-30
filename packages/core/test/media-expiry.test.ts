@@ -2,7 +2,7 @@ import { mkdir, utimes, writeFile } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import path from "node:path"
 import { describe, expect } from "bun:test"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { Effect, Fiber, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Bus } from "@opencode/core/bus"
@@ -33,11 +33,15 @@ import {
 import { Document, type Entry, Event, Info } from "@opencode/schema/config"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { PictureRemoved } from "@opencode/util/picture-removed"
+import { useOwnThread } from "./fixture/own-thread"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { waitUntil } from "./lib/eventually"
 import { testEffect } from "./lib/effect"
 
 // Whose pictures go, and that nothing else does (the workspace's task tj7kntwz5n9a): what goes doesn't come back.
+
+// As a service has it.
+useOwnThread(true)
 
 const it = testEffect(Layer.empty)
 const DAY = 24 * 60 * 60 * 1000
@@ -446,6 +450,43 @@ describe("MediaKeeper", () => {
       }),
     ),
   )
+
+  // The store's thread may still run what the service sent it before the worker got the database: a slow write among that
+  // locks it for longer than the worker waits, here 50 ms, and the round would end there.
+  it.live("goes on while the service writes slowly on the store's own thread", () => {
+    const busy = process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS
+    process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS = "50"
+    return withDatabase(() =>
+      Effect.gen(function* () {
+        const db = (yield* Database.Service).db
+        const keeper = yield* MediaKeeper.Service
+        const ids = Array.from({ length: 5 }, (_, index) => `ses_sub_${index}`)
+        for (const id of ids) {
+          yield* chat(id, Date.now() - 40 * DAY)
+          yield* message(id, 1, { text: ORDER, picture: id })
+        }
+        yield* db.run(sql`CREATE TABLE service_writes (n INTEGER)`).pipe(Effect.orDie)
+        const writing = yield* db
+          .run(
+            sql`INSERT INTO service_writes WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 1000000) SELECT n FROM c WHERE n = 1000000`,
+          )
+          .pipe(Effect.orDie, Effect.andThen(Effect.sleep("1 millis")), Effect.forever, Effect.forkChild)
+
+        const running = yield* keeper.run.pipe(Effect.forkChild({ startImmediately: true }))
+        yield* waitUntil(moved)
+        yield* Fiber.interrupt(running)
+        yield* Fiber.interrupt(writing)
+        expect(yield* cleared).toEqual(ids)
+      }),
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (busy === undefined) delete process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS
+          else process.env.OPENFORGE_MEDIA_WORKER_BUSY_MS = busy
+        }),
+      ),
+    )
+  })
 
   it.live("waits for the next chat, however many days the setting says", () =>
     withDatabase(() =>

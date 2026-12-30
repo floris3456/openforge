@@ -469,13 +469,9 @@ export function DialogReview(props: {
     return { entry, says: one && [one.round, one.items, one.newest, one.steps].join() }
   })
   createEffect(
-    on(
-      listed,
-      (now, was) => {
-        if (was?.entry === now.entry && was.says !== undefined && was.says !== now.says && current()) void reload()
-      },
-      { defer: true },
-    ),
+    on(listed, (now, was) => {
+      if (was?.entry === now.entry && was.says !== undefined && was.says !== now.says) void reload()
+    }),
   )
 
   // The item's marks by pane, numbered; another author's hidden by A; all hidden while one is drawn.

@@ -272,6 +272,12 @@ describe("the item he is on stays while he judges", () => {
     await setup.frame(on("roof"))
     setup.clock.advance(WAITING_MS)
     await setup.frame((frame) => frame.includes("Review 1 of 1"))
+    // Opened with the list read already, as from the sidebar.
+    setup.app.mockInput.pressEscape()
+    await setup.frame((frame) => !on("roof")(frame))
+    openReview(setup.dialog, { sessionID: CHAT, task: TASK })
+    await setup.frame((frame) => on("roof")(frame) && frame.includes("Review 1 of 1"))
+    await setup.settle()
     fake.review.reviews[TASK] = CASES[0]![1]
     listed(4, NOW + 1)
     setup.clock.advance(WAITING_MS)

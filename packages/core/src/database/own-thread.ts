@@ -9,7 +9,10 @@ import type { SqlError } from "effect/sql/SqlError"
 /** Whether a service's store works on a thread of its own where `database.own_thread` says nothing. */
 export const usual = { on: true }
 
-/** Whether a store file opened on the main thread has a thread of its own from its opening on, before any setting is read. */
+/**
+ * Whether a store file opened on the main thread has a thread of its own from its opening on. A service sets it from its
+ * config files before it opens the store, so that no statement of its start holds the main thread.
+ */
 export const start = { on: false }
 
 export interface Switch {

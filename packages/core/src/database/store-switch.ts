@@ -126,7 +126,17 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
         return { ...place, scope: inner }
       })
     const close = (place: Place) => Scope.close(place.scope, Exit.void)
-    const state: { place: Place } = { place: yield* open(OwnThread.start.on) }
+    const state: { place: Place } = {
+      place: yield* open(OwnThread.start.on).pipe(
+        Effect.catch((error) =>
+          OwnThread.start.on
+            ? Effect.logWarning("the store opens on the main thread: its own can't", { error }).pipe(
+                Effect.andThen(open(false)),
+              )
+            : Effect.fail(error),
+        ),
+      ),
+    }
 
     const acquirers = SqlClient.makeSqliteAcquirers({
       // Asked for once the permit is held.

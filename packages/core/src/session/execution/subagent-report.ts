@@ -246,7 +246,13 @@ export const make = (deps: Deps) => {
 
   const deliverReport = Effect.fnUntraced(function* (
     settled: Job.SubagentOutboxReport,
-    options: { readonly awaited: boolean; readonly join: boolean; readonly poke?: boolean },
+    options: {
+      readonly awaited: boolean
+      readonly join: boolean
+      readonly poke?: boolean
+      /** openforge: the child's run goes on, and with it whatever holds its job. */
+      readonly goesOn?: boolean
+    },
   ) {
     const report =
       deps.ended && settled.output !== undefined
@@ -266,6 +272,7 @@ export const make = (deps: Deps) => {
     const owed = options.awaited && report.recovery.silent === true
     const lone = owed && (yield* asleep(parentID))
     const unhold = Effect.gen(function* () {
+      if (options.goesOn) return
       const info = yield* deps.jobs.get(report.recovery.childSessionID)
       if (info?.status === "running") yield* deps.jobs.unhold(report.recovery.childSessionID)
     })
@@ -333,6 +340,61 @@ export const make = (deps: Deps) => {
         yield* deps.poke(parentID)
     }).pipe(Effect.ensuring(unhold))
   })
+
+  /**
+   * openforge (workspace task bckrrvjt4aeh): the child's run goes on past its last reply, as a message waited for it.
+   * With a header that reply goes to the parent now: the run's end reports the last one only. The mark on it is stored
+   * with its report, so it goes once, over a restart too.
+   */
+  const sendAhead = Effect.fn("SubagentReport.sendAhead")(
+    function* (sessionID: SessionSchema.ID) {
+      const period = periods.get(sessionID)
+      const child = period && deps.owed ? yield* deps.store.get(sessionID) : undefined
+      if (!period || !deps.owed || !child?.parentID) return
+      const last = yield* deps.store.lastAssistantAfter({ sessionID, afterSeq: period.startedSeq })
+      const reply = last && SubagentReply.parse(SubagentCompletion.raw(last)).kind
+      if (!last || !reply || (yield* deps.owed.ahead(sessionID)) === last.id) return
+      const job = yield* deps.jobs.get(sessionID)
+      const running = job?.status === "running"
+      // As at the run's end (`prepare`), these report only what the parent asked for through a Job.
+      if (
+        !running &&
+        (Automation.isRunSession(sessionID) || CodeModeAgents.sessionMarker(sessionID, child.metadata) !== undefined)
+      )
+        return
+      const outstanding = yield* SessionBackground.outstanding(deps.jobs, deps.store, sessionID, yield* deps.draining)
+      const listing = yield* deps.listed?.next({ parent: child.parentID, child: sessionID, items: outstanding }) ??
+        Effect.succeed(undefined)
+      const report: Job.SubagentOutboxReport = {
+        notificationID: SessionMessage.ID.create(),
+        recovery: {
+          kind: "subagent",
+          parentSessionID: child.parentID,
+          childSessionID: sessionID,
+          agent: child.agent ?? "subagent",
+          description: (running ? job.title : undefined) ?? child.title ?? "Subagent",
+          outstanding,
+          ...(listing?.same ? { relisted: true as const } : {}),
+          reply,
+        },
+        status: "completed",
+        output: SubagentCompletion.text(last),
+      }
+      yield* deps.owed
+        .send(
+          sessionID,
+          last.id,
+          Effect.andThen(listing?.write ?? Effect.void, deps.jobs.recordSubagentReport(report)),
+        )
+        .pipe(
+          Effect.andThen(Effect.sync(() => listing?.settled())),
+          Effect.andThen(deliverReport(report, { awaited: false, join: false, goesOn: true })),
+          Effect.uninterruptible,
+        )
+    },
+    // A report that was recorded goes out at the next start; the child's run goes on either way.
+    Effect.ignoreCause({ log: "Error", message: "Failed to send a subagent's reply while its run goes on" }),
+  )
 
   const settleHeldReport = Effect.fnUntraced(function* (
     sessionID: SessionSchema.ID,
@@ -622,21 +684,27 @@ export const make = (deps: Deps) => {
     const reply = last ? SubagentReply.parse(SubagentCompletion.raw(last)).kind : undefined
     const gated = deps.inProject?.(sessionID) ?? true
     const awaited = jobState.mode === "background" && jobState.recovery.awaited === true
+    const ahead = deps.owed ? yield* deps.owed.ahead(sessionID) : undefined
+    const repeated = last !== undefined && last.id === ahead
     const withheld =
-      gated &&
-      !awaited &&
-      !SubagentReply.delivered({
-        outcome: outcome.type,
-        stopped: outcome.type === "interrupted" && outcome.parent === true,
-        kind: reply,
-      })
+      repeated ||
+      (gated &&
+        !awaited &&
+        !SubagentReply.delivered({
+          outcome: outcome.type,
+          stopped: outcome.type === "interrupted" && outcome.parent === true,
+          kind: reply,
+        }))
     // A reply without a header from a subagent with nothing of its own running leaves its parent a silent note.
     // openforge: one with an unread note it waits for goes on with that, so this wasn't its end.
     const goesOn = outcome.type === "succeeded" && withheld && (yield* untold(sessionID)).length > 0
-    const silent = withheld && last !== undefined && running.length === 0 && !goesOn
+    const silent = withheld && last !== undefined && running.length === 0 && !goesOn && !repeated
     const kept = withheld && !silent
     const before = deps.owed ? yield* deps.owed.open(sessionID) : false
-    const owed = jobState.mode === "background" || before
+    // A reply that went ahead was the word its parent waited for, unless the subagent was asked something since.
+    const owed =
+      (jobState.mode === "background" || before) &&
+      (ahead === undefined || (yield* deps.owed?.asked(sessionID, ahead) ?? Effect.succeed(true)))
     // A turn that ends without a word for a parent waiting for one leaves it owed; the parent's own stop ends the wait.
     const owes = kept && owed && outcome.type === "succeeded"
 
@@ -715,7 +783,7 @@ export const make = (deps: Deps) => {
     return { mode: jobState.mode, commit, deliver }
   })
 
-  return { started, setJoin, clear, prepare, recheck, recheckAll, restoreHeld, cancelIdle }
+  return { started, setJoin, clear, prepare, recheck, recheckAll, restoreHeld, cancelIdle, sendAhead }
 }
 
 // openforge (task evak8bv5tsq2): a settlement that only releases the claim is a store-only step an event's thread runs.

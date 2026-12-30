@@ -4,7 +4,8 @@ import { ReplyHeader } from "@opencode/util/reply-header"
 
 // openforge (workspace spec `docs/specs/replies-to-parent.md`): a subagent's reply is for its parent when its first line
 // opens with a header, `[parent: done]`, `[parent: blocked]`, `[parent: decision]` or `[parent: question]`. Only such a
-// reply reaches the parent and wakes it, even while the subagent's own work still runs. A failure and a stop by the
+// reply reaches the parent and wakes it, even while the subagent's own work still runs, and as soon as its run goes on
+// past it (`SubagentReport.sendAhead`). A failure and a stop by the
 // person reach it whatever the reply says; a foreground call takes its answer itself. Every other reply stays in the
 // subagent's chat (CLIProxyPacer logs it); a subagent that ends with one and nothing of its own running leaves its parent
 // a silent note, taken in at the parent's next request without waking it, while the parent is busy; a parent with

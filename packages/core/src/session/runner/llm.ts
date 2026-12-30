@@ -311,6 +311,7 @@ const layer = Layer.effect(
                   return DrainResult.Complete()
                 continue
               }
+              if (at._tag !== "Continue" && pending._tag === "Promote" && input.goesOn) yield* restore(input.goesOn(at))
               const ready = yield* restore(
                 Effect.gen(function* () {
                   const prepared = yield* prepareContext(sessionID)

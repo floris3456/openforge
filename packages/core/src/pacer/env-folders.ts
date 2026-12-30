@@ -1,7 +1,7 @@
 export * as EnvFolders from "./env-folders.js"
 
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { readdir, readFile, realpath, stat } from "node:fs/promises"
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, type Stats } from "node:fs"
+import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises"
 import path from "path"
 import { FSUtil } from "@opencode/util/fs-util"
 
@@ -32,6 +32,10 @@ type Now<A> = A | Promise<A>
 export interface Disk {
   readonly list: (folder: string) => Now<ReadonlyArray<Entry>>
   readonly mark: (file: string) => Now<Mark | undefined>
+  /** The mark of what stands there itself, `link` when that is a link: where it leads isn't asked. */
+  readonly own: (file: string) => Now<Mark | "link" | undefined>
+  /** Where a link leads, as it says; undefined for anything else. */
+  readonly link: (file: string) => Now<string | undefined>
   readonly real: (file: string) => Now<string | undefined>
   readonly text: (file: string) => Now<string | undefined>
 }
@@ -51,6 +55,8 @@ export interface Found {
 
 /** A .env file larger than this is no configuration and is not read. */
 export const MAX_FILE = 1024 * 1024
+/** As many links on a path as Linux follows: more is a circle. */
+const MAX_LINKS = 40
 /** Folders the walk never enters. */
 const SKIPPED = new Set([".git", "node_modules"])
 
@@ -77,26 +83,79 @@ const attempt = <A>(read: () => A) => {
   }
 }
 
-/** A path's size, modification time and inode; undefined when it is gone or cannot be read. */
-export const markOf = (file: string): Mark | undefined => {
-  const stats = attempt(() => statSync(file, { throwIfNoEntry: false }))
-  return stats && { size: stats.size, mtime: stats.mtimeMs, ino: stats.ino }
-}
+const marked = (stats: Stats): Mark => ({ size: stats.size, mtime: stats.mtimeMs, ino: stats.ino })
+const ownOf = (stats: Stats) => (stats.isSymbolicLink() ? ("link" as const) : marked(stats))
 
 /** Holds up the thread that asks. */
-export const held: Disk = {
-  list: (folder) => attempt(() => readdirSync(folder, { withFileTypes: true })) ?? [],
-  mark: markOf,
-  real: (file) => attempt(() => realpathSync(file)),
-  text: (file) => attempt(() => readFileSync(file, "utf8")),
-}
+export const held = {
+  list: (folder: string): ReadonlyArray<Entry> => attempt(() => readdirSync(folder, { withFileTypes: true })) ?? [],
+  mark: (file: string) => {
+    const stats = attempt(() => statSync(file, { throwIfNoEntry: false }))
+    return stats && marked(stats)
+  },
+  own: (file: string) => {
+    const stats = attempt(() => lstatSync(file, { throwIfNoEntry: false }))
+    return stats && ownOf(stats)
+  },
+  link: (file: string) => attempt(() => readlinkSync(file)),
+  real: (file: string) => attempt(() => realpathSync(file)),
+  text: (file: string) => attempt(() => readFileSync(file, "utf8")),
+} satisfies Disk
 
 /** Holds up one of Bun's threads for file calls. */
 export const pooled: Disk = {
   list: (folder) => readdir(folder, { withFileTypes: true }).catch(() => []),
-  mark: (file) => stat(file).then((stats) => ({ size: stats.size, mtime: stats.mtimeMs, ino: stats.ino }), missing),
+  mark: (file) => stat(file).then(marked, missing),
+  own: (file) => lstat(file).then(ownOf, missing),
+  link: (file) => readlink(file).catch(missing),
   real: (file) => realpath(file).catch(missing),
   text: (file) => readFile(file, "utf8").catch(missing),
+}
+
+/**
+ * Whether `folder`, below `root`, lies behind a link or is one, asked from the top down: nothing behind a link is asked,
+ * which may lead to a network mount. `known` keeps the answers.
+ */
+export async function behindLink(
+  disk: Disk,
+  root: string,
+  folder: string,
+  known: Map<string, boolean>,
+): Promise<boolean> {
+  if (folder.length <= root.length) return false
+  const before = known.get(folder)
+  if (before !== undefined) return before
+  const behind = (await behindLink(disk, root, path.dirname(folder), known)) || (await disk.own(folder)) === "link"
+  known.set(folder, behind)
+  return behind
+}
+
+/**
+ * Where a folder behind a link lies within `root`, by its own path there; undefined when the link leads out of it, which
+ * isn't followed. Nothing on a network mount is asked.
+ */
+export async function placeOf(disk: Disk, root: string, folder: string) {
+  const points = await (process.platform === "linux" ? linuxMounts() : macMounts())
+  const start = path.parse(folder).root
+  const steps = (file: string) => file.slice(start.length).split(path.sep).filter(Boolean)
+  let [at, left, links] = [start, steps(folder), 0]
+  while (left.length > 0) {
+    const next = path.join(at, left.shift()!)
+    if (points.some((point) => FSUtil.contains(point, next))) {
+      at = path.join(next, ...left)
+      break
+    }
+    const leads = await disk.link(next)
+    if (leads === undefined) {
+      at = next
+      continue
+    }
+    if (++links > MAX_LINKS) return undefined
+    left = [...steps(path.resolve(at, leads)), ...left]
+    at = start
+  }
+  const home = (await disk.real(root)) ?? root
+  return FSUtil.contains(home, at) ? path.join(root, path.relative(home, at)) : undefined
 }
 
 /** One .env file, when it lies within `root` (a link out of it is not followed). */
@@ -151,15 +210,25 @@ export interface Seen {
   readonly folders: ReadonlyArray<readonly [folder: string, mark: Mark | undefined]>
 }
 
-/** Looks at what is known again: a folder is listed when it changed, a file read when it did; what is gone is left out. */
+/**
+ * Looks at what is known again: a folder is listed when it changed, a file read when it did; what is gone is left out. So
+ * is what lies behind a link now, as a walk finds nothing there; where that leads to another place within `root`, the
+ * folder there is looked at instead.
+ */
 export async function look(disk: Disk, root: string, seen: Seen): Promise<Found> {
-  const folders: Array<readonly [string, Mark]> = []
-  const files = new Map<string, Mark | undefined>(seen.files)
-  for (const [folder, before] of seen.folders) {
+  const folders = new Map<string, Mark>()
+  const links = new Map<string, boolean>()
+  const files = new Map<string, Mark | undefined>()
+  for (const [file, before] of seen.files)
+    if (!(await behindLink(disk, root, path.dirname(file), links))) files.set(file, before)
+  for (const [known, before] of seen.folders) {
+    const moved = await behindLink(disk, root, known, links)
+    const folder = moved ? await placeOf(disk, root, known) : known
+    if (folder === undefined || folders.has(folder)) continue
     const mark = await disk.mark(folder)
     if (!mark) continue
-    folders.push([folder, mark])
-    if (before && same(mark, before)) continue
+    folders.set(folder, mark)
+    if (!moved && before && same(mark, before)) continue
     for (const entry of await disk.list(folder)) {
       const file = path.join(folder, entry.name)
       if (valueFile(entry.name) && !files.has(file)) files.set(file, undefined)
@@ -170,7 +239,7 @@ export async function look(disk: Disk, root: string, seen: Seen): Promise<Found>
     const found = await take(disk, root, file, before)
     if (found) taken.push(found)
   }
-  return { files: taken, folders }
+  return { files: taken, folders: [...folders] }
 }
 
 export type Ask =

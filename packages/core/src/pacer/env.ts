@@ -36,6 +36,9 @@ import { PacerModels } from "./models.js"
 // on behind it; only in a repository never walked before it waits for the walk. What lies on a network mount, which may
 // never answer, comes last and holds up nobody, but for two: a chat whose tool call named a .env file there waits for the
 // look at its folder, and a repository's first request for the folders there that held values before the start.
+//
+// A folder moved away with a link left in its place is forgotten, as the walk follows no link (workspace task
+// mf5xdfwywr9w): the link may lead to another computer's disk, which the look before each request must never ask.
 
 /**
  * Where a chat's .env files are read: the root of its repository's checkout, nested repositories included (`deep`), or
@@ -207,6 +210,13 @@ interface Known {
   readonly folders: Map<string, EnvFolders.Mark | undefined>
 }
 
+/** The folders on the way to known ones that lie in one folder: that one's mark changes when a link takes one's place. */
+interface Way {
+  readonly within: string
+  readonly steps: ReadonlyArray<string>
+  mark?: EnvFolders.Mark
+}
+
 interface Distant extends Known {
   /** Looks at them, one request's look after the other. */
   thread?: EnvThread.Thread
@@ -218,6 +228,8 @@ interface State extends Known {
   last: Promise<unknown>
   /** The look that begins once that one ends: whoever asks before then shares it. */
   next?: Promise<ReadonlyArray<string>>
+  /** The ways to the folders known, from the top down; undefined once a folder came to them. */
+  ways?: ReadonlyArray<Way>
   /** The place's root as its real path, which its mounts are named by; undefined until the first read. */
   root?: string
   /** The network mounts below the root, as last read, and what is known behind each. */
@@ -534,6 +546,7 @@ async function read(place: Place, state: State) {
     thread.ask({ _tag: "Walk", from: root, without: state.mounts }, known === undefined).then((found) => {
       thread.end()
       absorb(state, found)
+      state.ways = undefined
       forget(state, state, known, found)
       state.unkept = true
       for (const mount of state.mounts) walkDistant(place, state, mount, known)
@@ -617,16 +630,25 @@ async function look(place: Place, state: State) {
   if (place.deep) await sortOut(place, state)
   const reads: string[] = []
   let gone = false
-  for (const [file, seen] of state.files) {
-    const mark = EnvFolders.markOf(file)
-    if (!mark) {
-      state.files.delete(file)
-      gone = true
-    } else if (!EnvFolders.same(mark, seen.mark)) reads.push(file)
+  const away = async (folder: string) => {
+    if (await follow(place, state, folder)) gone = true
   }
+  for (const link of linksOn(place, state))
+    for (const folder of [...state.folders.keys()]) if (FSUtil.contains(link, folder)) await away(folder)
+  const links = new Map<string, boolean>()
   const listed: Array<Promise<void>> = []
   for (const [folder, seen] of state.folders) {
-    const mark = EnvFolders.markOf(folder)
+    const mark = folder === place.root ? EnvFolders.held.mark(folder) : EnvFolders.held.own(folder)
+    // A link that came since its way was looked at shows in the folder's mark, before anything there is listed.
+    const moved =
+      mark === "link" ||
+      (mark &&
+        !(seen && EnvFolders.same(mark, seen)) &&
+        (await EnvFolders.behindLink(EnvFolders.held, place.root, folder, links)))
+    if (moved) {
+      await away(folder)
+      continue
+    }
     if (!mark) state.folders.delete(folder)
     else if (!seen || !EnvFolders.same(mark, seen)) {
       state.folders.set(folder, mark)
@@ -640,6 +662,13 @@ async function look(place: Place, state: State) {
       )
     }
     if (!mark || !seen) changed(state)
+  }
+  for (const [file, seen] of state.files) {
+    const mark = EnvFolders.held.mark(file)
+    if (!mark) {
+      state.files.delete(file)
+      gone = true
+    } else if (!EnvFolders.same(mark, seen.mark)) reads.push(file)
   }
   if (listed.length > 0) await Promise.all(listed)
   await Promise.all(
@@ -656,6 +685,64 @@ async function look(place: Place, state: State) {
   lookDistant(place, state)
   remember(place, state)
   return state.set
+}
+
+/**
+ * The links that now stand on the way to known folders. Only the few folders those ways lie in are asked, from the top
+ * down, and what is in one only when it changed: no folder behind a link is asked even once.
+ */
+function linksOn(place: Place, state: State) {
+  if (!state.ways) {
+    const steps = new Map<string, Set<string>>()
+    for (const folder of state.folders.keys())
+      for (let step = path.dirname(folder); step.length > place.root.length; step = path.dirname(step)) {
+        const within = path.dirname(step)
+        const known = steps.get(within) ?? new Set<string>()
+        if (known.has(step)) break
+        steps.set(within, known.add(step))
+      }
+    state.ways = [...steps]
+      .map(([within, known]) => ({ within, steps: [...known] }))
+      .sort((a, b) => a.within.length - b.within.length)
+  }
+  const links: string[] = []
+  for (const way of state.ways as ReadonlyArray<Way>) {
+    if (links.some((link) => FSUtil.contains(link, way.within))) continue
+    const mark = EnvFolders.held.mark(way.within)
+    if (mark && way.mark && EnvFolders.same(mark, way.mark)) continue
+    way.mark = mark
+    links.push(...way.steps.filter((step) => EnvFolders.held.own(step) === "link"))
+  }
+  if (links.length > 0) state.ways = undefined
+  return links
+}
+
+/**
+ * Forgets a folder that lies behind a link now, and what was read there; the link may lead to another place within the
+ * repository, and that is known instead. Whether values went.
+ */
+async function follow(place: Place, state: State, folder: string) {
+  const files = [...state.files].filter(([file]) => path.dirname(file) === folder)
+  state.folders.delete(folder)
+  for (const [file] of files) state.files.delete(file)
+  changed(state)
+  const at = await EnvFolders.placeOf(EnvFolders.pooled, place.root, folder)
+  if (at === undefined) return files.length > 0
+  state.named.add(at)
+  const distant = distantOf(state, at)
+  if (!distant) learn(state, at)
+  else {
+    if (!distant.folders.has(at)) distant.folders.set(at, undefined)
+    for (const [file, seen] of files) distant.files.set(path.join(at, path.basename(file)), seen)
+  }
+  return files.length > 0
+}
+
+/** Has the next look list a folder not known yet. */
+function learn(state: State, folder: string) {
+  if (state.folders.has(folder)) return
+  state.folders.set(folder, undefined)
+  state.ways = undefined
 }
 
 /** Has what is known behind each network mount looked at, for a later request: this one doesn't wait for it. */
@@ -703,6 +790,13 @@ async function lookAt(
     if (!mark || !distant.folders.get(folder)) changed(state)
     if (mark) distant.folders.set(folder, mark)
     else distant.folders.delete(folder)
+    marks.delete(folder)
+  }
+  // Where a link there leads to.
+  for (const [folder, mark] of marks) {
+    const other = distantOf(state, folder)
+    if (other) other.folders.set(folder, mark)
+    else learn(state, folder)
   }
   const there = new Set(found.files.map((file) => file.file))
   for (const file of files)
@@ -726,7 +820,8 @@ async function sortOut(place: Place, state: State) {
   const before = state.mounts
   // A mount made since the start may be what they name.
   state.mounts = await EnvFolders.mountsBelow(place.root, state.root!, naming.length > 0 ? undefined : before)
-  if (state.mounts.join("\n") !== before.join("\n"))
+  if (state.mounts.join("\n") !== before.join("\n")) {
+    state.ways = undefined
     for (const kind of ["folders", "files"] as const)
       for (const [file, seen] of state[kind]) {
         const distant = distantOf(state, file)
@@ -734,11 +829,17 @@ async function sortOut(place: Place, state: State) {
         state[kind].delete(file)
         distant[kind].set(file, seen as never)
       }
-  for (const { folder, chat } of naming) {
+  }
+  const links = new Map<string, boolean>()
+  for (const { folder: named, chat } of naming) {
+    const mounted = state.mounts.some((mount) => FSUtil.contains(mount, named))
+    const moved = !mounted && (await EnvFolders.behindLink(EnvFolders.held, place.root, named, links))
+    const folder = moved ? await EnvFolders.placeOf(EnvFolders.pooled, place.root, named) : named
+    if (folder === undefined) continue
     state.named.add(folder)
     const mount = state.mounts.find((mount) => FSUtil.contains(mount, folder))
     if (mount !== undefined) need(place, state, mount, [folder], chat)
-    else if (!state.folders.has(folder)) state.folders.set(folder, undefined)
+    else learn(state, folder)
   }
 }
 

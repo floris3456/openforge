@@ -6,7 +6,6 @@ import {
   type MouseEvent,
   type RGBA,
   type ScrollBoxRenderable,
-  type TextareaRenderable,
 } from "@opentui/core"
 import { createEffect, createMemo, For, Index, Show } from "solid-js"
 import { useTheme } from "../context/theme"
@@ -14,6 +13,7 @@ import { useImageTerminal } from "../image/terminal"
 import { stringWidth } from "../util/string-width"
 import { markBox, placeLabels, wholeLabel } from "./labels"
 import { cellOf, shapePoints, toRoom, viewOf, type Point, type Rgb, type Shape, type Stroke, type View } from "./marks"
+import { FieldText, type Field } from "./field"
 import { MarkdownLine } from "./markdown-line"
 import { firstWords } from "./notes"
 import { MarkedPicture } from "./picture"
@@ -89,7 +89,8 @@ export function PicturePane(props: {
   readonly editing?: string
   readonly hovered?: string
   readonly menu?: { readonly id: string; readonly at: Point }
-  readonly onTextarea: (textarea: TextareaRenderable) => void
+  /** Where the words of the note `editing` names are written. */
+  readonly field: Field
   readonly onMouse: (kind: MouseKind, cell: Point, view: View) => void
   readonly onLabel: (id: string, kind: "click" | "right" | "over" | "out") => void
   readonly onMenu: () => void
@@ -327,14 +328,7 @@ export function PicturePane(props: {
             title={` Note ${open().mark.number} `}
             onMouseDown={(event: MouseEvent) => event.stopPropagation()}
           >
-            <textarea
-              ref={props.onTextarea}
-              height={open().height - 2}
-              wrapMode="word"
-              textColor={theme.text.formfield.base}
-              focusedTextColor={theme.text.formfield.base}
-              cursorColor={theme.text.base}
-            />
+            <FieldText field={props.field} height={open().height - 2} />
           </box>
         )}
       </Show>
@@ -446,7 +440,8 @@ export function TextPane(props: {
   readonly most: number
   readonly opened: Opened
   readonly editing?: string
-  readonly onTextarea: (textarea: TextareaRenderable) => void
+  /** Where the words of the note `editing` names are written. */
+  readonly field: Field
   /** A line pressed, dragged over, released or right-clicked (1-based); `moved` once the pointer moved since its press. */
   readonly onLine: (kind: "down" | "over" | "up" | "right", line: number, moved: boolean) => void
   readonly onLabel: (id: string, kind: "click" | "right" | "over" | "out") => void
@@ -582,14 +577,7 @@ export function TextPane(props: {
                         borderColor={theme.text.formfield.focused}
                         title={` Note ${open().number} `}
                       >
-                        <textarea
-                          ref={props.onTextarea}
-                          height={3}
-                          wrapMode="word"
-                          textColor={theme.text.formfield.base}
-                          focusedTextColor={theme.text.formfield.base}
-                          cursorColor={theme.text.base}
-                        />
+                        <FieldText field={props.field} height={3} />
                       </box>
                     )}
                   </Show>

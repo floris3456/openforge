@@ -404,7 +404,7 @@ const marking = (marked: (folder: string) => void): EnvFolders.Disk => ({
   ...EnvFolders.held,
   mark: (file) => {
     marked(file)
-    return EnvFolders.markOf(file)
+    return EnvFolders.held.mark(file)
   },
 })
 
@@ -511,6 +511,22 @@ const until = (is: Effect.Effect<boolean>) =>
     while (!(yield* is)) yield* Effect.promise(() => Bun.sleep(1))
   })
 
+/** Has the kernel's list of mounts name each folder as one of `sshfs`. */
+const mounted = (...folders: string[]) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      const { file } = EnvFolders.mounts
+      const list = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "mounts-")), "mountinfo")
+      await fs.writeFile(
+        list,
+        folders.map((folder) => `41 1 0:141 / ${folder} rw - fuse.sshfs me@host:/srv rw\n`).join(""),
+      )
+      EnvFolders.mounts.file = list
+      return file
+    }),
+    (file) => Effect.sync(() => void (EnvFolders.mounts.file = file)),
+  )
+
 const onLinux = process.platform === "linux" ? it.live : it.live.skip
 
 describe("the first request after a start", () => {
@@ -594,22 +610,6 @@ describe("the first request after a start", () => {
     }),
   )
 
-  /** Has the kernel's list of mounts name each folder as one of `sshfs`. */
-  const mounted = (...folders: string[]) =>
-    Effect.acquireRelease(
-      Effect.promise(async () => {
-        const { file } = EnvFolders.mounts
-        const list = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "mounts-")), "mountinfo")
-        await fs.writeFile(
-          list,
-          folders.map((folder) => `41 1 0:141 / ${folder} rw - fuse.sshfs me@host:/srv rw\n`).join(""),
-        )
-        EnvFolders.mounts.file = list
-        return file
-      }),
-      (file) => Effect.sync(() => void (EnvFolders.mounts.file = file)),
-    )
-
   // Such a mount may never answer again: whoever waits for it then waits for good.
   onLinux(
     "waits for nothing behind a network mount that never answers, but for the chat whose tool call named a file there",
@@ -680,6 +680,126 @@ describe("the first request after a start", () => {
       expect([first.pollUnsafe(), second.pollUnsafe()]).toEqual([undefined, undefined])
       yield* gate.open
       expect([yield* Fiber.join(first), yield* Fiber.join(second)]).toEqual([both, both])
+    }).pipe(Effect.scoped),
+  )
+})
+
+describe("a known folder moved away, with a link left in its place", () => {
+  const place = (root: string) => ({ root, deep: true })
+  const move = (from: string, to: string, leads = to) =>
+    Effect.promise(async () => {
+      await fs.mkdir(path.dirname(to), { recursive: true })
+      await fs.rename(from, to)
+      await fs.symlink(leads, from)
+    })
+  const kept = (root: string) =>
+    Effect.promise(async () =>
+      (await EnvKnown.of(root))?.folders.map((folder) => path.relative(root, folder)).toSorted(),
+    )
+
+  /** What the service asks of the disk behind `links` or in `far`, whose disk may never answer. */
+  const asking = (links: ReadonlyArray<string>, far: string) =>
+    Effect.gen(function* () {
+      const asked: string[] = []
+      const behind = (name: string, file: string) =>
+        file.startsWith(far + path.sep) ||
+        links.some((link) => file.startsWith(link + path.sep) || (file === link && name !== "own" && name !== "link"))
+      for (const disk of [EnvFolders.held, EnvFolders.pooled] as Array<Record<string, any>>) {
+        const before = { ...disk }
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            for (const [name, ask] of Object.entries(before))
+              disk[name] = (file: string) => {
+                if (behind(name, file)) asked.push(`${name} ${file}`)
+                return ask(file)
+              }
+          }),
+          () => Effect.sync(() => Object.assign(disk, before)),
+        )
+      }
+      return asked
+    })
+
+  onLinux("is forgotten while the service runs, and never asked for behind the link", () =>
+    Effect.gen(function* () {
+      const [root, far] = [(yield* tmpdirScoped()).path, path.join((yield* tmpdirScoped()).path, "disk")]
+      yield* write(root, {
+        ".env": "ROOT=root-value-0123456\n",
+        "run/stays/app/.env": "STAYS=stays-value-012345\n",
+        "run/above/deep/app/.env": "ABOVE=above-value-012345\n",
+        "run/itself/.env": "ITSELF=itself-value-01234\n",
+      })
+      yield* mounted(far)
+      const env = yield* start
+      expect(yield* env.current(place(root))).toHaveLength(4)
+      const [above, itself] = [path.join(root, "run/above"), path.join(root, "run/itself")]
+      yield* move(above, path.join(far, "above"))
+      yield* move(itself, path.join(far, "itself"))
+
+      const asked = yield* asking([above, itself], far)
+      const left = ["root-value-0123456", "stays-value-012345"]
+      expect(yield* env.current(place(root))).toEqual(left)
+      // Nor when a tool call names a file there.
+      yield* env.named(place(root), { command: "cat run/above/deep/app/.env run/itself/.env" }, root, "ses_reads")
+      expect(yield* env.current(place(root), "ses_reads")).toEqual(left)
+      expect(asked).toEqual([])
+      yield* until(Effect.map(kept(root), (folders) => folders?.length === 2))
+      expect(yield* kept(root)).toEqual(["", "run/stays/app"])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("is forgotten when it moved while the service was down", () =>
+    Effect.gen(function* () {
+      const [root, far] = [(yield* tmpdirScoped()).path, (yield* tmpdirScoped()).path]
+      yield* write(root, {
+        ".env": "ROOT=root-value-0123456\n",
+        "above/held/deep/.env": "ABOVE=above-value-012345\n",
+        "itself/held/.env": "ITSELF=itself-value-01234\n",
+      })
+      yield* Effect.gen(function* () {
+        yield* (yield* start).current(place(root))
+        yield* until(Effect.map(kept(root), (folders) => folders?.length === 3))
+      }).pipe(Effect.scoped)
+      yield* move(path.join(root, "above/held"), path.join(far, "above"))
+      yield* move(path.join(root, "itself/held"), path.join(far, "itself"))
+
+      yield* gated
+      const env = yield* start
+      expect(yield* env.current(place(root)).pipe(Effect.timeout("5 seconds"))).toEqual(["root-value-0123456"])
+      yield* until(Effect.map(kept(root), (folders) => folders?.length === 1))
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("is known where it lies now when that is in the repository, and no value is lost", () =>
+    Effect.gen(function* () {
+      const root = (yield* tmpdirScoped()).path
+      yield* write(root, {
+        "run/app/.env": "APP=app-value-01234567\n",
+        "run/other/deep/.env": "OTHER=other-value-012345\n",
+        "plain/file.ts": "",
+      })
+      const both = ["app-value-01234567", "other-value-012345"]
+      yield* Effect.gen(function* () {
+        const env = yield* start
+        expect(yield* env.current(place(root))).toEqual(both)
+        yield* move(path.join(root, "run/app"), path.join(root, "kept/app"), "../kept/app")
+        expect(yield* env.current(place(root))).toEqual(both)
+        // What is made there later is seen, too.
+        yield* write(root, { "kept/app/.env.local": "LATER=later-value-012345\n" })
+        expect(yield* env.current(place(root))).toEqual(["app-value-01234567", "later-value-012345", both[1]!])
+        yield* until(Effect.map(kept(root), (folders) => folders?.includes("kept/app") === true))
+        expect(yield* kept(root)).not.toContain("run/app")
+      }).pipe(Effect.scoped)
+
+      yield* move(path.join(root, "run/other"), path.join(root, "kept/other"))
+      const all = ["app-value-01234567", "later-value-012345", both[1]!]
+      const env = yield* start
+      expect(yield* env.current(place(root))).toEqual(all)
+      // A tool call names a file by a link to a folder that held none.
+      yield* Effect.promise(() => fs.symlink("plain", path.join(root, "alias")))
+      yield* write(root, { "plain/.env": "PLAIN=plain-value-012345\n" })
+      yield* env.named(place(root), { path: "alias/.env" }, root)
+      expect(yield* env.current(place(root))).toEqual([...all, "plain-value-012345"])
     }).pipe(Effect.scoped),
   )
 })

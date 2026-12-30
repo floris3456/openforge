@@ -21062,7 +21062,7 @@
             }
           }
         },
-        "description": "A goal, as a lead makes one. Needs `title` and `category`. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
+        "description": "A goal, as a lead makes one. Needs `title`, `category`, `left`, and the owner's words in `description`. Relayed to CLIProxyPacer's `/pacer/v1/inspect/` with the install's client key and the project the call comes from, which CLIProxyPacer takes only as far as the owner lets that project post into other projects (its Posts into other projects on CLIProxyPacer's Projects page; outside any project the key's Posts to other projects on its Chats page; for the chat's role, else all roles), for the projects it may read; what it writes names its author's key and the project it came from. A project edits and drops only the tasks and goals it filed; a note goes on any task of a project it may post into. Besides the server's password, the token in a chat command's `OPENFORGE_CPP_TOKEN` opens these routes. Experimental: may change without compatibility guarantees.",
         "summary": "Make a goal in another project",
         "requestBody": {
           "content": {
@@ -21097,6 +21097,17 @@
                       {
                         "type": "string",
                         "description": "A category of the project, at most 3 words. Needed."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "left": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "What is left of the goal, as \"117\" or \"117 of 3985\"."
                       },
                       {
                         "type": "null"
@@ -23163,6 +23174,17 @@
                           }
                         ],
                         "description": "A category of the project, at most 3 words; null clears it."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "left": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "What is left of the goal, as \"117\" or \"117 of 3985\"."
                       },
                       {
                         "type": "null"

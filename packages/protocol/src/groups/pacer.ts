@@ -98,6 +98,7 @@ const posts = (name: string, summary: string, description: string) =>
 const ItemParams = (what: string) => ({ id: Schema.String.annotate({ description: `The ${what}'s id.` }) })
 const titled = (what: string) => field(`The ${what}'s name, at most 4 words.`)
 const described = (what: string) => field(`The ${what}'s description, at most 2,000 characters of Markdown.`)
+const left = field('What is left of the goal, as "117" or "117 of 3985".')
 const waitsFor = Schema.optional(
   Schema.Array(Schema.String).annotate({
     description: "The ids of the tasks it waits for; an empty list clears them.",
@@ -495,11 +496,16 @@ const InspectEndpoints = [
       title: titled("goal"),
       description: described("goal"),
       category: field("A category of the project, at most 3 words. Needed."),
+      left,
       ...from,
     }),
     success: InspectAnswer,
   }).annotateMerge(
-    posts("goalAdd", "Make a goal in another project", "A goal, as a lead makes one. Needs `title` and `category`."),
+    posts(
+      "goalAdd",
+      "Make a goal in another project",
+      "A goal, as a lead makes one. Needs `title`, `category`, `left`, and the owner's words in `description`.",
+    ),
   ),
   HttpApiEndpoint.patch("pacer.inspect.goalEdit", "/api/experimental/pacer/inspect/goals/:id", {
     params: ItemParams("goal"),
@@ -508,6 +514,7 @@ const InspectEndpoints = [
       title: titled("goal"),
       description: described("goal"),
       category: categorized,
+      left,
       note: field("Why it changes, said with the change."),
       ...from,
     }),

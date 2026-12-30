@@ -25,6 +25,7 @@ const FORBIDDEN =
   "This client key may not use the memory of project closed: the owner allows it on CLIProxyPacer's Projects page."
 const NO_CPP = "openforge has no CLIProxyPacer set up: openforge auth login cliproxypacer."
 const STATES = "state: passed, denied, dismissed, review or open"
+const NO_COUNT = "Not made: a goal says how far it is. Missing: a number, in left."
 const POST_OFF =
   "QuettaForge may not post into other projects: the owner turns on Posts into other projects in QuettaForge's settings on the Projects page."
 
@@ -68,6 +69,8 @@ async function answer(request: Request) {
     return Response.json({ error: { type: "project_forbidden", message: FORBIDDEN } }, { status: 403 })
   if (route === "projects/closed/rules" || route === "projects/closed/tasks")
     return Response.json({ error: { type: "not_allowed", message: POST_OFF } }, { status: 403 })
+  if (route === "projects/uncounted/goals")
+    return Response.json({ error: { type: "invalid_request", message: NO_COUNT } }, { status: 400 })
   if (route === "projects/unset/goals")
     return Response.json({ error: { type: "not_set_up", message: NO_CPP } }, { status: 503 })
   if (at.searchParams.get("state") === "bogus")
@@ -556,6 +559,8 @@ describe("openforge cpp", () => {
         dropped,
         made,
         renamed,
+        counted,
+        uncounted,
         terminal,
         refused,
         both,
@@ -572,8 +577,13 @@ describe("openforge cpp", () => {
         cpp(["task", "edit", "t4", "--goal", "none", "--category", "none", "--after", "none", "--json"]),
         cpp(["task", "note", "t3", "The mesh is in r2."]),
         cpp(["task", "drop", "t5", "Filed twice."]),
-        cpp(["goal", "add", "theorysnap", "--title", "Arms ship", "--category", "Release", "--description", "Both."]),
+        cpp([
+          ...["goal", "add", "theorysnap", "--title", "Arms ship", "--category", "Release", "--description", "Both."],
+          ...["--left", "117 of 3985"],
+        ]),
         cpp(["goal", "edit", "g2", "--title", "Arms and legs", "--json"]),
+        cpp(["goal", "edit", "g3", "--left", "116"]),
+        cpp(["goal", "add", "uncounted", "--title", "Arms", "--category", "Release"]),
         cpp(["task", "add", "dictu-evals", "--title", "Ask first", "--server", url()], {
           OPENCODE_PASSWORD: PASSWORD,
           OPENFORGE_CPP_TOKEN: undefined,
@@ -592,6 +602,9 @@ describe("openforge cpp", () => {
       expect(dropped).toEqual({ stdout: "answer of tasks/t5/drop\n", stderr: "", exitCode: 0 })
       expect(made).toEqual({ stdout: "answer of projects/theorysnap/goals\n", stderr: "", exitCode: 0 })
       expect(JSON.parse(renamed.stdout)).toEqual({ route: "goals/g2", next: "c1.50" })
+      expect(counted).toEqual({ stdout: "answer of goals/g3\n", stderr: "", exitCode: 0 })
+      // Without --left the server's own reason shows.
+      expect(uncounted).toEqual({ stdout: "", stderr: `${NO_COUNT}\n`, exitCode: 1 })
       expect(terminal).toEqual({ stdout: "answer of projects/dictu-evals/tasks\n", stderr: "", exitCode: 0 })
       expect(refused).toEqual({ stdout: "", stderr: `${POST_OFF}\n`, exitCode: 1 })
       // Wrong arguments exit 2 with the command's help, and send nothing.
@@ -634,9 +647,15 @@ describe("openforge cpp", () => {
           {
             method: "POST",
             path: `${PREFIX}projects/theorysnap/goals?format=text`,
-            body: { title: "Arms ship", category: "Release", description: "Both.", session },
+            body: { title: "Arms ship", category: "Release", left: "117 of 3985", description: "Both.", session },
           },
           { method: "PATCH", path: `${PREFIX}goals/g2`, body: { title: "Arms and legs", session } },
+          { method: "PATCH", path: `${PREFIX}goals/g3?format=text`, body: { left: "116", session } },
+          {
+            method: "POST",
+            path: `${PREFIX}projects/uncounted/goals?format=text`,
+            body: { title: "Arms", category: "Release", session },
+          },
           // From the person's own terminal: no chat to name, its folder instead.
           {
             method: "POST",

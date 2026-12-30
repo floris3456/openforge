@@ -130,9 +130,10 @@ const WRITES: ReadonlyArray<{ readonly method: string; readonly path: string; re
   {
     method: "POST",
     path: "projects/theorysnap/goals?format=text",
-    body: { title: "Arms ship", category: "Release", description: "Both." },
+    body: { title: "Arms ship", category: "Release", description: "Both.", left: "117 of 3985" },
   },
   { method: "PATCH", path: "goals/g2?format=text", body: { title: "Arms and legs" } },
+  { method: "PATCH", path: "goals/g3?format=text", body: { left: "116" } },
 ]
 
 it.live("sends each write once with its body and the asking chat's headers, the chat's id no further", () =>

@@ -103,6 +103,7 @@ const CppDescribed = {
     Flag.optional,
   ),
 }
+const CppLeft = (description: string) => Flag.String("left").pipe(Flag.withDescription(description), Flag.optional)
 const CppCategory = (description: string) => Flag.String("category").pipe(Flag.withDescription(description))
 // openforge: `openforge cpp dataset` (workspace spec cpp-cli.md, the Jobs family).
 const CppDataset = Argument.String("name").pipe(Argument.withDescription("The dataset's name, its id"))
@@ -1023,12 +1024,14 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             "Make a goal in a project, or edit one this project made, from a project, or outside any project a key, the owner lets post into other projects",
           commands: [
             Spec.make("add", {
-              description: "Make a goal, as a lead makes one",
+              description:
+                "Make a goal, as a lead makes one: its description quotes what the owner asked for, and --left says how far it is",
               globalFlags: ServerFlags,
               params: {
                 project: CppProject,
                 title: CppTitle("goal"),
                 category: CppCategory("A category of the project, at most 3 words"),
+                left: CppLeft('What is left of it, as "117" or "117 of 3985"; a new goal needs it'),
                 ...CppDescribed,
                 json: CppJson,
               },
@@ -1039,6 +1042,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
               params: {
                 id: CppItem("goal"),
                 title: CppTitle("goal").pipe(Flag.optional),
+                left: CppLeft('What is left of it now, as "117" or "117 of 3985"'),
                 ...CppDescribed,
                 category: CppCategory("A category of the project, at most 3 words").pipe(Flag.optional),
                 note: CppEditNote,

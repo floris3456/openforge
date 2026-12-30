@@ -2,7 +2,7 @@ import { writeFileSync } from "fs"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
-import { describe, expect } from "bun:test"
+import { beforeAll, describe, expect } from "bun:test"
 import { Context, Effect, Fiber, Layer, SubscriptionRef } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
@@ -12,6 +12,7 @@ import { EnvKnown } from "@opencode/core/pacer/env-known"
 import { EnvThread } from "@opencode/core/pacer/env-thread"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerModels } from "@opencode/core/pacer/models"
+import { Global } from "@opencode/util/global"
 import { withEnv } from "../fixture/env"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
@@ -20,6 +21,9 @@ import { testEffect } from "../lib/effect"
 // and 3): which files, which values, the set and its digest, and the set kept current.
 
 const it = testEffect(Layer.empty)
+
+// As a service makes it, before it has a repository to keep a list of.
+beforeAll(() => fs.mkdir(Global.Path.state, { recursive: true }))
 
 /** PacerEnv with no CPP set up: its sets need none. */
 const start = Effect.gen(function* () {
@@ -573,43 +577,109 @@ describe("the first request after a start", () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live("keeps the list for the repositories used last, however many there were", () =>
+    Effect.gen(function* () {
+      const base = (yield* tmpdirScoped()).path
+      const root = (index: number) => path.join(base, String(index))
+      const known = { folders: [base], holding: [] }
+      yield* Effect.promise(async () => {
+        for (let index = 0; index < EnvKnown.MOST; index++) await EnvKnown.keep(root(index), known)
+        // The first is in use all the time.
+        await EnvKnown.keep(root(EnvKnown.MOST), known, [root(0)])
+        expect(await EnvKnown.of(root(0))).toEqual(known)
+        expect(await EnvKnown.of(root(1))).toBeUndefined()
+        expect(await EnvKnown.of(root(2))).toEqual(known)
+        expect(await EnvKnown.of(root(EnvKnown.MOST))).toEqual(known)
+      })
+    }),
+  )
+
+  /** Has the kernel's list of mounts name each folder as one of `sshfs`. */
+  const mounted = (...folders: string[]) =>
+    Effect.acquireRelease(
+      Effect.promise(async () => {
+        const { file } = EnvFolders.mounts
+        const list = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "mounts-")), "mountinfo")
+        await fs.writeFile(
+          list,
+          folders.map((folder) => `41 1 0:141 / ${folder} rw - fuse.sshfs me@host:/srv rw\n`).join(""),
+        )
+        EnvFolders.mounts.file = list
+        return file
+      }),
+      (file) => Effect.sync(() => void (EnvFolders.mounts.file = file)),
+    )
+
   // Such a mount may never answer again: whoever waits for it then waits for good.
   onLinux(
-    "waits for nothing behind a network mount that never answers, nor does the next request, another repository or the end",
+    "waits for nothing behind a network mount that never answers, but for the chat whose tool call named a file there",
     () =>
       Effect.gen(function* () {
         const gate = yield* gated
         const [root, other] = [(yield* tmpdirScoped()).path, (yield* tmpdirScoped()).path]
         yield* write(root, { ".env": "ROOT=root-value-0123456\n", "run/held/deep/.env": "FAR=far-value-01234567\n" })
         yield* write(other, { ".env": "OTHER=other-value-012345\n" })
-        yield* Effect.acquireRelease(
-          Effect.promise(async () => {
-            const { file } = EnvFolders.mounts
-            const list = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "mounts-")), "mountinfo")
-            await fs.writeFile(list, `41 1 0:141 / ${path.join(root, "run/held")} rw - fuse.sshfs me@host:/srv rw\n`)
-            EnvFolders.mounts.file = list
-            return file
-          }),
-          (file) => Effect.sync(() => void (EnvFolders.mounts.file = file)),
-        )
-        yield* Effect.gen(function* () {
-          const env = yield* start
-          expect(yield* env.current(place(root))).toEqual(["root-value-0123456"])
-          yield* gate.reached
-          // A folder there is known by name now, and looking at it stands still too.
-          yield* env.named(place(root), { filePath: path.join(root, "run/held/deep/.env") }, root)
-          expect(yield* env.current(place(root))).toEqual(["root-value-0123456"])
-          expect(yield* env.current(place(root))).toEqual(["root-value-0123456"])
-          expect(yield* env.current(place(other))).toEqual(["other-value-012345"])
-        }).pipe(Effect.scoped)
-
-        // The next start knows the folder from before, and doesn't wait for it either.
+        yield* mounted(path.join(root, "run/held"))
         const env = yield* start
-        expect(yield* env.current(place(root))).toEqual(["root-value-0123456"])
+        expect(yield* env.current(place(root), "ses_reads")).toEqual(["root-value-0123456"])
+        yield* gate.reached
+
+        yield* env.named(place(root), { command: "cat run/held/deep/.env" }, root, "ses_reads")
+        expect(yield* env.current(place(root), "ses_other")).toEqual(["root-value-0123456"])
+        const waits = yield* env.current(place(root), "ses_reads").pipe(Effect.forkChild({ startImmediately: true }))
+        expect(yield* env.current(place(root), "ses_other")).toEqual(["root-value-0123456"])
+        expect(yield* env.current(place(other), "ses_elsewhere")).toEqual(["other-value-012345"])
+        expect(waits.pollUnsafe()).toBeUndefined()
+        // Its person stops it: that ends the wait, and the chat's next request waits again.
+        yield* Fiber.interrupt(waits)
+        const again = yield* env.current(place(root), "ses_reads").pipe(Effect.forkChild({ startImmediately: true }))
+        yield* env.current(place(root), "ses_other")
+        expect(again.pollUnsafe()).toBeUndefined()
+
         yield* gate.open
-        yield* until(
-          env.current(place(root)).pipe(Effect.map((set) => set.join() === "far-value-01234567,root-value-0123456")),
-        )
+        expect(yield* Fiber.join(again)).toEqual(["far-value-01234567", "root-value-0123456"])
+        expect(yield* env.current(place(root), "ses_other")).toEqual(["far-value-01234567", "root-value-0123456"])
       }).pipe(Effect.scoped),
+  )
+
+  onLinux("waits for the folder behind a network mount that held values before the start, and for no other there", () =>
+    Effect.gen(function* () {
+      const [root, plain] = [(yield* tmpdirScoped()).path, (yield* tmpdirScoped()).path]
+      yield* write(root, { ".env": "ROOT=root-value-0123456\n", "run/held/deep/.env": "FAR=far-value-01234567\n" })
+      yield* write(plain, {
+        ".env": "PLAIN=plain-value-012345\n",
+        "run/held/app/.env.example": "FAR=\n",
+        "run/held/nested/.git/HEAD": "ref: refs/heads/main\n",
+      })
+      yield* mounted(path.join(root, "run/held"), path.join(plain, "run/held"))
+      const both = ["far-value-01234567", "root-value-0123456"]
+      yield* Effect.gen(function* () {
+        const env = yield* start
+        for (const [folder, behind] of [
+          [root, "deep"],
+          [plain, "nested"],
+        ] as const) {
+          yield* env.current(place(folder))
+          // What the walk behind it finds is kept for the next start.
+          const found = path.join(folder, "run/held", behind)
+          yield* until(Effect.promise(async () => (await EnvKnown.of(folder))?.folders.includes(found) === true))
+        }
+      }).pipe(Effect.scoped)
+      expect((yield* Effect.promise(() => EnvKnown.of(root)))!.holding.toSorted()).toEqual([
+        root,
+        path.join(root, "run/held/deep"),
+      ])
+
+      const gate = yield* gated
+      const env = yield* start
+      const first = yield* env.current(place(root), "ses_first").pipe(Effect.forkChild({ startImmediately: true }))
+      yield* gate.reached
+      expect(yield* env.current(place(plain), "ses_plain")).toEqual(["plain-value-012345"])
+      const second = yield* env.current(place(root), "ses_second").pipe(Effect.forkChild({ startImmediately: true }))
+      yield* env.current(place(plain), "ses_plain")
+      expect([first.pollUnsafe(), second.pollUnsafe()]).toEqual([undefined, undefined])
+      yield* gate.open
+      expect([yield* Fiber.join(first), yield* Fiber.join(second)]).toEqual([both, both])
+    }).pipe(Effect.scoped),
   )
 })

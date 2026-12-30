@@ -966,7 +966,10 @@ export const layer = Layer.effect(
             (execution) => (input.images ? bankImages(execution, session.id, input.images, call.call.name) : execution),
             (execution) =>
               envHttp && Option.isSome(env)
-                ? Effect.ensuring(execution, env.value.named(envPlace, call.call.input, session.location.directory))
+                ? Effect.ensuring(
+                    execution,
+                    env.value.named(envPlace, call.call.input, session.location.directory, session.id),
+                  )
                 : execution,
             Effect.catchCauseFilter(
               (cause) => {

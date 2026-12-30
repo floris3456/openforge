@@ -1,4 +1,5 @@
 import { QuestionAnswer } from "@opencode/util/question-answer"
+import type { PacerReply } from "@opencode/client"
 import type { PersonReply } from "@opencode/schema/person-reply"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { TextAttributes, type InputRenderable, type ScrollBoxRenderable, type TextareaRenderable } from "@opentui/core"
@@ -99,11 +100,14 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     decisions: entries("decisions"),
     memories: entries("memories"),
   }
+  const nameOf = (sessionID: string | undefined) => (sessionID ? data.session.get(sessionID)?.title : undefined)
+  const replyRow = (reply: PacerReply) =>
+    projectReplyOf(reply, reply.sessionID === props.sessionID ? undefined : (reply.title ?? nameOf(reply.sessionID)))
   const projectReplies = () => pacer?.replies() === true
   const labelled = (label: PersonReply.Kind) =>
     createPages(async (cursor) => {
       const page = await api().experimental.pacer.replies({ sessionID: props.sessionID, label, cursor })
-      return { items: page.items.map((one) => projectReplyOf(one, props.sessionID)), next: page.next }
+      return { items: page.items.map((one) => replyRow(one)), next: page.next }
     })
   const byLabel = {
     blocked: labelled("blocked"),
@@ -124,7 +128,6 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   )
   onCleanup(event.on("pacer.questions.updated", () => label() && void list().refresh()))
 
-  const nameOf = (sessionID: string | undefined) => (sessionID ? data.session.get(sessionID)?.title : undefined)
   const asked = createMemo(() =>
     questions.items().map((question) => questionOf(question, question.title ?? nameOf(question.sessionID))),
   )
@@ -150,7 +153,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
         if (projectReplies())
           put(
             "replies",
-            pacer.replies(input).then((page) => page.items.map((one) => projectReplyOf(one, props.sessionID))),
+            pacer.replies(input).then((page) => page.items.map((one) => replyRow(one))),
           )
       }, SEARCH_MS)
       onCleanup(() => clearTimeout(timer))
@@ -484,6 +487,8 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     const shown = list()
     if (shown.failed()) return "Couldn't be read"
     if (!shown.items()) return "Reading…"
+    // The open ones stand on top.
+    if (label() === "question" && projectReplies() && top().length > 0) return "None answered or dismissed yet"
     return label() ? `No replies with ${ReplyHeader.LABELS[label()!]}` : PARTS.find((one) => one.id === part())!.empty
   }
 

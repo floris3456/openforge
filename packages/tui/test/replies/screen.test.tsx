@@ -58,7 +58,10 @@ const project = [
     ...{ at: wood.at, messageID: "msg_wood", question: { id: "q.wood", state: "open" } },
   }),
   said("2", "question", "Which nails?", { messageID: "msg_nails", question: { id: "q.nails", state: "dismissed" } }),
-  said("3", "question", "Which roof?", { question: { id: "q.roof", state: "answered" } }),
+  said("3", "question", "Which roof?\n\nSlate or tiles.", {
+    title: undefined,
+    question: { id: "q.roof", state: "answered" },
+  }),
   said("4", "done", "The cellar is dry"),
 ]
 
@@ -328,7 +331,8 @@ test("under Question stand the project's, each with what became of it, and Ctrl+
   for (let label = 0; label < 2; label++) s.keys.pressTab()
   await s.shows(/Question +Which nails\?/)
   expect(s.frame()).toMatch(/Dismissed +Floors/)
-  expect(s.frame()).toMatch(/Answered +Floors/)
+  // One whose title CLIProxyPacer doesn't know has the one openforge knows.
+  expect(s.frame()).toMatch(new RegExp(`Answered +${OTHER}`))
   // The open one stands on top alone.
   expect(s.frame()).not.toMatch(/Question +Which wood/)
   expect(s.frame()).toContain("3 questions wait for you")
@@ -341,6 +345,14 @@ test("under Question stand the project's, each with what became of it, and Ctrl+
   await s.shows("Back among the open questions.")
   expect(s.marks()).toContainEqual({ ids: ["q.nails"], what: "open" })
   expect(s.frame()).not.toMatch(/Dismissed +Floors/)
+}, 20_000)
+
+test("under Question, while every one of them waits, it says that none is answered or dismissed", async () => {
+  const s = await screen({ replies: [project[0]!] })
+  for (let label = 0; label < 2; label++) s.keys.pressTab()
+  await s.shows("None answered or dismissed yet")
+  s.keys.pressTab()
+  await s.shows("No replies with Look")
 }, 20_000)
 
 test("a label shows the replies of all the project's main chats, a page at a time", async () => {

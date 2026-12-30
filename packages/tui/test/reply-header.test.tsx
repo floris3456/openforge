@@ -6,6 +6,7 @@ import { createAppFixture } from "./fixture/app"
 import { tmpdir } from "./fixture/fixture"
 import { waitForHighlightedFrame } from "./fixture/frame"
 import { directory, json, worktree } from "./fixture/tui-client"
+import { pacerFake, status } from "./pacer/fixture"
 
 // The workspace's spec `docs/specs/replies-to-person.md`: a reply shows without the marker its first line opens with; a
 // top-level chat's for the person has a header there, in its kind's colour, also while it is written.
@@ -30,6 +31,8 @@ async function open(options: {
   theme?: string
   parentID?: string
   messages: ReturnType<typeof reply>[]
+  /** Answers CLIProxyPacer's routes. */
+  pacer?: ReturnType<typeof pacerFake>
 }) {
   const state = await tmpdir()
   const session = {
@@ -50,7 +53,9 @@ async function open(options: {
     state: state.path,
     config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide" }, theme: { name: options.theme } },
     args: { sessionID: session.id },
-    fetch: (url) => {
+    fetch: async (url, request) => {
+      const pacer = await options.pacer?.handle(url, request)
+      if (pacer) return pacer
       if (url.pathname === "/api/experimental/flag")
         return json({
           location: { directory, project: { id: "proj_test", directory: worktree, canonical: worktree } },
@@ -142,6 +147,35 @@ describe("a reply for the person", () => {
     const list = shown.indexOf("✓  DONE")
     expect(shown.slice(list, list + 3)).toEqual(["✓  DONE", "- first", "- second"])
     expect(shown).toContain("!  BLOCKED")
+  })
+
+  test("names a task as the text under it does, once the reply is written", async () => {
+    const pacer = pacerFake()
+    pacer.status = status("on")
+    pacer.features = { ...pacer.features, names: true }
+    pacer.names = (text) => {
+      const start = text.indexOf("7rm9fa7ctm35")
+      return start < 0 ? [] : [{ start, end: start + 12, kind: "task", word: "Task", name: "Kitchen window" }]
+    }
+    await using view = await open({
+      flag: true,
+      pacer,
+      messages: [reply("msg_look", "[person: look] The drawings for 7rm9fa7ctm35 are in", false)],
+    })
+    await waitForHighlightedFrame(view.setup, (frame) => frame.includes("The drawings for 7rm9fa7ctm35 are in"))
+    view.setup.events.emit({
+      id: "evt_ended",
+      created: 3,
+      type: "session.step.ended",
+      durable: { aggregateID: "ses_label", seq: 3, version: 1 },
+      data: {
+        ...{ sessionID: "ses_label", assistantMessageID: "msg_look", finish: "stop", cost: 0 },
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+    } as never)
+    await waitForHighlightedFrame(view.setup, (frame) =>
+      frame.replaceAll("\u00a0", " ").includes("The drawings for Task: Kitchen window are in"),
+    )
   })
 
   test("a subagent's chat shows its report's label, and drops a header for the person", async () => {

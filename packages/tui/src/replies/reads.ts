@@ -133,18 +133,17 @@ export function questionOf(question: PacerQuestion, chat: string | undefined): W
   }
 }
 
-/** A reply of the project's; one of another chat than `sessionID` says which. */
-export function projectReplyOf(reply: PacerReply, sessionID: string): Written {
+/** A reply of the project's; `chat` is its chat's title, where that is another than the shown one. */
+export function projectReplyOf(reply: PacerReply, chat: string | undefined): Written {
   const line = parted(reply.text)
-  const other = reply.sessionID === sessionID ? undefined : reply.title
   return {
     key: reply.messageID ?? `reply.${reply.id}`,
     part: "reply",
     ...(reply.label ? { label: reply.label } : {}),
     name: line.name,
-    more: other ?? line.more,
+    more: chat ?? line.more,
     text: reply.text,
-    ...(other ? { by: other } : {}),
+    ...(chat ? { by: chat } : {}),
     at: reply.at,
     ...(reply.sessionID ? { sessionID: reply.sessionID } : {}),
     ...(reply.messageID ? { messageID: reply.messageID } : {}),

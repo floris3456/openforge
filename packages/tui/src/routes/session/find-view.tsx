@@ -154,8 +154,7 @@ export function useFindHighlight(part: () => FindPart) {
   const theme = useTheme()
   let markdown: MarkdownRenderable | undefined
   let links: MarkdownInlineHook | undefined
-  let filter: readonly string[] | undefined
-  // Whether every block goes through the hook, which the part needs while it shows a match.
+  // Whether the part shows a match.
   let painting = false
   let settling = false
   // What the part shows for the pattern, until a block is written again.
@@ -288,8 +287,9 @@ export function useFindHighlight(part: () => FindPart) {
       }
       if (!painting && matches === 0) return
       painting = matches > 0
-      // The hook filter matches exact text, so every block reaches the hook while the part shows a match.
-      markdown.inlineHookFilter = painting ? undefined : filter
+      // The hook filter matches exact text, so every block reaches the hook once the part shows a match. It isn't put
+      // back after: the links may need every block by then too.
+      if (painting) markdown.inlineHookFilter = undefined
       markdown.rerunInlineHook(() => true)
       attach(markdown, true)
     }),
@@ -298,7 +298,6 @@ export function useFindHighlight(part: () => FindPart) {
   return (renderable: MarkdownRenderable) => {
     markdown = renderable
     links = renderable.inlineHook
-    filter = renderable.inlineHookFilter
     renderable.inlineHook = prose
   }
 }

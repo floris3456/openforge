@@ -29,6 +29,7 @@ import { SessionModelTransport } from "../model-transport.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
 import { SessionSender } from "../sender.js"
+import { PromptTimes } from "../prompt-times.js"
 import { SessionQuestions } from "../questions.js"
 import { SessionStore } from "../store.js"
 import { SessionMessageTable } from "../sql.js"
@@ -194,6 +195,7 @@ const layer = Layer.effect(
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             while (true) {
+              PromptTimes.boundary(sessionID)
               if (lifecycle.isClosed()) {
                 yield* restore(modelTransport.close(sessionID))
                 return DrainResult.Reloaded({ at })
@@ -291,6 +293,7 @@ const layer = Layer.effect(
                   })
                   return yield* Effect.failCause(compacted.cause)
                 }
+                PromptTimes.step(sessionID, "compacting")
                 if (at._tag === "Fresh") at = { _tag: "Fresh", forced: false }
                 free = yield* Clock.currentTimeMillis
                 continue
@@ -314,17 +317,20 @@ const layer = Layer.effect(
               const ready = yield* restore(
                 Effect.gen(function* () {
                   const prepared = yield* prepareContext(sessionID)
+                  PromptTimes.step(sessionID, "the chat's context")
                   // Before the prompt this step delivers, so taking back an interrupted prompt still finds it unanswered.
                   yield* recordStep(
                     sessionID,
                     !hooked && (at._tag === "Fresh" || (at._tag === "BetweenTurns" && !steered)),
                   )
                   hooked = true
+                  PromptTimes.step(sessionID, "plugins")
                   // Delivery re-plans after preparation; only a fresh turn's entry may take a queued prompt.
                   const delivered = yield* inbox.deliver(
                     sessionID,
                     entering && at._tag !== "Continue" ? promotable : "steer",
                   )
+                  PromptTimes.delivered(sessionID)
                   // A control admitted during context preparation owns this boundary.
                   if (delivered === undefined) return undefined
                   const promoted = delivered.promoted
@@ -336,6 +342,7 @@ const layer = Layer.effect(
                     now?.machine !== before?.machine || now?.folder !== before?.folder
                       ? yield* prepareContext(sessionID)
                       : prepared
+                  PromptTimes.step(sessionID, "the chat's context")
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
                     yield* FiberMap.run(titles, sessionID, title.generate(sessionID), {
                       onlyIfMissing: true,
@@ -478,6 +485,7 @@ const layer = Layer.effect(
       const holds = (name: string) =>
         selected.tools.definitions.some((tool) => tool.name === name) ||
         (selected.tools.codeModeCatalog?.tools ?? []).some((entry) => entry.type === "tool" && entry.name === name)
+      const spent = (what: string) => Effect.sync(() => PromptTimes.step(selected.session.id, what))
       const remembered = memory
         .ensure({
           session: selected.session,
@@ -488,12 +496,16 @@ const layer = Layer.effect(
           since,
         })
         .pipe(
+          Effect.andThen(spent("memory")),
           Effect.andThen(news.between(selected.session.id, since)),
+          Effect.andThen(spent("news")),
           Effect.andThen(questions.start(selected.session, since)),
+          Effect.andThen(spent("open questions")),
         )
       return MemoryWait.said(selected.session.id, since, remembered).pipe(
         Effect.andThen(homes.tell(selected.session.id)),
         Effect.andThen(context.load(selected)),
+        Effect.tap(spent("reading the chat")),
       )
     }
 
@@ -567,7 +579,10 @@ const layer = Layer.effect(
         initial = undefined
         const reached = yield* Clock.currentTimeMillis
         const afterCompaction = Clock.currentTimeMillis.pipe(
-          Effect.map((now) => void (since = since === undefined ? undefined : since + now - reached)),
+          Effect.map((now) => {
+            since = since === undefined ? undefined : since + now - reached
+            PromptTimes.step(sessionID, "compacting")
+          }),
         )
         const checkedEstimate = SessionCompaction.estimatePrompt(checked)
         const finish = finishing && (yield* unsettled(finishing, resume?.tools))
@@ -679,6 +694,7 @@ const layer = Layer.effect(
               executeTool: prepared.executeTool,
             })),
           )
+        PromptTimes.step(sessionID, "building the request")
         // openforge: a chat that keeps its start compacts where its pictures would have to be cut (`ImageCut`), as one
         // with optimized images does; without a summary the step goes out with the cut, as any other chat's does.
         if (prepared.crowded && !finish) {
@@ -955,6 +971,7 @@ const layer = Layer.effect(
           Effect.annotateSpans("session.id", input.sessionID),
           // openforge (task 22prhtnc2hy0): the turn's steps read again only what changed since the one before.
           (turn) => SessionKept.during(db, input.sessionID, turn),
+          Effect.ensuring(Effect.sync(() => PromptTimes.ended(input.sessionID))),
         ),
     })
   }),

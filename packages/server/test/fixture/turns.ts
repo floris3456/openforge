@@ -7,8 +7,8 @@ import { Effect } from "effect"
 import { tmpdir } from "../../../core/test/fixture/tmpdir"
 import { serveRoutes } from "./routes"
 
-/** A model that streams a few words and stops, as an OpenAI-compatible server does. */
-export const fakeModel = (asked: (text: string) => void = () => {}) =>
+/** A model that streams a few words and stops, as an OpenAI-compatible server does; it waits for what `asked` gives. */
+export const fakeModel = (asked: (text: string) => void | Promise<void> = () => {}) =>
   Effect.acquireRelease(
     Effect.sync(() =>
       Bun.serve({
@@ -19,7 +19,7 @@ export const fakeModel = (asked: (text: string) => void = () => {}) =>
           if (!new URL(request.url).pathname.endsWith("/chat/completions")) return new Response(null, { status: 404 })
           const sent = (await request.json()) as { messages: Array<{ role: string; content?: unknown }> }
           const last = sent.messages.at(-1)
-          asked(JSON.stringify(sent.messages))
+          await asked(JSON.stringify(sent.messages))
           const chunk = (delta: object, finish: string | null = null) =>
             `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "chat", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
           const usage = `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "chat", choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 } })}\n\n`
@@ -74,7 +74,7 @@ export const chat = (
   store: (tmp: string) => string,
   provider = "fake",
   /** Told what the model is sent, as it comes. */
-  asked?: (text: string) => void,
+  asked?: (text: string) => void | Promise<void>,
   options: {
     readonly overrides?: LayerNode.Replacements
     /** Told each of the chat's events, as a client hears it. */
@@ -146,7 +146,7 @@ export const chat = (
     const turn = (text: string) =>
       Effect.promise(async () => {
         const done = new Promise<void>((resolve) => ended.set(session.data.id, resolve))
-        await Effect.runPromise(post(`/api/session/${session.data.id}/prompt`, { text }))
+        await Effect.runPromise(post(`/api/session/${session.data.id}/prompt`, { text, sender: "person" }))
         const answered = performance.now()
         await done
         return { answered }

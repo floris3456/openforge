@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite"
 import { afterAll, beforeAll, expect } from "bun:test"
 import { Effect, type Scope } from "effect"
 import { it } from "../../core/test/lib/effect"
+import { PromptTimes } from "../src/prompt-times"
 import { useOwnThread } from "../../core/test/fixture/own-thread"
 import { chat } from "./fixture/turns"
 
@@ -12,16 +13,20 @@ import { chat } from "./fixture/turns"
 // tool turn against 88, 20 Dec 2026 on the 5090), so the count takes them as reusable for a minute.
 // The tests' comparison of a kept history with a full read (`core/test/isolation.ts`) is off: a service doesn't make it,
 // and its reads would count.
+// How long each message waits is measured, as a service does it: that asks the store for nothing.
 useOwnThread(true)
+const measured = { messages: 0, stop: () => {} }
 const switched = {
   age: process.env.OPENFORGE_STEP_READS_MAX_AGE_MS,
   check: process.env.OPENFORGE_KEPT_HISTORY_CHECK,
 }
 beforeAll(() => {
+  measured.stop = PromptTimes.listen(() => void measured.messages++)
   process.env.OPENFORGE_STEP_READS_MAX_AGE_MS = "60000"
   process.env.OPENFORGE_KEPT_HISTORY_CHECK = "0"
 })
 afterAll(() => {
+  measured.stop()
   if (switched.age === undefined) delete process.env.OPENFORGE_STEP_READS_MAX_AGE_MS
   else process.env.OPENFORGE_STEP_READS_MAX_AGE_MS = switched.age
   if (switched.check === undefined) delete process.env.OPENFORGE_KEPT_HISTORY_CHECK
@@ -117,6 +122,7 @@ const perTurn = (
     // What asking whether it has settled takes itself.
     yield* settled
     const each = (after - (count.statements - after) - before) / turns
+    expect(measured.messages).toBeGreaterThanOrEqual(turns)
     if (each > most) console.log(count.sent?.slice(after - Math.ceil(each) - 1, after).join("\n"))
     return each
   }).pipe(Effect.scoped)

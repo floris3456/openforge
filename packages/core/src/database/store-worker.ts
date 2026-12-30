@@ -4,11 +4,14 @@ import { constants, Database, SQLiteError } from "bun:sqlite"
 import "./sqlite.bun.js"
 import { type Written, writtenBy } from "./statement-tables.js"
 import type { ReadAhead } from "./read-ahead.js"
+import { takeSlowStatements } from "./statement-time.js"
+import { StatementWaits } from "./statement-waits.js"
 import { StoreUnit } from "./store-unit.js"
 import type { Events } from "./store-events.js"
 import {
   type Answer,
   type Failure,
+  type Ran,
   type Reply,
   type Request,
   SAFE_INTEGERS,
@@ -64,8 +67,11 @@ if (port) {
         return null
       }
     }
-    const reply = (answer: Answer) => {
-      start.answers.postMessage(answer)
+    const reply = (answer: Answer, began: number) => {
+      const took = performance.now() - began
+      const slow = takeSlowStatements()
+      const timed = took < StatementWaits.COUNTED_MS ? answer : withTime(answer, [took, slow?.longest.sql])
+      start.answers.postMessage(timed)
       Atomics.add(start.answered, 0, 1)
       Atomics.notify(start.answered, 0)
     }
@@ -76,17 +82,20 @@ if (port) {
         port.close()
         return
       }
+      const began = performance.now()
       const answer =
         "unit" in request
           ? events.loaded!.unit(request.unit)
           : "events" in request
             ? ranWhole(request)
             : ranWith(request)
-      reply(answer)
+      reply(answer, began)
       if (!("events" in request) || !request.apart) return
+      const after = performance.now()
       // Nothing is read after what wasn't stored: the service runs those events itself.
       const stored = answer[0] !== null && answer[0].length > 0
-      reply([[], db.inTransaction, undefined, undefined, stored ? request.ahead?.map(readAhead) : undefined])
+      const ahead = stored ? request.ahead?.map(readAhead) : undefined
+      reply([[], db.inTransaction, undefined, undefined, ahead], after)
     }
     port.on("message", (request: Request) => {
       if (events.loading) return void events.loading.push(request)
@@ -118,6 +127,11 @@ if (port) {
     start.answers.close()
     port.close()
   }
+}
+
+function withTime(answer: Answer, ran: Ran): Answer {
+  if (answer[0] === null) return [null, answer[1], answer[2], undefined, undefined, ran]
+  return [answer[0], answer[1], undefined, answer[3], answer[4], ran]
 }
 
 function execute(db: Database, sql: string, params: ReadonlyArray<unknown>, flags: number): Array<unknown> {

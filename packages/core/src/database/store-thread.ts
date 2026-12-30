@@ -10,6 +10,7 @@ import type { EventCall } from "../event/store-call.js"
 import { StoreUnit } from "./store-unit.js"
 import { ReadAhead } from "./read-ahead.js"
 import type { Written } from "./statement-tables.js"
+import { StatementWaits } from "./statement-waits.js"
 import { StepReads } from "./step-reads.js"
 import {
   type Answer,
@@ -135,6 +136,8 @@ export const open = (
       if (!slot) return
       state.inTransaction = reply[1] || state.begin !== undefined
       if (sent.length === 0) answers.unref()
+      // Before its fiber goes on, which waits no more then.
+      if (reply[5]) StatementWaits.ran(reply[5][1], reply[5][0], slot.asker, false)
       answer(slot, reply)
       if (sent.length === 0) state.drained?.()
     }
@@ -296,7 +299,11 @@ export const open = (
     // Each answer to come has a slot, in their order.
     const slotOf = (event?: number): Slot => {
       count.sent = (count.sent + 1) | 0
-      const slot: Slot = { number: count.sent, ...(event === undefined ? {} : { event }) }
+      const slot: Slot = {
+        number: count.sent,
+        asker: StatementWaits.asker(),
+        ...(event === undefined ? {} : { event }),
+      }
       if (sent.push(slot) === 1) answers.ref()
       return slot
     }
@@ -558,7 +565,10 @@ export const open = (
     }
     return {
       thread,
-      connection: Object.assign(connectionOf(held), { isTransaction: () => state.inTransaction }),
+      connection: Object.assign(
+        connectionOf((...statement) => StatementWaits.asking(held(...statement))),
+        { isTransaction: () => state.inTransaction },
+      ),
       pipelined: connectionOf(borrowed),
       events,
       units,
@@ -618,7 +628,13 @@ type StatementRequest = Extract<Request, ReadonlyArray<unknown>>
 
 const isStatement = (request: NonNullable<Request>): request is StatementRequest => Array.isArray(request)
 
-type Slot = { readonly number: number; readonly event?: number; reply?: Answer; resume?: (reply: Answer) => void }
+type Slot = {
+  readonly number: number
+  readonly asker: StatementWaits.Asker
+  readonly event?: number
+  reply?: Answer
+  resume?: (reply: Answer) => void
+}
 
 const stoppedFailure: Failure = { name: "Error", message: "The store thread stopped" }
 

@@ -9,6 +9,7 @@ import type { SqlConnection } from "effect/sql"
 import type { SqlError } from "effect/sql/SqlError"
 import { EventCall } from "../event/store-call.js"
 import { OwnThread } from "./own-thread.js"
+import { StatementWaits } from "./statement-waits.js"
 import { StepReads } from "./step-reads.js"
 import { StoreThread } from "./store-thread.js"
 import { StoreUnit } from "./store-unit.js"
@@ -88,11 +89,12 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     // A connection left in a transaction (a statement BEGIN of its own) keeps its statements one at a time.
     const borrower: SqlConnection.Borrower = (f) => {
       const { connection, link } = state.place
-      return link && !connection.isTransaction() ? f(link.pipelined) : acquirers.borrower(f)
+      return StatementWaits.asking(link && !connection.isTransaction() ? f(link.pipelined) : acquirers.borrower(f))
     }
     const client: SqlClient.SqlClient = yield* SqlClient.make({
       ...acquirers,
       borrower,
+      transactionAcquirer: Effect.suspend(() => StatementWaits.asking(acquirers.transactionAcquirer)),
       driver: "sqlite-bun",
       compiler: Statement.makeCompilerSqlite(config.transformQueryNames),
       releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
@@ -144,12 +146,14 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     )
     EventCall.offer(client, {
       available,
-      run: (...call) => Effect.suspend(() => state.place.link?.events.run(...call) ?? Effect.succeed(undefined)),
+      run: (...call) =>
+        Effect.suspend(() => StatementWaits.asking(state.place.link?.events.run(...call) ?? Effect.succeed(undefined))),
       opened: (...event) => Effect.suspend(() => state.place.link?.events.opened(...event) ?? Effect.void),
     })
     StoreUnit.offer(client, {
       available,
-      run: (call) => Effect.suspend(() => state.place.link?.units.run(call) ?? Effect.succeed(undefined)),
+      run: (call) =>
+        Effect.suspend(() => StatementWaits.asking(state.place.link?.units.run(call) ?? Effect.succeed(undefined))),
     })
     OwnThread.offer(client, { on, use })
     return Object.defineProperty(client, "thread", { get: () => state.place.link?.thread }) as Client

@@ -214,11 +214,12 @@ const setup = Effect.fnUntraced(function* (options: {
     location: { directory },
     model: { id: "chat", providerID: "cliproxypacer" },
   })).body.data.id
-  const say = Effect.fnUntraced(function* (text: string, answers?: object) {
+  const say = Effect.fnUntraced(function* (text: string, answers?: object, about?: object) {
     yield* send("POST", `/api/session/${session}/prompt`, {
       text,
       sender: "person",
       ...(answers && { metadata: { openforge_answers: answers } }),
+      ...(about && { metadata: { openforge_about: about } }),
     })
     yield* send("POST", `/api/experimental/session/${session}/wait`)
   })
@@ -278,6 +279,28 @@ it.live(
 
       yield* test.say("And the doors?")
       expect(test.steps()[1]!.headers.get("x-pacer-answers")).toBeNull()
+    }),
+  60_000,
+)
+
+it.live(
+  "a message about a reply reaches the model under that reply's line, and closes no question",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup({ offered: true })
+      const about = { message: "msg_floor", line: "The floor is laid in both woods" }
+      yield* test.say("Take the lighter one.", undefined, about)
+      const step = test.steps()[0]!
+      expect(test.texts(step).join("\n")).toContain(
+        'The person writes about your reply "The floor is laid in both woods":\nTake the lighter one.',
+      )
+      expect(step.headers.get("x-pacer-answers")).toBeNull()
+      const messages = (yield* test.send("GET", `/api/session/${test.session}/message?limit=20&order=asc`)).body.data
+      expect(messages.find((message: { type: string }) => message.type === "user")).toMatchObject({
+        text: "Take the lighter one.",
+        metadata: { openforge_about: about },
+      })
+      expect(test.seen.filter((one) => one.method === "POST" && one.path.endsWith("/questions"))).toEqual([])
     }),
   60_000,
 )

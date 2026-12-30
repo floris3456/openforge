@@ -11,6 +11,7 @@ import { AbsolutePath } from "@opencode/schema/schema"
 import { Shell } from "@opencode/schema/shell"
 import { Skill } from "@opencode/schema/skill"
 import { QuestionAnswer } from "@opencode/util/question-answer"
+import { messageToText } from "@opencode/core/session/recent-text"
 import { DateTime } from "effect"
 import { readdirSync, readFileSync } from "fs"
 import path from "path"
@@ -240,6 +241,28 @@ describe("openforge's injected texts are what CLIProxyPacer leaves out of the pe
     const texts = message!.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
     expect(texts).toEqual(['The person\'s answer to your question "Which wood?":\n', TYPED])
     expect(texts.filter(dropped)).toEqual([])
+  })
+
+  test("what a message is about stays with the person's words too, in the history and in a summary's recent part", () => {
+    const says = (metadata: Record<string, unknown>) => {
+      const message = SessionMessage.User.make({ id: id("about"), type: "user", text: TYPED, metadata, time: { created } })
+      const texts = toLLMMessages([message], model)[0]!.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+      expect(texts.filter(dropped)).toEqual([])
+      expect(messageToText(message, false)).toBe(`[User]: ${texts.join("")}`)
+      return texts
+    }
+    const about = { message: "msg_floor", line: "The floor is laid" }
+    expect(says({ [QuestionAnswer.ABOUT]: about })).toEqual(['The person writes about your reply "The floor is laid":\n', TYPED])
+    expect(says({ [QuestionAnswer.ABOUT]: { line: "Oak everywhere", what: "decision" } })).toEqual([
+      'The person writes about the decision "Oak everywhere":\n',
+      TYPED,
+    ])
+    // An answer to a question says so, whatever else stands on the message; one without a line names nothing.
+    expect(says({ [QuestionAnswer.KEY]: { question: "a.1", line: "Which wood?" }, [QuestionAnswer.ABOUT]: about })).toEqual([
+      'The person\'s answer to your question "Which wood?":\n',
+      TYPED,
+    ])
+    expect(says({ [QuestionAnswer.ABOUT]: { message: "msg_floor", line: " " } })).toEqual([TYPED])
   })
 
   test("every synthetic message admitted to an inbox is marked as a reminder", () => {

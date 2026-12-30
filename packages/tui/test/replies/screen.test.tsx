@@ -71,6 +71,8 @@ async function screen(
     height?: number
     questions?: PacerQuestion[]
     refuse?: string
+    /** How long a message is on its way, in ms. */
+    slow?: number
     replies?: PacerReply[]
     names?: boolean
   } = {},
@@ -99,6 +101,7 @@ async function screen(
         text: "Every floor is oak.",
         basis: "Said in chat.",
         by: "Main (planner)",
+        sessionID: OTHER as PacerReply["sessionID"],
         at: NOW - 60 * MINUTE,
       },
       { id: "r1", kind: "rule", headline: "No squeaks", text: "Screw every board.", at: NOW - 9_000 * MINUTE },
@@ -132,6 +135,7 @@ async function screen(
     fetch: async (url, request) => {
       if (!url.pathname.endsWith("/prompt") || request.method !== "POST") return undefined
       prompts.push({ to: url.pathname.split("/").at(-2), ...((await request.json()) as object) })
+      if (input.slow) await Bun.sleep(input.slow)
       return input.refuse
         ? json({ _tag: "InvalidRequestError", message: input.refuse }, { status: 400 })
         : json({ data: { id: "msg_new", type: "user" } })
@@ -237,6 +241,174 @@ test("what he types the moment a question comes up stays", async () => {
   // Not kept, it would come back in the next test.
   for (let letter = 0; letter < 3; letter++) s.keys.pressBackspace()
   await s.shows("Type your answer")
+}, 20_000)
+
+/** Presses the keys of `text` in one go, with nothing between two of them: as when he types faster than the screen draws. */
+const type = (s: Awaited<ReturnType<typeof screen>>, text: string) => {
+  for (const letter of text) s.keys.pressKey(letter)
+}
+/** Two questions of chats, whose drafts no other test sees. */
+const pair = (test: string) => [
+  { ...wood, id: `${test}.wood`, messageID: `msg_${test}.wood` },
+  { ...doors, id: `${test}.doors`, messageID: `msg_${test}.doors` },
+]
+const box = (text: string) => new RegExp(`│ │${text} *│`)
+const EMPTY = box("Type your answer, Enter sends it")
+/** What reaches the screen as the list of the questions changes. */
+const arrive = (s: Awaited<ReturnType<typeof screen>>, items: PacerQuestion[]) => {
+  s.fake.questions = { open: items.length, unread: 0, items }
+  s.events.emit({ id: `evt_${items.length}`, type: "pacer.questions.updated", data: {} } as never)
+}
+
+test("what he types right after an arrow is all there, each word with its own question", async () => {
+  const s = await screen({ questions: pair("arrow") })
+  type(s, "Oak")
+  s.keys.pressArrow("down")
+  type(s, "Two")
+  s.keys.pressArrow("up")
+  type(s, " please")
+  s.keys.pressArrow("down")
+  type(s, " doors")
+  await s.shows("Your answer to House")
+  await s.shows(box("Two doors"))
+  s.keys.pressArrow("up")
+  await s.shows("Your answer to Floors")
+  await s.shows(box("Oak please"))
+}, 20_000)
+
+test("what he types right before Enter is sent with the rest, and the next question's box is empty", async () => {
+  const s = await screen({ questions: pair("enter") })
+  type(s, "Oak")
+  s.keys.pressEnter()
+  type(s, "Two")
+  await s.shows("Your answer to House")
+  await s.shows(box("Two"))
+  s.keys.pressEnter()
+  await until(() => s.prompts.length === 2)
+  expect(s.prompts.map((prompt) => prompt.text)).toEqual(["Oak", "Two"])
+}, 20_000)
+
+test("a question that arrives while he types leaves him at his, on a screen just opened too", async () => {
+  const [mine, other] = pair("arrives")
+  const s = await screen({ questions: [mine!, other!] })
+  type(s, "Oak")
+  arrive(s, [
+    { ...wood, id: "arrives.lamp", line: "Which lamp?", messageID: "msg_arrives.lamp", at: NOW },
+    mine!,
+    other!,
+  ])
+  await s.shows("3 questions wait for you")
+  type(s, " please")
+  await s.shows(box("Oak please"))
+  s.keys.pressArrow("up")
+  await s.shows(EMPTY)
+}, 20_000)
+
+test("a question that stops waiting while he answers it stays until he leaves it", async () => {
+  const [mine, other] = pair("closed")
+  const s = await screen({ questions: [mine!, other!] })
+  type(s, "Oak")
+  await s.shows(box("Oak"))
+  arrive(s, [other!])
+  await until(() => s.fake.calls.filter((call) => call.method === "GET" && call.path.endsWith("/questions")).length > 1)
+  await Bun.sleep(100)
+  type(s, " please")
+  await s.shows(box("Oak please"))
+  s.keys.pressArrow("down")
+  await s.shows("1 question waits for you")
+  await s.shows(EMPTY)
+  // Waiting again it has them, and holds him also before he types on.
+  arrive(s, [mine!, other!])
+  await s.shows("2 questions wait for you")
+  s.keys.pressArrow("up")
+  await s.shows(box("Oak please"))
+  arrive(s, [other!])
+  await Bun.sleep(100)
+  type(s, ", now")
+  await s.shows(box("Oak please, now"))
+}, 20_000)
+
+test("letters pressed in one go with Ctrl+D stay with the question he dismisses", async () => {
+  const s = await screen({ questions: pair("dismissed") })
+  type(s, "Oak")
+  s.keys.pressKey("d", { ctrl: true })
+  await s.shows("1 question waits for you")
+  await s.shows(EMPTY)
+  s.keys.pressKey("z", { ctrl: true })
+  await s.shows("2 questions wait for you")
+  await s.shows(box("Oak"))
+}, 20_000)
+
+test("an answer that is refused doesn't take him from the next one he already types", async () => {
+  const s = await screen({ questions: pair("refused"), refuse: "The chat is archived." })
+  type(s, "Ash")
+  s.keys.pressEnter()
+  type(s, "Two")
+  await s.shows("Not sent:")
+  type(s, " doors")
+  await s.shows(box("Two doors"))
+  s.keys.pressArrow("up")
+  await s.shows(box("Ash"))
+}, 20_000)
+
+test("what he types as the screen opens and right before it closes is kept", async () => {
+  const s = await screen({ questions: pair("opens") })
+  s.keys.pressEscape()
+  await until(() => s.dialog.stack.length === 0)
+  s.dispatch("replies.open")
+  type(s, "Oak")
+  // In one go, as the terminal would read Esc and the next key as one.
+  s.dialog.clear()
+  await until(() => s.dialog.stack.length === 0)
+  s.dispatch("replies.open")
+  await s.shows(box("Oak"))
+  type(s, " please")
+  await s.shows(box("Oak please"))
+}, 20_000)
+
+test("what he types right after Ctrl+F goes to the search, and what follows it to the question again", async () => {
+  const s = await screen({ questions: pair("search") })
+  type(s, "Oak")
+  s.keys.pressKey("f", { ctrl: true })
+  type(s, "doors")
+  await s.shows(/[1-9] found/)
+  s.keys.pressEnter()
+  type(s, "Two")
+  await s.shows("Your answer to House")
+  await s.shows(box("Two"))
+  s.keys.pressKey("f", { ctrl: true })
+  type(s, "x")
+  await s.shows(/Memories +doorsx/)
+  s.keys.pressEscape()
+  await s.shows(box("Oak"))
+  s.keys.pressArrow("down")
+  await s.shows(box("Two"))
+}, 20_000)
+
+test("a search he leaves in the same go takes nothing from his answer and stays gone", async () => {
+  const s = await screen({ questions: pair("left") })
+  type(s, "Oak")
+  s.keys.pressKey("f", { ctrl: true })
+  type(s, "doors")
+  s.keys.pressEscape()
+  // The terminal's Esc waits for what may belong to it.
+  await s.shows(/Memories +Search/)
+  type(s, " please")
+  await s.shows(box("Oak please"))
+  expect(s.frame()).toMatch(/Memories +Search/)
+}, 20_000)
+
+test("what he types while a new question comes into view goes to the one he sees", async () => {
+  const [mine, other] = pair("reads")
+  const s = await screen({ questions: [mine!, other!] })
+  await until(() => s.marks().length > 0)
+  await s.shows("Your answer to Floors")
+  arrive(s, [{ ...wood, id: "reads.lamp", line: "Which lamp?", messageID: "msg_reads.lamp", at: NOW }, mine!, other!])
+  await s.shows("3 questions wait for you")
+  type(s, "Oak")
+  await s.shows(box("Oak"))
+  s.keys.pressArrow("up")
+  await s.shows(EMPTY)
 }, 20_000)
 
 test("an answer that is refused comes back with his words", async () => {
@@ -429,4 +601,163 @@ test("in a narrow window the text stands under the list, and with many questions
   for (let row = 0; row < 10; row++) s.keys.pressArrow("down")
   await s.shows("Question number 10?")
   expect(s.frame()).toContain("Went on with the hall.")
+}, 20_000)
+
+/** To the chat's newest reply, under the three questions. */
+const toReplies = (s: Awaited<ReturnType<typeof screen>>, rows = 3) => {
+  for (let row = 0; row < rows; row++) s.keys.pressArrow("down")
+}
+
+test("under a plain reply he writes to its chat, about that reply, and is still on it afterwards", async () => {
+  const s = await screen()
+  toReplies(s, 4)
+  await s.shows("The rail as well.")
+  await s.shows(`Your message to ${CHAT}`)
+  await s.shows("Write about this reply, Enter sends it")
+  type(s, "Which rail?")
+  s.keys.pressEnter()
+  await s.shows("Sent to")
+  await until(() => s.prompts.length === 1)
+  expect(s.prompts).toEqual([
+    {
+      to: CHAT,
+      text: "Which rail?",
+      sender: "person",
+      metadata: { openforge_about: { message: "msg_done", line: "The stairs are finished" } },
+    },
+  ])
+  // No question is touched by it.
+  await s.shows("3 questions wait for you")
+  expect(s.marks().filter((mark) => (mark as { what: string }).what !== "read")).toEqual([])
+  await s.shows("Write about this reply")
+  expect(s.frame()).toContain("The rail as well.")
+  // Without words Enter goes to it, as before.
+  s.keys.pressEnter()
+  await until(() => s.route.data.type === "session" && s.route.data.messageID === "msg_done")
+}, 20_000)
+
+test("under another chat's reply, and a question that is closed, he writes to that chat", async () => {
+  const s = await screen({ replies: project })
+  for (let label = 0; label < 2; label++) s.keys.pressTab()
+  await s.shows(/Dismissed +Floors/)
+  await s.shows("Your message to Floors")
+  type(s, "Brass ones")
+  s.keys.pressEnter()
+  await until(() => s.prompts.length === 1)
+  s.keys.pressTab()
+  s.keys.pressTab()
+  await s.shows(/Done +The cellar is dry/)
+  // One whose message isn't known names its line alone.
+  type(s, "Paint it")
+  s.keys.pressEnter()
+  await until(() => s.prompts.length === 2)
+  expect(s.prompts.map(({ to, metadata }) => ({ to, metadata }))).toEqual([
+    { to: OTHER, metadata: { openforge_about: { message: "msg_nails", line: "Which nails?" } } },
+    { to: OTHER, metadata: { openforge_about: { line: "The cellar is dry" } } },
+  ])
+}, 20_000)
+
+test("under a decision he writes to the chat it was made in; a rule without a chat and a memory have no field", async () => {
+  const s = await screen()
+  s.keys.pressArrow("right")
+  await s.shows("Oak everywhere")
+  await s.shows("Write about this decision, Enter sends it")
+  type(s, "Not in the bath")
+  s.keys.pressEnter()
+  await until(() => s.prompts.length === 1)
+  expect(s.prompts[0]).toMatchObject({
+    to: OTHER,
+    metadata: { openforge_about: { line: "Oak everywhere", what: "decision" } },
+  })
+  s.keys.pressArrow("down")
+  await s.shows("Screw every board.")
+  expect(s.frame()).not.toContain("Write about")
+  s.keys.pressArrow("right")
+  await s.shows("The stairs have 14 steps.")
+  expect(s.frame()).not.toContain("Write about")
+}, 20_000)
+
+test("what he typed under a reply stays with it, and one refused comes back", async () => {
+  const s = await screen({ refuse: "The chat is archived." })
+  toReplies(s)
+  await s.shows("Your message to")
+  type(s, "Hall")
+  s.keys.pressArrow("down")
+  type(s, "Rail")
+  s.keys.pressArrow("up")
+  await s.shows(box("Hall"))
+  s.keys.pressEscape()
+  await until(() => s.dialog.stack.length === 0)
+  s.dispatch("replies.open")
+  await s.shows("3 questions wait for you")
+  // It stands among the replies still, not on top with the questions.
+  expect(above(s.frame(), "Which doors?", "Went on with the hall.")).toBe(true)
+  toReplies(s, 4)
+  await s.shows(box("Rail"))
+  s.keys.pressEnter()
+  await s.shows("Not sent:")
+  await s.shows(box("Rail"))
+  for (let letter = 0; letter < 4; letter++) s.keys.pressBackspace()
+  s.keys.pressArrow("up")
+  await s.shows(box("Hall"))
+  for (let letter = 0; letter < 4; letter++) s.keys.pressBackspace()
+  await s.shows("Write about this reply")
+}, 20_000)
+
+test("a refusal after he closed the screen is told, and his words wait under that reply", async () => {
+  const s = await screen({ refuse: "The chat is archived.", slow: 200 })
+  toReplies(s)
+  await s.shows("Your message to")
+  type(s, "Hall")
+  s.keys.pressEnter()
+  s.keys.pressEscape()
+  await until(() => s.dialog.stack.length === 0)
+  await s.shows("Not sent:")
+  s.dispatch("replies.open")
+  await s.shows("3 questions wait for you")
+  toReplies(s)
+  await s.shows(box("Hall"))
+  for (let letter = 0; letter < 4; letter++) s.keys.pressBackspace()
+  await s.shows("Write about this reply")
+}, 20_000)
+
+test("the line of a reply is its first with words, without Markdown's signs", async () => {
+  const s = await screen({
+    replies: [said("9", "done", "## **[The hall](https://a.b/c)** is *done*, `oak` and 2*3 all\n\nMore.")],
+  })
+  for (let label = 0; label < 4; label++) s.keys.pressTab()
+  await s.shows("Your message to Floors")
+  type(s, "Good")
+  s.keys.pressEnter()
+  await until(() => s.prompts.length === 1)
+  expect(s.prompts[0].metadata.openforge_about.line).toBe("The hall is done, oak and 2*3 all")
+}, 20_000)
+
+test("from the search Tab goes to the field under what it found", async () => {
+  const s = await screen()
+  s.keys.pressKey("f", { ctrl: true })
+  await s.shows("Search all three")
+  await s.keys.typeText("hall")
+  await s.shows("Your message to")
+  s.keys.pressTab()
+  await s.shows("Write about this reply")
+  type(s, "Wide?")
+  await s.shows(box("Wide\\?"))
+  s.keys.pressEnter()
+  await until(() => s.prompts.length === 1)
+  expect(s.prompts[0].metadata.openforge_about.message).toBe("msg_plain")
+}, 20_000)
+
+test("a question that arrives while he writes under a reply leaves him at it", async () => {
+  const s = await screen()
+  toReplies(s)
+  await s.shows("Your message to")
+  type(s, "Hall")
+  arrive(s, [{ ...wood, id: "at.lamp", line: "Which lamp?", messageID: "msg_at.lamp", at: NOW }, wood, clip, doors])
+  await s.shows("4 questions wait for you")
+  type(s, " too")
+  await s.shows(box("Hall too"))
+  s.keys.pressEnter()
+  await until(() => s.prompts.length === 1)
+  expect(s.prompts[0].metadata.openforge_about.message).toBe("msg_plain")
 }, 20_000)

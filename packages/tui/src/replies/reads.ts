@@ -170,21 +170,30 @@ export function entryOf(entry: PacerEntry): Written {
 }
 
 const LEAD = /^\s*(?:#{1,6}\s+|[-*+>]\s+|\d+\.\s+)/
-const MARKS = /\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\([^)]*\)/g
+const FENCE = /^\s*(?:```|~~~)/
+const MARKS =
+  /\*\*(.+?)\*\*|~~(.+?)~~|(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\p{L}\p{N}*])|`([^`]+)`|\[([^\]]+)\]\([^)]*\)/gu
+
+/** Whether a line says something: a code block's opening names only its language. */
+const worded = (line: string) => /[\p{L}\p{N}]/u.test(line.replace(LEAD, "")) && !FENCE.test(line)
+
+const unmarked = (text: string): string =>
+  text.replace(MARKS, (_, bold, struck, slanted, code, link) => code ?? unmarked(bold ?? struck ?? slanted ?? link))
 
 /** A text as one line of running words. */
 const plain = (text: string) =>
-  text
-    .split("\n")
-    .map((line) => line.replace(LEAD, "").trim())
-    .filter((line) => /[\p{L}\p{N}]/u.test(line))
-    .join(" ")
-    .replace(MARKS, (_, bold, code, link) => bold ?? code ?? link)
+  unmarked(
+    text
+      .split("\n")
+      .filter(worded)
+      .map((line) => line.replace(LEAD, "").trim())
+      .join(" "),
+  )
 
 /** A text's first line with words, and what follows it, both as running words. */
 export function parted(text: string) {
   const lines = text.split("\n")
-  const first = lines.findIndex((line) => /[\p{L}\p{N}]/u.test(line))
+  const first = lines.findIndex(worded)
   return first === -1
     ? { name: text.trim(), more: "" }
     : { name: plain(lines[first]!), more: plain(lines.slice(first + 1).join("\n")) }

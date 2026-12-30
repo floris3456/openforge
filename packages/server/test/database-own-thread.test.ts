@@ -7,7 +7,8 @@ import { it } from "../../core/test/lib/effect"
 import { waitUntil } from "../../core/test/lib/eventually"
 import { chat } from "./fixture/turns"
 
-// `database.own_thread` in the service's global config: in force at once, both ways, while a chat goes on.
+// `database.own_thread` in the service's global config: on where it says nothing, and in force at once, both ways, while
+// a chat goes on.
 
 /** Counts what is sent to a store's own thread. */
 const sentToThreads = Effect.acquireRelease(
@@ -24,7 +25,7 @@ const sentToThreads = Effect.acquireRelease(
 )
 
 it.live(
-  "the setting moves the database to a thread of its own and back while a chat goes on, and refuses a wrong value",
+  "without the setting the database moves to a thread of its own; the setting moves it back and there again while a chat goes on, and refuses a wrong value",
   () =>
     Effect.gen(function* () {
       const { sent } = yield* sentToThreads
@@ -51,9 +52,17 @@ it.live(
           yield* settled
           return sent.count - before
         })
-      const prompts = ["off"]
-      expect(yield* ofTurn("off")).toBe(0)
-      for (const on of [true, false, true, false]) {
+      const prompts: string[] = []
+      /** Turns, until one has the database where it should be. */
+      const works = (on: boolean) =>
+        waitUntil(
+          Effect.gen(function* () {
+            prompts.push(`now ${on} ${prompts.length}`)
+            return (yield* ofTurn(prompts.at(-1)!)) > 0 === on
+          }),
+        )
+      yield* works(true)
+      for (const on of [false, true, false, true]) {
         // Turns go on all the while.
         const going = yield* Effect.gen(function* () {
           for (let n = 0; n < 5; n++) {
@@ -63,12 +72,7 @@ it.live(
         }).pipe(Effect.forkChild({ startImmediately: true }))
         expect((yield* write(on)).status).toBe(204)
         yield* Fiber.join(going)
-        yield* waitUntil(
-          Effect.gen(function* () {
-            prompts.push(`now ${on} ${prompts.length}`)
-            return (yield* ofTurn(prompts.at(-1)!)) > 0 === on
-          }),
-        )
+        yield* works(on)
       }
       const refused = yield* write("yes")
       expect(refused.status).toBe(400)
@@ -87,6 +91,22 @@ it.live(
           { type: "assistant", text: null, finish: "stop" },
         ]),
       )
+    }).pipe(Effect.scoped),
+  60_000,
+)
+
+it.live(
+  "a service whose setting says off keeps the database on the main thread",
+  () =>
+    Effect.gen(function* () {
+      const { sent } = yield* sentToThreads
+      const { turn, settled } = yield* chat((tmp) => path.join(tmp, "store.db"), "fake", undefined, {
+        watch: true,
+        settings: { database: { own_thread: false } },
+      })
+      for (const text of ["one", "two", "three"]) yield* turn(text)
+      yield* settled
+      expect(sent.count).toBe(0)
     }).pipe(Effect.scoped),
   60_000,
 )

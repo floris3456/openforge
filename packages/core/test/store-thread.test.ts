@@ -16,7 +16,7 @@ import { it } from "./lib/effect"
 
 // The service's store (spec database-off-main-thread): with its switch on, every statement on a file store runs on a
 // thread of its own, in the order sent, so the main thread answers while a statement waits on the disk or on another
-// process's lock. Off by default: the tests of the thread turn it on, and the last one sees it off.
+// process's lock. A store opens on the main thread: these tests open theirs with a thread of its own, one without.
 
 useOwnThread(true)
 
@@ -411,7 +411,7 @@ it.live("nothing runs while nothing is written, whatever the test process does m
   }),
 )
 
-it.live("by default, without its switch, the store stays on the main thread", () =>
+it.live("with no thread of its own, the store stays on the main thread", () =>
   withOwnThread(false, () =>
     Effect.gen(function* () {
       const file = yield* storeFile
@@ -420,7 +420,7 @@ it.live("by default, without its switch, the store stays on the main thread", ()
         yield* client`PRAGMA busy_timeout = 300`
         yield* holdWriteLock(file, 10_000)
         const result = yield* ticksDuring(client`INSERT INTO probe (value) VALUES ('locked')`.pipe(Effect.flip))
-        // Today's behaviour: the wait for the lock holds the main thread, so its timer never ran.
+        // The wait for the lock holds the main thread, so its timer never ran.
         expect(result.ticks).toBe(0)
         expect(StorageFailure.fromSqlError(result.value)).toBe("Storage is in use by another process")
       }).pipe(Effect.provide(sqliteLayer({ filename: file })), Effect.scoped)

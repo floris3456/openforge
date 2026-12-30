@@ -6,7 +6,7 @@ import { StoreSwitch } from "@opencode/core/database/store-switch"
 // A store thread left idle for a second, in a process of its own: what the process spent meanwhile, both threads and
 // nothing else, and the messages the two sent each other. Says when it is ready, waits for its input to end, and prints
 // them as JSON.
-OwnThread.usual.on = true
+OwnThread.start.on = true
 await Effect.runPromise(
   Effect.gen(function* () {
     const client = yield* StoreSwitch.make({ filename: process.argv[2]! }, { onStop: () => {} })

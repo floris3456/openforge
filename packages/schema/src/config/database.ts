@@ -7,6 +7,6 @@ import { optional } from "../schema.js"
 export class Info extends Schema.Class<Info>("Config.Database")({
   own_thread: Schema.Boolean.pipe(optional).annotate({
     description:
-      "Do the service's work on its database on a thread of its own (default: false). One slow read or write then holds up only the chat that needs it, not every chat; the service takes some more memory. A change is in force at once, while chats go on.",
+      "Do the service's work on its database on a thread of its own (default: true). One slow read or write then holds up only the chat that needs it, not every chat; the service takes some more memory. A change is in force at once, while chats go on.",
   }),
 }) {}

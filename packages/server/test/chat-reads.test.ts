@@ -44,13 +44,15 @@ describe.skipIf(process.platform !== "linux")("what a turn reads", () => {
     // On a busy machine a slower turn would read again what a quick one reuses.
     OPENFORGE_STEP_READS_MAX_AGE_MS: process.env.OPENFORGE_STEP_READS_MAX_AGE_MS,
   }
-  const usual = OwnThread.usual.on
+  const before = { start: OwnThread.start.on, usual: OwnThread.usual.on }
   let counter: Counter
   // By whether memory was there all along: then what it left is all through the history.
   const chats = new Map<boolean, { readonly short: LongChat; readonly long: LongChat }>()
   const found = new Map<string, { growing: Growing; cases: string[] }>()
 
   beforeAll(async () => {
+    // The chats are made on the main thread: no connection of theirs opens while something is counted.
+    OwnThread.start.on = OwnThread.usual.on = false
     Object.assign(process.env, {
       OPENFORGE_KEPT_HISTORY_CHECK: "0",
       OPENFORGE_STEP_READS_MAX_AGE_MS: "60000",
@@ -66,7 +68,8 @@ describe.skipIf(process.platform !== "linux")("what a turn reads", () => {
 
   afterAll(async () => {
     await Effect.runPromise(Scope.close(scope, Exit.void))
-    OwnThread.usual.on = usual
+    OwnThread.start.on = before.start
+    OwnThread.usual.on = before.usual
     for (const [name, value] of Object.entries(switched))
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
@@ -171,7 +174,7 @@ describe.skipIf(process.platform !== "linux")("what a turn reads", () => {
       const said = telling ? "CLIProxyPacer has something to tell" : "CLIProxyPacer has nothing to tell"
       // The chats that were told nothing come first: what was told once is found again.
       test(`no read grows with the chat: the database ${place}, ${said}`, async () => {
-        OwnThread.usual.on = own
+        OwnThread.start.on = OwnThread.usual.on = own
         const { short, long } = chats.get(own)!
         short.cpp.state.telling = long.cpp.state.telling = telling
         const names = (Object.keys(CASES) as Case[]).filter((name) => !telling || !ONCE.includes(name))

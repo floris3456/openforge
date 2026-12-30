@@ -3,14 +3,14 @@ import { settings } from "../src/component/dialog-config"
 import { createAppFixture } from "./fixture/app"
 import { json } from "./fixture/tui-client"
 
-// Settings › Service "Database on its own thread": off by default, read from the service's config and written to its
+// Settings › Service "Database on its own thread": on by default, read from the service's config and written to its
 // global config, never to cli.json, and apart from the service's other settings.
 
 test("the row shows the service's value and writes the service's global config, not cli.json", async () => {
   expect(settings.find((setting) => setting.title === "Database on its own thread")).toMatchObject({
     category: "Service",
     path: ["database", "own_thread"],
-    default: false,
+    default: true,
     service: "ownThread",
   })
   const writes: unknown[] = []
@@ -37,11 +37,11 @@ test("the row shows the service's value and writes the service's global config, 
   setup.mockInput.pressKey("F6")
   await setup.waitForFrame((frame) => frame.includes("Settings"))
   await setup.mockInput.typeText("Database on its own")
-  await setup.waitForFrame((frame) => /Database on its own thread\s+off/.test(frame))
-  setup.mockInput.pressArrow("right")
   await setup.waitForFrame((frame) => /Database on its own thread\s+on/.test(frame))
   setup.mockInput.pressArrow("right")
   await setup.waitForFrame((frame) => /Database on its own thread\s+off/.test(frame))
-  expect(writes).toEqual([{ database: { own_thread: true } }, { database: { own_thread: false } }])
+  setup.mockInput.pressArrow("right")
+  await setup.waitForFrame((frame) => /Database on its own thread\s+on/.test(frame))
+  expect(writes).toEqual([{ database: { own_thread: false } }, { database: { own_thread: true } }])
   expect(setup.config()).not.toHaveProperty("database")
 })

@@ -55,10 +55,11 @@ export const fakeModel = (asked: (text: string) => unknown = () => {}) =>
   )
 
 /** Writes the settings of a server in `directory` whose models are the fake one's. */
-export const configure = (directory: string, port: number, provider = "fake") =>
+export const configure = (directory: string, port: number, provider = "fake", settings: object = {}) =>
   fs.writeFile(
     path.join(directory, "opencode.json"),
     JSON.stringify({
+      ...settings,
       providers: {
         [provider]: {
           package: "aisdk:@ai-sdk/openai-compatible",
@@ -81,12 +82,14 @@ export const chat = (
     readonly heard?: (type: string) => void
     /** Follows changes of its settings, as a service does. */
     readonly watch?: boolean
+    /** More of its settings, beside its models. */
+    readonly settings?: object
   } = {},
 ) =>
   Effect.gen(function* () {
     const model = yield* fakeModel(asked)
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("turn-statements-")))
-    yield* Effect.promise(() => configure(tmp.path, model.port!, provider))
+    yield* Effect.promise(() => configure(tmp.path, model.port!, provider, options.settings))
     const server = yield* serveRoutes(
       {
         database: { path: store(tmp.path) },

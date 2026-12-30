@@ -26,8 +26,9 @@ const MOST = 32
 /** The most reads seen once that are kept to see whether they come again. */
 const SEEN = 64
 
-/** A unit, such as a step's whole history, costs far more than a row: it goes only for the chat that asked for the very
- *  same one twice, and stops with the first time it wasn't asked for. */
+/** A unit, such as a step's whole history, costs far more than a row, and so does a read from a place in one chat's
+ *  history on (`ofStretch`) in any other chat: these go only for the chat that asked for the very same one twice, and
+ *  stop with the first time it wasn't asked for. */
 const UNIT_UNASKED = 1
 /** The most places kept of chats' units, the oldest going first. */
 const UNIT_PLACES = 1_000
@@ -45,7 +46,7 @@ interface Place {
 
 export interface Plan {
   readonly places: Map<string, Place>
-  /** The units that came after a place, by the place and its chat. */
+  /** The units and stretches that came after a place, by the place and its chat. */
   readonly units: Map<string, Place>
 }
 
@@ -61,6 +62,20 @@ const replaced = (read: Read, change: (param: string) => string): Read => [
 
 const generalOf = (read: Read, names: ReadonlyArray<string>) =>
   replaced(read, (param) => names.reduce((text, name, index) => text.replaceAll(name, slot(index)), param))
+
+/**
+ * Whether a number in it may mark a place in a chat's history (`seq >= ?`): any but a `limit` and one matched exactly.
+ * Of another chat it can mean nearly all of it: one such read held the thread for 11 s, before each answer in that chat.
+ */
+const ofStretch = ([sql, params]: Read) => {
+  let end = -1
+  return params.some((param) => {
+    end = sql.indexOf("?", end + 1)
+    return typeof param === "number" && !/(?:\blimit|[^<>!]=)\s*$/i.test(sql.slice(Math.max(0, end - 16), end))
+  })
+}
+
+const chatsOwn = (read: Read) => StoreUnit.isRead(read[0]) || ofStretch(read)
 
 const unitsAt = (place: string, names: ReadonlyArray<string>) => `${names[0]} ${place}`
 
@@ -103,7 +118,7 @@ export const learn = (plan: Plan, place: string, names: ReadonlyArray<string>, a
   for (const item of asked) {
     // A number too large for JSON names one row, which no other turn reads.
     if (item[1].some((param) => typeof param === "bigint")) continue
-    const unit = StoreUnit.isRead(item[0])
+    const unit = chatsOwn(item)
     if (unit) units.place ??= opened(plan.units, unitsAt(place, names), UNIT_PLACES)
     const { place: learned, keys } = unit ? units : rows
     const read = generalOf(item, names)
@@ -120,7 +135,7 @@ export const learn = (plan: Plan, place: string, names: ReadonlyArray<string>, a
 
 /** Takes in a read that came once its place was learned already, as from what reacts to a turn's last event. */
 export const late = (plan: Plan, place: string, names: ReadonlyArray<string>, item: Read) => {
-  if (StoreUnit.isRead(item[0]) || item[1].some((param) => typeof param === "bigint")) return
+  if (chatsOwn(item) || item[1].some((param) => typeof param === "bigint")) return
   const read = generalOf(item, names)
   join(opened(plan.places, place), keyOf(read), read)
 }

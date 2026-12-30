@@ -261,6 +261,17 @@ export const settings: Setting[] = [
     keywords: ["click", "dashboard", "task", "review", "chat", "browser"],
   },
   {
+    title: "Arrows go on when zoomed",
+    category: "Session",
+    path: ["review", "arrows_go_on"],
+    description: "Whether the arrows go to another item or review on a zoomed picture too",
+    help: 'In a review, ← and → go to another item and ↑ and ↓ to another review. "off": on a zoomed picture they move the picture instead. "on": they go on there too, and Shift with an arrow moves the picture. Where a note is selected, Shift with an arrow sizes the note either way.',
+    default: false,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["review", "picture", "zoom", "arrow keys", "item", "move"],
+  },
+  {
     title: "Tool grouping",
     category: "Session",
     path: ["session", "grouping"],

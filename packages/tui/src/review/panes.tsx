@@ -45,7 +45,7 @@ export type PaneMark = {
   readonly lit: boolean
 }
 
-export type MouseKind = "down" | "drag" | "up" | "right" | "wheel-up" | "wheel-down" | "move"
+export type MouseKind = "down" | "drag" | "up" | "right" | "wheel-up" | "wheel-down" | "move" | "out"
 
 const rgb = (color: RGBA): Rgb => {
   const [r, g, b] = color.toInts()
@@ -246,6 +246,7 @@ export function PicturePane(props: {
         if (event.button === 0) mouse("up")(event)
       }}
       onMouseMove={mouse("move")}
+      onMouseOut={mouse("out")}
       onMouseScroll={(event: MouseEvent) => mouse(event.scroll?.direction === "up" ? "wheel-up" : "wheel-down")(event)}
     >
       <Show

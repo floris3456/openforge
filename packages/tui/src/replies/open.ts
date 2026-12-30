@@ -98,6 +98,8 @@ export function useOpenQuestions(sessionID: Accessor<string>) {
     },
     /** Nothing is known yet, and nothing failed. */
     reading: () => kept() && held() === undefined,
+    /** The list itself was read since this one opened, not only one shown before or the chat's own messages. */
+    settled: () => kept() && read()?.of === root() && read()?.list !== undefined,
     /** When the last was asked. */
     last: () => items()[0]?.at,
     /** From when a list is that can't be read now. */

@@ -145,7 +145,8 @@ function execute(db: Database, sql: string, params: ReadonlyArray<unknown>, flag
 
 function run(db: Database, request: Extract<Request, ReadonlyArray<unknown>>): Answer {
   try {
-    if (request[3] !== undefined) db.run(request[3])
+    // Timed as the others are: it is what waits for another program that writes.
+    if (request[3] !== undefined) execute(db, request[3], [], 0)
     return [execute(db, request[0], request[1], request[2]), db.inTransaction]
   } catch (cause) {
     return [null, db.inTransaction, failure(cause)]

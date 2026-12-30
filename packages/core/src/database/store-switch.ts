@@ -77,7 +77,7 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
         return { ...place, scope: inner }
       })
     const close = (place: Place) => Scope.close(place.scope, Exit.void)
-    const state: { place: Place } = { place: yield* open(OwnThread.usual.on) }
+    const state: { place: Place } = { place: yield* open(OwnThread.start.on) }
 
     const acquirers = SqlClient.makeSqliteAcquirers({
       // Asked for once the permit is held.

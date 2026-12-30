@@ -18,9 +18,9 @@ import { eq } from "drizzle-orm"
 
 // Runs turns on a store file with its thread and tells the number of each event it was answered, until it kills itself
 // while the next ones are under way (store-events.test.ts).
-OwnThread.usual.on = true
+OwnThread.start.on = true
 const directory = process.argv[2]!
-// With "switching" its store moves between its own thread and this one all the while.
+// With "switching" its store moves between its own thread and this one all the while, a few times before the kill.
 const switching = process.argv[3] === "switching"
 const sessionID = Session.ID.make("ses_store_events")
 
@@ -45,16 +45,19 @@ await Effect.runPromise(
       .run()
     const read = db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get()
     const store = OwnThread.of(db.$client)!
+    let moves = 0
     if (switching)
       yield* Effect.forkChild(
         Effect.gen(function* () {
           while (true) {
             yield* store.use(!store.on())
             writeSync(1, `on ${store.on()}\n`)
+            moves++
           }
         }),
       )
-    for (let turn = 0; ; turn++) {
+    let killing: Timer | undefined
+    while (true) {
       const [, last] = yield* StepReads.during(
         sessionID,
         bus
@@ -66,7 +69,8 @@ await Effect.runPromise(
       )
       // The log goes to the same output.
       writeSync(1, `told ${last.durable.seq}\n`)
-      if (turn === 0) setTimeout(() => process.kill(process.pid, "SIGKILL"), switching ? 1_500 : 300)
+      if (!killing && (!switching || moves >= 8))
+        killing = setTimeout(() => process.kill(process.pid, "SIGKILL"), switching ? 100 : 300)
       // The timer that kills it gets its turn.
       yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
     }

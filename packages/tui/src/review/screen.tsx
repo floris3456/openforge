@@ -229,7 +229,9 @@ export function DialogReview(props: {
     const shown = untrack(target)
     return store.reread(props.sessionID, shown.parts ? [shown.task, shown.entry] : [shown.task]).then(
       ([read, entry]) => {
-        if (!left && shown === untrack(target) && sent !== untrack(visit)) stay(shown, read!, entry || shown.task === shown.entry ? partsNow(shown.entry, entry ?? read!) : undefined)
+        if (left || shown !== untrack(target) || sent === untrack(visit)) return
+        const whole = entry ?? (shown.task === shown.entry ? read : undefined)
+        stay(shown, read!, whole && partsNow(shown.entry, whole))
       },
       () => undefined,
     )
@@ -264,7 +266,8 @@ export function DialogReview(props: {
         if (was && JSON.stringify(was) === JSON.stringify(read)) return void setCurrent(!early)
         if (was && begun) return void reload()
         // Goes on only by what CPP says now: a part read ahead may have been ended since.
-        const next = onward(shown, read, shown.parts || shown.task !== shown.entry ? undefined : partsNow(shown.entry, read))
+        const whole = shown.parts === undefined && shown.task === shown.entry
+        const next = onward(shown, read, whole ? partsNow(shown.entry, read) : undefined)
         if (next) return early ? undefined : void setTarget(next)
         batch(() => {
           setCurrent(!early)
@@ -932,7 +935,10 @@ export function DialogReview(props: {
           // The task's other parts first, by what waits now: one ended elsewhere is gone, one handed in since is there.
           // What needs him is as CPP says now: what he answered among the others and hasn't sent does too.
           const now = ended.parts
-            ? await store.read(props.sessionID, ended.entry, true).then((read) => partsIn(read), () => ({ parts: ended.parts, keys: undefined }))
+            ? await store.read(props.sessionID, ended.entry, true).then(
+                (read) => partsIn(read),
+                () => ({ parts: ended.parts, keys: undefined }),
+              )
             : undefined
           const none = ended.parts?.some((one) => one.his) && now?.keys?.size === 0
           const left = none
@@ -1052,11 +1058,12 @@ export function DialogReview(props: {
     const other = alone() ? undefined : at === -1 ? list()[0] : list()[at + direction]
     // Over the steps with what needs him: from one its reviewer passed, as from where he left those.
     const to = leftIn() + direction
-    const next = parts?.[to] && parts[to]!.his?.length !== 0
-      ? partOf(entry, parts, to)
-      : other
-        ? { entry: other, task: other }
-        : undefined
+    const next =
+      parts?.[to] && parts[to]!.his?.length !== 0
+        ? partOf(entry, parts, to)
+        : other
+          ? { entry: other, task: other }
+          : undefined
     const left = letGo()
     if (next) setTarget(next)
     remember(left)

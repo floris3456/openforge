@@ -381,11 +381,7 @@ export const make = (deps: Deps) => {
         output: SubagentCompletion.text(last),
       }
       yield* deps.owed
-        .send(
-          sessionID,
-          last.id,
-          Effect.andThen(listing?.write ?? Effect.void, deps.jobs.recordSubagentReport(report)),
-        )
+        .send(sessionID, last.id, Effect.andThen(listing?.write ?? Effect.void, deps.jobs.recordSubagentReport(report)))
         .pipe(
           Effect.andThen(Effect.sync(() => listing?.settled())),
           Effect.andThen(deliverReport(report, { awaited: false, join: false, goesOn: true })),

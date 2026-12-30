@@ -313,8 +313,7 @@ export const layer = Layer.effect(
             promotable: "input",
             entered,
             // openforge: a reply came before this work, in this drain or in an earlier one of the same run.
-            goesOn: (at) =>
-              later || at._tag === "BetweenTurns" ? subagentReport.sendAhead(sessionID) : Effect.void,
+            goesOn: (at) => (later || at._tag === "BetweenTurns" ? subagentReport.sendAhead(sessionID) : Effect.void),
             interruption: () => interruption(sessionID),
             stopReason: (reason) => stop(sessionID, reason),
           }),

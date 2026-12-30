@@ -26,11 +26,7 @@ export interface Interface {
   /** The last reply of `child`'s that went to its parent while its run went on. */
   readonly ahead: (child: SessionSchema.ID) => Effect.Effect<SessionMessage.ID | undefined>
   /** Marks `reply` as that one, in one transaction with `report`, which records what the parent gets. */
-  readonly send: (
-    child: SessionSchema.ID,
-    reply: SessionMessage.ID,
-    report: Effect.Effect<void>,
-  ) => Effect.Effect<void>
+  readonly send: (child: SessionSchema.ID, reply: SessionMessage.ID, report: Effect.Effect<void>) => Effect.Effect<void>
   /** Whether `child` was asked something after its message `reply`. */
   readonly asked: (child: SessionSchema.ID, reply: SessionMessage.ID) => Effect.Effect<boolean>
   /** `parent` was left a silent note of an end it waits for, which carries `NOTE`. */
@@ -118,10 +114,7 @@ export const make = (db: Database.Interface["db"]): Interface => {
               .pipe(Effect.andThen(report)),
           { behavior: "immediate" },
         )
-        .pipe(
-          Effect.orDie,
-          Effect.andThen(Effect.sync(() => void sent.set(`${AHEAD}${child}`, reply))),
-        ),
+        .pipe(Effect.orDie, Effect.andThen(Effect.sync(() => void sent.set(`${AHEAD}${child}`, reply)))),
     asked: (child, reply) =>
       db
         .select({ id: SessionMessageTable.id })
@@ -132,7 +125,10 @@ export const make = (db: Database.Interface["db"]): Interface => {
             eq(SessionMessageTable.type, "user"),
             gt(
               SessionMessageTable.seq,
-              db.select({ seq: SessionMessageTable.seq }).from(SessionMessageTable).where(eq(SessionMessageTable.id, reply)),
+              db
+                .select({ seq: SessionMessageTable.seq })
+                .from(SessionMessageTable)
+                .where(eq(SessionMessageTable.id, reply)),
             ),
           ),
         )

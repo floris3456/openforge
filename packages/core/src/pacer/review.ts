@@ -155,6 +155,8 @@ const WireItem = Schema.Struct({
   // When its judge handed it to the person, and when his answer on it was settled.
   handed: Schema.optional(Schema.NullOr(Schema.Finite)),
   settled: Schema.optional(Schema.NullOr(Schema.Finite)),
+  // Why it needs the person, null for one that doesn't; left out on a round his list doesn't show.
+  needs: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 const WireNote = Schema.Struct({
@@ -177,6 +179,7 @@ const WireNote = Schema.Struct({
 })
 
 const WireReview = Schema.Struct({
+  in_two: Schema.optional(Schema.NullOr(Schema.Boolean)),
   task: Schema.Struct({
     id: Schema.String,
     title: Schema.String,
@@ -742,6 +745,17 @@ function unattachedOf(wire: typeof WireReview.Type, skew: number): Pacer.Review[
   }
 }
 
+/** Which of a part's items need the person, and which their reviewer passed; nothing from a CPP that doesn't say. */
+function needsOf(items: readonly (typeof WireItem.Type)[]) {
+  if (items.every((item) => item.needs === undefined)) return {}
+  return {
+    needs: items.flatMap((item) =>
+      item.needs ? [{ n: item.n, ...(item.item ? { item: item.item } : {}), why: item.needs }] : [],
+    ),
+    passed: items.flatMap((item) => (item.judged?.answer === "pass" ? [item.n] : [])),
+  }
+}
+
 export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
   const unattached = unattachedOf(wire, skew)
   return {
@@ -753,6 +767,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
     },
     project: wire.project,
     ...(wire.goal ? { goal: wire.goal } : {}),
+    ...(wire.in_two ? { inTwo: true } : {}),
     rounds: wire.rounds.map((round) => {
       const by = sender(round.by)
       return {
@@ -795,6 +810,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
             ...(item.compare_comment ? { compareComment: item.compare_comment } : {}),
             ...(item.question ? { question: item.question } : {}),
             ...(item.options ? { options: item.options } : {}),
+            ...(item.needs === undefined ? {} : { needs: item.needs }),
             ...(newer ? { newer } : {}),
           } satisfies Pacer.ReviewItem
         }),
@@ -820,6 +836,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
             title: part.title,
             round: part.round,
             items: part.items.map((item) => item.n),
+            ...needsOf(part.items),
           })),
         }
       : {}),

@@ -204,6 +204,8 @@ export type Mark = { readonly verdict: PacerReviewAnswer; readonly sign: string 
 /** An item as the strip shows it: its number, its answers, its notes, and a picture's small copy. */
 export type Tile = {
   readonly at: number
+  /** One of the others, which don't need him: apart after his, and quieter. */
+  readonly aside: boolean
   readonly item: PacerReviewItem
   readonly answer: Mark | undefined
   /** What its reviewer answered, an agent. */
@@ -383,6 +385,11 @@ export function Strip(props: {
       .slice(Math.max(0, props.first - beside), props.first + props.place.places + beside)
       .map((tile) => tile.item.n)
   })
+  /** The column between his and the others, where both are in view. */
+  const between = () => {
+    const at = props.tiles.findIndex((tile) => tile.aside) - props.first
+    return at > 0 && at < props.place.places ? at * (TILE.width + 1) - 1 : undefined
+  }
   return (
     <box
       position="absolute"
@@ -391,6 +398,19 @@ export function Strip(props: {
       width={Math.max(0, props.place.places * (TILE.width + 1) - 1)}
       height={TILE.height}
     >
+      <Show when={between()}>
+        {(left) => (
+          <box
+            position="absolute"
+            left={left()}
+            top={0}
+            width={1}
+            height={TILE.height}
+            border={["left"]}
+            borderColor={theme.border.base}
+          />
+        )}
+      </Show>
       <For each={numbers()}>
         {(n) => {
           // Each item keeps a drawing of its own, and what it had last until it goes: in 0.0.167 a place went from a
@@ -454,7 +474,7 @@ export function Strip(props: {
                 left={0}
                 top={TILE.height - 1}
                 zIndex={1}
-                fg={lit() ? theme.background.base : theme.text.base}
+                fg={lit() ? theme.background.base : tile()!.aside ? theme.text.muted : theme.text.base}
                 bg={lit() ? theme.text.base : theme.background.base}
                 attributes={TextAttributes.BOLD}
                 wrapMode="none"
@@ -508,6 +528,42 @@ export function Strip(props: {
           )
         }}
       </For>
+    </box>
+  )
+}
+
+/** The items that don't need him: how many, the place of the one on show among them, what holds for all, and their key. */
+export function Others(props: {
+  readonly place: NonNullable<Bar["others"]>
+  /** Set while one of them is on show. */
+  readonly at: number | undefined
+  readonly of: number
+  readonly words: readonly string[]
+  readonly onOpen: () => void
+}) {
+  const theme = useTheme().surface("dialog")
+  const colour = () => (props.at === undefined ? theme.text.muted : theme.text.base)
+  return (
+    <box
+      position="absolute"
+      left={props.place.left}
+      top={1}
+      width={props.place.width}
+      height={TILE.height}
+      onMouseUp={() => props.onOpen()}
+    >
+      <text wrapMode="none" height={1} selectable={false}>
+        <b style={{ fg: theme.text.base }}>{props.at === undefined ? props.of : `${props.at} / ${props.of}`}</b>
+        {" "}
+        <span style={{ fg: theme.text.base, bg: theme.background.raised.high }}>{" O "}</span>
+      </text>
+      <Index each={props.words}>
+        {(line) => (
+          <text fg={colour()} wrapMode="none" height={1} selectable={false}>
+            {line()}
+          </text>
+        )}
+      </Index>
     </box>
   )
 }

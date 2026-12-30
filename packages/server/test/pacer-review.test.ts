@@ -5,6 +5,7 @@ import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerSessionID } from "@opencode/core/pacer/session-id"
+import type { Pacer } from "@opencode/schema/pacer"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Stream } from "effect"
 import { it } from "../../core/test/lib/effect"
@@ -301,6 +302,60 @@ it.live("the list says whether he sees it in two parts, each entry's part and wh
     const one = yield* read
     expect(one).not.toHaveProperty("inTwo")
     expect(one.items[0]).not.toHaveProperty("part")
+  }),
+)
+
+it.live("a review says which items need him and why, and his end asks for those alone", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const passed = { answer: "pass", by: { role: "reviewer" } }
+    const item = (n: number, extra: object) => ({ n, kind: "picture", name: `${n}.png`, item: `it-${n}`, ...extra })
+    const items = [item(1, { needs: null, judged: passed }), item(2, { needs: "denied_before" }), item(3, { needs: null })]
+    const round = (extra: object) => ({ round: 1, opened: 1_000, items, notes: [], ...extra })
+    let answer: object = {
+      in_two: true,
+      task: { id: TASK, title: "Draw the counter", state: "review" },
+      project: { id: "p", name: "QuettaForge" },
+      rounds: [round({})],
+      stream: { parts: [{ task: "s1", title: "Its step", round: 1, items }] },
+    }
+    const asked: unknown[] = []
+    const stand = yield* cpp((seen) => {
+      if (seen.method === "POST" && seen.path.endsWith("/review/verdict")) asked.push(seen.body)
+      return Response.json(seen.method === "GET" ? answer : {})
+    })
+    const svc = yield* service(stand.origin, true)
+    const chat = yield* svc.session(repo)
+    const at = `/api/experimental/pacer/chat/${chat}/review/task/${TASK}`
+    const read = Effect.map(svc.call("GET", at), ({ body }) => body.data as Pacer.Review)
+    const two = yield* read
+    expect(two.inTwo).toBe(true)
+    expect(two.rounds[0]!.items.map((one) => one.needs)).toEqual([null, "denied_before", null])
+    expect(two.waiting).toEqual([
+      {
+        task: "s1",
+        title: "Its step",
+        round: 1,
+        items: [1, 2, 3],
+        needs: [{ n: 2, item: "it-2", why: "denied_before" }],
+        passed: [1],
+      },
+    ])
+    yield* svc.call("POST", `${at}/verdict`, { verdict: "pass", needed: true })
+    expect(asked).toEqual([{ verdict: "pass", needed: true }])
+    // An older CPP says none of it.
+    const plain = items.map(({ needs: _, ...one }) => one)
+    answer = {
+      ...answer,
+      in_two: undefined,
+      rounds: [round({ items: plain })],
+      stream: { parts: [{ task: "s1", title: "Its step", round: 1, items: plain }] },
+    }
+    const old = yield* read
+    expect(old).not.toHaveProperty("inTwo")
+    expect(old.rounds[0]!.items[0]).not.toHaveProperty("needs")
+    expect(old.waiting).toEqual([{ task: "s1", title: "Its step", round: 1, items: [1, 2, 3] }])
   }),
 )
 

@@ -42,11 +42,12 @@ import { NotePane } from "./note"
 import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
 import { askedOf, coveredBy, coveredIn, coveredLines, coveredWords, passesPart, restWords } from "./asked"
 import { AskedBlock } from "./asked-block"
+import { hisFirst, othersIn, othersWords, partsIn, type Part } from "./needs"
 import { openReview } from "./open"
 import { passedOf, waitingOf as waitsFor } from "./two"
 import { keyOf, numberOf, placeOf, roundNow, sameVersion } from "./stays"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
-import { ago, Comment, Count, countWords, cut, Header, KeysLine, namedBy, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
+import { ago, Comment, Count, countWords, cut, Header, KeysLine, namedBy, Others, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
 import { edges, reached, slid, speed } from "./slide"
 import { useReview } from "./store"
 import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
@@ -71,9 +72,6 @@ type Undo = { readonly target: Target } & (
 
 /** The number of the item he is on while it is out of the row: what is kept by an item's number is kept by this. */
 const HELD = 0
-
-/** A part of a task that waits for the person: a step's round, or the task's own. */
-type Part = NonNullable<PacerReview["waiting"]>[number]
 
 /**
  * What the screen shows: `task`'s review, reached from `entry`, the review of the list it belongs to. A task whose steps
@@ -159,6 +157,10 @@ export function DialogReview(props: {
   /** Whether the screen has closed: a review read by then changes nothing. */
   let left = false
   onCleanup(() => (left = true))
+  /** What needed him in the entry on show when he opened it, by which one he answers stays where it is ({@link partsIn}). */
+  let needed: { readonly entry: string; readonly keys: ReadonlySet<string> } | undefined
+  /** The item he went to the others from. */
+  let leftAt: { readonly task: string; readonly n: number } | undefined
   const [answers, setAnswers] = createStore<Record<number, Answer>>({})
   const [comments, setComments] = createStore<Record<number, { id?: string; text: string }>>({})
   const [notes, setNotes] = createSignal<readonly Note[]>([])
@@ -216,12 +218,18 @@ export function DialogReview(props: {
   // Each opening reads the review again: the one read ahead shows meanwhile, as it was then, and gives way to what CPP
   // keeps now (a round handed in since, a note made elsewhere or before the screen last closed).
   let landed: Promise<PacerReview> | undefined
+  /** The parts of an entry that wait, by its own read. */
+  const partsNow = (entry: string, read: PacerReview) => {
+    const { parts, keys } = partsIn(read, needed?.entry === entry ? needed.keys : undefined)
+    needed = { entry, keys }
+    return parts
+  }
   /** The review as CPP has it now, under the item he is on. */
   const reload = () => {
     const shown = untrack(target)
     return store.reread(props.sessionID, shown.parts ? [shown.task, shown.entry] : [shown.task]).then(
       ([read, entry]) => {
-        if (!left && shown === untrack(target) && sent !== untrack(visit)) stay(shown, read!, (entry ?? read!).waiting)
+        if (!left && shown === untrack(target) && sent !== untrack(visit)) stay(shown, read!, entry || shown.task === shown.entry ? partsNow(shown.entry, entry ?? read!) : undefined)
       },
       () => undefined,
     )
@@ -256,7 +264,7 @@ export function DialogReview(props: {
         if (was && JSON.stringify(was) === JSON.stringify(read)) return void setCurrent(!early)
         if (was && begun) return void reload()
         // Goes on only by what CPP says now: a part read ahead may have been ended since.
-        const next = onward(shown, read)
+        const next = onward(shown, read, shown.parts || shown.task !== shown.entry ? undefined : partsNow(shown.entry, read))
         if (next) return early ? undefined : void setTarget(next)
         batch(() => {
           setCurrent(!early)
@@ -286,6 +294,7 @@ export function DialogReview(props: {
       if (shown === stayed) return
       begun = false
       late.clear()
+      if (!shown.parts) needed = leftAt = undefined
       batch(() => {
         setVisit((value) => value + 1)
         setHeld(undefined)
@@ -337,7 +346,7 @@ export function DialogReview(props: {
     return verdict && (verdict === "pass" ? "passed" : "denied")
   }
   /** What the passes of the round on show cover, each as he answered it. */
-  const covered = () => coveredIn(items().map((one) => ({ item: one, verdict: answers[one.n]?.verdict })))
+  const covered = () => coveredIn(judging().map((one) => ({ item: one, verdict: answers[one.n]?.verdict })))
   /**
    * Set while there is only something to look at: the round on show is decided or closed, or there is none. An answer
    * names no round, and CPP takes it for the task's open one, so one given here would land on an item of that.
@@ -355,7 +364,8 @@ export function DialogReview(props: {
   }
   function follow() {
     const to = moved()
-    if (to) setTarget((shown) => goneOn(shown, to, review()?.waiting))
+    const read = review()
+    if (to) setTarget((shown) => goneOn(shown, to, read && partsNow(shown.entry, read)))
   }
 
   // What the round says, as the screen starts from: its answers, the person's comments, the notes and the whole comment.
@@ -407,7 +417,7 @@ export function DialogReview(props: {
       const at = waiting.findIndex((one) =>
         asked.n !== undefined ? one.n === asked.n : asked.item !== undefined && numberOf(one) === asked.item,
       )
-      const first = waiting.findIndex((one) => !one.verdict)
+      const first = waiting.slice(0, untrack(part)?.his?.length || undefined).findIndex((one) => !one.verdict)
       setIndex(at !== -1 ? at : first === -1 ? 0 : first)
     })
   }
@@ -427,6 +437,7 @@ export function DialogReview(props: {
   }
   /** Shows the item at a place of the row; the one out of it goes, and what he wrote on it goes to its new version. */
   function goTo(at: number) {
+    keepPlace()
     const out = held()
     const now = out && !out.gone ? items()[index()] : undefined
     batch(() => {
@@ -449,36 +460,76 @@ export function DialogReview(props: {
   const waitingOf = (shown: PacerReviewRound) => {
     const only = part()?.items
     const waiting = only ? shown.items.filter((one) => only.includes(one.n)) : []
-    return waiting.length > 0 ? waiting : shown.items
+    return hisFirst(waiting.length > 0 ? waiting : shown.items, part())
   }
   const items = createMemo(() => {
     const shown = round()
     return shown ? waitingOf(shown) : []
   })
+  /** How many of them, the first ones, are the row he steps through: those that need him, where others don't. */
+  const rowSize = () => {
+    const his = part()?.his
+    return his ? Math.min(his.length, items().length) : items().length
+  }
+  /** Whether the item on show is one of the others. */
+  const aside = () => {
+    if (part()?.his === undefined) return false
+    // The place of one that left his row's end is still his.
+    return rowSize() === 0 || index() >= rowSize() + (held()?.gone ? 1 : 0)
+  }
+  /** What his end is on: the row, and those of the others he answered. */
+  const judging = () => items().filter((one, at) => at < rowSize() || answers[one.n]?.verdict)
+  const allAnswered = () => judging().every((one) => answers[one.n]?.verdict)
+  const others = createMemo(() => othersIn(target().parts))
+  /** The others' number and what holds for them, and the place of the one on show; none in a review of one kind. */
+  const othersShown = () => {
+    if (others().length === 0) return
+    const n = aside() ? items()[index()]?.n : undefined
+    const at = n === undefined ? -1 : others().findIndex((one) => one.at === (target().at ?? 0) && one.n === n)
+    return { at: at === -1 ? undefined : at + 1, of: others().length, words: othersWords(target().parts!) }
+  }
+  /** The part he left for one of the others, or the one on show; its row is what the count is of. */
+  const leftIn = () => {
+    const { parts = [], at = 0 } = target()
+    if (parts[at]?.his?.length !== 0) return at
+    return Math.max(0, parts.findIndex((one) => one.task === leftAt?.task && one.his?.length))
+  }
   // What the layout is reckoned from: the round as it was when it came on show. An item, a note or an answer that comes
   // while he looks moves nothing; only another window size or another round reckons anew. What was read ahead gives way
   // once to what CPP says now.
-  type Basis = { readonly key: string; readonly current: boolean; readonly count: number; readonly notice?: string }
+  type Basis = {
+    readonly key: string
+    readonly current: boolean
+    readonly count: number
+    readonly others: number
+    readonly notice?: string
+  }
   const basis = createMemo<Basis | undefined>((was) => {
     const shown = round()
     if (!shown) return
     const key = String(visit())
-    const kept = was?.key === key && (was.current || !current())
+    const count = part()?.his ? (rowSize() || (target().parts?.[leftIn()]?.his?.length ?? 0)) : items().length
+    const others = part()?.his ? Math.max(1, items().length - rowSize()) : 0
+    // Others where there were none take their room at once, and give it back.
+    const kept = was?.key === key && (was.current || !current()) && was.others > 0 === others > 0
     if (kept && (was.notice !== undefined || shown.notice === undefined)) return was
     if (kept) return { ...was, notice: shown.notice }
-    return { key, current: current(), count: items().length, notice: shown.notice }
+    return { key, current: current(), count, others, notice: shown.notice }
   })
   const layout = createMemo(() =>
     reviewLayout(dimensions().width, dimensions().height, {
       notice: basis()?.notice,
       count: empty() || noted() !== undefined ? undefined : (basis()?.count ?? 0),
+      others: basis()?.others,
     }),
   )
+  /** The items the row of small pictures holds: the others stand after his while he is on one of them. */
+  const inRow = () => (aside() ? items() : items().slice(0, rowSize()))
   /** The first item in view of the row of small pictures: it moves with the item on show, not with items that come. */
   const row = createMemo<{ key?: string; index: number; places: number; first: number }>(
     (was) => {
       const now = { key: basis()?.key, index: index(), places: layout().bar.row.places }
-      const count = items().length
+      const count = inRow().length
       const stays = was.key === now.key && was.index === now.index && was.places === now.places
       if (stays) return { ...now, first: Math.max(0, Math.min(count - now.places, was.first)) }
       return { ...now, first: rowFrom(was.key === now.key ? was.first : 0, now.index, now.places, count) }
@@ -486,7 +537,7 @@ export function DialogReview(props: {
     { index: 0, places: 0, first: 0 },
   )
   const item = (): PacerReviewItem | undefined => held()?.item ?? items()[index()]
-  const answered = () => items().filter((one) => answers[one.n]?.verdict).length
+  const answered = () => items().slice(0, rowSize()).filter((one) => answers[one.n]?.verdict).length
   /** The item on show, whatever its place and number are. */
   const shownKey = createMemo(() => {
     const shown = item()
@@ -502,7 +553,8 @@ export function DialogReview(props: {
   const listed = createMemo(() => {
     const { entry } = target()
     const one = store.waiting(props.sessionID)?.list.items.find((item) => item.task.id === entry)
-    return { entry, says: one && [one.round, one.items, one.newest, one.steps].join() }
+    const needs = one?.needs?.reduce((sum, need) => sum + need.items, 0)
+    return { entry, says: one && [one.round, one.items, one.newest, one.steps, needs].join() }
   })
   createEffect(
     on(listed, (now, was) => {
@@ -536,7 +588,7 @@ export function DialogReview(props: {
       const picture = file.mime.startsWith("image/") && file.mime !== "image/svg+xml"
       ask(file.sha256, file.sha256, picture ? "2560" : undefined)
     })
-    items().forEach((one) => {
+    inRow().forEach((one) => {
       if (one.kind === "picture" && one.file) ask(`${one.file.sha256}:320`, one.file.sha256, "320")
     })
   })
@@ -641,7 +693,7 @@ export function DialogReview(props: {
     const { gone, item: out } = held()!
     const left = letGo()
     if (gone && items().length === 0) return
-    const open = [...items().keys()].filter((at) => !answers[items()[at]!.n]?.verdict)
+    const open = [...items().keys()].filter((at) => at < rowSize() && !answers[items()[at]!.n]?.verdict)
     const next = gone ? (open.find((at) => at >= index()) ?? open[0] ?? Math.min(index(), items().length - 1)) : index()
     goTo(next)
     remember(left)
@@ -649,7 +701,7 @@ export function DialogReview(props: {
   }
 
   function advance() {
-    const all = items()
+    const all = items().slice(0, rowSize())
     const next = [...all.slice(index() + 1), ...all.slice(0, index() + 1)].find((one) => !answers[one.n]?.verdict)
     if (next) return goTo(all.indexOf(next))
     askEnd()
@@ -665,8 +717,8 @@ export function DialogReview(props: {
   /** Whether Enter asks for the end: every item answered, on a round not ended yet or once its end was asked for. */
   const endable = () =>
     !closed() &&
-    answered() === items().length &&
-    (askedEnd() || (items().length > 0 && round()?.verdict === undefined))
+    allAnswered() &&
+    (askedEnd() || (judging().length > 0 && round()?.verdict === undefined))
 
   /** Opens the comment of the item on show, or of the whole review at its end. */
   function openComment() {
@@ -866,6 +918,7 @@ export function DialogReview(props: {
           verdict,
           comment: text,
           ...(why ? { unexplained: true } : {}),
+          ...(ended.parts?.[ended.at ?? 0]?.his ? { needed: true } : {}),
         }),
       )
       .then(
@@ -877,15 +930,16 @@ export function DialogReview(props: {
           remember({ kind: "verdict", target: ended, round: judged })
           store.refresh(props.sessionID)
           // The task's other parts first, by what waits now: one ended elsewhere is gone, one handed in since is there.
-          const left = ended.parts
-            ? (
-                await store.read(props.sessionID, ended.entry, true).then(
-                  (read) => read.waiting,
-                  () => ended.parts,
-                )
-              )?.filter((one) => one.task !== id || one.round !== judged)
+          // What needs him is as CPP says now: what he answered among the others and hasn't sent does too.
+          const now = ended.parts
+            ? await store.read(props.sessionID, ended.entry, true).then((read) => partsIn(read), () => ({ parts: ended.parts, keys: undefined }))
             : undefined
+          const none = ended.parts?.some((one) => one.his) && now?.keys?.size === 0
+          const left = none
+            ? undefined
+            : now?.parts?.filter((one) => one.his?.length !== 0 && (one.task !== id || one.round !== judged))
           if (at !== visit()) return
+          needed = now?.keys && { entry: ended.entry, keys: now.keys }
           const other = alone()
             ? undefined
             : (list().find((one, at) => at > place_() && one !== ended.entry) ??
@@ -993,11 +1047,13 @@ export function DialogReview(props: {
   }
 
   function step(direction: number) {
-    const { entry, parts, at: on = 0 } = target()
+    const { entry, parts } = target()
     const at = place_()
     const other = alone() ? undefined : at === -1 ? list()[0] : list()[at + direction]
-    const next = parts?.[on + direction]
-      ? partOf(entry, parts, on + direction)
+    // Over the steps with what needs him: from one its reviewer passed, as from where he left those.
+    const to = leftIn() + direction
+    const next = parts?.[to] && parts[to]!.his?.length !== 0
+      ? partOf(entry, parts, to)
       : other
         ? { entry: other, task: other }
         : undefined
@@ -1044,7 +1100,7 @@ export function DialogReview(props: {
     const which = field()
     if (which === "item" || which === "note") {
       leaveField(true)
-      if (which === "item" && answered() === items().length && items().length > 0) askEnd()
+      if (which === "item" && allAnswered() && judging().length > 0) askEnd()
       return
     }
     if (which === "whole") {
@@ -1390,10 +1446,46 @@ export function DialogReview(props: {
     remember(left)
   }
 
+  /** Where he leaves his row for the others, for the way back. */
+  function keepPlace() {
+    const n = items()[index()]?.n
+    if (n !== undefined && !aside()) leftAt = { task: task(), n }
+  }
+
+  /** On to the next of the others, or the one before it: from his row to the first of its own part, a step's after it. */
+  function toOther(direction = 1) {
+    const all = others()
+    if (all.length === 0) return
+    const { entry, parts = [], at: on = 0 } = target()
+    const shown = othersShown()!.at
+    const own = all.findIndex((one) => one.at >= on)
+    const from = shown !== undefined ? shown - 1 + direction : (own === -1 ? 0 : own) + (direction > 0 ? 0 : -1)
+    const to = all[(from + all.length) % all.length]!
+    if (to.at === on) return showItem(items().findIndex((one) => one.n === to.n))
+    keepPlace()
+    const left = letGo()
+    setTarget({ ...partOf(entry, parts, to.at), n: to.n })
+    remember(left)
+  }
+
+  /** Back from one of the others to the item he left his row at, or on to the one after it. */
+  function toRow(direction: number) {
+    const { entry, parts = [], at: on = 0 } = target()
+    const at = leftIn()
+    const his = parts[at]?.his ?? []
+    const n = his[Math.min(his.length - 1, Math.max(0, his.indexOf(leftAt?.n ?? -1)) + (direction > 0 && leftAt ? 1 : 0))]
+    if (n === undefined) return
+    if (at === on) return showItem(items().findIndex((one) => one.n === n))
+    const left = letGo()
+    setTarget({ ...partOf(entry, parts, at), n })
+    remember(left)
+  }
+
   function move(direction: number) {
+    if (aside()) return toRow(direction)
     // The place of one that left is the next one's.
     const next = index() + (held()?.gone && direction > 0 ? 0 : direction)
-    if (next >= 0 && next < items().length) return showItem(next)
+    if (next >= 0 && next < rowSize()) return showItem(next)
     remember(letGo())
   }
 
@@ -1507,6 +1599,8 @@ export function DialogReview(props: {
       command("d", "Deny", () => answer("deny")),
       command("x", "Dismiss", () => answer("dismiss")),
       ...[1, 2, 3, 4].map((option) => command(String(option), `Option ${option}`, () => answer("pass", option))),
+      command("o", "The others", () => toOther()),
+      command("shift+o", "The others back", () => toOther(-1)),
       command("c", "Comment", () => {
         if (!over()) openComment()
       }),
@@ -1658,12 +1752,13 @@ export function DialogReview(props: {
     if (!read) return
     const where = place_()
     const { parts, at = 0 } = target()
+    const his = parts?.filter((one) => one.his?.length !== 0).length ?? 0
     const itself = alone() ? " · by itself" : ""
     return {
       counter: ended()
         ? `Round ${round()!.round}, ${ended()}${ended() === "passed" ? coveredWords(covered()) : ""}${itself}`
         : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `${stood()?.passed ? "Passed" : "Review"} ${where + 1} of ${list().length}`}${
-            (parts?.length ?? 0) > 1 ? ` · part ${at + 1} of ${parts!.length}` : ""
+            his > 1 && at < his ? ` · part ${at + 1} of ${his}` : ""
           }${itself}`,
       title: read.task.title,
       parent: read.task.parent?.title,
@@ -1711,7 +1806,7 @@ export function DialogReview(props: {
   // What Enter sends, named before it is pressed: denied when any item is, decided when every item is a decision and
   // one was taken, else passed.
   const endWords = () => {
-    const all = items()
+    const all = judging()
     if (all.length === 0) return wholeVerdict() === "deny" ? "Enter denies it" : "Enter passes it"
     const of = (verdict: PacerReviewAnswer) => all.filter((one) => answers[one.n]?.verdict === verdict).length
     if (of("deny") > 0) return `Enter denies it (${of("deny")} of ${all.length} denied)`
@@ -1761,13 +1856,15 @@ export function DialogReview(props: {
 
   /** ↑ and ↓, where there is somewhere to go. */
   const reviewKeys = (): Key[] =>
-    moves() || !alone() || (target().parts?.length ?? 0) > 1
+    moves() || !alone() || (target().parts?.filter((one) => one.his?.length !== 0).length ?? 0) > 1
       ? [{ keys: ["↑ ↓"], words: moves() ? "move" : "reviews", run: () => step(1) }]
       : []
 
   /** ← and →, where there are items. */
   const itemKeys = (): Key[] =>
-    items().length > 0 ? [{ keys: ["← →"], words: moves() ? "move" : "items", run: () => move(1) }] : []
+    items().length > 0
+      ? [{ keys: ["← →"], words: moves() ? "move" : aside() ? "back" : "items", run: () => move(1) }]
+      : []
 
   /** Shift with the arrows on a zoomed picture, where they go on by themselves. */
   const pictureKeys = (): Key[] => (zoom() > 1 && goesOn() ? [{ keys: ["Shift ←→↑↓"], words: "move" }] : [])
@@ -1899,8 +1996,9 @@ export function DialogReview(props: {
       : undefined
 
   const tiles = () =>
-    items().map((one, at) => ({
+    inRow().map((one, at) => ({
       at,
+      aside: at >= rowSize(),
       item: one,
       answer: markOf(one, answers[one.n]?.verdict, answers[one.n]?.choice),
       judged: markOf(one, one.judged?.answer, one.judged?.choice),
@@ -2093,7 +2191,7 @@ export function DialogReview(props: {
   /** How many small pictures there are before and after those in view. */
   const hidden = () => ({
     before: row().first,
-    after: Math.max(0, items().length - row().first - layout().bar.row.places),
+    after: Math.max(0, inRow().length - row().first - layout().bar.row.places),
   })
 
   return (
@@ -2227,14 +2325,14 @@ export function DialogReview(props: {
                 <Show when={!empty() && !noted()}>
                   <Count
                     place={layout().bar.count}
-                    at={held()?.gone ? undefined : Math.min(index() + 1, items().length)}
-                    of={items().length}
+                    at={held()?.gone || aside() ? undefined : Math.min(index() + 1, items().length)}
+                    of={rowSize() || (target().parts?.[leftIn()]?.his?.length ?? 0)}
                     words={
                       ended()
                         ? ended() === "passed"
                           ? coveredLines(covered())
                           : [ended()!]
-                        : countWords(items(), answered(), layout().bar.count.width)
+                        : countWords(items().slice(0, rowSize()), answered(), layout().bar.count.width)
                     }
                   />
                   <Strip
@@ -2247,6 +2345,17 @@ export function DialogReview(props: {
                     colourOf={colourOf}
                     onItem={showItem}
                   />
+                  <Show when={othersShown() && layout().bar.others}>
+                    {(place) => (
+                      <Others
+                        place={place()}
+                        at={othersShown()?.at}
+                        of={othersShown()?.of ?? 0}
+                        words={othersShown()?.words ?? []}
+                        onOpen={() => toOther()}
+                      />
+                    )}
+                  </Show>
                 </Show>
                 <Comment
                   place={layout().bar.comment}
@@ -2328,14 +2437,14 @@ function goneOn(
  * Where the person goes on to from what he opened, so that he lands on what waits: a task's first part that waits, or
  * the round that has a replaced one's items. Nothing once there, or for a round he asked for himself.
  */
-function onward(shown: Target, read: PacerReview): Target | undefined {
+function onward(shown: Target, read: PacerReview, waiting?: readonly Part[]): Target | undefined {
   if (shown.parts || (shown.round !== undefined && !shown.from)) return
   if (!shown.from && shown.item !== undefined) {
     // An item is its task's or one of its steps': the part that has it, else one of the task's own rounds.
-    const at = read.waiting?.findIndex((one) => one.items.includes(shown.item!)) ?? -1
-    return at === -1 ? undefined : { ...partOf(shown.entry, read.waiting!, at), n: shown.item }
+    const at = waiting?.findIndex((one) => one.items.includes(shown.item!)) ?? -1
+    return at === -1 ? undefined : { ...partOf(shown.entry, waiting!, at), n: shown.item }
   }
-  if (!shown.from && read.waiting?.length) return partOf(shown.entry, read.waiting, 0)
+  if (!shown.from && waiting?.length) return partOf(shown.entry, waiting, 0)
   const round = read.rounds.find((one) => one.round === shown.round) ?? roundOf(read)
   const to = round?.closed
   if (!to?.task || (to.task === shown.task && to.round === round?.round)) return

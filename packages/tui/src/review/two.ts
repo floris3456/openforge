@@ -30,3 +30,6 @@ export const reasonsOf = (item: Item) =>
     const words = WORDS[why]
     return words ? [{ words, items }] : []
   })
+
+/** The number at an entry: how many of its items need him; all that wait where that isn't said, or where none does. */
+export const neededOf = (item: Item) => (item.needs ?? []).reduce((sum, need) => sum + need.items, 0) || item.waiting

@@ -1,7 +1,7 @@
 import type { PacerReviewWaiting } from "@opencode/client"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { cut } from "./parts"
-import { reasonsOf } from "./two"
+import { neededOf, reasonsOf } from "./two"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, section 3): a review that waits as one line of the
 // toolbar's Review tab.
@@ -31,7 +31,8 @@ export const SEPARATOR = " · "
  */
 export function lineOf(item: Item, age: string, width: number, inTwo = false) {
   const { name, steps, task } = namesOf(item)
-  const tail = ` ${item.waiting === 0 ? "note" : item.waiting} · ${age}`
+  const count = inTwo ? neededOf(item) : item.waiting
+  const tail = ` ${count === 0 ? "note" : count} · ${age}`
   const asks = item.waiting > 0 && (item.questions ?? 0) > 0 ? QUESTION : undefined
   const reason = inTwo ? reasonsOf(item)[0]?.words : asks
   const label = reason && cut(reason, Math.max(QUESTION.length, Math.floor(width * REASON)))

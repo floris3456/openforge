@@ -1753,6 +1753,7 @@ export type PacerReviewItem = {
   compareComment?: string
   question?: string
   options?: Array<string>
+  needs?: string | null
   newer?: { task: string; title: string; round: number; n: number }
 }
 
@@ -4143,9 +4144,17 @@ export type PacerReview = {
   task: PacerReviewTask
   project: { id: string; name: string }
   goal?: { id: string; title: string }
+  inTwo?: boolean
   rounds: Array<PacerReviewRound>
   opens?: number
-  waiting?: Array<{ task: string; title: string; round: number; items: Array<number> }>
+  waiting?: Array<{
+    task: string
+    title: string
+    round: number
+    items: Array<number>
+    needs?: Array<{ n: number; item?: string; why: string }>
+    passed?: Array<number>
+  }>
   summary?: string
   unattached?: { description?: string; notes: Array<{ text: string; by?: string; at: number }> }
 }
@@ -6911,6 +6920,7 @@ export type ExperimentalPacerReviewVerdictInput = {
   readonly verdict: "pass" | "deny"
   readonly comment?: string | undefined
   readonly unexplained?: boolean | undefined
+  readonly needed?: boolean | undefined
 }
 
 export type ExperimentalPacerReviewVerdictOutput = { data: PacerReviewWritten }["data"]

@@ -39430,6 +39430,9 @@
             "required": ["id", "title"],
             "additionalProperties": false
           },
+          "inTwo": {
+            "type": "boolean"
+          },
           "rounds": {
             "type": "array",
             "items": {
@@ -39454,6 +39457,31 @@
                   "type": "number"
                 },
                 "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "needs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "n": {
+                        "type": "number"
+                      },
+                      "item": {
+                        "type": "string"
+                      },
+                      "why": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["n", "why"],
+                    "additionalProperties": false
+                  }
+                },
+                "passed": {
                   "type": "array",
                   "items": {
                     "type": "number"
@@ -39611,6 +39639,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "needs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "newer": {
             "type": "object",
@@ -40018,6 +40056,9 @@
             "type": "string"
           },
           "unexplained": {
+            "type": "boolean"
+          },
+          "needed": {
             "type": "boolean"
           }
         },

@@ -2783,7 +2783,12 @@ export function make(options: ClientOptions) {
               {
                 method: "POST",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}/verdict`,
-                body: { verdict: input["verdict"], comment: input["comment"], unexplained: input["unexplained"] },
+                body: {
+                  verdict: input["verdict"],
+                  comment: input["comment"],
+                  unexplained: input["unexplained"],
+                  needed: input["needed"],
+                },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 404, 503],
                 empty: false,

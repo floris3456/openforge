@@ -3509,6 +3509,7 @@ export type ExperimentalPacerReviewVerdictInput = {
   readonly verdict: "pass" | "deny"
   readonly comment?: string | undefined
   readonly unexplained?: boolean | undefined
+  readonly needed?: boolean | undefined
 }
 export type ExperimentalPacerReviewVerdictOutput = Pacer.ReviewWritten
 export type ExperimentalPacerReviewVerdictOperation<E = never> = (

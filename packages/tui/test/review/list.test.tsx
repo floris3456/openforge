@@ -270,7 +270,8 @@ describe("the Review tab in two parts, by CLIProxyPacer's setting", () => {
     expect(rows(frame)).toEqual([
       expect.stringMatching(/^Waiting for you 3 +Passed by the reviewer 2$/),
       expect.stringMatching(/^Kerbs +Question · 1 · 2h$/),
-      expect.stringMatching(/^Lamps +You denied an earlier version · 5 · 3h$/),
+      // Of its five items the three that need him.
+      expect.stringMatching(/^Lamps +You denied an earlier version · 3 · 3h$/),
       // A reason yet to come has no words.
       expect.stringMatching(/^Walls +1 · 5h$/),
     ])

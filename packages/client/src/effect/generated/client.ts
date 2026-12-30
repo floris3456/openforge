@@ -2594,7 +2594,12 @@ const EndpointExperimentalPacerReviewVerdict =
     preserveEffect<ExperimentalPacerReviewVerdictOutput>()(
       raw["pacer.review.verdict"]({
         params: { sessionID: input["sessionID"], task: input["task"] },
-        payload: { verdict: input["verdict"], comment: input["comment"], unexplained: input["unexplained"] },
+        payload: {
+          verdict: input["verdict"],
+          comment: input["comment"],
+          unexplained: input["unexplained"],
+          needed: input["needed"],
+        },
       }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),

@@ -158,6 +158,7 @@ const layer = Layer.effect(
       // Where an earlier process left this execution resting; a drain started while paused rests before it starts.
       const restored = yield* continuity.restored(sessionID)
       yield* continuity.boundary(restored.rest ? undefined : boundary())
+      PromptTimes.goesOn(sessionID)
       const rest = restored.rest
       if (rest?.kind === "boundary") {
         at =
@@ -363,7 +364,9 @@ const layer = Layer.effect(
       )
 
       while (true) {
+        PromptTimes.rests(sessionID)
         yield* continuity.boundary(boundary())
+        PromptTimes.goesOn(sessionID)
         // openforge (task hwhy5dzpn3xr): a step's repeated reads are answered once (StepReads).
         const ran = yield* StepReads.step(
           Effect.gen(function* () {
@@ -787,6 +790,7 @@ const layer = Layer.effect(
             }),
           })
           .pipe(Effect.provideService(Environment.CurrentWorkingDirectory, activeCwd))
+        PromptTimes.answered(sessionID)
         retryAttempt = undefined
         const completed = yield* SessionStep.Outcome.$match(outcome, {
           Completed: Effect.fnUntraced(function* (outcome) {

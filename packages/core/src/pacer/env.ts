@@ -10,6 +10,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { isRecord } from "@opencode/util/record"
+import { PromptTimes } from "../session/prompt-times.js"
 import { PacerEndpoint } from "./endpoint.js"
 import { EnvFolders } from "./env-folders.js"
 import { EnvKnown } from "./env-known.js"
@@ -180,9 +181,9 @@ export interface Interface {
    * stream opened), and on CPP's refusal of an unknown set hands it over and sends the same request once more. A second
    * refusal, or a set CPP does not take then, fails the request with a plain error; it never goes without the set.
    * Nothing while the catalog says the server lacks `redaction.env`, while no CPP is set up, or while the place has no
-   * value. A catalog not read yet, as after a restart, names the set but hands it over only when refused.
+   * value. `chat`: whose request it is, whose times the look is counted in. A catalog not read yet, as after a restart, names the set but hands it over only when refused.
    */
-  readonly http: (place: Place) => HttpMiddleware
+  readonly http: (place: Place, chat?: string) => HttpMiddleware
   /**
    * The connection's: CPP's change stream opened at `endpoint`, on the instance now serving, which holds no set it was
    * not given since. Every set held is handed over, the chats' next requests waiting for it (at most {@link WAIT}).
@@ -334,13 +335,14 @@ export const layer = Layer.effect(
                 state.folders.set(folder, undefined)
             }
         }),
-      http: (place) => (request, handler) =>
+      http: (place, chat) => (request, handler) =>
         Effect.gen(function* () {
           const catalog = yield* models.get()
           const endpoint = yield* endpoints.get()
           if (!endpoint || (catalog !== undefined && catalog.pacer?.redaction?.env !== true))
             return yield* handler(request)
           const set = yield* current(place)
+          if (chat !== undefined) PromptTimes.step(chat, "the .env files")
           if (set.length === 0) return yield* handler(request)
           // The sets handed over as the stream opened go before the chats' next requests (workspace spec, section 3).
           if (sending.current) yield* Deferred.await(sending.current).pipe(Effect.timeoutOption(WAIT))

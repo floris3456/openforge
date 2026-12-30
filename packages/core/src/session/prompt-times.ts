@@ -33,7 +33,28 @@ export interface Times {
   readonly statement?: StatementWaits.Statement & { readonly during: string }
 }
 
+/**
+ * What a step of a chat waited for until its request could leave, whoever or whatever it is for: a wait of `LONG_MS` or
+ * more, which no person's message tells of already.
+ */
+export interface StepTimes {
+  readonly chat: string
+  /** In milliseconds, without what the model takes: its answers, a summary, and the way to it. */
+  readonly waited: number
+  readonly parts: ReadonlyArray<Part>
+  readonly statement?: Times["statement"]
+}
+
+/** How long a step or a folder waits before the service's record tells of it. */
+export const LONG_MS = 1_000
+
 const UNDER_WAY = "the work under way"
+const COMPACTING = "compacting"
+const SENDING = "sending"
+const MODEL = "the model"
+const BUILDING = "building the request"
+/** The model's part of a step. */
+const MODELS = new Set([COMPACTING, SENDING, MODEL])
 
 interface Waiting {
   readonly chat: string
@@ -51,13 +72,23 @@ interface Waiting {
 }
 
 const waiting = new Map<string, Waiting>()
-const listener: { hear?: (times: Times) => void } = {}
+/** Each chat's step whose request hasn't been answered yet. */
+const steps = new Map<string, Waiting>()
+const listener: { hear?: (times: Times) => void; hearStep?: (times: StepTimes) => void } = {}
 
 /** Has `hear` told each message's times once they are known; what it gives back ends that. */
 export const listen = (hear: (times: Times) => void) => {
   listener.hear = hear
   return () => {
     if (listener.hear === hear) listener.hear = undefined
+  }
+}
+
+/** Has `hear` told of each step that waited long; what it gives back ends that. */
+export const listenSteps = (hear: (times: StepTimes) => void) => {
+  listener.hearStep = hear
+  return () => {
+    if (listener.hearStep === hear) listener.hearStep = undefined
   }
 }
 
@@ -159,8 +190,58 @@ export const delivered = (chat: string) => {
   for (const item of of(chat)) if (item.recorded === undefined) item.followed = false
 }
 
+/** The chat's turn comes to where a pause of the service holds it, which is no wait of its own. */
+export const rests = (chat: string) => {
+  const item = steps.get(chat)
+  if (item) end(item, "starting the turn")
+}
+
+/** The chat's turn goes on from there, to its next step. */
+export const goesOn = (chat: string) => {
+  if (!listener.hearStep) return
+  const now = Date.now()
+  const known = steps.get(chat)
+  if (known) {
+    known.at = now
+    return
+  }
+  const watch = StatementWaits.watch(chat, `the step of ${chat}`, now, now)
+  watch.handed = true
+  steps.set(chat, {
+    chat,
+    message: "",
+    chatWas: "at work",
+    entered: now,
+    parts: new Map(),
+    watch,
+    at: now,
+    followed: true,
+  })
+}
+
+/** The step's request was answered, or it had none: `told`, a person's message told of the wait. */
+const stepOver = (chat: string, what: string, told: boolean) => {
+  const item = steps.get(chat)
+  if (!item) return
+  end(item, what)
+  steps.delete(chat)
+  StatementWaits.unwatch(item.watch)
+  const parts = [...item.parts].flatMap(([what, part]) => (MODELS.has(what) ? [] : [{ what, ...part }]))
+  const waited = parts.reduce((sum, part) => sum + part.ms, 0)
+  if (told || waited < LONG_MS) return
+  listener.hearStep?.({ chat, waited, parts, ...(item.statement ? { statement: item.statement } : {}) })
+}
+
+/** The step's request ended: a next one of the same step waits from here on. */
+export const answered = (chat: string) => {
+  const item = steps.get(chat)
+  if (item) end(item, MODEL)
+}
+
 /** A part of the chat's turn ended. */
 export const step = (chat: string, what: string) => {
+  const own = steps.get(chat)
+  if (own) end(own, what)
   if (waiting.size === 0) return
   for (const item of of(chat)) if (item.followed) end(item, what)
 }
@@ -178,17 +259,21 @@ export const recorded = (chat: string, message: string, came = Date.now()) => {
 
 /** The answer's first words came. `reached`: when its request reached the model, where that is known. */
 export const words = (chat: string, reached?: number) => {
-  if (waiting.size === 0) return
-  for (const item of of(chat)) {
+  const told = { any: false }
+  for (const item of waiting.size === 0 ? [] : of(chat)) {
     if (item.recorded === undefined) continue
-    if (reached !== undefined && reached > item.at) end(item, "sending", reached)
-    end(item, "the model")
+    if (reached !== undefined && reached > item.at) end(item, SENDING, reached)
+    end(item, MODEL)
     tell(item, item.at)
+    told.any = true
   }
+  stepOver(chat, MODEL, told.any)
 }
 
 /** The chat's turn ended: a message in the chat without an answer gets none. */
 export const ended = (chat: string) => {
+  // One whose request had left waited for the model.
+  stepOver(chat, steps.get(chat)?.parts.has(BUILDING) ? MODEL : "until the turn ended", false)
   if (waiting.size === 0) return
   for (const item of of(chat)) {
     if (item.recorded === undefined) continue

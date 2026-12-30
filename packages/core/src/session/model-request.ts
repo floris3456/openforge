@@ -659,7 +659,7 @@ export const layer = Layer.effect(
         projected.project !== undefined && projected.repository !== undefined
           ? { root: projected.repository, deep: true }
           : { root: session.location.directory, deep: false }
-      const envHttp = pacer && Option.isSome(env) ? env.value.http(envPlace) : undefined
+      const envHttp = pacer && Option.isSome(env) ? env.value.http(envPlace, session.id) : undefined
       return { project: projected.headers, place, envPlace, envHttp }
     })
 

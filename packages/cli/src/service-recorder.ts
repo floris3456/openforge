@@ -4,12 +4,15 @@ export * as ServiceRecorder from "./service-recorder"
 // side and the format). Once registered, the service writes how the service before it ended when that one left no
 // exit line, its own start with the reason its starter passed, each SIGTERM or SIGINT it gets, its exit, and each
 // stall of its event loop, seen from a worker thread with what the main thread was doing; and how long each message a
-// person sent waited, from Enter (`fromEnter`).
+// person sent waited, from Enter (`fromEnter`). A chat's step or a folder's loading can wait while the event loop runs
+// on, whoever asked for it: each such wait of a second or more has its line too, with what it waited for (`stepWaited`,
+// `folderWaited`), and so has each time Bun's threads for file calls were all taken (`fileCalls`).
 
 import { ServiceRecord } from "@opencode/client/service-record"
-import { PromptTimes } from "@opencode/server/prompt-times"
+import { FolderTimes, PromptTimes } from "@opencode/server/prompt-times"
 import { takeSlowStatements, type SlowStatements } from "@opencode/server/slow-statements"
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { stat } from "node:fs/promises"
 import { Worker } from "node:worker_threads"
 import { profile, samplingProfilerStackTraces, startSamplingProfiler, type SamplingProfileStackTraces } from "bun:jsc"
 
@@ -55,7 +58,20 @@ export function begin(registration: string, version: string, reason: string | un
   )
   // Two words, as `stalled in`: how a service ended is read from the lines of one word (`ended`).
   PromptTimes.listen((times) => ServiceRecord.append(registration, process.pid, "from Enter", fromEnter(times)))
-  return watch(file, Number(process.env.OPENFORGE_STALL_MS) || stallMs)
+  const files = fileCalls(registration, (took) =>
+    ServiceRecord.append(registration, process.pid, "files waited", `${(took / 1000).toFixed(1)} s for one file call`),
+  )
+  PromptTimes.listenSteps((times) =>
+    ServiceRecord.append(registration, process.pid, "step waited", stepWaited(times, files.longest(times.waited))),
+  )
+  FolderTimes.listen((times) =>
+    ServiceRecord.append(registration, process.pid, "folder waited", folderWaited(times, files.longest(times.took))),
+  )
+  const stop = watch(file, Number(process.env.OPENFORGE_STALL_MS) || stallMs)
+  return () => {
+    files.stop()
+    return stop()
+  }
 }
 
 /**
@@ -81,6 +97,73 @@ export function fromEnter(times: PromptTimes.Times) {
     (statement?.sql && shows(statement.took)
       ? `; longest statement ${seconds(statement.took)} in ${statement.during}, ${whose(statement.chat, times.chat)}: ${withoutValues(statement.sql)}`
       : "")
+  )
+}
+
+/**
+ * Asks the disk for `file` every quarter of a second, one call at a time, as any file call of the service's asks: in the
+ * threads Bun keeps for them. The file is in memory, so one that takes `LONG_MS` waited for a free thread. `longest`:
+ * the longest such wait in the last `ms`, one still under way too.
+ */
+export function fileCalls(file: string, tell: (took: number) => void, call: (file: string) => Promise<unknown> = stat) {
+  const state: { since?: number; waits: Array<{ readonly ended: number; readonly took: number }> } = { waits: [] }
+  const timer = setInterval(() => {
+    if (state.since !== undefined) return
+    const since = performance.now()
+    state.since = since
+    const over = () => {
+      const ended = performance.now()
+      state.since = undefined
+      if (ended - since < PromptTimes.LONG_MS) return
+      state.waits = [...state.waits.slice(-31), { ended, took: ended - since }]
+      tell(ended - since)
+    }
+    void call(file).then(over, over)
+  }, 250)
+  timer.unref()
+  return {
+    longest: (ms: number) => {
+      const now = performance.now()
+      const under = state.since === undefined ? 0 : now - state.since
+      const longest = Math.max(under, ...state.waits.filter((wait) => wait.ended >= now - ms).map((wait) => wait.took))
+      return longest >= PromptTimes.LONG_MS ? longest : undefined
+    },
+    stop: () => clearInterval(timer),
+  }
+}
+
+const meanwhile = (files: number | undefined) =>
+  files === undefined ? "" : `; file calls waited up to ${(files / 1000).toFixed(1)} s for a free thread meanwhile`
+
+/** A step that waited long before its request: the chat, how long, what for, and whether file calls got through. */
+export function stepWaited(times: PromptTimes.StepTimes, files?: number) {
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
+  const parts = times.parts
+    .filter((part) => part.ms >= 50)
+    .toSorted((a, b) => b.ms - a.ms)
+    .map(
+      (part) => `${part.what} ${seconds(part.ms)}${part.database >= 50 ? ` (database ${seconds(part.database)})` : ""}`,
+    )
+  const statement = times.statement
+  return (
+    `${times.chat} ${seconds(times.waited)} before its request: ${parts.join(", ")}` +
+    (statement?.sql && statement.took >= 50
+      ? `; longest statement ${seconds(statement.took)} in ${statement.during}, ${whose(statement.chat, times.chat)}: ${withoutValues(statement.sql)}`
+      : "") +
+    meanwhile(files)
+  )
+}
+
+/** A folder that took long to load. */
+export function folderWaited(times: FolderTimes.Times, files?: number) {
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
+  const statement = times.statement
+  return (
+    `${times.folder} ${seconds(times.took)} to load` +
+    (statement?.sql && statement.took >= 50
+      ? `; longest statement meanwhile ${seconds(statement.took)}: ${withoutValues(statement.sql)}`
+      : "") +
+    meanwhile(files)
   )
 }
 
@@ -291,7 +374,7 @@ function trim(file: string) {
  */
 export function trimmed(text: string, kept: number) {
   const lines = text.split("\n").filter((line) => line !== "")
-  const stall = /^\S+ \d+ (?:stall|stalled in|resumed|from Enter): /
+  const stall = /^\S+ \d+ (?:stall|stalled in|resumed|from Enter|step waited|folder waited|files waited): /
   const keep = new Set<number>()
   let left = kept
   for (const stalls of [false, true])

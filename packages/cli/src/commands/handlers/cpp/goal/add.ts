@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { Commands } from "../../../commands"
 import { Runtime } from "../../../../framework/runtime"
 import { write } from "../inspect"
@@ -12,7 +12,12 @@ export default Runtime.handler(
     yield* write(
       "POST",
       `projects/${encodeURIComponent(input.project)}/goals`,
-      { title: input.title, category: input.category, description: described.description },
+      {
+        title: input.title,
+        category: input.category,
+        left: Option.getOrUndefined(input.left),
+        description: described.description,
+      },
       input.json,
     )
   }),

@@ -16,6 +16,7 @@ export default Runtime.handler(
         title: Option.getOrUndefined(input.title),
         description: described.description,
         category: Option.getOrUndefined(input.category),
+        left: Option.getOrUndefined(input.left),
         note: Option.getOrUndefined(input.note),
       },
       input.json,

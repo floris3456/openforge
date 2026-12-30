@@ -186,7 +186,7 @@ describe("a mark on a zoomed picture", () => {
         expect(Math.min(box.w, box.h)).toBeGreaterThan(0)
         mockInput.pressKey("z", { ctrl: true })
         await until(() => writes(made, "notes").at(-1)!.method === "DELETE", 5_000)
-        expect(drawn(made.setup.app.captureCharFrame())).toBe(false)
+        await made.setup.frame((frame) => !drawn(frame))
         mockInput.pressKey("z", { ctrl: true })
         await made.setup.frame(drawn)
         mockInput.pressKey("z", { ctrl: true })
@@ -283,5 +283,85 @@ describe("a mark on a zoomed picture", () => {
     expect(points[2]![0]).toBeGreaterThan(SHOWN.to + 20)
     // The pane shows no more of the picture's right by now than it did at the click there.
     expect(points[3]![0]).toBeCloseTo(points[2]![0] - 153, -1)
+  })
+})
+
+// Waits for the owner's yes: until then it is a setting that is off.
+describe("the setting Arrows go on when zoomed", () => {
+  const goOn = ({ setup }: Made) =>
+    setup.configure((draft) => {
+      draft.review = { arrows_go_on: true }
+    })
+  /** What of the picture shows on the left, ten rows down: where a mark made there begins, which is taken back again. */
+  const corner = async (made: Made) => {
+    const count = writes(made, "notes").length
+    for (const [column, row] of [
+      [0, 10],
+      [10, 10],
+      [5, 20],
+    ] as const)
+      await click(made, column, row)
+    made.setup.app.mockInput.pressEnter()
+    await until(() => writes(made, "notes").length === count + 1, 5_000)
+    const { x, y } = writes(made, "notes").at(-1)!.body as { x: number; y: number }
+    made.setup.app.mockInput.pressKey("z", { ctrl: true })
+    await until(() => writes(made, "notes").length === count + 2, 5_000)
+    await made.setup.settle()
+    return { x, y }
+  }
+
+  test("off, the arrows move a zoomed picture and Shift with one does nothing", async () => {
+    const made = await screen(5)
+    await using _ = made.setup
+    const { mockInput } = made.setup.app
+    const before = await corner(made)
+    mockInput.pressArrow("left", { shift: true })
+    await made.setup.settle()
+    expect(await corner(made)).toEqual(before)
+    mockInput.pressArrow("left")
+    await made.setup.settle()
+    expect((await corner(made)).x).toBeLessThan(before.x)
+    expect(on("one")(made.setup.app.captureCharFrame())).toBe(true)
+  })
+
+  for (const notches of [3, 5, 10])
+    for (const beside of [false, true])
+      test(`on, at ${ZOOM[notches as 3 | 5 | 10]}×, ${beside ? "beside its comparison" : "alone"}: they go to the next item and review, and Shift with one moves the picture`, async () => {
+        const made = await screen(notches, beside)
+        await using _ = made.setup
+        const { mockInput } = made.setup.app
+        // In force at once, with the review open.
+        await goOn(made)
+        await made.setup.frame((frame) => frame.includes("← →  items") && frame.includes("Shift ←→↑↓  move"))
+        const before = await corner(made)
+        mockInput.pressArrow("left", { shift: true })
+        mockInput.pressArrow("up", { shift: true })
+        await made.setup.settle()
+        const after = await corner(made)
+        expect([after.x < before.x, after.y < before.y]).toEqual([true, true])
+        await outline(made, 1)
+        mockInput.pressArrow("right")
+        await made.setup.frame((frame) => on("two")(frame) && frame.includes(DROPPED))
+        mockInput.pressKey("+")
+        mockInput.pressArrow("left")
+        await made.setup.frame(on("one"))
+        mockInput.pressKey("+")
+        mockInput.pressArrow("down")
+        await made.setup.frame((frame) => frame.includes("Draw the sign"))
+        mockInput.pressKey("+")
+        mockInput.pressArrow("up")
+        await made.setup.frame((frame) => frame.includes("Draw the counter"))
+      })
+
+  test("on, Shift with an arrow sizes a note that is selected, as before", async () => {
+    const made = await screen(5)
+    await using _ = made.setup
+    await goOn(made)
+    await made.setup.app.mockMouse.drag(42, 18, 52, 23)
+    await until(() => writes(made, "notes").length === 1, 5_000)
+    made.setup.app.mockInput.pressArrow("right", { shift: true })
+    await until(() => writes(made, "notes").length === 2, 5_000)
+    const [first, second] = writes(made, "notes").map((one) => one.body as { x: number; w: number })
+    expect(second).toMatchObject({ x: first!.x, w: first!.w + 1 })
   })
 })

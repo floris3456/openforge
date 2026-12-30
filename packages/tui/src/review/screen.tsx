@@ -9,6 +9,7 @@ import { TextAttributes, type ScrollBoxRenderable, type TextareaRenderable, type
 import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
+import { useConfig } from "../config"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
@@ -126,6 +127,7 @@ export function DialogReview(props: {
   const toast = useToast()
   const theme = useTheme().surface("dialog")
   const terminal = useImageTerminal()
+  const config = useConfig()
   const dimensions = useTerminalDimensions()
 
   const [target, setTarget] = createSignal<Target>({
@@ -1347,13 +1349,19 @@ export function DialogReview(props: {
     setZoom((value) => zoomed(value * factor))
   }
 
+  /** Whether the arrows move the picture: a zoomed one, unless they are to go on there too (`review.arrows_go_on`). */
+  const goesOn = () => config.data.review?.arrows_go_on === true
+  const moves = () => zoom() > 1 && !goesOn()
+
+  function movePicture(dx: number, dy: number) {
+    const pane = picturePane()
+    const view = views.get(pane)
+    if (zoom() > 1 && item()?.kind === "picture" && view)
+      setPlace((value) => pan(value, view, roomOf(pane), [dx, dy]))
+  }
+
   function arrow(dx: number, dy: number) {
-    if (zoom() > 1 && item()?.kind === "picture") {
-      const pane = picturePane()
-      const view = views.get(pane)
-      if (view) setPlace((value) => pan(value, view, roomOf(pane), [dx, dy]))
-      return
-    }
+    if (moves() && item()?.kind === "picture") return movePicture(dx, dy)
     if (dx !== 0) return move(dx)
     step(dy)
   }
@@ -1472,6 +1480,14 @@ export function DialogReview(props: {
       command("right", "Next item", () => arrow(1, 0)),
       command("up", "Review before", () => arrow(0, -1)),
       command("down", "Next review", () => arrow(0, 1)),
+      ...(goesOn()
+        ? [
+            command("shift+left", "Picture left", () => movePicture(-1, 0)),
+            command("shift+right", "Picture right", () => movePicture(1, 0)),
+            command("shift+up", "Picture up", () => movePicture(0, -1)),
+            command("shift+down", "Picture down", () => movePicture(0, 1)),
+          ]
+        : []),
       command("p", "Pass", () => answer("pass")),
       command("d", "Deny", () => answer("deny")),
       command("x", "Dismiss", () => answer("dismiss")),
@@ -1730,13 +1746,16 @@ export function DialogReview(props: {
 
   /** ↑ and ↓, where there is somewhere to go. */
   const reviewKeys = (): Key[] =>
-    zoom() > 1 || !alone() || (target().parts?.length ?? 0) > 1
-      ? [{ keys: ["↑ ↓"], words: zoom() > 1 ? "move" : "reviews", run: () => step(1) }]
+    moves() || !alone() || (target().parts?.length ?? 0) > 1
+      ? [{ keys: ["↑ ↓"], words: moves() ? "move" : "reviews", run: () => step(1) }]
       : []
 
   /** ← and →, where there are items. */
   const itemKeys = (): Key[] =>
-    items().length > 0 ? [{ keys: ["← →"], words: zoom() > 1 ? "move" : "items", run: () => move(1) }] : []
+    items().length > 0 ? [{ keys: ["← →"], words: moves() ? "move" : "items", run: () => move(1) }] : []
+
+  /** Shift with the arrows on a zoomed picture, where they go on by themselves. */
+  const pictureKeys = (): Key[] => (zoom() > 1 && goesOn() ? [{ keys: ["Shift ←→↑↓"], words: "move" }] : [])
 
   // The line of keys: what each key does now, those of the drawing while one is drawn.
   const keys = (): Key[] => {
@@ -1806,6 +1825,7 @@ export function DialogReview(props: {
       return [
         ...itemKeys(),
         ...reviewKeys(),
+        ...pictureKeys(),
         ...whole,
         ...(moved() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
         ...(picture
@@ -1821,6 +1841,7 @@ export function DialogReview(props: {
       ...(!held() && endable() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
       ...itemKeys(),
       ...reviewKeys(),
+      ...pictureKeys(),
       ...whole,
       ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0
         ? [{ keys: [(shown.options ?? []).map((_, at) => String(at + 1)).join(" ")], words: "option" }]

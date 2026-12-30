@@ -479,6 +479,14 @@ export const Info = Schema.Struct({
       }),
     }),
   ).annotate({ description: "Links in chats" }),
+  review: Schema.optional(
+    Schema.Struct({
+      arrows_go_on: Schema.optional(Schema.Boolean).annotate({
+        description:
+          "On a zoomed picture the arrows go to another item or review, and Shift with an arrow moves the picture; off, the arrows move it",
+      }),
+    }),
+  ).annotate({ description: "The review screen" }),
   tabs: Schema.optional(
     Schema.Struct({
       mode: Schema.optional(Schema.Literals(["auto", "on", "off"])).annotate({

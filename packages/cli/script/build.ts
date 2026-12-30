@@ -214,6 +214,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       "./src/photon-worker.ts",
       "./src/database-worker.ts",
       "./src/media-worker.ts",
+      "./src/archive-worker.ts",
       "./src/store-worker.ts",
       "./src/stats-worker.ts",
       "./src/env-worker.ts",

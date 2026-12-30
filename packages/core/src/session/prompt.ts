@@ -15,6 +15,7 @@ import { Config } from "../config.js"
 import { Image } from "../image.js"
 import { ImageBank } from "../image/bank.js"
 import type { ImageFit } from "../image/fit.js"
+import { MediaArchive } from "../media/archive.js"
 import { Model } from "../model.js"
 import { Mime } from "../mime.js"
 import { Plugin } from "../plugin/service.js"
@@ -274,6 +275,8 @@ const arriveImages = Effect.fnUntraced(function* (
 const readBlobAttachment = Effect.fn("SessionPrompt.readBlobAttachment")(function* (uri: SessionStored.Ref) {
   const { db } = yield* Database.Service
   const blob = yield* SessionBlob.read(db, SessionStored.refHash(uri))
+  if (blob === MediaArchive.AWAY)
+    return yield* new AttachmentError({ uri, message: `Attachment is kept on a disk that doesn't answer now: ${uri}` })
   if (!blob) return yield* new AttachmentError({ uri, message: `Attachment is no longer stored: ${uri}` })
   return blob
 })

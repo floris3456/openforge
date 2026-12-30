@@ -188,7 +188,10 @@ export const list = (db: DatabaseService, sessionID: SessionSchema.ID) =>
     .all()
     .pipe(Effect.orDie)
 
-/** The chat's image `number` with its original, which is undefined once the chat's pictures were removed. */
+/**
+ * The chat's image `number` with its original, which is undefined once the chat's pictures were removed, and `AWAY`
+ * while its disk doesn't answer.
+ */
 export const get = Effect.fnUntraced(function* (db: DatabaseService, sessionID: SessionSchema.ID, number: number) {
   const image = yield* db
     .select()

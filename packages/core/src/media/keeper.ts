@@ -13,6 +13,7 @@ import { Database } from "../database/database.js"
 import { KV } from "../kv.js"
 import { SessionKept } from "../session/kept-history.js"
 import { LegacyBlobTable } from "../session/sql.js"
+import { MediaArchive } from "./archive.js"
 import { MediaExpiry } from "./expiry.js"
 import { MediaFiles } from "./files.js"
 import { MediaGate } from "./gate.js"
@@ -59,6 +60,22 @@ const layer = Layer.effect(
       effect.pipe(
         Effect.catchCause((cause) => Effect.logError(`could not ${what}`, { cause }).pipe(Effect.as(undefined))),
       )
+
+    // Known before the first chat is read. While the config can't be read whole, the folder stays the one it was.
+    const archive = Effect.gen(function* () {
+      if (!folder || (yield* config.refused?.() ?? Effect.succeed([])).some(({ path: [top] }) => top === "$")) return
+      MediaArchive.use(
+        folder,
+        (yield* config.entries())
+          .flatMap((entry) => (entry.type === "document" ? [entry.info.media?.archive_folder] : []))
+          .findLast((one) => one !== undefined),
+      )
+    })
+    yield* archive
+    yield* bus.subscribe(Event.Updated).pipe(
+      Stream.runForEach(() => archive),
+      Effect.forkScoped({ startImmediately: true }),
+    )
 
     // A round's work on the rows (task ze433w6fask0): on a worker thread over a connection of its own, so that it
     // never holds the service's thread; here when the database is no file or the worker can't start.

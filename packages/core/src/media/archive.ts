@@ -1,0 +1,125 @@
+export * as MediaArchive from "./archive.js"
+
+import type { Worker } from "node:worker_threads"
+import type { Reply, Request, Start } from "./archive-worker.js"
+
+// openforge (spec pictures-files): a second folder for pictures' files, `media.archive_folder`, on a disk with more room
+// that may be slow or away. Whoever keeps that disk moves files there, under the same names; openforge only reads them,
+// and brings each back that it read, so that a chat somebody goes on with has its pictures at hand from then on. They are
+// read on threads of their own (archive-worker.ts): a disk that doesn't answer would otherwise hold the pool every other
+// file of the service is read in.
+
+/** The picture is kept, but its disk doesn't answer now. */
+export const AWAY = "away"
+
+/** At most so many pictures are read at once. */
+const THREADS = 4
+
+/**
+ * How long one read may take, how long a picture waits for its turn and its read together, and how long nothing is asked of
+ * a disk that didn't answer in time.
+ */
+export const limits = { read: 10_000, wait: 30_000, rest: 30_000 }
+
+/** Where its threads begin; a test puts one there whose disk doesn't answer. */
+export const entry: { url: URL; data?: object } = { url: new URL("./archive-worker.js", import.meta.url) }
+
+type Found = Uint8Array | typeof AWAY | undefined
+type Asked = { readonly hash: string; readonly answer: (found: Found) => void }
+type Thread = {
+  readonly worker: Worker
+  asked?: Asked & { readonly timer: ReturnType<typeof setTimeout>; late: boolean }
+}
+type Archive = { readonly folder: string; readonly threads: Set<Thread>; waiting: Asked[]; rests: number }
+
+const archives = new Map<string, Archive>()
+
+/** Has `media`'s files read from `folder` too when they aren't in `media`; from nowhere else without one. */
+export function use(media: string, folder: string | undefined) {
+  const before = archives.get(media)
+  if (before?.folder === folder) return
+  if (before) {
+    archives.delete(media)
+    rest(before)
+    for (const thread of before.threads) thread.worker.postMessage(null satisfies Request)
+  }
+  if (folder !== undefined) archives.set(media, { folder, threads: new Set(), waiting: [], rests: 0 })
+}
+
+/** The bytes of a picture that isn't in `media`: undefined when it isn't kept in its archive either, or there is none. */
+export function read(media: string, hash: string): Promise<Found> {
+  const archive = archives.get(media)
+  if (!archive) return Promise.resolve(undefined)
+  const stuck = archive.threads.size === THREADS && [...archive.threads].every((one) => one.asked?.late)
+  if (stuck || Date.now() < archive.rests) return Promise.resolve(AWAY)
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => asked.answer(AWAY), limits.wait)
+    const asked: Asked = {
+      hash,
+      answer: (found) => {
+        clearTimeout(timer)
+        archive.waiting = archive.waiting.filter((one) => one !== asked)
+        resolve(found)
+      },
+    }
+    archive.waiting.push(asked)
+    next(media, archive)
+  })
+}
+
+/** Nothing is asked of it for a while, and whoever waits goes on without his picture. */
+function rest(archive: Archive) {
+  archive.rests = Date.now() + limits.rest
+  for (const one of archive.waiting) one.answer(AWAY)
+}
+
+function next(media: string, archive: Archive) {
+  while (archive.waiting.length > 0) {
+    const thread = [...archive.threads].find((one) => !one.asked)
+    if (!thread) {
+      if (archive.threads.size < THREADS) return void start(media, archive)
+      return
+    }
+    const [asked, ...others] = archive.waiting
+    archive.waiting = others
+    // One that is over its time stays with its read, and is asked again only once that came back.
+    const timer = setTimeout(() => {
+      thread.asked!.late = true
+      asked!.answer(AWAY)
+      rest(archive)
+    }, limits.read)
+    thread.asked = { ...asked!, timer, late: false }
+    thread.worker.postMessage({ hash: asked!.hash } satisfies Request)
+  }
+}
+
+async function start(media: string, archive: Archive) {
+  const { Worker } = await import("node:worker_threads")
+  if (archive.threads.size >= THREADS) return
+  const worker = new Worker(entry.url, {
+    workerData: { ...entry.data, media, archive: archive.folder } satisfies Start,
+  })
+  const thread: Thread = { worker }
+  archive.threads.add(thread)
+  const done = (found: Found) => {
+    const asked = thread.asked
+    if (!asked) return
+    thread.asked = undefined
+    clearTimeout(asked.timer)
+    asked.answer(found)
+  }
+  const gone = () => {
+    if (!archive.threads.delete(thread)) return
+    done(AWAY)
+    rest(archive)
+  }
+  worker.on("message", (reply: Reply) => {
+    done(reply.found)
+    if (reply.found === AWAY) return rest(archive)
+    next(media, archive)
+  })
+  worker.on("error", gone)
+  worker.on("exit", gone)
+  worker.unref()
+  next(media, archive)
+}

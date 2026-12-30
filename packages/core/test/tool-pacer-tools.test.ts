@@ -1,3 +1,4 @@
+import path from "node:path"
 import { describe, expect } from "bun:test"
 import { ToolDefinition } from "@opencode/ai/effect"
 import { Context, DateTime, Effect, Layer, SubscriptionRef } from "effect"
@@ -10,6 +11,8 @@ import { Environment } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
 import { Image } from "@opencode/core/image"
 import { ImageBank } from "@opencode/core/image/bank"
+import { MediaArchive } from "@opencode/core/media/archive"
+import { MediaFiles } from "@opencode/core/media/files"
 import { ImageFit } from "@opencode/core/image/fit"
 import { ImageTable } from "@opencode/core/image/sql"
 import { MemoryHandIn } from "@opencode/core/memory/hand-in"
@@ -900,8 +903,32 @@ describe("PacerToolsPlugin files", () => {
         Effect.flip,
       )
       expect(unnumbered.message).toBe("Not sent: #1 is not an image of this chat")
+      // One whose disk doesn't answer isn't called removed, and goes from there once it does.
+      const folder = (yield* tmpdirScoped("opencode-pacer-archive-")).path
+      const [media, archive] = [path.join(folder, "media"), path.join(folder, "archive")]
+      const rest = MediaArchive.limits.rest
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          MediaArchive.limits.rest = rest
+          MediaArchive.use(media, undefined)
+        }),
+      )
+      MediaArchive.limits.rest = 0
+      yield* db
+        .update(LegacyBlobTable)
+        .set({ data: Buffer.alloc(0) })
+        .run()
+        .pipe(Effect.orDie)
+      MediaFiles.register(db, media)
+      MediaArchive.use(media, archive)
+      expect((yield* run({ id: "t1", pictures: ["#1"] }).pipe(Effect.flip)).message).toBe(
+        "Not sent: #1 is kept, but the disk it lies on doesn't answer now. Try again later",
+      )
       expect(h.cpp.calls()).toHaveLength(1)
       expect(h.cpp.uploads).toHaveLength(2)
+      yield* Effect.promise(() => MediaFiles.put(archive, hash, png))
+      yield* run({ id: "t1", pictures: ["#1"] })
+      expect(Buffer.from(h.cpp.puts().at(-1)!.bytes).equals(png)).toBe(true)
     }),
   )
 

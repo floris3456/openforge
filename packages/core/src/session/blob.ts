@@ -10,6 +10,7 @@ import type { Tool } from "@opencode/schema/tool"
 import { BlobStore } from "../blob-store.js"
 import { DatabaseBatch } from "../database/batch.js"
 import type { Database } from "../database/database.js"
+import { MediaArchive } from "../media/archive.js"
 import { MediaFiles } from "../media/files.js"
 import { PictureRemoved } from "@opencode/util/picture-removed"
 import type { SessionMessage } from "./message.js"
@@ -21,8 +22,8 @@ type DatabaseService = Database.Interface["db"]
 type MessageRow = typeof SessionMessageTable.$inferSelect
 type InboxRow = typeof SessionInboxTable.$inferSelect
 type Part = Extract<MessageRow["data"], { readonly content: unknown }>["content"][number]
-/** Base64 bytes by blob hash. */
-type Blobs = ReadonlyMap<string, string>
+/** Base64 bytes by blob hash, and those whose disk is away. */
+type Blobs = { readonly data: ReadonlyMap<string, string>; readonly away: ReadonlySet<string> }
 
 const isFileRef = Schema.is(SessionStored.FileRef)
 const isToolFileRef = Schema.is(SessionStored.ToolFileRef)
@@ -46,32 +47,34 @@ function collect(data: Refs, hashes: Set<string>) {
     for (const item of toolItems(data)) if (isToolFileRef(item)) hashes.add(SessionStored.refHash(item.uri))
 }
 
-/** A ref whose blob is gone reads as this text, so clients and the model never see a bare ref. */
-const unavailable = (mime: string, name?: string) =>
-  `[media unavailable: ${name === undefined ? mime : `${name} (${mime})`}]`
+/** A ref whose blob is gone, or whose disk is away, reads as this text, so clients and the model never see a bare ref. */
+const unavailable = (away: boolean, mime: string, name?: string) =>
+  `[media ${away ? "out of reach for now, as its disk doesn't answer" : "unavailable"}: ${name === undefined ? mime : `${name} (${mime})`}]`
 
-function unavailableFile(file: SessionStored.FileRef): FileAttachment {
+function unavailableFile(file: SessionStored.FileRef, away = false): FileAttachment {
   const { uri: _, ...rest } = file
-  return { ...rest, data: Buffer.from(unavailable(file.mime, file.name)).toString("base64"), mime: "text/plain" }
+  return { ...rest, data: Buffer.from(unavailable(away, file.mime, file.name)).toString("base64"), mime: "text/plain" }
 }
 
-const unavailableToolItem = (item: Tool.Content & { readonly type: "file" }): Tool.Content => ({
+const unavailableToolItem = (item: Tool.Content & { readonly type: "file" }, away = false): Tool.Content => ({
   type: "text",
-  text: unavailable(item.mime, item.name),
+  text: unavailable(away, item.mime, item.name),
 })
 
 function inlineFile(file: SessionStored.File, blobs: Blobs): SessionStored.File {
   if (!isFileRef(file)) return file
-  const data = blobs.get(SessionStored.refHash(file.uri))
-  if (data === undefined) return unavailableFile(file)
+  const hash = SessionStored.refHash(file.uri)
+  const data = blobs.data.get(hash)
+  if (data === undefined) return unavailableFile(file, blobs.away.has(hash))
   const { uri: _, ...rest } = file
   return { ...rest, data }
 }
 
 function inlineToolItem(item: Tool.Content, blobs: Blobs): Tool.Content {
   if (!isToolFileRef(item)) return item
-  const data = blobs.get(SessionStored.refHash(item.uri))
-  if (data === undefined) return unavailableToolItem(item)
+  const hash = SessionStored.refHash(item.uri)
+  const data = blobs.data.get(hash)
+  if (data === undefined) return unavailableToolItem(item, blobs.away.has(hash))
   return { ...item, uri: `data:${item.mime};base64,${data}` }
 }
 
@@ -109,7 +112,7 @@ const load = Effect.fnUntraced(function* (db: DatabaseService, hashes: ReadonlyS
   // Reading a picture and its base64 are quick, but a long chat holds hundreds of them; a few dozen take well under a
   // slice.
   const turn = EventLoop.turnsFor(hashes.size, 32)
-  const blobs = new Map<string, string>()
+  const blobs = { data: new Map<string, string>(), away: new Set<string>() }
   for (const batch of DatabaseBatch.batches([...hashes], 1)) {
     const found = yield* db
       .select({ hash: LegacyBlobTable.hash, data: LegacyBlobTable.data })
@@ -120,7 +123,8 @@ const load = Effect.fnUntraced(function* (db: DatabaseService, hashes: ReadonlyS
     const bytes = yield* Effect.forEach(found, (blob) => bytesOf(db, blob), { concurrency: 8 })
     for (const [index, blob] of found.entries()) {
       const data = bytes[index]
-      if (data) blobs.set(blob.hash, data.toString("base64"))
+      if (data === MediaArchive.AWAY) blobs.away.add(blob.hash)
+      else if (data) blobs.data.set(blob.hash, data.toString("base64"))
       yield* turn
     }
   }
@@ -132,13 +136,14 @@ const view = (data: Uint8Array) =>
 
 /**
  * openforge (spec pictures-files): a row's bytes, or its file's once they moved there (the row's are then empty).
- * Undefined when the file can't be read, which reads as the unavailable placeholder.
+ * Undefined when the file can't be read, and away when its disk doesn't answer; both read as a placeholder.
  */
 const bytesOf = (db: DatabaseService, blob: { readonly hash: string; readonly data: Uint8Array }) => {
   const folder = MediaFiles.folder(db)
-  if (blob.data.byteLength > 0 || !folder) return Effect.succeed<Buffer | undefined>(view(blob.data))
+  if (blob.data.byteLength > 0 || !folder)
+    return Effect.succeed<Buffer | typeof MediaArchive.AWAY | undefined>(view(blob.data))
   return Effect.promise(() => MediaFiles.read(folder, blob.hash)).pipe(
-    Effect.map((data) => data && view(data)),
+    Effect.map((data) => (data === MediaArchive.AWAY ? data : data && view(data))),
     Effect.tap((data) => (data ? Effect.void : Effect.logWarning("a picture's file is missing", { hash: blob.hash }))),
   )
 }
@@ -256,7 +261,8 @@ export function describe(files: ReadonlyArray<Attachment>, meta: ReadonlyMap<str
 
 /**
  * One blob's type and bytes, for the experimental media route and `media:` prompt attachments. Only a blob some
- * message or inbox item still references is readable; an unreferenced one awaiting its sweep reads as missing.
+ * message or inbox item still references is readable; an unreferenced one awaiting its sweep reads as missing. `AWAY` when
+ * it is kept on a disk that doesn't answer now.
  */
 export const read = Effect.fnUntraced(function* (db: DatabaseService, hash: string) {
   const blob = yield* db
@@ -277,7 +283,7 @@ export const read = Effect.fnUntraced(function* (db: DatabaseService, hash: stri
     .pipe(Effect.orDie)
   if (!blob) return undefined
   const data = yield* bytesOf(db, { hash, data: blob.data })
-  return data && { mime: blob.mime, data }
+  return data === MediaArchive.AWAY ? data : data && { mime: blob.mime, data }
 })
 
 /** A blob's hash is the lowercase hex SHA-256 of its raw bytes. */

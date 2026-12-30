@@ -3799,6 +3799,7 @@ export type ConfigEntry =
             optimize?: boolean
           }
           subagent_picture_days?: number
+          archive_folder?: AbsolutePath
         }
         tool_output?: { max_lines?: number; max_bytes?: number }
         codemode?: { pinned?: { [x: string]: boolean } }

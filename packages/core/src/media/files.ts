@@ -3,6 +3,7 @@ export * as MediaFiles from "./files.js"
 import { randomUUID } from "node:crypto"
 import { mkdir, open, readdir, readFile, rename, rm, stat, unlink, utimes } from "node:fs/promises"
 import path from "node:path"
+import { MediaArchive } from "./archive.js"
 
 // openforge (spec pictures-files): a picture's bytes as a file named by their SHA-256, in a folder beside the database
 // that holds its reference. A file never changes once written, so a copy of the database needs only the names.
@@ -57,11 +58,11 @@ export async function put(folder: string, hash: string, bytes: Uint8Array) {
   await parent.sync().finally(() => parent.close())
 }
 
-/** The bytes of `hash`'s file, or undefined when it can't be read. */
+/** The bytes of `hash`'s file, here or in its archive (`MediaArchive`); undefined when it can't be read. */
 export const read = (folder: string, hash: string) =>
   readFile(file(folder, hash)).then(
-    (bytes): Uint8Array | undefined => bytes,
-    () => undefined,
+    (bytes): Uint8Array | typeof MediaArchive.AWAY | undefined => bytes,
+    () => MediaArchive.read(folder, hash),
   )
 
 /**

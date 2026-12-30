@@ -14,6 +14,8 @@ import { InstructionBuiltIns } from "@opencode/core/instructions/builtins"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { McpInstructions } from "@opencode/core/mcp/instructions"
+import { MediaArchive } from "@opencode/core/media/archive"
+import { MediaFiles } from "@opencode/core/media/files"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
@@ -25,7 +27,7 @@ import { Session } from "@opencode/core/session"
 import { SessionContext } from "@opencode/core/session/context"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
-import { SessionTable } from "@opencode/core/session/sql"
+import { LegacyBlobTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { Tool } from "@opencode/core/tool"
@@ -425,6 +427,25 @@ const bankImage = (
 ) => ImageBank.arrive(bank.db, bank.sessionID, model, [{ data, mime: "image/png", name }])
 
 describe("the result", () => {
+  it.effect("of an image whose disk doesn't answer says so, not that it was removed", () =>
+    Effect.gen(function* () {
+      const bank = yield* chat("ses_zoom_away")
+      yield* bankImage(bank, opus, "far.png", yield* Effect.promise(() => picture(300, 200)))
+      const media = "/nowhere/ses_zoom_away/media"
+      yield* bank.db
+        .update(LegacyBlobTable)
+        .set({ data: Buffer.alloc(0) })
+        .run()
+        .pipe(Effect.orDie)
+      MediaFiles.register(bank.db, media)
+      MediaArchive.use(media, "/nowhere/ses_zoom_away/archive")
+      expect(yield* show(bank, opus, { id: 1 })).toEqual({
+        error: "Image 1 is kept, but the disk it lies on doesn't answer now. Try again later.",
+      })
+      MediaArchive.use(media, undefined)
+    }).pipe(Effect.scoped, Effect.provide(registryLayer)),
+  )
+
   it.effect("says what it shows, exactly as measured, enlarged and at its own resolution", () =>
     Effect.gen(function* () {
       const bank = yield* chat("ses_zoom_text")

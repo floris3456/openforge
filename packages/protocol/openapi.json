@@ -32474,6 +32474,9 @@
                 "type": "integer",
                 "maximum": 9007199254740991,
                 "exclusiveMinimum": 0
+              },
+              "archive_folder": {
+                "$ref": "#/components/schemas/AbsolutePath"
               }
             },
             "additionalProperties": false

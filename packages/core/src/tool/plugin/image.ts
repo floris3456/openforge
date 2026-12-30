@@ -10,6 +10,7 @@ import type { Database } from "../../database/database.js"
 import { ImageBank } from "../../image/bank.js"
 import { ImageFit } from "../../image/fit.js"
 import { ImageRuler } from "../../image/ruler.js"
+import { MediaArchive } from "../../media/archive.js"
 import { PacerClips } from "../../pacer/clips.js"
 import { PacerModels } from "../../pacer/models.js"
 import { PacerProject } from "../../pacer/project.js"
@@ -234,19 +235,20 @@ export const Plugin = {
       if (file.mime === "image/svg+xml")
         return yield* failure(`${named} is an SVG drawing, which image.show cannot show.`)
       const held = yield* SessionBlob.read(chat.db, file.sha256)
-      const bytes = held
-        ? { bytes: held.data, mime: held.mime }
-        : yield* calls
-            .download(file.sha256)
-            .pipe(
-              Effect.mapError((error) =>
-                failure(
-                  error._tag === "PacerHttp.NotFound"
-                    ? `Item ${found.n}'s picture is no longer kept by CLIProxyPacer.`
-                    : error.message,
+      const bytes =
+        held && held !== MediaArchive.AWAY
+          ? { bytes: held.data, mime: held.mime }
+          : yield* calls
+              .download(file.sha256)
+              .pipe(
+                Effect.mapError((error) =>
+                  failure(
+                    error._tag === "PacerHttp.NotFound"
+                      ? `Item ${found.n}'s picture is no longer kept by CLIProxyPacer.`
+                      : error.message,
+                  ),
                 ),
-              ),
-            )
+              )
       const name = input.compare === true ? (found.compare_name ?? "comparison") : found.name
       const which = input.compare === true ? `item ${found.n}'s comparison` : `item ${found.n}`
       const read = chat.model.zoom?.ruler
@@ -309,6 +311,10 @@ export const Plugin = {
               }
               const found = yield* ImageBank.get(chat.db, chat.sessionID, input.id)
               if (!found) return yield* failure(`This chat has no image ${input.id}.`)
+              if (found.original === MediaArchive.AWAY)
+                return yield* failure(
+                  `Image ${input.id} is kept, but the disk it lies on doesn't answer now. Try again later.`,
+                )
               if (!found.original) return { content: `${PictureRemoved.shown(`Image ${input.id}`)}.` }
               const zoom = input.zoom
               if (!zoom)

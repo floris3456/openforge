@@ -10,6 +10,7 @@ import { isRecord } from "@opencode/util/record"
 import { Effect, Option, Schema, Stream } from "effect"
 import { FileAccess } from "../../file-access.js"
 import { ImageBank } from "../../image/bank.js"
+import { MediaArchive } from "../../media/archive.js"
 import { MemoryHandIn } from "../../memory/hand-in.js"
 import { MemoryTask } from "../../memory/task.js"
 import { PacerClips } from "../../pacer/clips.js"
@@ -54,6 +55,8 @@ export const Plugin = {
       if (!chat) return yield* notSent(`${written} is not an image of this chat`)
       const found = yield* ImageBank.get(chat.db, chat.sessionID, number)
       if (!found) return yield* notSent(`${written} is not an image of this chat`)
+      if (found.original === MediaArchive.AWAY)
+        return yield* notSent(`${written} is kept, but the disk it lies on doesn't answer now. Try again later`)
       if (!found.original) return yield* notSent(PictureRemoved.shown(written))
       yield* calls
         .upload(found.original.data, found.original.mime, found.image.hash)
@@ -145,9 +148,10 @@ export const Plugin = {
       }
       const chat = yield* ImageBank.Current
       const held = chat ? yield* SessionBlob.read(chat.db, named.sha256) : undefined
-      const bytes = held
-        ? { bytes: held.data, mime: held.mime }
-        : yield* calls.download(named.sha256).pipe(Effect.option, Effect.map(Option.getOrUndefined))
+      const bytes =
+        held && held !== MediaArchive.AWAY
+          ? { bytes: held.data, mime: held.mime }
+          : yield* calls.download(named.sha256).pipe(Effect.option, Effect.map(Option.getOrUndefined))
       if (!bytes) return { said: [`(${named.name}: CLIProxyPacer no longer keeps its picture.)`], file: [] }
       return {
         said: [],

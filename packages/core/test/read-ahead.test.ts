@@ -64,6 +64,25 @@ test("a read from a number on goes only for the chat that asked for it, and one 
   expect(at("ses_a")).toEqual([newest("ses_a")])
 })
 
+test("a read of all of a chat's messages goes only for the chat that asked for it, and one held to some of them for any", () => {
+  const plan = ReadAhead.make()
+  const from = `select "data" from "session_message" where "session_message"."session_id" = ?`
+  const all = (id: string): ReadAhead.Read => [
+    `${from} and "session_message"."type" = ? order by "session_message"."seq" desc`,
+    [id, "synthetic"],
+    1,
+  ]
+  const some = (id: string): ReadonlyArray<ReadAhead.Read> => [
+    [`${from} order by "session_message"."seq" desc limit 1`, [id], 1],
+    [`${from} and "session_message"."seq" > (select max("before"."seq") from "session_message" as "before")`, [id], 1],
+    [`select "id" from "session_inbox" where "session_inbox"."session_id" = ?`, [id], 1],
+  ]
+  for (const id of ["ses_a", "ses_b", "ses_a"]) ReadAhead.learn(plan, "started", [id], [all(id), ...some(id)])
+  const at = (id: string) => ReadAhead.at(plan, "started", [id])
+  expect(at("ses_c")).toEqual([...some("ses_c")])
+  expect(at("ses_a")).toEqual([...some("ses_a"), all("ses_a")])
+})
+
 test("a read that comes after its place was learned counts as asked for", () => {
   const plan = ReadAhead.make()
   for (const id of ["ses_a", "ses_b", "ses_a", "ses_b", "ses_a"]) {

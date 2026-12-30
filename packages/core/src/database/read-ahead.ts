@@ -26,9 +26,9 @@ const MOST = 32
 /** The most reads seen once that are kept to see whether they come again. */
 const SEEN = 64
 
-/** A unit, such as a step's whole history, costs far more than a row, and so does a read from a place in one chat's
- *  history on (`ofStretch`) in any other chat: these go only for the chat that asked for the very same one twice, and
- *  stop with the first time it wasn't asked for. */
+/** A unit, such as a step's whole history, costs far more than a row, and so does a read of all of a chat's messages
+ *  (`ofWhole`) or of those from a place in its history on (`ofStretch`) in any other chat: these go only for the chat
+ *  that asked for the very same one twice, and stop with the first time it wasn't asked for. */
 const UNIT_UNASKED = 1
 /** The most places kept of chats' units, the oldest going first. */
 const UNIT_PLACES = 1_000
@@ -75,7 +75,16 @@ const ofStretch = ([sql, params]: Read) => {
   })
 }
 
-const chatsOwn = (read: Read) => StoreUnit.isRead(read[0]) || ofStretch(read)
+/**
+ * Whether it goes over all of a chat's messages: from the tables that hold them, with neither a limit nor anything that
+ * holds it to some of them. Only a chat never compacted, whose history is all in view, asks for one: run ahead in a chat
+ * of 40,000 messages it held each step up for 4 to 7 s.
+ */
+const ofWhole = ([sql]: Read) =>
+  /\bfrom\s+"?session_(?:message|part)\b/i.test(sql) &&
+  !/\blimit\b|\b(?:seq|id|message_id)"?\s*(?:[<>=]|in\b)/i.test(sql)
+
+const chatsOwn = (read: Read) => StoreUnit.isRead(read[0]) || ofStretch(read) || ofWhole(read)
 
 const unitsAt = (place: string, names: ReadonlyArray<string>) => `${names[0]} ${place}`
 

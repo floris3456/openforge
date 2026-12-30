@@ -20,6 +20,7 @@ export const CASES = {
   beside: "a turn that takes board news along",
   compacted: "the first turn after a compaction",
   started: "the first turn after the service started",
+  others: "a turn of four steps after the turns of chats that are new",
 } as const
 export type Case = keyof typeof CASES
 
@@ -49,21 +50,23 @@ export const longChat = Effect.fnUntraced(function* (size: Size, remembering: bo
 
   return yield* Effect.promise(async () => {
     await running.service.ready()
-    const chat: string = (
-      await running.service.send("POST", "/api/session", {
-        title: "Floors",
-        location: { directory },
-        model: { id: "chat", providerID: "cliproxypacer" },
-      })
-    ).data.id
+    const made = async (title: string): Promise<string> =>
+      (
+        await running.service.send("POST", "/api/session", {
+          title,
+          location: { directory },
+          model: { id: "chat", providerID: "cliproxypacer" },
+        })
+      ).data.id
+    const chat = await made("Floors")
     const named = { session: PacerSessionID.make(SessionID.make(chat)), chat }
     cpp.state.named = named
-    const turn = async (text: string, tools = 0) => {
+    const turn = async (text: string, tools = 0, of = chat) => {
       cpp.state.tools = tools
-      await running.service.send("POST", `/api/session/${chat}/prompt`, {
+      await running.service.send("POST", `/api/session/${of}/prompt`, {
         text,
       })
-      await running.service.settled(chat)
+      await running.service.settled(of)
     }
     const compact = async () => {
       await running.service.send("POST", `/api/session/${chat}/compact`, {})
@@ -120,6 +123,7 @@ export const longChat = Effect.fnUntraced(function* (size: Size, remembering: bo
       },
       compacted: () => turn("Where were we?"),
       started: () => turn("Good morning"),
+      others: () => turn("Look at all of it again", 3),
     }
     const before: Partial<Record<Case, () => Promise<void>>> = {
       alone: compact,
@@ -129,6 +133,13 @@ export const longChat = Effect.fnUntraced(function* (size: Size, remembering: bo
         await running.service.stop()
         running.service = await start()
         await running.service.ready()
+      },
+      // The store thread reads ahead for every chat what it learned from others, which ask differently while new.
+      others: async () => {
+        for (const title of ["Walls", "Doors", "Stairs"]) {
+          const other = await made(title)
+          for (const tools of [3, 0, 3]) await turn("Look at these", tools, other)
+        }
       },
     }
     return {

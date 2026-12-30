@@ -3,7 +3,8 @@ import { OpenLine } from "../component/open-line"
 import { clock } from "../component/place"
 import { Keymap } from "../context/keymap"
 import { useRoute } from "../context/route"
-import { useDialog, type DialogContext } from "../ui/dialog"
+import { reviewText, useOpenLinked } from "../names/open"
+import { useDialog } from "../ui/dialog"
 import { openReview } from "./open"
 import { handedIn, useReview, type Review } from "./store"
 
@@ -12,10 +13,18 @@ import { handedIn, useReview, type Review } from "./store"
 // click opens that one, as Ctrl+X Shift+R does; the toolbar's Review tab lists them all.
 // While CLIProxyPacer doesn't answer, the last count with its time, or that it couldn't be read.
 
-/** Opens the newest review that waits, with the others after it. */
-function openNewest(dialog: DialogContext, review: Review, sessionID: string) {
-  const list = (review.waiting(sessionID)?.list.items ?? []).map((item) => item.task.id)
-  if (list[0]) openReview(dialog, { sessionID, task: list[0], list })
+/** Opens the newest review that waits, with the others after it, where the setting `links.open` says. */
+function useOpenNewest() {
+  const dialog = useDialog()
+  const open = useOpenLinked()
+  return (review: Review, sessionID: string) => {
+    const items = review.waiting(sessionID)?.list.items ?? []
+    const list = items.map((item) => item.task.id)
+    if (items[0])
+      open(sessionID, reviewText(items[0].task.id, { round: items[0].round }), () =>
+        openReview(dialog, { sessionID, task: list[0]!, list }),
+      )
+  }
 }
 
 export function SidebarReview(props: { sessionID: string }) {
@@ -24,7 +33,7 @@ export function SidebarReview(props: { sessionID: string }) {
 }
 
 function Line(props: { review: Review; sessionID: string }) {
-  const dialog = useDialog()
+  const openNewest = useOpenNewest()
   createEffect(() => onCleanup(props.review.watch(props.sessionID)))
   const held = () => props.review.waiting(props.sessionID)
   const newest = () => held()?.list.items[0]
@@ -35,7 +44,7 @@ function Line(props: { review: Review; sessionID: string }) {
         open={held()?.list.items.length}
         last={newest() && handedIn(newest()!)}
         note={held()?.failed ? `as of ${clock(held()!.asOf)}` : undefined}
-        onOpen={() => openNewest(dialog, props.review, props.sessionID)}
+        onOpen={() => openNewest(props.review, props.sessionID)}
       />
     </Show>
   )
@@ -48,6 +57,7 @@ function Line(props: { review: Review; sessionID: string }) {
 export function ReviewKeys() {
   const review = useReview()
   const dialog = useDialog()
+  const openNewest = useOpenNewest()
   const route = useRoute()
   const chat = () => (route.data.type === "session" ? route.data.sessionID : undefined)
   // The shown chat's list is read whether its sidebar shows or not, so the key always has it.
@@ -67,7 +77,7 @@ export function ReviewKeys() {
         enabled: review?.on() === true && chat() !== undefined && dialog.stack.length === 0,
         run() {
           const sessionID = chat()
-          if (review && sessionID) openNewest(dialog, review, sessionID)
+          if (review && sessionID) openNewest(review, sessionID)
         },
       },
     ],

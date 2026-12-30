@@ -330,7 +330,45 @@ export const Features = Schema.Struct({
    * chat's project only then, else the shown chat's own, by its replies.
    */
   questions: Schema.Boolean,
+  /** What a chat's text names shown by its kind and name ({@link Names}): it then takes the place of the two before. */
+  names: Schema.Boolean,
 }).annotate({ identifier: "Pacer.Features" })
+
+/** Parts of a chat's texts, as written: a reply's blocks, a message. */
+export interface NamesQuery extends Schema.Schema.Type<typeof NamesQuery> {}
+export const NamesQuery = Schema.Struct({
+  texts: Schema.Array(Schema.String),
+}).annotate({ identifier: "Pacer.NamesQuery" })
+
+/** What stands in a text for something CLIProxyPacer knows, and what it is. */
+export interface NamedPlace extends Schema.Schema.Type<typeof NamedPlace> {}
+export const NamedPlace = Schema.Struct({
+  /** Where in the text, in UTF-16 units. */
+  start: NonNegativeInt,
+  end: NonNegativeInt,
+  /** `task`, `step`, `issue`, `goal`, `rule`, `memory`, `review`, `chat`, `project`, `page`, or one yet to come. */
+  kind: Schema.String,
+  /** The kind as a person reads it. */
+  word: Schema.String,
+  name: Schema.String,
+  id: Schema.String.pipe(optional),
+  /** Its project; absent for the chat's own, and for what has none. */
+  project: Schema.Struct({ id: Schema.String, name: Schema.String }).pipe(optional),
+  /** A review's round and item, when they are named; `beside`: the text says them itself next to the place. */
+  round: Schema.Finite.pipe(optional),
+  item: Schema.Finite.pipe(optional),
+  beside: Schema.Boolean.pipe(optional),
+  /** A chat's own id. */
+  chat: Schema.String.pipe(optional),
+  /** Its page on the dashboard. */
+  url: Schema.String.pipe(optional),
+}).annotate({ identifier: "Pacer.NamedPlace" })
+
+/** What each of the texts asked names, in the order asked. */
+export interface Names extends Schema.Schema.Type<typeof Names> {}
+export const Names = Schema.Struct({
+  texts: Schema.Array(Schema.Array(NamedPlace)),
+}).annotate({ identifier: "Pacer.Names" })
 
 // The person's review in the TUI (the workspace's spec `docs/specs/review-in-openforge.md`): a task's review as the
 // dashboard shows it, the tasks a chat's words name, what waits for the person by chat tree, and his answers.

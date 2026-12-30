@@ -93,7 +93,7 @@ async function screen(input: { width?: number; height?: number; questions?: Pace
       },
       [OTHER]: { providerID: "cliproxypacer" },
     },
-    answer: async (url, request) => {
+    fetch: async (url, request) => {
       if (!url.pathname.endsWith("/prompt") || request.method !== "POST") return undefined
       prompts.push({ to: url.pathname.split("/").at(-2), ...((await request.json()) as object) })
       return input.refuse

@@ -8,6 +8,7 @@
 //
 // Also wires SIGINT so Ctrl-c clears a live prompt draft first, then falls
 // back to the usual two-press exit sequence through RunFooter.requestExit().
+import type { AskBrowser } from "../browser-elsewhere"
 import type { AskClipboard } from "../clipboard-elsewhere"
 import type { Config } from "../config"
 import path from "path"
@@ -64,6 +65,8 @@ export type LifecycleInput = {
   findFiles: (query: string) => Promise<string[]>
   readFile?: ReadPicture
   askClipboard?: AskClipboard
+  /** Opens an address on the computer the person sits at, through the service. */
+  askBrowser?: AskBrowser
   config?: Partial<Pick<Config.Interface, "path" | "get" | "onProblem">>
   agents: RunAgent[]
   references: RunReference[]
@@ -230,6 +233,7 @@ export async function createRuntimeLifecycle(input: LifecycleInput): Promise<Lif
     findFiles: input.findFiles,
     readFile: input.readFile,
     askClipboard: input.askClipboard,
+    askBrowser: input.askBrowser,
     config: input.config,
     agents: input.agents,
     references: input.references,

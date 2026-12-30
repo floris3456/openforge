@@ -212,6 +212,41 @@ export const Clipboard = Schema.Union([
 ]).annotate({ identifier: "Attention.Clipboard" })
 export type Clipboard = typeof Clipboard.Type
 
+/** What a player answers about an address: whether a key was just pressed at its computer, then whether that opened it. */
+export const BrowserReply = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("where"),
+    here: Schema.Boolean,
+    /** In how many of its terminals that lead to another machine a key was read in the last seconds. */
+    terminals: Schema.Finite,
+  }),
+  Schema.Struct({ type: Schema.Literal("opened") }),
+  Schema.Struct({ type: Schema.Literal("failed") }),
+]).annotate({ identifier: "Attention.BrowserReply" })
+export type BrowserReply = typeof BrowserReply.Type
+
+/** What a TUI asks with whose person opens a web address; `terminals` as in `ClipboardAsk`. */
+export const BrowserAsk = Schema.Struct({
+  url: Schema.String.check(Schema.isPattern(/^https?:\/\//)),
+  terminals: Schema.Finite,
+}).annotate({ identifier: "Attention.BrowserAsk" })
+export type BrowserAsk = typeof BrowserAsk.Type
+
+/** What became of it. `computer` is the player's name for the computer it runs on. */
+export const Browser = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("opened"), computer: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("failed"), computer: Schema.String }),
+  /** No single computer can be the one, as for a clipboard: it was opened nowhere. */
+  Schema.Struct({
+    type: Schema.Literal("unknown"),
+    computers: Schema.Array(Schema.String),
+    /** How many connected players can open an address. */
+    players: Schema.Finite,
+    unseen: Schema.Literal(true).pipe(optional),
+  }),
+]).annotate({ identifier: "Attention.Browser" })
+export type Browser = typeof Browser.Type
+
 /** What a service sends a player that follows it: first `following`, then every occurrence its TUIs report. */
 export const FollowEvent = Schema.Union([
   Schema.Struct({
@@ -232,6 +267,12 @@ export const FollowEvent = Schema.Union([
     type: Schema.Literal("clipboard"),
     id: Schema.String,
     ask: Schema.Literals(["where", "content"]),
+  }),
+  /** A person opened a web address: is the terminal at this player's computer? Then only to the one that is, with it. */
+  Schema.Struct({
+    type: Schema.Literal("browser"),
+    id: Schema.String,
+    url: Schema.String.pipe(optional),
   }),
   /**
    * Where the person is by this service's own clients: at the one that said so last, `ago` ms ago; without `at` at none.

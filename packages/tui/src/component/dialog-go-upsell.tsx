@@ -1,7 +1,7 @@
 import { RGBA, TextAttributes, type Renderable } from "@opentui/core"
 import { useTerminalDimensions } from "../util/terminal-dimensions"
 import type { FormAnswer, IntegrationOauthConnectOutput, IntegrationOAuthMethod } from "@opencode/client"
-import * as Open from "@opencode/util/open"
+import { useOpenInBrowser } from "../browser-elsewhere"
 import { firstAllowedGoModel } from "@opencode/util/go-models"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { useConfig, useNewDesigns } from "../config"
@@ -67,9 +67,10 @@ export function DialogGoUpsell(props: {
     })
   })
 
+  const openInBrowser = useOpenInBrowser()
   const run = (action: Action) => {
     if (action === "subscribe") {
-      Open.openUrl(GO_URL).catch(() => {})
+      void openInBrowser(GO_URL)
       dialog.replace(() => <DialogGoUpsellConnect canContinue={props.canContinue} onSubscribed={props.onSubscribe} />)
       return
     }
@@ -139,7 +140,13 @@ export function DialogGoUpsell(props: {
           />
         </box>
       </Show>
-      <box zIndex={1} paddingLeft={inset()} paddingRight={inset()} paddingBottom={short() ? 0 : 1} gap={short() ? 0 : 1}>
+      <box
+        zIndex={1}
+        paddingLeft={inset()}
+        paddingRight={inset()}
+        paddingBottom={short() ? 0 : 1}
+        gap={short() ? 0 : 1}
+      >
         <box flexDirection="row" justifyContent="space-between" flexShrink={0}>
           <text attributes={TextAttributes.BOLD} fg={theme.text.base} bg={textBg()}>
             Free limit reached
@@ -201,6 +208,7 @@ function DialogGoUpsellConnect(props: { canContinue?: () => boolean; onSubscribe
   const dialog = useDialog()
   const client = useClient()
   const toast = useToast()
+  const openInBrowser = useOpenInBrowser()
   const clipboard = useClipboard()
   const local = useLocal()
   const newDesigns = useNewDesigns()
@@ -208,7 +216,9 @@ function DialogGoUpsellConnect(props: { canContinue?: () => boolean; onSubscribe
   const [attempt, setAttempt] = createSignal<IntegrationAttempt>()
   const integration = createMemo(() => data.location.integration.list(location)?.find((item) => item.id === "opencode"))
   const method = createMemo(() =>
-    integration()?.methods.find((item): item is IntegrationOAuthMethod => item.type === "oauth" && item.id === "device"),
+    integration()?.methods.find(
+      (item): item is IntegrationOAuthMethod => item.type === "oauth" && item.id === "device",
+    ),
   )
 
   let started = false
@@ -373,12 +383,7 @@ function DialogGoUpsellConnect(props: { canContinue?: () => boolean; onSubscribe
   const open = () => {
     const current = attempt()
     if (!current) return
-    Open.openUrl(current.url).catch(() =>
-      toast.show({
-        message: "Could not open the browser. Copy the URL and continue manually.",
-        variant: "error",
-      }),
-    )
+    void openInBrowser(current.url)
   }
 
   const copy = () => {

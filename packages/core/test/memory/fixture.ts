@@ -78,6 +78,7 @@ export const catalogOf = (
     readonly personReview?: boolean
     readonly questions?: boolean
     readonly reviewRefs?: boolean
+    readonly names?: boolean
     readonly rules?: boolean
     readonly posts?: boolean
     readonly datasets?: boolean
@@ -132,6 +133,7 @@ export const catalogOf = (
                   personReview: options.personReview ?? false,
                   reviewRefs: options.reviewRefs ?? false,
                   questions: options.questions ?? false,
+                  names: options.names ?? false,
                   news: false,
                   newsHeld: false,
                   newsSteps: false,

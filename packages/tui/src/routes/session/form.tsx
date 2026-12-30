@@ -10,7 +10,7 @@ import {
   type ScrollBoxRenderable,
   type TextareaRenderable,
 } from "@opentui/core"
-import { openUrl } from "@opencode/util/open"
+import { useOpenInBrowser } from "../../browser-elsewhere"
 import { useTheme } from "../../context/theme"
 import type { FormAnswer, FormField, FormValue } from "@opencode/client"
 import { useData, type FormWithLocation } from "../../context/data"
@@ -71,6 +71,7 @@ export function FormPrompt(props: { form: FormWithLocation }) {
   const cursorStyle = useCursorStyle()
   const clipboard = useClipboard()
   const toast = useToast()
+  const openInBrowser = useOpenInBrowser()
   const configuredFields = props.form.fields.filter(isFormAnswerField)
   const initial = formInitialValues(props.form.fields)
   const draft = drafts.get(props.form.id)
@@ -485,9 +486,11 @@ export function FormPrompt(props: { form: FormWithLocation }) {
     const current = externalField()
     if (!current) return
     setStore("error", "")
-    void openUrl(current.url)
-      .then(() => setStore("externalReady", { ...store.externalReady, [current.key]: true }))
-      .catch(() => setStore("error", "Could not open the browser. Copy the URL and continue manually."))
+    void openInBrowser(current.url).then((opened) => {
+      if (opened === "failed")
+        return setStore("error", "Could not open the browser. Copy the URL and continue manually.")
+      setStore("externalReady", { ...store.externalReady, [current.key]: true })
+    })
   }
 
   function copyExternal() {

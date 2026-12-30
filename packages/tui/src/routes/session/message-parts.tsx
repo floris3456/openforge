@@ -28,6 +28,7 @@ import { useFindHighlight } from "./find-view"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { ReplyHeaderBar, replyShown, useReplyChat } from "./reply-header"
 import { ReplyMarkdown } from "../../image/reply-markdown"
+import { plainMadeUpLinks } from "../../ui/made-up-link"
 
 export const INLINE_TOOL_ICON_WIDTH = 2
 
@@ -146,6 +147,7 @@ export function ReasoningBody(props: { content: string; streaming: boolean; sour
       }
     >
       <markdown
+        ref={plainMadeUpLinks}
         streaming={props.streaming}
         syntaxStyle={thinkingSyntax()}
         content={props.content}
@@ -232,7 +234,7 @@ export function TextPart(props: {
   const theme = useTheme()
   const { currentSyntax: syntax } = useThemes()
   const plugins = usePlugin()
-  const links = useSessionLinks()
+  const links = useSessionLinks(() => props.message.time.completed === undefined)
   const math = useInlineMath()
   const chat = useReplyChat(() => ctx.sessionID)
   const shown = createMemo(() => replyShown(props.message, props.part, chat()))

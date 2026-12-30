@@ -6,6 +6,8 @@ import { useClient } from "../context/client"
 import { useData } from "../context/data"
 import { useEvent } from "../context/event"
 import type { Pacer } from "../context/pacer"
+import { NamesContext } from "../names/context"
+import { createNames } from "../names/store"
 import type { NamedTask } from "./names"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`): the TUI's one store of the person's review on
@@ -256,8 +258,13 @@ const ReviewContext = createContext<Review>()
 
 export function ReviewProvider(props: ParentProps<{ pacer: Pacer; clock: Clock }>) {
   const review = createReview({ pacer: props.pacer, clock: props.clock })
+  const names = createNames({ pacer: props.pacer, clock: props.clock })
   onCleanup(() => review.dispose())
-  return <ReviewContext.Provider value={review}>{props.children}</ReviewContext.Provider>
+  return (
+    <ReviewContext.Provider value={review}>
+      <NamesContext.Provider value={names}>{props.children}</NamesContext.Provider>
+    </ReviewContext.Provider>
+  )
 }
 
 /** The store, or undefined where none is mounted. */

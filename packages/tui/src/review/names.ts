@@ -24,7 +24,7 @@ const KEPT = 2_000
 
 /** Text the person copied, each review in it as it was written. */
 export function asWritten(text: string) {
-  if (!text.includes(MARK)) return text
+  if (!text.includes(MARK) && !text.includes("\u00a0")) return text
   // The longest first: "▣ Kerb" is also how "▣ Kerb · round 2" starts.
   return [...written.keys()]
     .filter((shown) => text.includes(shown))
@@ -32,7 +32,7 @@ export function asWritten(text: string) {
     .reduce((left, shown) => left.replaceAll(shown, written.get(shown)!.source), text)
 }
 
-function shorten(text: string, cells: number) {
+export function shorten(text: string, cells: number) {
   if (stringWidth(text) <= cells) return text
   const kept = Array.from(text)
   while (kept.length > 1 && stringWidth(kept.join("")) > cells - 1) kept.pop()
@@ -69,6 +69,20 @@ export function namesOf(
   if (held && held.id !== mention.id && !told) return namesOf(task, mention, source, replaces, true)
   written.delete(shown)
   written.set(shown, { source, id: mention.id })
+  if (written.size > KEPT) written.delete(written.keys().next().value!)
+  return shown
+}
+
+/**
+ * What is shown for `source`, kept so that copying gives it as written. Of two things that would show alike the later one
+ * is told apart by the start of its id.
+ */
+export function remember(shownAs: (told?: string) => string, source: string, id: string) {
+  const plain = shownAs()
+  const held = written.get(plain)
+  const shown = held && held.id !== id ? shownAs(id.slice(0, 4)) : plain
+  written.delete(shown)
+  written.set(shown, { source, id })
   if (written.size > KEPT) written.delete(written.keys().next().value!)
   return shown
 }

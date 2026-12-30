@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { openUrl } from "./open.js"
+import { openUrl, webAddress } from "./open.js"
 
 describe("openUrl", () => {
   test("rejects values that are not URLs", async () => {
@@ -13,4 +13,11 @@ describe("openUrl", () => {
     await expect(openUrl("ms-msdt:/id PCWDiagnostic")).rejects.toThrow("Only http and https links")
     await expect(openUrl("\\\\server\\share\\file.html")).rejects.toThrow("Only http and https links")
   })
+})
+
+test("webAddress gives http and https addresses as a browser takes them, and nothing else", () => {
+  expect(webAddress("https://example.com/a b?q=ü")).toBe("https://example.com/a%20b?q=%C3%BC")
+  expect(webAddress("http://localhost:3000")).toBe("http://localhost:3000/")
+  for (const other of ["", "not a url", "file:///etc/hosts", "javascript:alert(1)", "--version", "example.com"])
+    expect(webAddress(other)).toBeUndefined()
 })

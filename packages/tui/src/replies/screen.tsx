@@ -10,6 +10,7 @@ import { usePacer } from "../context/pacer"
 import { useRoute } from "../context/route"
 import { useTheme, useThemes } from "../context/theme"
 import { ReplyMarkdown } from "../image/reply-markdown"
+import { reviewText, useOpenLinked } from "../names/open"
 import { openReview } from "../review/open"
 import { ago, cut, KeysLine, type Key } from "../review/parts"
 import { REPLY_COLOURS, replyInk, useReplyChat } from "../routes/session/reply-header"
@@ -57,6 +58,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   const pacer = usePacer()
   const dialog = useDialog()
   const navigate = useRoute().navigate
+  const open = useOpenLinked()
   const theme = useTheme().surface("dialog")
   const { mode, currentSyntax } = useThemes()
   const dimensions = useTerminalDimensions()
@@ -134,8 +136,8 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
       const from = pages[part()].whole() ? 0 : Math.min(...read.flatMap((one) => (one.rule ? [] : [one.at])))
       return read.filter((one) => one.at >= from).toSorted((a, b) => b.at - a.at)
     }
-    const open = new Set(asked().flatMap((one) => (one.messageID ? [one.messageID] : [])))
-    return read.filter((one) => !open.has(one.key) && (label() === undefined || one.label === label()))
+    const waiting = new Set(asked().flatMap((one) => (one.messageID ? [one.messageID] : [])))
+    return read.filter((one) => !waiting.has(one.key) && (label() === undefined || one.label === label()))
   })
   const rows = createMemo(() => [...top(), ...below()])
 
@@ -312,7 +314,9 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     if (!to) return
     const review = to.question?.review
     if (review)
-      return openReview(dialog, { sessionID: props.sessionID, task: review.task, item: review.item, linked: true })
+      return open(props.sessionID, reviewText(review.task, { item: review.item }), () =>
+        openReview(dialog, { sessionID: props.sessionID, task: review.task, item: review.item, linked: true }),
+      )
     if (!to.sessionID) return
     dialog.clear()
     navigate({

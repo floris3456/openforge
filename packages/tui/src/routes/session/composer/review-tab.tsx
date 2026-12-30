@@ -1,6 +1,7 @@
 import { TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, onCleanup, Show } from "solid-js"
 import { useThemes } from "../../../context/theme"
+import { reviewText, useOpenLinked } from "../../../names/open"
 import { openReview } from "../../../review/open"
 import { lineOf, namesOf, SEPARATOR } from "../../../review/lines"
 import { handedIn, useReview, type Review } from "../../../review/store"
@@ -22,6 +23,7 @@ export function ReviewTab(props: { sessionID: string }) {
 function Reviews(props: { review: Review; sessionID: string }) {
   const composer = useComposerTab()
   const dialog = useDialog()
+  const open = useOpenLinked()
   const { mode } = useThemes()
   const age = useAge(() => composer.active("review"))
   createEffect(() => {
@@ -37,11 +39,13 @@ function Reviews(props: { review: Review; sessionID: string }) {
       entries={entries()}
       empty={props.review.unread(props.sessionID) ? "Reviews couldn't be read" : "No reviews waiting"}
       open={(entry) =>
-        openReview(dialog, {
-          sessionID: props.sessionID,
-          task: entry.id,
-          list: entries().map((one) => one.id),
-        })
+        open(props.sessionID, reviewText(entry.id, { round: entry.item.round }), () =>
+          openReview(dialog, {
+            sessionID: props.sessionID,
+            task: entry.id,
+            list: entries().map((one) => one.id),
+          }),
+        )
       }
       help={(entry) => {
         const names = namesOf(entry.item)

@@ -73,3 +73,15 @@ test("keeps code blocks, math, and large messages on the worker path", () => {
   expect(parseSmallMarkdown("$$x + y$$")).toBeUndefined()
   expect(parseSmallMarkdown("a".repeat(1025))).toBeUndefined()
 })
+
+test("a link whose address the model made up is its words alone, in both readers", () => {
+  const made = "\u2039" + "url:example.com/f7d4htd" + "\u203a"
+  const text = `It is ready: [open **them** here](${made}), or [the docs](https://example.com).`
+  const html = createMarkdownBase().parse(text, { async: false })
+  expect(html).toContain("It is ready: open <strong>them</strong> here, or <a ")
+  expect(html.match(/<a /g)).toHaveLength(1)
+  expect(html).not.toContain("url:")
+  expect(parseSmallMarkdown(text)).toBe(html)
+  // Quoted, it is text as any other.
+  expect(createMarkdownBase().parse(`\`[here](${made})\``, { async: false })).toContain(`<code>[here](${made})</code>`)
+})

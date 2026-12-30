@@ -19,6 +19,7 @@ import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
 import { PacerEntries } from "@opencode/core/pacer/entries"
 import { PacerQuestions } from "@opencode/core/pacer/questions"
+import { PacerNames } from "@opencode/core/pacer/names"
 import { PacerReview } from "@opencode/core/pacer/review"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -35,7 +36,7 @@ import { HttpApiSchema } from "effect/http-api"
 import { locationErrors } from "../location"
 import { missingSession } from "./session-error"
 
-const unavailable = (error: PacerConnection.Unavailable) =>
+const unavailable = (error: PacerConnection.Unavailable | PacerNames.Unavailable) =>
   new ServiceUnavailableError({ message: error.message, service: "cliproxypacer" })
 
 /** `/identity`'s refusals in words for the person, CPP's that can't be asked as unavailable. */
@@ -62,6 +63,7 @@ export const makePacer = Effect.gen(function* () {
   const reviews = yield* PacerReview.Service
   const questions = yield* PacerQuestions.Service
   const entries = yield* PacerEntries.Service
+  const names = yield* PacerNames.Service
   const sessions = yield* Session.Service
   const locations = yield* LocationServiceMap.Service
   const app = yield* App.Service
@@ -268,6 +270,11 @@ export const makePacer = Effect.gen(function* () {
     },
     entries: (sessionID: Session.ID, query: Pacer.EntriesQuery) =>
       reviewed(sessionID, (chat) => entries.list(chat, query)),
+    names: (sessionID: Session.ID, texts: ReadonlyArray<string>) =>
+      identityChat(sessionID).pipe(
+        Effect.flatMap((chat) => names.read(chat, texts).pipe(Effect.mapError(unavailable))),
+        Effect.map((data) => ({ data })),
+      ),
     /**
      * `pacer.review.*` (workspace spec review-in-openforge.md): the person's review, each read and write with the chat's
      * project and headers.

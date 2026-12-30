@@ -103,6 +103,8 @@ test("exposes every standard HTTP API group", () => {
     "claim",
     "clipboard",
     "clipboardReply",
+    "browser",
+    "browserReply",
     "test",
   ])
   expect(Object.keys(client.experimental.update)).toEqual(["get", "set"])
@@ -118,6 +120,7 @@ test("exposes every standard HTTP API group", () => {
     "settings",
     "features",
     "badges",
+    "names",
     "questions",
     "question",
     "entries",

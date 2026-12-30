@@ -7,19 +7,26 @@ import { useData } from "../context/data"
 import { useRoute } from "../context/route"
 import { useDialog } from "./dialog"
 import { plainClick } from "./link"
+import { plainMadeUpLinks } from "./made-up-link"
+import { useNames } from "../names/context"
+import { useNameLinks } from "../names/links"
+import { shownOf } from "../names/shown"
 import { useTaskLinks } from "../review/links"
 
 /**
  * Returns a `<markdown>` ref that shows session IDs as links titled after their sessions and
  * opens them on click, like the web app. The current session, archived sessions and sessions
- * that cannot be loaded stay plain IDs. Links re-render when a label changes.
+ * that cannot be loaded stay plain IDs. Links re-render when a label changes. `streaming`: whether the text is still
+ * being written.
  */
-export function useSessionLinks() {
+export function useSessionLinks(streaming?: () => boolean | undefined) {
   const data = useData()
   const route = useRoute()
   const dialog = useDialog()
   const renderer = useRenderer()
   const tasks = useTaskLinks()
+  const names = useNames()
+  const byName = useNameLinks(streaming)
   const labelOf = (sessionID: string) => {
     if (route.data.type === "session" && route.data.sessionID === sessionID) return
     const session = data.session.get(sessionID)
@@ -28,6 +35,9 @@ export function useSessionLinks() {
       untrack(() => void data.session.sync(sessionID).catch(() => undefined))
     return session && session.time.archived === undefined ? displayLabel(session) : undefined
   }
+  /** As CLIProxyPacer's names show a chat, where it reads them; what openforge knows itself needs no answer. */
+  const titled = (id: string, label: string, text: string) =>
+    untrack(() => names?.on()) ? shownOf({ word: "Chat", name: label, id }, text) : `@${label}`
   // Labels each ID was last rendered with, so the effect below re-renders only on a change.
   const used = new Map<string, string | undefined>()
   const [version, setVersion] = createSignal(0)
@@ -58,7 +68,7 @@ export function useSessionLinks() {
           {
             ...span,
             // Raw markdown mode shows the source.
-            text: context.conceal ? `@${label}` : text,
+            text: context.conceal ? titled(mention.id, label, text) : text,
             fg: style.fg ?? span.fg,
             attributes: style.attributes | TextAttributes.UNDERLINE,
             target: mention.id,
@@ -82,14 +92,17 @@ export function useSessionLinks() {
     markdown = renderable
     renderable.inlineHook = linkSpans
     renderable.inlineHookFilter = ["ses_"]
+    plainMadeUpLinks(renderable)
     renderable.onMouseUp = (event) => {
       if (!plainClick(renderer, event)) return
-      const sessionID = renderable.targetAt(event.x, event.y)
-      if (!sessionID) return
+      const target = renderable.targetAt(event.x, event.y)
+      if (!target) return
       event.stopPropagation()
+      if (byName.open(target) || tasks.open(target)) return
       if (dialog.stack.length > 0) dialog.clear()
-      route.navigate({ type: "session", sessionID })
+      route.navigate({ type: "session", sessionID: target })
     }
-    tasks(renderable)
+    tasks.show(renderable)
+    byName.show(renderable)
   }
 }

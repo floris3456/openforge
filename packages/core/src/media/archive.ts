@@ -38,24 +38,31 @@ type Thread = {
 }
 type Archive = Use & { readonly threads: Set<Thread>; waiting: Asked[]; rests: number }
 
-const archives = new Map<string, Archive>()
+/** Without one, none is set; `AWAY` while the setting couldn't be read yet. */
+const archives = new Map<string, Archive | typeof AWAY | undefined>()
 
 /** Has `media`'s files read from another folder too when they aren't in `media`; from nowhere else without one. */
 export function use(media: string, other: Use | undefined) {
   const before = archives.get(media)
-  if (before?.folder === other?.folder) return
-  if (before) {
-    archives.delete(media)
-    leave(before)
-    for (const thread of before.threads) thread.worker.postMessage(null satisfies Request)
-  }
-  if (other) archives.set(media, { ...other, threads: new Set(), waiting: [], rests: 0 })
+  if (before && before !== AWAY && before.folder === other?.folder) return
+  archives.set(media, other && { ...other, threads: new Set(), waiting: [], rests: 0 })
+  if (!before || before === AWAY) return
+  leave(before)
+  for (const thread of before.threads) thread.worker.postMessage(null satisfies Request)
+}
+
+/**
+ * `media`'s other folder can't be read from the config: it stays the one it was. Where none is known yet, a file that
+ * isn't in `media` may lie in it, so that it is away rather than gone.
+ */
+export function unread(media: string) {
+  if (!archives.has(media)) archives.set(media, AWAY)
 }
 
 /** The bytes of a picture that isn't in `media`: undefined when it isn't kept in its archive either, or there is none. */
 export function read(media: string, hash: string): Promise<Found> {
   const archive = archives.get(media)
-  if (!archive) return Promise.resolve(undefined)
+  if (!archive || archive === AWAY) return Promise.resolve(archive)
   const stuck = archive.threads.size === THREADS && [...archive.threads].every((one) => one.asked?.late)
   if (stuck || Date.now() < archive.rests) return Promise.resolve(AWAY)
   return new Promise((resolve) => {

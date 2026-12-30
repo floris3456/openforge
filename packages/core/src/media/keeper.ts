@@ -62,9 +62,19 @@ const layer = Layer.effect(
       )
 
     const away = Effect.runForkWith(yield* Effect.context<never>())
-    // Known before the first chat is read. While the config can't be read whole, the folder stays the one it was.
+    // What the config couldn't read may hold this setting of `media`.
+    const refused = (setting: string) =>
+      Effect.map(config.refused?.() ?? Effect.succeed([]), (all) =>
+        all.some(
+          ({ path: [top, key] }) =>
+            top === "$" || ((top === "media" || top === "attachment") && (key ?? setting) === setting),
+        ),
+      )
+
+    // Known before the first chat is read. While the config can't be read, the folder stays the one it was.
     const archive = Effect.gen(function* () {
-      if (!folder || (yield* config.refused?.() ?? Effect.succeed([])).some(({ path: [top] }) => top === "$")) return
+      if (!folder) return
+      if (yield* refused("archive_folder")) return MediaArchive.unread(folder)
       const other = (yield* config.entries())
         .flatMap((entry) => (entry.type === "document" ? [entry.info.media?.archive_folder] : []))
         .findLast((one) => one !== undefined)
@@ -112,14 +122,9 @@ const layer = Layer.effect(
       )
     })
 
-    // What the config couldn't read may hold the setting. What a round removes doesn't come back, so subagents' chats
-    // keep their pictures until it is read again.
+    // What a round removes doesn't come back, so subagents' chats keep their pictures until the setting is read again.
     const subagentAge = Effect.gen(function* () {
-      const refused = (yield* config.refused?.() ?? Effect.succeed([])).filter(
-        ({ path: [top, key] }) =>
-          top === "$" || ((top === "media" || top === "attachment") && (key ?? SETTING) === SETTING),
-      )
-      if (refused.length > 0) return Infinity
+      if (yield* refused(SETTING)) return Infinity
       // Each document may set its own part of `media`.
       const days = (yield* config.entries())
         .flatMap((entry) => (entry.type === "document" ? [entry.info.media?.[SETTING]] : []))

@@ -66,6 +66,26 @@ const standing = () => {
   }
 }
 
+/** The keeper of a database in `dir`, going by what `service` says the global config holds and couldn't read. */
+const keeper = (dir: string, service: { entries: Entry[]; refused: Config.Refused[] }) =>
+  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, MediaKeeper.node]), [
+    ConfigGlobal.node.replace(
+      Layer.effect(
+        ConfigGlobal.Service,
+        Effect.map(Config.Service, (config) => ({
+          ...config,
+          entries: () => Effect.sync(() => service.entries),
+          refused: () => Effect.sync(() => service.refused),
+        })),
+      ).pipe(Layer.provide(Config.testLayer())),
+    ),
+    Database.node.replace(Database.configured({ path: path.join(dir, "opencode.db") })),
+  ])
+
+const setting = (folder: string): Entry[] => [
+  new Document({ type: "document", info: new Info({ media: { archive_folder: AbsolutePath.make(folder) } }) }),
+]
+
 const read = (folder: string, name: string) =>
   Effect.promise(() => MediaFiles.read(folder, hashOf(name))).pipe(
     Effect.map((found) => (found instanceof Uint8Array ? Buffer.from(found).toString() : found)),
@@ -138,26 +158,7 @@ describe("MediaArchive", () => {
         const [media, archive] = [path.join(dir, "media"), path.join(dir, "far")]
         used.push(media)
         Object.assign(MediaArchive.limits, { rest: 50 })
-        const service = { entries: [] as Entry[] }
-        const set = (folder: string) =>
-          (service.entries = [
-            new Document({
-              type: "document",
-              info: new Info({ media: { archive_folder: AbsolutePath.make(folder) } }),
-            }),
-          ])
-        const layer = AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, MediaKeeper.node]), [
-          ConfigGlobal.node.replace(
-            Layer.effect(
-              ConfigGlobal.Service,
-              Effect.map(Config.Service, (config) => ({
-                ...config,
-                entries: () => Effect.sync(() => service.entries),
-              })),
-            ).pipe(Layer.provide(Config.testLayer())),
-          ),
-          Database.node.replace(Database.configured({ path: path.join(dir, "opencode.db") })),
-        ])
+        const service = { entries: [] as Entry[], refused: [] }
         yield* Effect.gen(function* () {
           const db = (yield* Database.Service).db
           const bus = yield* Bus.Service
@@ -179,7 +180,7 @@ describe("MediaArchive", () => {
             }),
           )
           expect(yield* shown).toBe("[media unavailable: shot.png (image/png)]")
-          set(archive)
+          service.entries = setting(archive)
           yield* bus.publish(Event.Updated, {})
           yield* waitUntil(
             shown.pipe(
@@ -190,7 +191,38 @@ describe("MediaArchive", () => {
           )
           yield* Effect.promise(() => write(archive, "shot"))
           yield* waitUntil(shown.pipe(Effect.map((text) => text === "shot")))
-        }).pipe(Effect.provide(layer))
+        }).pipe(Effect.provide(keeper(dir, service)))
       }),
   )
+
+  for (const refused of [["$"], ["media"], ["media", "archive_folder"]])
+    it.live(`while the config's ${refused.join(".")} can't be read the folder stays as it was`, () =>
+      Effect.gen(function* () {
+        const dir = (yield* tmpdirScoped("opencode-media-archive-")).path
+        const [media, archive] = [path.join(dir, "media"), path.join(dir, "far")]
+        used.push(media)
+        for (const name of ["one", "two", "three"]) yield* Effect.promise(() => write(archive, name))
+        const wrong = [{ source: "/config/opencode.jsonc", path: refused }]
+        const service = { entries: [] as Entry[], refused: wrong as Config.Refused[] }
+        yield* Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const set = (entries: Entry[], refused: Config.Refused[]) => {
+            Object.assign(service, { entries, refused })
+            return bus.publish(Event.Updated, {}).pipe(Effect.andThen(Effect.sleep("50 millis")))
+          }
+          // At a start nobody knows it yet: what isn't here may lie there.
+          expect(yield* read(media, "one")).toBe(MediaArchive.AWAY)
+          yield* set(setting(archive), [])
+          expect(yield* read(media, "one")).toBe("one")
+          yield* set([], wrong)
+          expect(yield* read(media, "two")).toBe("two")
+          // Another setting's wrong value says nothing about this one: it was taken out.
+          yield* set([], [{ source: "/config/opencode.jsonc", path: ["media", "image"] }])
+          expect(yield* read(media, "three")).toBeUndefined()
+          // Known not to be set, it stays that.
+          yield* set([], wrong)
+          expect(yield* read(media, "three")).toBeUndefined()
+        }).pipe(Effect.provide(keeper(dir, service)))
+      }),
+    )
 })

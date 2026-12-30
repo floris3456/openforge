@@ -358,8 +358,11 @@ export function DialogReview(props: {
     const said = layout().notice
     return { frame: said && "frame" in said ? said.frame : undefined, rows: said && "rows" in said ? said.rows : [] }
   }
-  /** Set while the round on show ended without a verdict: it is looked at, and takes no answers, notes or comments. */
-  const closed = () => round()?.closed
+  /**
+   * Set while the round on show ended without a verdict: it is looked at, and takes no answers, notes or comments. One an
+   * agent passed closes with its step while its items still wait for the person: CPP names it as such a part.
+   */
+  const closed = () => (part()?.round === round()?.round ? undefined : round()?.closed)
   /** Set while the note alone is what he judges: nothing is attached, and his verdict is on the task or step whole. */
   const noted = () => (round()?.items.length ? undefined : ended() ? undefined : review()?.unattached)
   /** Set while nothing is handed in yet: there is no round that could keep an answer or a comment. */
@@ -421,7 +424,7 @@ export function DialogReview(props: {
         : [{ ...note, item: holds ? HELD : now!.n }],
     )
     // What the server didn't take stays on the version it was written on.
-    const unsaved = shown.verdict || shown.closed ? [] : untrack(() => unsavedOn(waiting))
+    const unsaved = untrack(ended) ? [] : untrack(() => unsavedOn(waiting))
     const marks = unsaved.filter((note) => !isComment(note) && !own.some((one) => one.id === note.id))
     const known = new Set([...own, ...marks].map((note) => note.id))
     const wrote = kept.of({ entry: "", task: untrack(task), title: "" })
@@ -1034,7 +1037,7 @@ export function DialogReview(props: {
 
   function end() {
     const shown = round()
-    if (shown ? shown.closed : !noted()) return
+    if (shown ? closed() : !noted()) return
     const text = whole()
     if (items().length === 0 && !wholeVerdict()) return
     const denied =

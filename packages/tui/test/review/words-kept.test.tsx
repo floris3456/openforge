@@ -461,3 +461,21 @@ test("at 80 columns the way on is on the line of keys, and a click on it does it
   await until(() => state.notes.length === 1, 5_000)
   await setup.frame(on("door-2"))
 })
+
+test("a round that closed as an agent passed it takes his answers and words while its items wait for him", async () => {
+  const made = server()
+  const step = "s1rst0000001"
+  const { reviews } = made.fake.review
+  const { rounds } = reviews[TASK]!
+  reviews[step] = { ...reviews[TASK]!, rounds: [{ ...rounds[0]!, closed: { why: "task" } }] }
+  reviews[TASK] = { ...reviews[TASK]!, rounds: [], waiting: [{ task: step, title: "Doors", round: 1, items: [1, 2, 3] }] }
+  const shown = await screen(made)
+  await using _ = shown.setup
+  expect(shown.setup.app.captureCharFrame()).not.toContain("closed")
+  await comments(shown, "too dark")
+  enter(shown)
+  await until(() => made.state.notes.length === 1, 5_000)
+  press(shown, "d")
+  await until(() => writes(shown, /items\/2$/).length === 1, 5_000)
+  await shown.setup.frame(on("lamp"))
+})

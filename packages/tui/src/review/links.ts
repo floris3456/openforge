@@ -19,8 +19,8 @@ import { useReview, type Review } from "./store"
 // task's review once CLIProxyPacer says the word is a task; until then, and for a word that is none, it stays plain. A
 // reference (`review:<project>/<task>/…`) is shown by its names, of any project the person can see, while the service's
 // flag `review_links` is on, and stays as written without it. Applied after the chat links (`ui/session-link.ts`), whose
-// hook it runs first. While CPP serves reviews the hook runs on every block (a task id has no prefix to filter on);
-// without it the Markdown is left exactly as the chat links set it.
+// hook it runs first. Once CPP serves reviews the hook runs on every block (a task id has no prefix to filter on);
+// until then the Markdown is left exactly as the chat links set it.
 
 const TARGET = "task:"
 
@@ -65,7 +65,6 @@ export function useTaskLinks() {
   const shown = new Set<{
     readonly renderable: MarkdownRenderable
     readonly drawn: Map<string, Drawn>
-    readonly filter: readonly string[] | undefined
   }>()
 
   // CPP's review offered or taken away after the Markdown was drawn, or references switched on or off: its blocks are
@@ -77,7 +76,8 @@ export function useTaskLinks() {
         shown.forEach((one) => {
           if (one.renderable.isDestroyed) return void shown.delete(one)
           one.drawn.clear()
-          one.renderable.inlineHookFilter = offered ? undefined : one.filter
+          // Never put back: what is applied after these links may need every block by now, as names do.
+          if (offered) one.renderable.inlineHookFilter = undefined
           one.renderable.rerunInlineHook(() => true)
         })
       },
@@ -114,7 +114,6 @@ export function useTaskLinks() {
   const show = (renderable: MarkdownRenderable) => {
     if (!review) return
     const links = renderable.inlineHook
-    const filter = renderable.inlineHookFilter
     const drawn = new Map<string, Drawn>()
     const names = shownNames()
 
@@ -183,7 +182,7 @@ export function useTaskLinks() {
     renderable.inlineHook = hook
     // Every block, while CPP serves reviews: a task id has no prefix to filter on.
     if (untrack(review.on)) renderable.inlineHookFilter = undefined
-    shown.add({ renderable, drawn, filter })
+    shown.add({ renderable, drawn })
   }
   return { show, open }
 }

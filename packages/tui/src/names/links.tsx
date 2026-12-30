@@ -87,12 +87,31 @@ export function useNameLinks(streaming?: () => boolean | undefined) {
       if (renderable.isDestroyed) return void shown.delete(renderable)
       draw(renderable, held)
     })
+  /** Draws again the blocks whose answer has come since they were drawn. */
+  const answer = () => {
+    const sessionID = chat()
+    if (!names || !sessionID) return
+    each((renderable, { waiting }) => {
+      const answered = new Set([...waiting].filter((source) => names.held(sessionID, source)))
+      answered.forEach((source) => waiting.delete(source))
+      const named = [...answered].flatMap((source) =>
+        names.held(sessionID, source)!.map((place) => source.slice(place.start, place.end)),
+      )
+      if (named.length === 0) return
+      if (!renderable.streaming)
+        renderable.blocks.forEach(({ renderable: block }) => {
+          if (block instanceof TextRenderable && named.some((word) => block.plainText.includes(word))) holdHeight(block)
+        })
+      renderable.rerunInlineHook((source) => answered.has(source))
+    })
+  }
   /** Asks what a block names that closed without being drawn again. */
   const closed = (held: Shown) => {
     const sessionID = chat()
     if (names?.on() && sessionID && held.open !== undefined) {
       held.waiting.add(held.open)
-      names.places(sessionID, held.open)
+      // Known from another text: no answer comes that would draw it. After the block being drawn now, if any.
+      if (names.places(sessionID, held.open)?.length) queueMicrotask(answer)
     }
     held.open = undefined
   }
@@ -116,30 +135,7 @@ export function useNameLinks(streaming?: () => boolean | undefined) {
       { defer: true },
     ),
   )
-  createEffect(
-    on(
-      () => names?.version(),
-      () => {
-        const sessionID = chat()
-        if (!names || !sessionID) return
-        each((renderable, { waiting }) => {
-          const answered = new Set([...waiting].filter((source) => names.held(sessionID, source)))
-          answered.forEach((source) => waiting.delete(source))
-          const named = [...answered].flatMap((source) =>
-            names.held(sessionID, source)!.map((place) => source.slice(place.start, place.end)),
-          )
-          if (named.length === 0) return
-          if (!renderable.streaming)
-            renderable.blocks.forEach(({ renderable: block }) => {
-              if (block instanceof TextRenderable && named.some((word) => block.plainText.includes(word)))
-                holdHeight(block)
-            })
-          renderable.rerunInlineHook((source) => answered.has(source))
-        })
-      },
-      { defer: true },
-    ),
-  )
+  createEffect(on(() => names?.version(), answer, { defer: true }))
 
   const show = (renderable: MarkdownRenderable) => {
     if (!names) return

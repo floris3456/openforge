@@ -1,11 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
 import type { PacerNamedPlace } from "@opencode/client"
-import { RGBA, SyntaxStyle, TextAttributes } from "@opentui/core"
+import { RGBA, SyntaxStyle, TextAttributes, type MarkdownRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { createSignal, onCleanup } from "solid-js"
 import { asWritten } from "../../src/review/names"
-import { FindText } from "../../src/routes/session/find-view"
+import { FindText, useFindHighlight } from "../../src/routes/session/find-view"
 import { context } from "../../src/routes/session/render-context"
 import { useSessionLinks } from "../../src/ui/session-link"
 import { openedAddresses } from "../fixture/browser"
@@ -55,19 +55,45 @@ function namesIn(text: string) {
   return places.sort((a, b) => a.start - b.start)
 }
 
-function Reply(props: { text: string; streaming?: boolean; source?: boolean }) {
+function Reply(props: {
+  text: string
+  streaming?: boolean
+  source?: boolean
+  also?: (markdown: MarkdownRenderable) => void
+}) {
   const renderer = useRenderer()
   const syntaxStyle = SyntaxStyle.fromStyles({ default: { fg: "#ffffff" } }, renderer.nativeScene)
   onCleanup(() => syntaxStyle.destroy())
   const links = useSessionLinks(() => props.streaming)
   return (
     <markdown
-      ref={links}
+      ref={(markdown: MarkdownRenderable) => {
+        links(markdown)
+        props.also?.(markdown)
+      }}
       syntaxStyle={syntaxStyle}
       content={props.text}
       streaming={props.streaming}
       conceal={!props.source}
     />
+  )
+}
+
+/** A reply whose words the chat's Find paints. */
+function Searched(props: { text: string; streaming?: boolean; pattern: RegExp | undefined }) {
+  const find = {
+    current: () => undefined,
+    pattern: () => props.pattern,
+    located: () => {},
+    counted: () => {},
+  }
+  const Part = () => (
+    <Reply {...props} also={useFindHighlight(() => ({ messageID: "m", partID: "text", text: props.text }))} />
+  )
+  return (
+    <context.Provider value={{ sessionID: CHAT, find, markdownMode: () => "rendered" } as never}>
+      <Part />
+    </context.Provider>
   )
 }
 
@@ -84,6 +110,7 @@ async function mounted(
   content: () => import("solid-js").JSX.Element,
   input: {
     offered?: boolean
+    review?: boolean
     answered?: Promise<unknown>
     down?: boolean
     fetch?: Parameters<typeof renderPacer>[0]["fetch"]
@@ -92,7 +119,7 @@ async function mounted(
   const fake = pacerFake()
   fake.status = status("on")
   fake.features = {
-    ...{ identities: false, badges: false, review: true, reviewLinks: true, questions: false, replies: false },
+    ...{ identities: false, badges: false, review: input.review ?? true, reviewLinks: true, questions: false, replies: false },
     names: input.offered ?? true,
   }
   fake.names = namesIn
@@ -225,6 +252,53 @@ test("a read CLIProxyPacer didn't answer is asked again once it is back", async 
   setup.emit({ type: "pacer.status", data: { status: status("unreachable", { asOf: NOW }) } })
   setup.emit({ type: "pacer.status", data: { status: status("on", { since: NOW + 60_000 }) } })
   await drawnUntil(() => plain().includes("See Task: Rear lamps."))
+})
+
+test("a reply drawn before CLIProxyPacer stops serving reviews still shows the names it has once it is written", async () => {
+  const [streaming, setStreaming] = createSignal(true)
+  const { setup, fake, plain, drawnUntil } = await mounted(() => <Reply text={`See ${TASK}.`} streaming={streaming()} />)
+  await using _ = setup
+  await drawnUntil(() => plain().includes(`See ${TASK}.`) && setup.pacer.names() && setup.pacer.review())
+  fake.features = { ...fake.features, review: false }
+  setup.emit({ type: "config.updated", data: {} })
+  await until(() => !setup.pacer.review(), 5_000)
+  setStreaming(false)
+  await drawnUntil(() => plain().includes("See Task: Rear lamps."))
+})
+
+test("a reply drawn before the names were offered shows them after a search in the chat ends", async () => {
+  const [streaming, setStreaming] = createSignal(true)
+  const [pattern, setPattern] = createSignal<RegExp>()
+  const { setup, fake, plain, drawnUntil } = await mounted(
+    () => <Searched text={`See ${TASK}.`} streaming={streaming()} pattern={pattern()} />,
+    { offered: false, review: false },
+  )
+  await using _ = setup
+  await drawnUntil(() => plain().includes(`See ${TASK}.`))
+  fake.features = { ...fake.features, names: true }
+  setup.emit({ type: "config.updated", data: {} })
+  await until(() => setup.pacer.names(), 5_000)
+  setPattern(/See/g)
+  await setup.app.renderOnce()
+  setPattern(undefined)
+  setStreaming(false)
+  await drawnUntil(() => plain().includes("See Task: Rear lamps."))
+})
+
+test("a reply that ends with a text already read shows its names, though no answer comes any more", async () => {
+  const [streaming, setStreaming] = createSignal(true)
+  const { setup, plain, drawnUntil, reads } = await mounted(() => (
+    <box>
+      <Reply text={`See ${TASK}.`} />
+      <Reply text={`See ${TASK}.`} streaming={streaming()} />
+    </box>
+  ))
+  await using _ = setup
+  const named = () => plain().split("See Task: Rear lamps.").length - 1
+  await drawnUntil(() => named() === 1)
+  setStreaming(false)
+  await drawnUntil(() => named() === 2)
+  expect(reads()).toHaveLength(1)
 })
 
 test("the person's own message shows them too, the dashboard's copied lines as one", async () => {

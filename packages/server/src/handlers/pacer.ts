@@ -17,6 +17,7 @@ import { PacerIdentity } from "@opencode/core/pacer/identity"
 import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerProject } from "@opencode/core/pacer/project"
+import { PacerNames } from "@opencode/core/pacer/names"
 import { PacerReview } from "@opencode/core/pacer/review"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -33,7 +34,7 @@ import { HttpApiSchema } from "effect/http-api"
 import { locationErrors } from "../location"
 import { missingSession } from "./session-error"
 
-const unavailable = (error: PacerConnection.Unavailable) =>
+const unavailable = (error: PacerConnection.Unavailable | PacerNames.Unavailable) =>
   new ServiceUnavailableError({ message: error.message, service: "cliproxypacer" })
 
 /** `/identity`'s refusals in words for the person, CPP's that can't be asked as unavailable. */
@@ -58,6 +59,7 @@ export const makePacer = Effect.gen(function* () {
   const identity = yield* PacerIdentity.Service
   const badges = yield* PacerBadges.Service
   const reviews = yield* PacerReview.Service
+  const names = yield* PacerNames.Service
   const sessions = yield* Session.Service
   const locations = yield* LocationServiceMap.Service
   const app = yield* App.Service
@@ -254,6 +256,11 @@ export const makePacer = Effect.gen(function* () {
     link: (sessionID: Session.ID, to: Pacer.IdentityLink) =>
       identityChat(sessionID).pipe(
         Effect.flatMap((chat) => identity.link(chat, to).pipe(Effect.mapError(identityError))),
+        Effect.map((data) => ({ data })),
+      ),
+    names: (sessionID: Session.ID, texts: ReadonlyArray<string>) =>
+      identityChat(sessionID).pipe(
+        Effect.flatMap((chat) => names.read(chat, texts).pipe(Effect.mapError(unavailable))),
         Effect.map((data) => ({ data })),
       ),
     /**

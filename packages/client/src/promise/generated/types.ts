@@ -626,9 +626,25 @@ export type PacerFeatures = {
   review: boolean
   reviewLinks: boolean
   questions: boolean
+  names: boolean
 }
 
 export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; since: number; current: boolean }
+
+export type PacerNamedPlace = {
+  start: number
+  end: number
+  kind: string
+  word: string
+  name: string
+  id?: string
+  project?: { id: string; name: string }
+  round?: number
+  item?: number
+  beside?: boolean
+  chat?: string
+  url?: string
+}
 
 export type PacerReviewKnown = {
   items: Array<{
@@ -1687,6 +1703,8 @@ export type PacerIdentity = {
   lastActive?: number
   madeAt: number
 }
+
+export type PacerNames = { texts: Array<Array<PacerNamedPlace>> }
 
 export type PacerReviewItem = {
   n: number
@@ -6742,6 +6760,10 @@ export type ExperimentalPacerChatIdentityInput = {
 }
 
 export type ExperimentalPacerChatIdentityOutput = { data: PacerIdentityLinked }["data"]
+
+export type ExperimentalPacerNamesInput = { readonly sessionID: string; readonly texts: ReadonlyArray<string> }
+
+export type ExperimentalPacerNamesOutput = { data: PacerNames }["data"]
 
 export type ExperimentalPacerReviewKnownInput = { readonly sessionID: string; readonly ids: ReadonlyArray<string> }
 

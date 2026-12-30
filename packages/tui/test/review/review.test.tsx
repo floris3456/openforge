@@ -137,6 +137,7 @@ async function screen(
     review: input.offered ?? true,
     reviewLinks: false,
     questions: false,
+    names: false,
   }
   fake.review.reviews[TASK] = review()
   fake.review.files["c".repeat(64)] = new TextEncoder().encode(

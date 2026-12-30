@@ -2969,7 +2969,7 @@ function CompactionBody(props: { messageID: string; content: string; streaming: 
   const theme = useTheme()
   const { currentSyntax: syntax } = useThemes()
   const plugins = usePlugin()
-  const links = useSessionLinks()
+  const links = useSessionLinks(() => props.streaming)
   const math = useInlineMath()
   const find = useFindHighlight(() => ({ messageID: props.messageID, partID: "message", text: props.content }))
   return (

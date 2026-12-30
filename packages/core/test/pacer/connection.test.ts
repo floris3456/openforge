@@ -587,6 +587,7 @@ const memoryCatalog = (
       personReview: false,
       reviewRefs: false,
       questions: false,
+      names: false,
       news,
       newsHeld: news && held,
       newsSteps: news && steps,

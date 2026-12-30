@@ -115,6 +115,7 @@ async function app(input: {
     review: false,
     reviewLinks: false,
     questions: false,
+    names: false,
   }
   fake.badges = input.badges
   const state = await tmpdir()

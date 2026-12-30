@@ -234,7 +234,7 @@ export function TextPart(props: {
   const theme = useTheme()
   const { currentSyntax: syntax } = useThemes()
   const plugins = usePlugin()
-  const links = useSessionLinks()
+  const links = useSessionLinks(() => props.message.time.completed === undefined)
   const math = useInlineMath()
   const chat = useReplyChat(() => ctx.sessionID)
   const shown = createMemo(() => replyShown(props.message, props.part, chat()))

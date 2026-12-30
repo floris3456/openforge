@@ -814,7 +814,8 @@ describe("where the person is, between the services of one computer", () => {
   test("a word goes over the relay with how long ago it was, and none as none", () => {
     const line = Relay.decode(Relay.front({ at: "pc", time: Date.now() - 1_000 }))
     if (line?.type !== "front") throw new Error("not a word")
-    expect(Date.now() - Front.wordOf(line)!.time).toBeGreaterThanOrEqual(1_000)
+    const heard = Front.wordOf(line)!
+    expect(Date.now() - heard.time).toBeGreaterThanOrEqual(1_000)
     expect(Front.wordOf(line)).not.toHaveProperty("kinds")
     const app = Relay.decode(Relay.front({ at: "phone", time: Date.now(), kinds: ["done"] }))
     if (app?.type !== "front") throw new Error("not a word")

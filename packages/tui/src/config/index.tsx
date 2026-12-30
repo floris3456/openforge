@@ -471,6 +471,14 @@ export const Info = Schema.Struct({
       }),
     }),
   ).annotate({ description: "Session transcript presentation settings" }),
+  links: Schema.optional(
+    Schema.Struct({
+      open: Schema.optional(Schema.Literals(["openforge", "browser"])).annotate({
+        description:
+          "Where a click on what a chat names (a task, a review, a chat) opens it; what openforge has no screen for opens in the browser",
+      }),
+    }),
+  ).annotate({ description: "Links in chats" }),
   tabs: Schema.optional(
     Schema.Struct({
       mode: Schema.optional(Schema.Literals(["auto", "on", "off"])).annotate({

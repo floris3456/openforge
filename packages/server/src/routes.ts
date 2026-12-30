@@ -56,6 +56,7 @@ import { ModelsDev } from "@opencode/core/models-dev"
 import { PacerEndpoint } from "@opencode/core/pacer/endpoint"
 import { PacerHttp } from "@opencode/core/pacer/http"
 import { PacerIdentity } from "@opencode/core/pacer/identity"
+import { PacerNames } from "@opencode/core/pacer/names"
 import { PacerReview } from "@opencode/core/pacer/review"
 import { PacerCalls } from "@opencode/core/pacer/calls"
 import { PacerIdle } from "@opencode/core/pacer/idle"
@@ -184,6 +185,7 @@ const applicationServiceNodes = [
   PacerInspect.node,
   PacerIdentity.node,
   PacerBadges.node,
+  PacerNames.node,
   PacerReview.node,
   AutoUpdate.node,
   ServiceEnvironment.node,

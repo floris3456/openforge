@@ -113,14 +113,14 @@ describe("the parts of a review that holds both kinds", () => {
     expect(othersWords(parts!)).toEqual(["passed by", "the reviewer"])
   })
 
-  test("where all or none of it needs him, or CLIProxyPacer doesn't say or shows one list, it is as it was", () => {
+  test("where all or none of it needs him the newest step comes first too; in one list it is as it was", () => {
     const items = (needs?: string | null) => [[item(1, needs)], [item(2, needs)]]
     const plain = [
       [STEPS[0], [1], undefined],
       [STEPS[1], [2], undefined],
     ]
-    for (const same of [read(items("handed")), read(items(null)), read(items())])
-      expect(his(same)).toEqual(plain as never)
+    for (const whole of [read(items("handed")), read(items(null)), read(items())])
+      expect(his(whole)).toEqual(plain.toReversed() as never)
     expect(his(read([[item(1, "handed")], [item(2, null)]], { inTwo: undefined }))).toEqual(plain as never)
     expect(partsIn(review(TASK, "One", [item(1, "handed")])).parts).toBeUndefined()
   })
@@ -128,8 +128,8 @@ describe("the parts of a review that holds both kinds", () => {
   test("an item that stands in two steps is two to judge: with both needing him, all of it does", () => {
     const twice = item(2, "handed", { item: "it-1" })
     expect(his(read([[item(1, "handed")], [twice]]))).toEqual([
-      [STEPS[0], [1], undefined],
       [STEPS[1], [2], undefined],
+      [STEPS[0], [1], undefined],
     ])
   })
 
@@ -170,6 +170,72 @@ describe("a review that holds both kinds", () => {
     expect(setup.app.captureCharFrame()).toContain("view-6.png")
     press.pressArrow("left")
     await on(4)
+  })
+
+  test("an item says why it needs him beside its reviewer's answer; one that doesn't, or in one list, says only that", async () => {
+    const { setup, press, on } = await opened([review(TASK, "Paint the walls", SIX)])
+    await using _ = setup
+    expect(await on(2)).toContain("view-2.png  You denied an earlier version · Passed")
+    press.pressArrow("right")
+    expect(await on(4)).toContain("view-4.png  Handed to you · Passed")
+    press.pressArrow("right")
+    expect(await on(6)).toContain("view-6.png  For your look · Passed")
+    press.pressKey("p")
+    await on(2)
+    press.pressArrow("right")
+    press.pressArrow("right")
+    await setup.frame((frame) => frame.includes("view-6.png  Not sent yet · Passed"))
+    press.pressKey("o")
+    expect(await on(1)).toContain("view-1.png  Passed")
+  })
+
+  test("one that no reviewer answered says why beside who sent it, and a reason openforge doesn't know is left out", async () => {
+    const { setup, press, on } = await opened([
+      review(TASK, "Paint the walls", [
+        item(1, "not_passed", { judged: undefined }),
+        item(2, "his_own", { judged: undefined }),
+        item(3, null),
+      ]),
+    ])
+    await using _ = setup
+    expect(await on(1)).toContain("view-1.png  No reviewer has passed it · sent by")
+    press.pressArrow("right")
+    expect(await on(2)).toContain("view-2.png  sent by")
+  })
+
+  test("a review that was open before he sees two parts follows, on the item he is on", async () => {
+    const inOne = { inTwo: undefined }
+    const { setup, fake, put, press, on } = await opened([review(TASK, "Paint the walls", SIX, inOne)])
+    await using _ = setup
+    await on(1)
+    for (const n of [2, 3, 4]) {
+      press.pressArrow("right")
+      await on(n)
+    }
+    fake.review.inTwo = true
+    put(review(TASK, "Paint the walls", SIX))
+    setup.events.emit({ id: "evt_two", type: "pacer.reviews.updated", data: {} } as never)
+    const frame = await setup.frame((frame) => frame.includes("3  O"))
+    expect(frame).toContain("Result · view-4.png ")
+    expect(numbers(frame)).toEqual([2, 4, 6])
+    fake.review.inTwo = false
+    put(review(TASK, "Paint the walls", SIX, inOne))
+    setup.events.emit({ id: "evt_one", type: "pacer.reviews.updated", data: {} } as never)
+    const back = await setup.frame((frame) => !frame.includes("3  O") && frame.includes("view-4.png"))
+    expect(numbers(back)).toEqual([1, 2, 3, 4, 5, 6])
+  })
+
+  test("one he had answered before he sees two parts is among what needs him, not among the others", async () => {
+    const some = [item(1, "unsent", { verdict: "pass" }), item(2, "handed"), item(3, null)]
+    const { setup, fake, put, on } = await opened([review(TASK, "Paint the walls", some, { inTwo: undefined })])
+    await using _ = setup
+    await on(2)
+    fake.review.inTwo = true
+    put(review(TASK, "Paint the walls", some))
+    setup.events.emit({ id: "evt_two", type: "pacer.reviews.updated", data: {} } as never)
+    const frame = await setup.frame((frame) => frame.includes("1  O"))
+    expect(numbers(frame)).toEqual([1, 2])
+    expect(frame).toContain("Result · view-2.png ")
   })
 
   test("O goes on over the others, set apart in the same row; an arrow goes back to where he left his", async () => {

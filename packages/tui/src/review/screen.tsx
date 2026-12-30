@@ -49,7 +49,7 @@ import { askedOf, coveredBy, coveredIn, coveredLines, coveredWords, passesPart, 
 import { AskedBlock } from "./asked-block"
 import { hisFirst, othersIn, othersWords, partsIn, type Part } from "./needs"
 import { openReview } from "./open"
-import { passedOf, waitingOf as waitsFor } from "./two"
+import { passedOf, reasonOf as whyOf, waitingOf as waitsFor } from "./two"
 import { keyOf, numberOf, placeOf, roundNow, sameVersion } from "./stays"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
 import { ago, Comment, Count, countWords, cut, Header, KeysLine, namedBy, Others, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
@@ -171,7 +171,7 @@ export function DialogReview(props: {
   let left = false
   onCleanup(() => (left = true))
   /** What needed him in the entry on show when he opened it, by which one he answers stays where it is ({@link partsIn}). */
-  let needed: { readonly entry: string; readonly keys: ReadonlySet<string> } | undefined
+  let needed: { readonly entry: string; readonly keys?: ReadonlySet<string> } | undefined
   /** The item he went to the others from. */
   let leftAt: { readonly task: string; readonly n: number } | undefined
   const [answers, setAnswers] = createStore<Record<number, Answer>>({})
@@ -620,9 +620,10 @@ export function DialogReview(props: {
   })
   const listed = createMemo(() => {
     const { entry } = target()
-    const one = store.waiting(props.sessionID)?.list.items.find((item) => item.task.id === entry)
+    const list = store.waiting(props.sessionID)?.list
+    const one = list?.items.find((item) => item.task.id === entry)
     const needs = one?.needs?.reduce((sum, need) => sum + need.items, 0)
-    return { entry, says: one && [one.round, one.items, one.newest, one.steps, needs].join() }
+    return { entry, says: one && [one.round, one.items, one.newest, one.steps, needs, list?.inTwo].join() }
   })
   createEffect(
     on(listed, (now, was) => {
@@ -2179,6 +2180,12 @@ export function DialogReview(props: {
     }
     return shown ? `sent${shown.by ? ` by ${shown.by}` : ""}, ${ago(shown.opened, now())}` : ""
   }
+  /** Why the item on show needs him, while he sees his list in two parts; once he answered it, that it waits to be sent. */
+  const needs = () => {
+    const one = item()
+    if (held() || !one?.needs || !review()?.inTwo) return
+    return whyOf(answers[one.n]?.verdict ? "unsent" : one.needs)
+  }
   /** Why the item on show isn't in the row, in so many columns. */
   const heldWords = (width: number) => {
     if (kept.of(whose(held()!.item))) {
@@ -2483,6 +2490,7 @@ export function DialogReview(props: {
                   whole={layout().width - layout().bar.row.left}
                   name={item()?.name ?? ""}
                   about={about()}
+                  needs={needs()}
                   brief={(width) => {
                     if (held()) return heldWords(width)
                     return item() ? judgedWords(item()!, Math.max(1, width - "Passed for: ".length)) : ""
@@ -2653,6 +2661,11 @@ function stillAt(
   const same = waiting.flatMap((one, at) => (one.task === shown.task ? [at] : []))
   const at = same.find((at) => waiting[at]!.round === round?.round) ?? same[0]
   if (at !== undefined) return partOf(shown.entry, waiting, at)
+  // One round that stood in two kinds is whole again once he sees one list.
+  if (!read.inTwo && waiting.length === 0 && shown.task === shown.entry) {
+    const { parts: _, at: __, ...whole } = rest
+    return whole
+  }
   return rest
 }
 

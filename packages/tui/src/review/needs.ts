@@ -22,17 +22,18 @@ const knownBy = (task: string, one: { readonly n: number; readonly item?: string
 
 /**
  * The parts of `read` that wait, as its own read says. Where some of its items need him and others don't, those with one
- * that does first, the newest of them on top; else as they came. `was` is what needed him when he opened it: one of the
- * others that he has answered since stays among them, though it waits to be sent.
+ * that does first; in both kinds the newest step on top, on which it opens. In one list they stay as they came. `was` is
+ * what needed him when he opened it: one of the others that he has answered since stays among them, though it waits to be
+ * sent. `keys` is what needs him now, for the next read's `was`; none in one list, which doesn't tell the two apart.
  */
 export function partsIn(
   read: PacerReview,
   was?: ReadonlySet<string>,
-): { readonly parts?: readonly Part[]; readonly keys: ReadonlySet<string> } {
+): { readonly parts?: readonly Part[]; readonly keys?: ReadonlySet<string> } {
   const own = ownRound(read)
   const waiting = read.waiting ?? (own ? [own] : [])
   const plain = read.waiting?.map(({ needs: _, passed: __, ...part }) => part)
-  if (!read.inTwo) return { parts: plain, keys: new Set() }
+  if (!read.inTwo) return { parts: plain }
   const found = waiting.map((part) => {
     const needs = (part.needs ?? []).filter((one) => one.why !== "unsent" || !was || was.has(knownBy(part.task, one)))
     return { part, needs }
@@ -40,7 +41,7 @@ export function partsIn(
   const keys = new Set(found.flatMap(({ part, needs }) => needs.map((one) => knownBy(part.task, one))))
   const all = waiting.reduce((sum, part) => sum + part.items.length, 0)
   const his = found.reduce((sum, { needs }) => sum + needs.length, 0)
-  if (his === 0 || his === all) return { parts: plain, keys }
+  if (his === 0 || his === all) return { parts: plain?.toReversed(), keys }
   const parts = found.toReversed().map(({ part: { needs: _, passed, ...part }, needs }): Part => {
     const his = new Set(needs.map((one) => one.n))
     return {

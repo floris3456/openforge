@@ -267,6 +267,8 @@ const saidLeast = (ended: Ended | undefined) =>
   Math.max(26, ended?.verdict === "pass" ? 6 + coveredWords(ended.covered).length + UNDOES.length : 0)
 /** The columns below which a name, or the words beside it, say nothing. */
 const ABOUT_LEAST = 10
+/** Between why it needs him and what its reviewer answered. */
+const BETWEEN = " · "
 
 /**
  * The line over the small pictures: the item's name and who answered it, else who sent it, and at its end what there is
@@ -278,6 +280,8 @@ export function StripLine(props: {
   readonly whole: number
   readonly name: string
   readonly about: string
+  /** Why it needs him, before those words. */
+  readonly needs?: string
   /** The answer alone in so many columns, for where who gave it has no room. */
   readonly brief: (width: number) => string
   /** The answer that the words beside the name tell. */
@@ -313,13 +317,17 @@ export function StripLine(props: {
     props.kept !== undefined
   const more = () => (said() ? "" : [props.before ? "‹" : "", props.after ? "›" : ""].filter(Boolean).join(" "))
   const room = () => width() - (more() ? more().length + 2 : 0)
-  // The name gives way to who answered it, which is told whole or by the answer alone; who only sent it gives way to it.
+  // The name gives way to why it needs him and to who answered it, which is told whole or by the answer alone; who only
+  // sent it gives way to the name.
   const words = () => {
-    const whole = room() - props.about.length - 2 >= ABOUT_LEAST
-    const about = (props.judged || props.held) && !whole ? props.brief(room() - props.name.length - 2) : props.about
-    const name = cut(props.name, props.judged || props.held ? Math.max(ABOUT_LEAST, room() - about.length - 2) : room())
-    const left = room() - name.length - 2
-    return { name, about: left >= Math.min(ABOUT_LEAST, about.length) ? cut(about, left) : "" }
+    const why = props.needs ? cut(props.needs, Math.max(0, room() - ABOUT_LEAST - 2)) : ""
+    const space = room() - (why ? why.length + BETWEEN.length : 0)
+    const whole = space - props.about.length - 2 >= ABOUT_LEAST
+    const about = (props.judged || props.held) && !whole ? props.brief(space - props.name.length - 2) : props.about
+    const least = Math.max(ABOUT_LEAST, props.judged || props.held ? space - about.length - 2 : space)
+    const name = cut(props.name, why ? Math.min(least, room() - why.length - 2) : props.judged || props.held ? least : room())
+    const left = space - name.length - 2
+    return { name, why, about: left >= Math.min(ABOUT_LEAST, about.length) ? cut(about, left) : "" }
   }
   return (
     <box
@@ -336,7 +344,10 @@ export function StripLine(props: {
         fallback={
           <text wrapMode="none" height={1} flexGrow={1}>
             <b style={{ fg: theme.text.base }}>{words().name}</b>
-            <span style={{ fg: props.held ? theme.text.feedback.info.base : props.judged ? props.colourOf(props.judged) : theme.text.muted }}>{`  ${words().about}`}</span>
+            <Show when={words().why}>
+              {(why) => <span style={{ fg: theme.text.base }}>{`  ${why()}${words().about ? BETWEEN : ""}`}</span>}
+            </Show>
+            <span style={{ fg: props.held ? theme.text.feedback.info.base : props.judged ? props.colourOf(props.judged) : theme.text.muted }}>{`${words().why ? "" : "  "}${words().about}`}</span>
           </text>
         }
       >

@@ -25,7 +25,7 @@ describe("the words over a pane", () => {
     expect(short).toHaveLength(4)
     const all = wordsWhole(words(LONG), 61, 99, 0).lines
     expect(short.slice(0, 3)).toEqual(all.slice(0, 3))
-    expect(short[3]).toBe(`↓ ${all.length - 3} more lines`)
+    expect(short[3]!.text).toBe(`↓ ${all.length - 3} more lines`)
     expect(wordsSize(words(LONG), 61, 4).height).toBe(5)
     expect(wordsLonger(words(LONG), 61, 4)).toBe(true)
   })
@@ -37,21 +37,49 @@ describe("the words over a pane", () => {
       expect(titleWords(long, width)).toHaveLength(wordsRoom(width) - 4)
       expect(wordsSize(long, width, 4).width).toBe(wordsRoom(width))
     }
-    expect(titleWords({ title: "Result · walk.mp4", end: " ▶ 0:07.1", lines: [] }, 61)).toBe("Result · walk.mp4 ▶ 0:07.1")
+    expect(titleWords({ title: "Result · walk.mp4", end: " ▶ 0:07.1", lines: [] }, 61)).toBe(
+      "Result · walk.mp4 ▶ 0:07.1",
+    )
+  })
+
+  test("the agents' Markdown is drawn: its marks go, what they said of a word stays with it over a line's end", () => {
+    const text =
+      "**Licence taken in, video *shot 2*.** It is **well over nine words long** and *soft at the end*.\n\n- `one` \\*as is\\*\n- 2 * 3 * 4, ~5 cm, a_b_c"
+    const lines = wordsWhole(words(text), 32, 99, 0).lines
+    expect(lines.map((line) => line.text)).toEqual([
+      "Licence taken in, video shot",
+      "2. It is well over nine words",
+      "long and soft at the end.",
+      "",
+      "• one *as is*",
+      "• 2 * 3 * 4, ~5 cm, a_b_c",
+    ])
+    for (const line of lines) expect(line.runs!.map((run) => run.text).join("")).toBe(line.text)
+    const looks = (look: string) =>
+      lines.map((line) =>
+        line.runs!.flatMap((run) => (run.looks.some((one) => one === look) ? [run.text] : [])).join(""),
+      )
+    expect(looks("bold")).toEqual(["Licence taken in, video shot", "2.well over nine words", "long", "", "", ""])
+    expect(looks("italic")).toEqual(["shot", "2", "soft at the end", "", "", ""])
+    expect(looks("code")).toEqual(["", "", "", "", "one", ""])
   })
 
   test("a text of just its lines shows whole", () => {
     const four = Array.from({ length: 4 }, () => "w".repeat(58)).join(" ")
     expect(wordsLines(words(four), 61, 4)).toHaveLength(4)
-    expect(wordsLines(words(four), 61, 4).join("")).not.toContain("more")
+    expect(
+      wordsLines(words(four), 61, 4)
+        .map((one) => one.text)
+        .join(""),
+    ).not.toContain("more")
     expect(wordsLonger(words(four), 61, 4)).toBe(false)
   })
 
   test("where a pane has a single line for them, it says so after the first words", () => {
     const [line, ...others] = wordsLines(words(LONG), 78, 1)
     expect(others).toEqual([])
-    expect(line).toMatch(/^The warning light .*…  ↓ \d+ more lines$/)
-    expect(line!.length).toBeLessThanOrEqual(wordsRoom(78))
+    expect(line!.text).toMatch(/^The warning light .*…  ↓ \d+ more lines$/)
+    expect(line!.text.length).toBeLessThanOrEqual(wordsRoom(78))
   })
 
   test("opened, every word is there, a long path too, in every width and however few rows there are", () => {
@@ -63,9 +91,9 @@ describe("the words over a pane", () => {
         for (let from = 0; ; from = Math.min(last, from + page)) {
           const { lines } = wordsWhole(words(LONG), width, rows, from)
           expect(lines.length).toBeLessThanOrEqual(rows)
-          for (const line of lines) expect(line.length).toBeLessThanOrEqual(wordsRoom(width))
+          for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(wordsRoom(width))
           const shown = last > 0 ? lines.slice(0, -1) : lines
-          for (const [at, line] of shown.entries()) read[from + at] = line
+          for (const [at, line] of shown.entries()) read[from + at] = line.text
           if (from === last) break
         }
         expect(bare(read.join(""))).toBe(bare(LONG))

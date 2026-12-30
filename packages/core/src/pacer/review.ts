@@ -468,16 +468,30 @@ export const layer = Layer.effect(
       })
     })
 
-    /** What CPP alone knows of a review's rounds: the one to open, and which a lead judges first. */
-    const withStates = Effect.fnUntraced(function* (read: Pacer.Review) {
+    /**
+     * What CPP alone knows of a review's rounds: the one to open, which a lead judges first, and which still waits for
+     * the person though its lead or its task closed it.
+     */
+    const withStates = Effect.fnUntraced(function* (read: Pacer.Review, wire: typeof WireReview.Type) {
       if (!(yield* named())) return read
-      const open = read.rounds.filter((round) => round.verdict === undefined && round.closed === undefined)
+      const unsettled = new Set(wire.rounds.filter(isUnsettled).map((round) => round.round))
+      const open = read.rounds.filter(
+        (round) => round.verdict === undefined && (round.closed === undefined || unsettled.has(round.round)),
+      )
       const task = read.task.id
       const [first, ...states] = yield* askRefs([{ task }, ...open.map(({ round }) => ({ task, round }))])
-      const lead = new Set(states.flatMap((ref) => (ref?.round?.state === "lead" ? [ref.round.round] : [])))
+      const inState = (state: string) =>
+        new Set(states.flatMap((ref) => (ref?.round?.state === state ? [ref.round.round] : [])))
+      const lead = inState("lead")
+      const waits = inState("open")
       return {
         ...read,
-        rounds: read.rounds.map((round) => (lead.has(round.round) ? { ...round, lead: true as const } : round)),
+        rounds: read.rounds.map((round) => {
+          if (lead.has(round.round)) return { ...round, lead: true as const }
+          if (!round.closed || !waits.has(round.round)) return round
+          const { closed: _, decided: __, ...open } = round
+          return open
+        }),
         ...(first?.opens == null ? {} : { opens: first.opens }),
       }
     })
@@ -575,7 +589,7 @@ export const layer = Layer.effect(
           .pipe(Effect.mapError(failure))
         const read = reviewOf(answer.body, skewOf(answer.offset))
         // The review opens without them too, by its rounds alone.
-        return yield* withStates(read).pipe(Effect.orElseSucceed(() => read))
+        return yield* withStates(read, answer.body).pipe(Effect.orElseSucceed(() => read))
       }),
 
       mark: (chat, task, n, mark) =>
@@ -714,6 +728,9 @@ function placeOf(note: typeof WireNote.Type) {
  */
 const isHis = (round: WireRound, wire: typeof WireReview.Type) =>
   wire.in_two === true && round.items.some((item) => item.needs !== undefined)
+
+/** Whether an item of the round was handed to the person and his answer on it isn't settled. */
+const isUnsettled = (round: WireRound) => round.items.some((item) => item.handed != null && item.settled == null)
 
 /** How a round ended: the person's verdict, or closed without one, as every word not known here is; nothing while open. */
 function endOf(round: WireRound): Pick<Pacer.ReviewRound, "verdict" | "closed"> {

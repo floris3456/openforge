@@ -7,7 +7,7 @@ import { coveredWords, type Covered } from "./asked"
 import { BAR, figuresWidth, TILE, type Bar } from "./layout"
 import { coverOf, type Point, type Stroke } from "./marks"
 import { MarkedPicture } from "./picture"
-import { wrap } from "./words"
+import { wrap } from "./markdown"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version, "Same layout as the dashboard"):
 // the review screen's header, the bar under the panel (the large count, the strip of items, the comment box) and the

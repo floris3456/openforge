@@ -14,6 +14,7 @@ import { useImageTerminal } from "../image/terminal"
 import { stringWidth } from "../util/string-width"
 import { markBox, placeLabels, wholeLabel } from "./labels"
 import { cellOf, shapePoints, toRoom, viewOf, type Point, type Rgb, type Shape, type Stroke, type View } from "./marks"
+import { MarkdownLine } from "./markdown-line"
 import { firstWords } from "./notes"
 import { MarkedPicture } from "./picture"
 import {
@@ -422,7 +423,7 @@ export function WordsOver(props: {
       <Index each={lines()}>
         {(line) => (
           <text fg={theme.text.base} wrapMode="none" selectable={false}>
-            {line()}
+            <MarkdownLine line={line()} />
           </text>
         )}
       </Index>
@@ -648,7 +649,7 @@ export function DecisionPane(props: {
               if (view().last > 0 && (kind === "words" || kind === "more")) props.opened.toggle()
             }}
           >
-            {row().text || " "}
+            <MarkdownLine line={row().text ? row() : { text: " " }} />
           </text>
         )}
       </Index>

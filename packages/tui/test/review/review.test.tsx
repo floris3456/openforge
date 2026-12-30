@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import { TextAttributes } from "@opentui/core"
 import { describe, expect, test } from "bun:test"
 import { crc32, deflateSync } from "node:zlib"
 import type { PacerReview } from "@opencode/client"
@@ -1314,6 +1315,27 @@ describe("the room of a round of pictures", () => {
         .map((span) => span.fg.toInts().join() + "/" + span.bg.toInts().join())
     expect(new Set(of("✕")).size).toBe(1)
     expect(of("✓")[0]).not.toBe(of("✕")[0])
+  })
+
+  test("the words beside a picture show their Markdown, short and whole: bold as bold, italics as a colour alone", async () => {
+    const long = `**Licence taken in.** *These papers* ${"lie on the seat of the car. ".repeat(20)}`
+    const { setup } = await pictures(1, {}, () => ({ comment: `${long}**The end.**` }))
+    await using _ = setup
+    const spanOf = (text: string) =>
+      setup.app
+        .captureSpans()
+        .lines.flatMap((line) => line.spans)
+        .find((span) => span.text.includes(text))!
+    const shown = (frame: string) => {
+      expect(frame).not.toContain("*")
+      expect(spanOf("Licence taken in.").attributes).toBe(TextAttributes.BOLD)
+      expect(spanOf("These papers").attributes).toBe(TextAttributes.NONE)
+      expect(spanOf("These papers").fg.toInts()).not.toEqual(spanOf("lie on the seat").fg.toInts())
+    }
+    shown(await setup.frame((frame) => frame.includes("more lines")))
+    setup.app.mockInput.pressKey("w")
+    shown(await setup.frame((frame) => frame.includes("The end.")))
+    expect(spanOf("The end.").attributes).toBe(TextAttributes.BOLD)
   })
 
   test("before the first answer the count's words say what the round holds", async () => {

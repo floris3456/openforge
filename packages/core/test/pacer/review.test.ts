@@ -558,6 +558,43 @@ describe("PacerReview", () => {
     }),
   )
 
+  it.live("a round its lead or its task closed is open to the person while CPP says it waits for him", () =>
+    Effect.gen(function* () {
+      const [round] = wireReview.rounds as [(typeof wireReview.rounds)[number]]
+      const closed = (n: number, settled: number | null) => ({
+        ...round,
+        round: n,
+        verdict: "closed",
+        closed: { why: "task" },
+        decided: 2_000,
+        items: round.items.map((one) => ({ ...one, handed: 1_000, settled })),
+      })
+      const states: Record<number, string> = { 2: "closed", 3: "open" }
+      const cpp = yield* serve((seen) => {
+        const refs = (seen.body as { refs?: { task: string; round?: number }[] } | undefined)?.refs
+        if (seen.path === "/pacer/v1/review/refs" && refs?.[0]?.task === TASK)
+          return Response.json({
+            refs: refs.map((ref) => ({
+              ...other,
+              opens: 3,
+              round: ref.round ? { round: ref.round, state: states[ref.round] } : null,
+            })),
+          })
+        if (seen.path.endsWith(`/tasks/${TASK}/review`))
+          return Response.json({ ...wireReview, rounds: [closed(1, 1_500), closed(2, null), closed(3, null)] })
+        return two(seen)
+      })
+      const review = yield* setup(cpp.origin, true, true)
+      const { rounds } = yield* review.read(chat, TASK)
+      expect(rounds.map((one) => one.closed)).toEqual([{ why: "task" }, { why: "task" }, undefined])
+      expect(rounds[2]).not.toHaveProperty("decided")
+      // One whose items are all settled is not asked after.
+      expect(cpp.seen.at(-1)?.body).toEqual({
+        refs: [{ task: TASK }, { task: TASK, round: 2 }, { task: TASK, round: 3 }],
+      })
+    }),
+  )
+
   it.live(
     "from a CPP that can't say, a reference names the chat's own project's tasks alone, and nothing new is asked",
     () =>

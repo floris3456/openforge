@@ -708,7 +708,11 @@ export function DialogReview(props: {
               message: textOf([word]).slice(2),
               action: { label: "Open it", run: () => openReview(dialog, { sessionID, task: of.entry }) },
             })
-          if (at === visit() && refusal.why !== "refused") void reload()
+          if (at !== visit()) return
+          // What was said before gives way to this, which the line over the small pictures tells.
+          setRefusal(undefined)
+          setTold(undefined)
+          if (refusal.why !== "refused") void reload()
         },
       )
   }

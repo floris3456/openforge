@@ -1,6 +1,7 @@
 import type { PacerReviewAnswer, PacerReviewItem } from "@opencode/client"
+import { markedLines, plainOf, type Line } from "./markdown"
 import { firstWords } from "./notes"
-import { paged, shortened, wrap } from "./words"
+import { paged, shortened } from "./words"
 
 // openforge (the workspace's task gncx2d9r4kfy): what the person is asked to judge of an item, over the panel's whole
 // width as it holds for the item and its comparison alike, and what a pass covers wherever one is told. A pass counts for
@@ -20,7 +21,7 @@ export const LABEL = 16
 /** The characters of a part told in passing, where the item isn't on show. */
 const BRIEF = 24
 
-const flat = (text: string) => text.replace(/\s+/g, " ").trim()
+const flat = (text: string) => plainOf(text).replace(/\s+/g, " ").trim()
 
 /** How the rest of an item asked for in part stands, in words; nothing on any other. */
 export const restWords = (item: PacerReviewItem) =>
@@ -79,7 +80,7 @@ export type Asked = {
   /** How it is recognised: all of it, only a part, nobody wrote it, or passed. */
   readonly look: "everything" | "part" | "none" | "passed"
   readonly label: string
-  readonly lines: readonly { readonly text: string; readonly soft?: string }[]
+  readonly lines: readonly (Line & { readonly soft?: string })[]
   /** Whether it has more lines than are shown, and how far down it goes once opened. */
   readonly longer: boolean
   readonly last: number
@@ -106,16 +107,16 @@ export function askedOf(
       : { look: "everything", label: "What to judge", lines: [{ text: "Everything" }], ...short }
   const width = room.width - LABEL - 1
   const rest = restWords(item)!
-  const all = wrap(asked.text ?? "", width, "break")
+  const all = markedLines(asked.text ?? "", width)
   const opened = room.from === undefined ? undefined : paged(all, room.most, room.from)
   const lines = opened?.lines ?? shortened(all, width, room.most)
-  const beside = lines.at(-1)!.length + 3 + rest.length <= width
+  const beside = lines.at(-1)!.text.length + 3 + rest.length <= width
   return {
     look: passed ? "passed" : "part",
     label: passed ? `${passesPart(item) ? "◐" : "✓"} Passed for:` : "What to judge",
     lines: [
-      ...lines.slice(0, -1).map((text) => ({ text })),
-      ...(beside ? [{ text: lines.at(-1)!, soft: `   ${rest}` }] : [{ text: lines.at(-1)! }, { text: "", soft: rest }]),
+      ...lines.slice(0, -1),
+      ...(beside ? [{ ...lines.at(-1)!, soft: `   ${rest}` }] : [lines.at(-1)!, { text: "", soft: rest }]),
     ],
     longer: all.length > room.most,
     last: opened?.last ?? 0,

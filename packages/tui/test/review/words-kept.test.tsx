@@ -334,6 +334,11 @@ describe("a new version comes while he writes", () => {
     press(made, "p")
     await setup.frame((frame) => frame.includes("Nothing was answered: “door-2.png” has a new version"))
     expect(state.items[1]!.verdict).toBeUndefined()
+    // The newer news shows: what he writes next isn't saved.
+    made.down.by = "no answer"
+    await comments(made, "too low")
+    enter(made)
+    await setup.frame((frame) => frame.includes("Not saved") && !frame.includes("Nothing was answered"))
     setup.app.mockInput.pressArrow("left")
     await setup.frame(on("door-3"))
   })

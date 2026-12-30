@@ -2,6 +2,7 @@ import { TextAttributes, type RGBA } from "@opentui/core"
 import { Index, Show } from "solid-js"
 import { useTheme } from "../context/theme"
 import { LABEL, type Asked } from "./asked"
+import { MarkdownLine } from "./markdown-line"
 import { onWords, type Opened } from "./panes"
 
 /** What to judge of the item on show, on a ground of its own: `rows` high in the panel, and over what lies under it once opened. */
@@ -53,7 +54,7 @@ export function AskedBlock(props: {
                 </Show>
               </text>
               <text fg={fg()} wrapMode="none" selectable={false}>
-                {line().text}
+                <MarkdownLine line={line()} />
                 <Show when={line().soft}>{(soft) => <span style={{ fg: theme.text.muted }}>{soft()}</span>}</Show>
               </text>
             </box>

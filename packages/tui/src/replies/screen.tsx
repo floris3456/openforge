@@ -591,7 +591,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
               }
             >
               <Tab lit={label() === undefined} onClick={() => only(undefined)}>
-                {" All replies "}
+                {" This chat "}
               </Tab>
               <For each={LABELS}>
                 {(one) => (

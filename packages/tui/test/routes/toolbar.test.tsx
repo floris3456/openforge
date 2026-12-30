@@ -192,7 +192,7 @@ test("Replies lists those with a label, the newest first; Enter opens the one un
   setup.mockInput.pressArrow("down")
   setup.mockInput.pressEnter()
   // The Replies screen, on that reply, and from there its place in the chat.
-  await waitForHighlightedFrame(setup, (frame) => frame.includes("All replies") && /│ Which colour\?/.test(frame))
+  await waitForHighlightedFrame(setup, (frame) => frame.includes("This chat") && /│ Which colour\?/.test(frame))
   setup.mockInput.pressEnter()
   const moved = await waitForHighlightedFrame(
     setup,

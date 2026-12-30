@@ -1,3 +1,4 @@
+import { isInvalidRequestError } from "@opencode/client"
 import type {
   PacerReview,
   PacerReviewAnswer,
@@ -15,6 +16,9 @@ import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
+import { refusalOf, useKept, type Whose } from "./keep"
+import { createKeeping } from "./keeping"
+import { commentNote, outOf, textOf, wordsOn, type Kept, type Word } from "./kept"
 import { BAR, reviewLayout, rowFrom } from "./layout"
 import {
   cellBox,
@@ -59,8 +63,9 @@ import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words
 // and X answer the item on show and go on to the next without an answer; C its comment; after the last, the comment on
 // the whole review, and Enter ends it. Notes go on a picture as boxes (a drag) and outlines (clicks), by keys through
 // N's grid, and on a text's lines; each is kept at once, its words typed in a box under it. Every write goes to CPP in
-// the order made while the screen shows it at once; one that fails is put back. An answer or a move works whatever is in
-// hand: an open field's words are kept, a drawing is dropped, and Ctrl+Z brings an outline back.
+// the order made while the screen shows it at once, and names the item's version he saw; an answer that fails is put
+// back, his words and marks are kept (keep.ts). An answer or a move works whatever is in hand: an open field's words are
+// kept, a drawing is dropped, and Ctrl+Z brings an outline back.
 
 type Answer = { readonly verdict: PacerReviewAnswer | null; readonly choice?: number }
 type Undo = { readonly target: Target } & (
@@ -68,6 +73,8 @@ type Undo = { readonly target: Target } & (
   | { readonly kind: "outline"; readonly on: PacerReviewItem; readonly outline: Begun }
   | { readonly kind: "verdict"; readonly round: number }
   | { readonly kind: "note"; readonly on?: PacerReviewItem; readonly before?: Note; readonly after?: Note }
+  | { readonly kind: "comment"; readonly on: PacerReviewItem; readonly text: string }
+  | { readonly kind: "kept"; readonly kept: Kept }
 )
 
 /** The number of the item he is on while it is out of the row: what is kept by an item's number is kept by this. */
@@ -77,7 +84,8 @@ const HELD = 0
  * What the screen shows: `task`'s review, reached from `entry`, the review of the list it belongs to. A task whose steps
  * have items waiting shows those, part by part (`parts`, `at` the one on show). `round` is the round asked for; with
  * `from`, one CPP named as having a closed round's items, and the rounds it was reached through. `n` is the item it
- * starts at, else the first unanswered; `item` the one a link names, by the number people know it by.
+ * starts at, else the first unanswered; `item` the one a link names, by the number people know it by. `part` is the step
+ * to begin with among those that wait.
  */
 type Target = {
   readonly entry: string
@@ -88,6 +96,7 @@ type Target = {
   readonly from?: readonly string[]
   readonly n?: number
   readonly item?: number
+  readonly part?: string
 }
 
 type Outline = { readonly kind: "outline"; readonly pane: "result" | "compare"; readonly points: readonly Point[] }
@@ -146,8 +155,11 @@ export function DialogReview(props: {
   const [index, setIndex] = createSignal(0)
   /** The item he is on as he saw it, while the review no longer has it (`gone`) or has a newer version of it. */
   const [held, setHeld] = createSignal<{ readonly item: PacerReviewItem; readonly gone: boolean }>()
-  /** His notes and comment written on it while a newer version waited: they are that one's. */
-  const late = new Set<string>()
+  const kept = useKept()
+  /** Whether he wrote or drew something on the item on show since it left the review or got a new version. */
+  let fresh = false
+  /** The picture the terminal has last been sent. */
+  const [seen, setSeen] = createSignal<string>()
   /** Counts the reviews shown: a write's answer is for the one it was made in. */
   const [visit, setVisit] = createSignal(0)
   /** Whether he has pressed or clicked anything since the review opened. */
@@ -239,8 +251,13 @@ export function DialogReview(props: {
   let stayed: Target | undefined
   let taken: PacerReviewRound | undefined
   function stay(shown: Target, read: PacerReview, waiting?: readonly Part[]) {
-    const before = untrack(items).slice(0, untrack(index)).map(keyOf)
+    const was = untrack(items)
+    const before = was.slice(0, untrack(index)).map(keyOf)
     const on = untrack(item)
+    const old = untrack(round)
+    const answered = new Set(was.filter((one) => untrack(() => answers[one.n]?.verdict)).map(keyOf))
+    // Nothing is there any more to show the item on: what he types is his words on it all the same.
+    if (!roundOf(read)) untrack(letGo)
     batch(() => {
       setCurrent(true)
       setFailed(undefined)
@@ -248,7 +265,10 @@ export function DialogReview(props: {
       setTarget(stayed)
       setReview(read)
       taken = untrack(round)
-      if (taken) take(taken, on && { item: on, before })
+      if (!taken) return outOf(was, [], (one) => answered.has(keyOf(one))).forEach(keepLeft)
+      const judged = read.rounds.some((one) => one.round === old?.round && one.verdict !== undefined)
+      const out = judged ? [] : outOf(was, waitingOf(taken), (one) => answered.has(keyOf(one)))
+      take(taken, on && { item: on, before, out })
     })
   }
   const open = (shown: Target) => {
@@ -296,12 +316,14 @@ export function DialogReview(props: {
     on(target, (shown) => {
       if (shown === stayed) return
       begun = false
-      late.clear()
+      fresh = false
       if (!shown.parts) needed = leftAt = undefined
       batch(() => {
         setVisit((value) => value + 1)
         setHeld(undefined)
         setRefusal(undefined)
+        setTold(undefined)
+        keeping.leave()
         openWords(false)
         setReview(undefined)
         setCurrent(false)
@@ -355,7 +377,7 @@ export function DialogReview(props: {
    * names no round, and CPP takes it for the task's open one, so one given here would land on an item of that.
    */
   const over = () => empty() || ended() !== undefined
-  /** Set while the item on show takes nothing from him: it has left the review, or the round is over. */
+  /** Set while the item on show takes no answer from him: it has left the review, or the round is over. */
   const locked = () => over() || held()?.gone === true
   /** Where to go on to from a closed round: the newer version of the item on show, else the round CPP names. */
   const moved = (): { readonly task: string; readonly round?: number; readonly n?: number } | undefined => {
@@ -378,10 +400,18 @@ export function DialogReview(props: {
     }),
   )
   /** With the item he is `on`, that one stays, with its notes; else it is the one asked for or the first unanswered. */
-  function take(shown: PacerReviewRound, on?: { readonly item: PacerReviewItem; readonly before: readonly string[] }) {
+  function take(
+    shown: PacerReviewRound,
+    on?: {
+      readonly item: PacerReviewItem
+      readonly before: readonly string[]
+      readonly out: readonly PacerReviewItem[]
+    },
+  ) {
     const waiting = waitingOf(shown)
-    const kept = on && placeOf(waiting, on.item, on.before)
-    const now = kept && !kept.gone ? waiting[kept.at] : undefined
+    const stands = on && placeOf(waiting, on.item, on.before)
+    const now = stands && !stands.gone ? waiting[stands.at] : undefined
+    on?.out.filter((one) => keyOf(one) !== keyOf(on.item)).forEach(keepLeft)
     const holds = on !== undefined && (!now || !sameVersion(on.item, now))
     const comment = holds ? untrack(() => comments[on.item.n]) : undefined
     // Its own notes while it is out of the row; else the one he is typing, should the round not have it.
@@ -390,6 +420,11 @@ export function DialogReview(props: {
         ? []
         : [{ ...note, item: holds ? HELD : now!.n }],
     )
+    // What the server didn't take stays on the version it was written on.
+    const unsaved = shown.verdict || shown.closed ? [] : untrack(() => unsavedOn(waiting))
+    const marks = unsaved.filter((note) => !isComment(note) && !own.some((one) => one.id === note.id))
+    const known = new Set([...own, ...marks].map((note) => note.id))
+    const wrote = kept.of({ entry: "", task: untrack(task), title: "" })
     batch(() => {
       setAnswers(
         reconcile(
@@ -404,17 +439,25 @@ export function DialogReview(props: {
       setComments(
         reconcile(
           Object.fromEntries([
-            ...shown.notes.filter(isComment).map((note) => [note.item, { id: note.id, text: note.text }]),
+            ...[...shown.notes, ...unsaved]
+              .filter(isComment)
+              .map((note) => [note.item, { id: note.id, text: note.text }]),
             ...(comment ? [[HELD, { ...comment }]] : []),
           ]),
         ),
       )
-      setNotes([...shown.notes.filter((note) => !isComment(note)), ...own])
-      setWhole(shown.comment ?? (on ? untrack(whole) : ""))
-      if (on && kept) {
-        setHeld(holds ? { item: { ...on.item, n: HELD }, gone: kept.gone } : undefined)
-        if (holds) setRefusal(undefined)
-        return setIndex(kept.at)
+      setNotes([...shown.notes.filter((note) => !isComment(note) && !known.has(note.id)), ...marks, ...own])
+      setWhole(wrote?.words[0]?.note.text ?? shown.comment ?? (on ? untrack(whole) : ""))
+      if (on && stands) {
+        setHeld(holds ? { item: { ...on.item, n: HELD, place: numberOf(on.item) }, gone: stands.gone } : undefined)
+        if (holds) {
+          setRefusal(undefined)
+          keeping.leave()
+          if (!stands.gone || on.out.some((one) => keyOf(one) === keyOf(on.item))) fresh = true
+          holdNow()
+        }
+        if (!holds) fresh = false
+        return setIndex(stands.at)
       }
       const asked = untrack(target)
       const at = waiting.findIndex((one) =>
@@ -431,28 +474,46 @@ export function DialogReview(props: {
     const out = held()?.item
     return out && keyOf(out) === keyOf(on) ? HELD : items().find((one) => keyOf(one) === keyOf(on))?.n
   }
-  /** The number a write on an item goes by: words on a version that has a newer one go to that; none on one that left. */
-  function sentTo(n: number, id: string) {
-    if (n !== HELD) return n
-    if (held()?.gone) return void fail(new Error(`this ${WORD[held()!.item.kind]} is no longer in the review`))
-    late.add(id)
-    return items()[index()]?.n
+  /** The number of that very version of an item, if it is here: a write of his lands on no other. */
+  const seenAs = (on: PacerReviewItem) => {
+    const n = nOf(on)
+    const now = itemAt(n)
+    return now && sameVersion(now, on) ? n : undefined
   }
-  /** Shows the item at a place of the row; the one out of it goes, and what he wrote on it goes to its new version. */
+  const whose = (on?: PacerReviewItem): Whose => ({
+    entry: target().entry,
+    task: task(),
+    title: review()?.task.title ?? task(),
+    ...(on ? { on } : {}),
+  })
+  /** His words and marks on an item, as the screen has them. */
+  function hisOn(on: PacerReviewItem) {
+    const comment = comments[on.n]
+    return wordsOn(notes(), on.n, comment?.id ? commentNote(on, comment.id, comment.text) : undefined)
+  }
+  /** What he wrote on an item that was taken out while he was on another stays his. */
+  const keepLeft = (one: PacerReviewItem) =>
+    untrack(() => {
+      const words = hisOn(one)
+      if (words.length > 0) kept.hold(whose(one), "left", words)
+    })
+  /** The words the server didn't take on these versions of the items, as notes on them. */
+  const unsavedOn = (here: readonly PacerReviewItem[]): Note[] =>
+    here.flatMap((one) => (kept.of(whose(one))?.words ?? []).map((word) => ({ ...word.note, item: one.n })))
+  /** Keeps what he has on the item on show, which left the review or has a new version: nothing of it is sent. */
+  function holdNow() {
+    const out = held()
+    if (out && fresh) kept.hold(whose(out.item), out.gone ? "left" : "newer", hisOn(out.item))
+  }
+  /** Shows the item at a place of the row; the one out of it goes, and what he wrote on it is kept as that one's. */
   function goTo(at: number) {
     keepPlace()
-    const out = held()
-    const now = out && !out.gone ? items()[index()] : undefined
     batch(() => {
-      if (out) {
-        const comment = comments[HELD]
-        if (now && comment?.id && late.has(comment.id)) setComments(now.n, { id: comment.id, text: comment.text })
+      keeping.leave()
+      if (held()) {
         setComments(produce((all) => void delete all[HELD]))
-        setNotes((all) => [
-          ...all.filter((note) => note.item !== HELD && !(late.has(note.id) && now)),
-          ...all.filter((note) => note.item === HELD && late.has(note.id) && now).map((note) => ({ ...note, item: now!.n })),
-        ])
-        late.clear()
+        setNotes((all) => all.filter((note) => note.item !== HELD))
+        fresh = false
         setHeld(undefined)
       }
       setIndex(at)
@@ -600,12 +661,74 @@ export function DialogReview(props: {
   // cover the answer buttons in the top right while he answers on (task m5y148tgs6pn).
   const [refusal, setRefusal] = createSignal<string>()
   createEffect(on(shownKey, () => setRefusal(undefined), { defer: true }))
+  // What a key of his did where nothing else shows it, said there too and as long.
+  const [told, setTold] = createSignal<string>()
+  createEffect(on(shownKey, () => setTold(undefined), { defer: true }))
+  const tell = (words: string) => {
+    setRefusal(undefined)
+    setTold(words)
+  }
   // What was just ended, on the review after it, said there too and as long: until he moves or answers.
   const [justEnded, setJustEnded] = createSignal<Ended>()
   // An outline dropped by an answer or a move, said there too, while the next Ctrl+Z brings it back.
   const [dropped, setDropped] = createSignal(false)
-  const fail = (error: unknown) =>
-    setRefusal(`Not saved: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`)
+  const fail = (error: unknown) => setRefusal(`Not saved: ${reasonOf(error)}`)
+
+  /**
+   * Sends a word or a mark of his, naming the version `on` he saw. What isn't taken stays on the screen and is kept; where
+   * another version stands by now, or none, the review is read again, which shows that.
+   */
+  function send(word: Word, on?: PacerReviewItem) {
+    const at = visit()
+    const id = task()
+    const of = whose(on)
+    const version = on?.version === undefined ? {} : { version: on.version }
+    const { sessionID } = props
+    void store
+      .write(() =>
+        word.as === "whole"
+          ? store.api().comment({ sessionID, task: id, text: word.note.text })
+          : store.api().note({ sessionID, task: id, note: word.note.id, ...bodyOf(word.note), ...version }),
+      )
+      .then(
+        (written) => {
+          kept.saved(of, word.note.id)
+          if (written.withdrawn !== undefined && at === visit()) void reload()
+        },
+        (error: unknown) => {
+          const refusal = refusalOf(error)
+          kept.refused(of, word, refusal)
+          if (left)
+            return toast.show({
+              variant: "error",
+              title: "Not saved: what you wrote is kept",
+              message: textOf([word]).slice(2),
+              action: { label: "Open it", run: () => openReview(dialog, { sessionID, task: of.entry }) },
+            })
+          if (at === visit() && refusal.why !== "refused") void reload()
+        },
+      )
+  }
+
+  /** Takes a note of his away; one the server never had is only kept no more. */
+  function unsend(id: string, on: PacerReviewItem | undefined, back: () => void) {
+    const at = visit()
+    const from = task()
+    const unsaved = kept.of(whose(on))?.words.some((word) => word.note.id === id) === true
+    kept.saved(whose(on), id)
+    void store
+      .write(() => store.api().unnote({ sessionID: props.sessionID, task: from, note: id }))
+      .then(
+        (written) => {
+          if (written.withdrawn !== undefined && at === visit()) void reload()
+        },
+        (error: unknown) => {
+          if (unsaved && refusalOf(error).said !== undefined) return
+          if (at === visit()) back()
+          fail(error)
+        },
+      )
+  }
 
   function remember(entry: Undo | undefined) {
     if (!entry) return
@@ -651,6 +774,7 @@ export function DialogReview(props: {
           n: String(n),
           verdict: next.verdict,
           ...(next.choice === undefined ? {} : { choice: next.choice }),
+          ...(on?.version === undefined ? {} : { version: on.version }),
         }),
       )
       .then(
@@ -660,7 +784,12 @@ export function DialogReview(props: {
         (error: unknown) => {
           const now = at === visit() && on ? nOf(on) : undefined
           if (now !== undefined) setAnswers(now, previous)
-          fail(error)
+          const { why } = refusalOf(error)
+          if (why === "refused" || !on) return fail(error)
+          setRefusal(
+            `Nothing was answered: “${on.name}” ${why === "left" ? "is no longer in the review" : "has a new version"}`,
+          )
+          if (at === visit()) void reload()
         },
       )
   }
@@ -728,40 +857,29 @@ export function DialogReview(props: {
     if (closed()) return follow()
     if (over()) return
     if (field() === "item" || field() === "whole") return
-    if (locked() && !ending()) return
     remember(letGo())
     setField(ending() || noted() ? "whole" : "item")
   }
 
   function saveComment(n: number, text: string, kind: PacerReviewItem["kind"]) {
-    const at = visit()
-    const id = task()
-    const kept = comments[n]
-    const before = kept ? { id: kept.id, text: kept.text } : undefined
+    const was = comments[n]
+    const before = was ? { id: was.id, text: was.text } : undefined
     if ((before?.text ?? "") === text) return
     const note = before?.id ?? noteID()
     const on = itemAt(n)
     setComments(n, { id: text ? note : undefined, text })
-    const to = sentTo(n, note)
-    if (to === undefined) return
-    void store
-      .write(() =>
-        text
-          ? store.api().note({
-              sessionID: props.sessionID,
-              task: id,
-              note,
-              item: to,
-              pane: kind === "decision" ? "decision" : "item",
-              text,
-            })
-          : store.api().unnote({ sessionID: props.sessionID, task: id, note }),
-      )
-      .catch((error: unknown) => {
-        const now = at === visit() && on ? nOf(on) : undefined
-        if (now !== undefined) setComments(now, before ?? { text: "" })
-        fail(error)
-      })
+    if (n === HELD) return wroteOnHeld()
+    if (text) return send({ note: commentNote({ n, kind }, note, text), as: "note" }, on)
+    unsend(note, on, () => {
+      const now = on ? nOf(on) : undefined
+      if (now !== undefined) setComments(now, before ?? { text: "" })
+    })
+  }
+
+  /** What he writes on an item that left or has a new version joins what is kept of it. */
+  function wroteOnHeld() {
+    fresh = true
+    holdNow()
   }
 
   // A note made, changed or removed: shown at once, sent in order, put back when refused.
@@ -775,40 +893,56 @@ export function DialogReview(props: {
 
   /** The comment on the whole review, kept by CPP as typed: the screen closed before the end doesn't lose it. */
   function saveWhole(text: string) {
-    const kept = whole()
-    if (kept === text) return
-    const shown = target()
+    if (whole() === text) return
     setWhole(text)
-    if (over()) return
-    void store
-      .write(() => store.api().comment({ sessionID: props.sessionID, task: shown.task, text }))
-      .catch(fail)
+    if (!over()) send(wholeWord(text))
   }
 
   function writeNote(before: Note | undefined, after: Note | undefined, undoable = true) {
-    const at = visit()
-    const id = task()
     const { item: n, id: note } = (after ?? before)!
+    const on = itemAt(n)
     swap(before, after)
-    const to = sentTo(n, note)
-    if (to === undefined) return
-    if (undoable) remember({ kind: "note", target: target(), on: itemAt(n), before, after })
-    void store
-      .write(() =>
-        after
-          ? store.api().note({ sessionID: props.sessionID, task: id, note, ...bodyOf(after), item: to })
-          : store.api().unnote({ sessionID: props.sessionID, task: id, note }),
-      )
-      .then(
-        (written) => {
-          if (written.withdrawn !== undefined && at === visit()) void reload()
-        },
-        (error: unknown) => {
-          if (at === visit()) swap(after, before)
-          fail(error)
-        },
-      )
+    if (undoable) remember({ kind: "note", target: target(), on, before, after })
+    if (n === HELD) return wroteOnHeld()
+    if (after) return send({ note: after, as: "note" }, on)
+    unsend(note, on, () => swap(undefined, before))
   }
+
+  const keeping = createKeeping(kept, store, () => props.sessionID, {
+    task,
+    item,
+    items,
+    held: () => held() !== undefined,
+    over,
+    open: () => review()?.rounds.some((one) => one.items.length > 0 && !one.verdict && !one.closed) === true,
+    seen: () => {
+      const file = item()?.file
+      if (!current() || !file) return current()
+      const bytes = files[file.sha256]
+      if (bytes === "failed") return "failed"
+      return bytes !== undefined && (!isPicture(file) || seen() === file.sha256)
+    },
+    comment: (n) => comments[n]?.text ?? "",
+    reload,
+    show: showItem,
+    goTo: ({ entry, task }) => {
+      const left = letGo()
+      const { parts = [] } = target()
+      const at = parts.findIndex((part) => part.task === task)
+      setTarget(at === -1 ? { entry, task: entry, part: task } : partOf(target().entry, parts, at))
+      remember(left)
+    },
+    send,
+    mark: (note) => writeNote(undefined, note),
+    say: (on, text) => {
+      remember({ kind: "comment", target: target(), on, text: comments[on.n]?.text ?? "" })
+      saveComment(on.n, text, on.kind)
+    },
+    thrown: (kept) => remember({ kind: "kept", target: target(), kept }),
+    tell,
+    refuse: setRefusal,
+    reason: reasonOf,
+  })
 
   const noteOf = (id: string | undefined) => notes().find((one) => one.id === id)
 
@@ -869,7 +1003,7 @@ export function DialogReview(props: {
   }
 
   function openNote(id: string) {
-    if (locked()) return setSelected(id)
+    if (over()) return setSelected(id)
     batch(() => {
       setMenu(undefined)
       setSelected(id)
@@ -880,7 +1014,7 @@ export function DialogReview(props: {
 
   function removeNote(id: string | undefined) {
     const note = noteOf(id)
-    if (!note || note.by !== undefined || locked()) return
+    if (!note || note.by !== undefined || over()) return
     batch(() => {
       setMenu(undefined)
       setSelected(undefined)
@@ -913,6 +1047,8 @@ export function DialogReview(props: {
     const id = ended.task
     const verdict = denied ? "deny" : "pass"
     const passed = denied ? undefined : covered()
+    const of = whose()
+    keeping.beforeEnd()
     void store
       .write(() =>
         store.api().verdict({
@@ -926,6 +1062,7 @@ export function DialogReview(props: {
       )
       .then(
         async (written) => {
+          kept.saved(of, WHOLE)
           const title = review()?.task.title ?? id
           const stays = written.moved === false ? written.state : undefined
           // Nothing attached: his verdict opened the round it ended.
@@ -995,6 +1132,7 @@ export function DialogReview(props: {
         },
         (error: unknown) => {
           sent = undefined
+          if (text.trim()) kept.refused(of, wholeWord(text), refusalOf(error))
           fail(error)
         },
       )
@@ -1004,16 +1142,21 @@ export function DialogReview(props: {
     const last = undo.pop()
     setDropped(false)
     if (!last) return
+    if (last.kind === "kept") {
+      setTold(undefined)
+      return kept.back(last.kept)
+    }
     // Something done on another review: that one shows first, and the next Ctrl+Z takes it back there.
     if (last.kind !== "verdict" && last.target.task !== task()) {
       setTarget(last.target)
       return remember(last)
     }
-    const n = last.kind !== "verdict" && last.on ? nOf(last.on) : undefined
-    if (last.kind !== "verdict" && last.on && (n === undefined || (n === HELD && held()?.gone)))
-      return fail(new Error(`that ${WORD[last.on.kind]} is no longer in the review`))
+    const n = last.kind !== "verdict" && last.on ? seenAs(last.on) : undefined
+    if (last.kind !== "verdict" && last.on && (n === undefined || (n === HELD && last.kind === "answer")))
+      return setRefusal(`Nothing to take back: that ${WORD[last.on.kind]} left the review or has a new version since`)
+    if (last.kind === "comment") return saveComment(n!, last.text, last.on.kind)
     if (last.kind === "answer") {
-      answerItem(n === HELD ? items()[index()]!.n : n!, last.previous, false)
+      answerItem(n!, last.previous, false)
       setEnding(false)
       if (last.outline) drawAgain(n!, last.outline)
       return
@@ -1025,7 +1168,8 @@ export function DialogReview(props: {
         setEditing(undefined)
       })
       const before = last.before && { ...last.before, item: n ?? last.before.item }
-      return writeNote(last.after ? noteOf(last.after.id) : undefined, before, false)
+      const now = last.after ? noteOf(last.after.id) : undefined
+      return now || before ? writeNote(now, before, false) : undefined
     }
     void store
       .write(() => store.api().undo({ sessionID: props.sessionID, task: last.target.task, round: last.round }))
@@ -1170,7 +1314,7 @@ export function DialogReview(props: {
         setZoom(next)
       })
     }
-    if (locked()) return
+    if (over()) return
     if (kind === "out") {
       // It says where the pointer went: from one part of the pane to another too.
       const [far] = toEdges({ pane, at }).toSorted((a, b) => a - b)
@@ -1289,7 +1433,7 @@ export function DialogReview(props: {
   }
 
   function onLine(pane: Pane, kind: "down" | "over" | "up" | "right", line: number, moved: boolean) {
-    if (locked()) return
+    if (over()) return
     if (field() === "item" || field() === "whole") leaveField(true)
     const current = draft()
     const on = marks().find((one) => one.note.pane === pane && line >= one.note.line! && line <= (one.note.to ?? 0))
@@ -1319,7 +1463,7 @@ export function DialogReview(props: {
     const note = noteOf(id)
     if (!note) return
     if (kind === "right") {
-      if (note.by !== undefined || locked()) return
+      if (note.by !== undefined || over()) return
       return setMenu({ id, pane: note.pane as Pane, at: [0, 0] })
     }
     if (note.by !== undefined) return setSelected(id)
@@ -1332,7 +1476,7 @@ export function DialogReview(props: {
 
   function startGrid() {
     const shown = item()
-    if (!shown || locked()) return
+    if (!shown || over()) return
     remember(letGo())
     if (shown.kind === "decision") return setField("item")
     const pane = picturePane()
@@ -1385,7 +1529,7 @@ export function DialogReview(props: {
 
   function changeSelected(how: "move" | "size", by: Point) {
     const note = selectedNote()
-    if (!note || note.by !== undefined || locked()) return
+    if (!note || note.by !== undefined || over()) return
     const shape = shapeOf(note)
     if (shape) {
       const pane = note.pane as "result" | "compare"
@@ -1632,6 +1776,9 @@ export function DialogReview(props: {
         if (closed()) return follow()
         if (endable()) askEnd()
       }),
+      command("k", "What you wrote: on", keeping.wayOn),
+      command("y", "What you wrote: copy", keeping.copy),
+      command("delete", "What you wrote: throw away", keeping.throwAway),
       command("ctrl+z", "Undo", back),
       command("escape", "Back", escape),
     ],
@@ -1942,6 +2089,7 @@ export function DialogReview(props: {
       : []
     if (locked())
       return [
+        ...keeping.keys(),
         ...itemKeys(),
         ...reviewKeys(),
         ...pictureKeys(),
@@ -1957,6 +2105,7 @@ export function DialogReview(props: {
       ]
     return [
       ...(held() ? [{ keys: ["Enter"], words: "show the new version", run: () => showItem(index()) }] : []),
+      ...keeping.keys(),
       ...(!held() && endable() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
       ...itemKeys(),
       ...reviewKeys(),
@@ -2027,6 +2176,16 @@ export function DialogReview(props: {
   }
   /** Why the item on show isn't in the row, in so many columns. */
   const heldWords = (width: number) => {
+    if (kept.of(whose(held()!.item))) {
+      const words = held()!.gone
+        ? [
+            "is no longer in the review; what you wrote is kept, not saved there",
+            "is no longer in the review; yours is kept",
+            "has left; yours is kept",
+          ]
+        : ["has a new version; what you wrote is kept, not saved there", "has a new version; yours is kept"]
+      return words.find((one) => one.length <= width) ?? words.at(-1)!
+    }
     const words = held()!.gone
       ? ["is no longer in the review; it stays until you go on", "is no longer in the review", "has left"]
       : ["has a new version; you see the one before it: Enter shows the new one", "has a new version: Enter shows it", "has a new version"]
@@ -2188,7 +2347,10 @@ export function DialogReview(props: {
             onLabel={onLabel}
             onMenu={() => removeNote(menu()?.id)}
             onView={(view) => views.set(paneProps.side, view)}
-            onSend={() => setDrawn(true)}
+            onSend={() => {
+              setDrawn(true)
+              if (paneProps.side === "result") setSeen(picture()?.sha256)
+            }}
           />
         </Show>
       </Show>
@@ -2323,6 +2485,9 @@ export function DialogReview(props: {
                   judged={held() ? undefined : item()?.judged?.answer}
                   held={held() !== undefined}
                   refusal={refusal()}
+                  told={told()}
+                  // Without small pictures its place is over the comment's title, which an open one needs.
+                  kept={layout().bar.row.width === 0 && field() ? undefined : keeping.line()}
                   dropped={dropped() && !draft()}
                   ended={justEnded()}
                   before={hidden().before > 0}
@@ -2451,7 +2616,15 @@ function onward(shown: Target, read: PacerReview, waiting?: readonly Part[]): Ta
     const at = waiting?.findIndex((one) => one.items.includes(shown.item!)) ?? -1
     return at === -1 ? undefined : { ...partOf(shown.entry, waiting!, at), n: shown.item }
   }
-  if (!shown.from && waiting?.length) return partOf(shown.entry, waiting, 0)
+  if (!shown.from && waiting?.length)
+    return partOf(
+      shown.entry,
+      waiting,
+      Math.max(
+        0,
+        waiting.findIndex((one) => one.task === shown.part),
+      ),
+    )
   const round = read.rounds.find((one) => one.round === shown.round) ?? roundOf(read)
   const to = round?.closed
   if (!to?.task || (to.task === shown.task && to.round === round?.round)) return
@@ -2481,8 +2654,16 @@ function stillAt(
 /** Replaced rounds followed at most, one after another. */
 const HOPS = 5
 
+const reasonOf = (error: unknown) =>
+  error instanceof Error || isInvalidRequestError(error) ? error.message : "CLIProxyPacer didn't answer"
+
+/** His comment on the whole review among his words, of which there is one a review. */
+const WHOLE = "whole"
+const wholeWord = (text: string): Word => ({ note: { id: WHOLE, item: 0, pane: "item", text }, as: "whole" })
+
 /** A note's body as CLIProxyPacer takes it: its item, pane and words, and where it is. */
 function bodyOf(note: Note) {
+  if (isComment(note)) return { item: note.item, pane: note.pane as "item" | "decision", text: note.text }
   const pane = note.pane as "result" | "compare" | "text"
   if (note.line !== undefined)
     return {

@@ -118,6 +118,7 @@ export const layer = Layer.effect(
           questions: catalog?.pacer?.memory?.questions === true,
           replies: catalog?.pacer?.memory?.projectReplies === true,
           names: catalog?.pacer?.memory?.names === true,
+          ...(catalog?.pacer?.memory?.personTaskNote === true ? { taskNote: true } : {}),
         })),
 
       list: Effect.fn("PacerIdentity.list")(function* (chat: Chat) {

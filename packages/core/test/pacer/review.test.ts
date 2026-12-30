@@ -650,6 +650,33 @@ describe("PacerReview", () => {
     }),
   )
 
+  it.live("a write names the version he saw, and a refusal says whether another stands there or none", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve((seen) => {
+        if (seen.method === "POST") return Response.json({ task: { id: TASK }, heard: [], reached: false })
+        const version = seen.path.endsWith("/items/1") ? 2 : null
+        const message = "Nothing was saved: item 1 is at version 2 now, and this is on version 1."
+        return Response.json({ error: { type: "conflict", message }, stands: { item: 1, version } }, { status: 409 })
+      })
+      const review = yield* setup(cpp.origin, true)
+      const reason = "Nothing was saved: item 1 is at version 2 now, and this is on version 1."
+      expect(yield* review.mark(chat, TASK, 1, { verdict: "pass", version: 1 }).pipe(Effect.flip)).toEqual(
+        new PacerReview.Refused({ reason, stands: "newer" }),
+      )
+      const note = { item: 1, pane: "item", text: "too small", version: 1 } as const
+      expect(yield* review.note(chat, TASK, "abcdefghjkmn", note).pipe(Effect.flip)).toEqual(
+        new PacerReview.Refused({ reason, stands: "left" }),
+      )
+      expect(yield* review.taskNote(chat, TASK, "On the door: too small")).toEqual({})
+      const base = `/pacer/v1/memory/proj_1/tasks/${TASK}/review`
+      expect(cpp.seen.map((seen) => [seen.method, seen.path, seen.body])).toEqual([
+        ["PUT", `${base}/items/1`, { verdict: "pass", version: 1 }],
+        ["PUT", `${base}/notes/abcdefghjkmn`, note],
+        ["POST", `${base}/note`, { note: "On the door: too small" }],
+      ])
+    }),
+  )
+
   it.live("lists what waits for the person by chat", () =>
     Effect.gen(function* () {
       const cpp = yield* serve(() =>

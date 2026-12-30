@@ -133,6 +133,7 @@ export const catalogOf = (
                   badges: options.badges ?? false,
                   personReview: options.personReview ?? false,
                   reviewRefs: options.reviewRefs ?? false,
+                  personTaskNote: false,
                   questions: options.questions ?? false,
                   names: options.names ?? false,
                   projectReplies: options.projectReplies ?? false,

@@ -885,7 +885,7 @@ const ReviewEndpoints = [
     review(
       "mark",
       "Answer a review item",
-      "The person's answer to item `n` of the task's open round: pass, deny or dismiss, a decision's option, or null to clear it.",
+      "The person's answer to item `n` of the task's open round: pass, deny or dismiss, a decision's option, or null to clear it. With `version`, the item's he saw, it lands on that one alone: else it is refused with the kind `review.newer`, or `review.left` once the item is no longer in the review.",
     ),
   ),
   HttpApiEndpoint.put("pacer.review.note", "/api/experimental/pacer/chat/:sessionID/review/task/:task/notes/:note", {
@@ -894,7 +894,11 @@ const ReviewEndpoints = [
     success: written,
     error: reviewErrors,
   }).annotateMerge(
-    review("note", "Write an item's comment", "The person's comment on an item, made or replaced by its note id."),
+    review(
+      "note",
+      "Write an item's comment",
+      "The person's comment on an item, made or replaced by its note id; with `version` on that version alone, as an answer.",
+    ),
   ),
   HttpApiEndpoint.delete(
     "pacer.review.unnote",
@@ -911,6 +915,18 @@ const ReviewEndpoints = [
     success: written,
     error: reviewErrors,
   }).annotateMerge(review("comment", "Write a review's comment", "The comment on the whole open round, as typed.")),
+  HttpApiEndpoint.post("pacer.review.taskNote", "/api/experimental/pacer/chat/:sessionID/review/task/:task/note", {
+    params: ReviewParams,
+    payload: Schema.Struct({ note: Schema.String }),
+    success: written,
+    error: reviewErrors,
+  }).annotateMerge(
+    review(
+      "taskNote",
+      "Note on a review's task",
+      "The person's note on the task or step itself, kept in its history in his name and told to who works on it: what he wrote on an item that left the review. Only while CLIProxyPacer's capabilities say `memory.person_task_note`.",
+    ),
+  ),
   HttpApiEndpoint.post("pacer.review.verdict", "/api/experimental/pacer/chat/:sessionID/review/task/:task/verdict", {
     params: ReviewParams,
     payload: Pacer.ReviewVerdict,

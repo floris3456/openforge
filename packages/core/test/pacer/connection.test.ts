@@ -586,6 +586,7 @@ const memoryCatalog = (
       badges,
       personReview: false,
       reviewRefs: false,
+      personTaskNote: false,
       questions: false,
       projectReplies: false,
       names: false,

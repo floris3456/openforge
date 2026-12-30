@@ -628,6 +628,7 @@ export type PacerFeatures = {
   questions: boolean
   replies: boolean
   names: boolean
+  taskNote?: boolean
 }
 
 export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; since: number; current: boolean }
@@ -6875,6 +6876,7 @@ export type ExperimentalPacerReviewMarkInput = {
   readonly n: string
   readonly verdict: ("pass" | "deny" | "dismiss") | null
   readonly choice?: number | undefined
+  readonly version?: number | undefined
 }
 
 export type ExperimentalPacerReviewMarkOutput = { data: PacerReviewWritten }["data"]
@@ -6894,6 +6896,7 @@ export type ExperimentalPacerReviewNoteInput = {
   readonly line?: number | undefined
   readonly to?: number | undefined
   readonly quote?: string | undefined
+  readonly version?: number | undefined
 }
 
 export type ExperimentalPacerReviewNoteOutput = { data: PacerReviewWritten }["data"]
@@ -6913,6 +6916,14 @@ export type ExperimentalPacerReviewCommentInput = {
 }
 
 export type ExperimentalPacerReviewCommentOutput = { data: PacerReviewWritten }["data"]
+
+export type ExperimentalPacerReviewTaskNoteInput = {
+  readonly sessionID: string
+  readonly task: string
+  readonly note: string
+}
+
+export type ExperimentalPacerReviewTaskNoteOutput = { data: PacerReviewWritten }["data"]
 
 export type ExperimentalPacerReviewVerdictInput = {
   readonly sessionID: string

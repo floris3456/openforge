@@ -180,6 +180,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     on,
     /** Whether references to reviews are links; task ids are while {@link on}. */
     references,
+    /** Whether his note on a task itself can be sent: what he wrote on an item that left its review. */
+    notesTasks: () => on() && input.pacer.taskNote(),
     /** The time on the TUI's clock. */
     now: () => input.clock.now(),
     /** The TUI's clock, for what waits on time. */

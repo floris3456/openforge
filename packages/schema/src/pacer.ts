@@ -335,6 +335,8 @@ export const Features = Schema.Struct({
   replies: Schema.Boolean,
   /** What a chat's text names shown by its kind and name ({@link Names}): it then takes the place of the two before. */
   names: Schema.Boolean,
+  /** CPP takes the person's note on a task itself: what he wrote on an item that left its review is sent so. */
+  taskNote: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.Features" })
 
 /** Parts of a chat's texts, as written: a reply's blocks, a message. */
@@ -631,11 +633,15 @@ export const ReviewWaiting = Schema.Struct({
   ),
 }).annotate({ identifier: "Pacer.ReviewWaiting" })
 
+/** The item's version he saw: CPP refuses the write where another stands by now, or none. */
+const SeenVersion = { version: Schema.Finite.pipe(optional) }
+
 /** The person's answer to one item: `null` clears it; `choice` a decision's option. */
 export interface ReviewMark extends Schema.Schema.Type<typeof ReviewMark> {}
 export const ReviewMark = Schema.Struct({
   verdict: Schema.NullOr(ReviewAnswer),
   choice: Schema.Finite.pipe(optional),
+  ...SeenVersion,
 }).annotate({ identifier: "Pacer.ReviewMark" })
 
 /**
@@ -649,6 +655,7 @@ export const ReviewNoteWrite = Schema.Struct({
   pane: Schema.Literals(["item", "decision", "result", "compare", "text"]),
   text: Schema.String,
   ...NotePlace,
+  ...SeenVersion,
 }).annotate({ identifier: "Pacer.ReviewNoteWrite" })
 
 /** The person's end of review. */

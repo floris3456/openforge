@@ -32,8 +32,14 @@ export const KEPT = 5_000
 /** Bytes of files kept; past it the oldest goes. */
 export const FILE_BYTES = 64 * 1024 * 1024
 
-/** CPP said why not, in words for the person. */
-export class Refused extends Schema.TaggedError<Refused>()("PacerReview.Refused", { reason: Schema.String }) {
+/**
+ * CPP said why not, in words for the person; `stands` when it is that the item he saw has a newer version by now, or has
+ * left the review.
+ */
+export class Refused extends Schema.TaggedError<Refused>()("PacerReview.Refused", {
+  reason: Schema.String,
+  stands: Schema.optional(Schema.Literals(["newer", "left"])),
+}) {
   override get message() {
     return this.reason
   }
@@ -79,6 +85,8 @@ export interface Interface {
   ) => Effect.Effect<Pacer.ReviewWritten, Error>
   readonly unnote: (chat: Chat, task: string, note: string) => Effect.Effect<Pacer.ReviewWritten, Error>
   readonly comment: (chat: Chat, task: string, text: string) => Effect.Effect<Pacer.ReviewWritten, Error>
+  /** The person's note on the task itself, in its history and told to who works on it. */
+  readonly taskNote: (chat: Chat, task: string, note: string) => Effect.Effect<Pacer.ReviewWritten, Error>
   readonly verdict: (
     chat: Chat,
     task: string,
@@ -302,7 +310,12 @@ const WireWritten = Schema.Struct({
 })
 const decodeWritten = Schema.decodeUnknownOption(Schema.fromJsonString(WireWritten))
 const decodeError = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ message: Schema.optional(Schema.String) }) })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({ message: Schema.optional(Schema.String) }),
+      stands: Schema.optional(Schema.Struct({ version: Schema.NullOr(Schema.Finite) })),
+    }),
+  ),
 )
 
 /** An ID openforge gave a chat, not another client's or the dashboard's. */
@@ -386,7 +399,11 @@ export const layer = Layer.effect(
         const reason = said._tag === "Some" ? said.value.error.message : undefined
         if (answer.status >= 500 || reason === undefined)
           return yield* new Unavailable({ reason: reason ?? `CLIProxyPacer answered ${answer.status}.` })
-        return yield* new Refused({ reason: sentence(reason) })
+        const stands = said._tag === "Some" ? said.value.stands : undefined
+        return yield* new Refused({
+          reason: sentence(reason),
+          ...(stands ? { stands: stands.version === null ? ("left" as const) : ("newer" as const) } : {}),
+        })
       })
 
     const known = Effect.fn("PacerReview.known")(function* (chat: Chat, ids: ReadonlyArray<string>) {
@@ -565,10 +582,12 @@ export const layer = Layer.effect(
         write(chat, task, `/review/items/${n}`, "PUT", {
           verdict: mark.verdict,
           ...(mark.choice === undefined ? {} : { choice: mark.choice }),
+          ...(mark.version === undefined ? {} : { version: mark.version }),
         }),
       note: (chat, task, note, body) => write(chat, task, `/review/notes/${encodeURIComponent(note)}`, "PUT", body),
       unnote: (chat, task, note) => write(chat, task, `/review/notes/${encodeURIComponent(note)}`, "DELETE", {}),
       comment: (chat, task, text) => write(chat, task, "/review/comment", "PUT", { text }),
+      taskNote: (chat, task, note) => write(chat, task, "/review/note", "POST", { note }),
       verdict: (chat, task, verdict) => write(chat, task, "/review/verdict", "POST", verdict),
       undo: (chat, task, round) => write(chat, task, "/review/undo", "POST", { round }),
 

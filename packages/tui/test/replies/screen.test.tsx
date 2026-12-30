@@ -226,6 +226,174 @@ test("what he typed stays with its question, over other rows, a new question and
   await s.shows("Sent to House.")
 }, 20_000)
 
+/** Presses the keys of `text` in one go, with nothing between two of them: as when he types faster than the screen draws. */
+const type = (s: Awaited<ReturnType<typeof screen>>, text: string) => {
+  for (const letter of text) s.keys.pressKey(letter)
+}
+/** Two questions of chats, whose drafts no other test sees. */
+const pair = (test: string) => [
+  { ...wood, id: `${test}.wood`, messageID: `msg_${test}.wood` },
+  { ...doors, id: `${test}.doors`, messageID: `msg_${test}.doors` },
+]
+const box = (text: string) => new RegExp(`│ │${text} *│`)
+const EMPTY = box("Type your answer, Enter sends it")
+/** What reaches the screen as the list of the questions changes. */
+const arrive = (s: Awaited<ReturnType<typeof screen>>, items: PacerQuestion[]) => {
+  s.fake.questions = { open: items.length, unread: 0, items }
+  s.events.emit({ id: `evt_${items.length}`, type: "pacer.questions.updated", data: {} } as never)
+}
+
+test("what he types right after an arrow is all there, each word with its own question", async () => {
+  const s = await screen({ questions: pair("arrow") })
+  type(s, "Oak")
+  s.keys.pressArrow("down")
+  type(s, "Two")
+  s.keys.pressArrow("up")
+  type(s, " please")
+  s.keys.pressArrow("down")
+  type(s, " doors")
+  await s.shows("Your answer to House")
+  await s.shows(box("Two doors"))
+  s.keys.pressArrow("up")
+  await s.shows("Your answer to Floors")
+  await s.shows(box("Oak please"))
+}, 20_000)
+
+test("what he types right before Enter is sent with the rest, and the next question's box is empty", async () => {
+  const s = await screen({ questions: pair("enter") })
+  type(s, "Oak")
+  s.keys.pressEnter()
+  type(s, "Two")
+  await s.shows("Your answer to House")
+  await s.shows(box("Two"))
+  s.keys.pressEnter()
+  await until(() => s.prompts.length === 2)
+  expect(s.prompts.map((prompt) => prompt.text)).toEqual(["Oak", "Two"])
+}, 20_000)
+
+test("a question that arrives while he types leaves him at his, on a screen just opened too", async () => {
+  const [mine, other] = pair("arrives")
+  const s = await screen({ questions: [mine!, other!] })
+  type(s, "Oak")
+  arrive(s, [
+    { ...wood, id: "arrives.lamp", line: "Which lamp?", messageID: "msg_arrives.lamp", at: NOW },
+    mine!,
+    other!,
+  ])
+  await s.shows("3 questions wait for you")
+  type(s, " please")
+  await s.shows(box("Oak please"))
+  s.keys.pressArrow("up")
+  await s.shows(EMPTY)
+}, 20_000)
+
+test("a question that stops waiting while he answers it stays until he leaves it", async () => {
+  const [mine, other] = pair("closed")
+  const s = await screen({ questions: [mine!, other!] })
+  type(s, "Oak")
+  await s.shows(box("Oak"))
+  arrive(s, [other!])
+  await until(() => s.fake.calls.filter((call) => call.method === "GET" && call.path.endsWith("/questions")).length > 1)
+  await Bun.sleep(100)
+  type(s, " please")
+  await s.shows(box("Oak please"))
+  s.keys.pressArrow("down")
+  await s.shows("1 question waits for you")
+  await s.shows(EMPTY)
+  // Waiting again it has them, and holds him also before he types on.
+  arrive(s, [mine!, other!])
+  await s.shows("2 questions wait for you")
+  s.keys.pressArrow("up")
+  await s.shows(box("Oak please"))
+  arrive(s, [other!])
+  await Bun.sleep(100)
+  type(s, ", now")
+  await s.shows(box("Oak please, now"))
+}, 20_000)
+
+test("letters pressed in one go with Ctrl+D stay with the question he dismisses", async () => {
+  const s = await screen({ questions: pair("dismissed") })
+  type(s, "Oak")
+  s.keys.pressKey("d", { ctrl: true })
+  await s.shows("1 question waits for you")
+  await s.shows(EMPTY)
+  s.keys.pressKey("z", { ctrl: true })
+  await s.shows("2 questions wait for you")
+  await s.shows(box("Oak"))
+}, 20_000)
+
+test("an answer that is refused doesn't take him from the next one he already types", async () => {
+  const s = await screen({ questions: pair("refused"), refuse: "The chat is archived." })
+  type(s, "Ash")
+  s.keys.pressEnter()
+  type(s, "Two")
+  await s.shows("Not sent:")
+  type(s, " doors")
+  await s.shows(box("Two doors"))
+  s.keys.pressArrow("up")
+  await s.shows(box("Ash"))
+}, 20_000)
+
+test("what he types as the screen opens and right before it closes is kept", async () => {
+  const s = await screen({ questions: pair("opens") })
+  s.keys.pressEscape()
+  await until(() => s.dialog.stack.length === 0)
+  s.dispatch("replies.open")
+  type(s, "Oak")
+  // In one go, as the terminal would read Esc and the next key as one.
+  s.dialog.clear()
+  await until(() => s.dialog.stack.length === 0)
+  s.dispatch("replies.open")
+  await s.shows(box("Oak"))
+  type(s, " please")
+  await s.shows(box("Oak please"))
+}, 20_000)
+
+test("what he types right after Ctrl+F goes to the search, and what follows it to the question again", async () => {
+  const s = await screen({ questions: pair("search") })
+  type(s, "Oak")
+  s.keys.pressKey("f", { ctrl: true })
+  type(s, "doors")
+  await s.shows(/[1-9] found/)
+  s.keys.pressEnter()
+  type(s, "Two")
+  await s.shows("Your answer to House")
+  await s.shows(box("Two"))
+  s.keys.pressKey("f", { ctrl: true })
+  type(s, "x")
+  await s.shows(/Memories +doorsx/)
+  s.keys.pressEscape()
+  await s.shows(box("Oak"))
+  s.keys.pressArrow("down")
+  await s.shows(box("Two"))
+}, 20_000)
+
+test("a search he leaves in the same go takes nothing from his answer and stays gone", async () => {
+  const s = await screen({ questions: pair("left") })
+  type(s, "Oak")
+  s.keys.pressKey("f", { ctrl: true })
+  type(s, "doors")
+  s.keys.pressEscape()
+  // The terminal's Esc waits for what may belong to it.
+  await s.shows(/Memories +Search/)
+  type(s, " please")
+  await s.shows(box("Oak please"))
+  expect(s.frame()).toMatch(/Memories +Search/)
+}, 20_000)
+
+test("what he types while a new question comes into view goes to the one he sees", async () => {
+  const [mine, other] = pair("reads")
+  const s = await screen({ questions: [mine!, other!] })
+  await until(() => s.marks().length > 0)
+  await s.shows("Your answer to Floors")
+  arrive(s, [{ ...wood, id: "reads.lamp", line: "Which lamp?", messageID: "msg_reads.lamp", at: NOW }, mine!, other!])
+  await s.shows("3 questions wait for you")
+  type(s, "Oak")
+  await s.shows(box("Oak"))
+  s.keys.pressArrow("up")
+  await s.shows(EMPTY)
+}, 20_000)
+
 test("an answer that is refused comes back with his words", async () => {
   const s = await screen({ refuse: "The chat is archived." })
   await s.keys.typeText("Ash")

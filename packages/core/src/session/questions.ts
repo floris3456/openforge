@@ -49,20 +49,25 @@ const layer = Layer.effect(
     const questions = yield* PacerQuestions.Service
     const scope = yield* Scope.Scope
 
-    /** The list told last, and whether the chat's latest compaction leaves it in view. */
+    /** The chats this process gave a list: one stays given when a compaction takes it out of view. */
+    const given = new Set<SessionSchema.ID>()
+
+    /**
+     * The text of the list told last, while the chat's latest compaction leaves it in view. Nothing before that
+     * compaction is read: most chats never had a list, and a long one has thousands of messages to look through.
+     */
     const last = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
       const row = yield* db
-        .select({
-          text: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.text')`,
-          inView: sql<number>`${SessionMessageTable.seq} > coalesce((select max(${sql.raw("before.seq")}) from ${SessionMessageTable} as before
-            where ${sql.raw("before.session_id")} = ${sessionID} and ${sql.raw("before.type")} = 'compaction'
-              and json_extract(${sql.raw("before.data")}, '$.status') = 'completed'), -1)`,
-        })
+        .select({ text: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.text')` })
         .from(SessionMessageTable)
         .where(
           and(
             eq(SessionMessageTable.session_id, sessionID),
             eq(SessionMessageTable.type, "synthetic"),
+            sql`${SessionMessageTable.seq} > coalesce((select ${sql.raw("before.seq")} from ${SessionMessageTable} as before
+              where ${sql.raw("before.session_id")} = ${sessionID} and ${sql.raw("before.type")} = 'compaction'
+                and json_extract(${sql.raw("before.data")}, '$.status') = 'completed'
+              order by ${sql.raw("before.seq")} desc limit 1), -1)`,
             sql`json_extract(${SessionMessageTable.data}, ${`$.metadata.${NOTE}`}) is not null`,
           ),
         )
@@ -70,7 +75,7 @@ const layer = Layer.effect(
         .limit(1)
         .get()
         .pipe(Effect.orDie)
-      return row && { text: row.text, inView: row.inView === 1 }
+      return row
     })
 
     /** Tells CLIProxyPacer in the background. What is lost of a message's the turn's requests make up for. */
@@ -102,13 +107,14 @@ const layer = Layer.effect(
       )
       if (Option.isNone(found)) return
       const [text, before] = found.value
-      if (text === "" || (before?.inView && before.text === text)) return
+      if (text === "" || (before?.text === text)) return
       yield* bus.publish(SessionEvent.Synthetic, {
         sessionID: session.id,
         text,
         description: "Questions still open",
         metadata: { [NOTE]: true },
       })
+      given.add(session.id)
     })
 
     return Service.of({
@@ -119,7 +125,7 @@ const layer = Layer.effect(
         ),
       listed: Effect.fn("SessionQuestions.listed")(function* (session) {
         if (session.parentID || !(yield* questions.offered())) return undefined
-        if ((yield* last(session.id)) === undefined) return undefined
+        if (!given.has(session.id) && (yield* last(session.id)) === undefined) return undefined
         return (numbers) => answered(session, { numbers: Array.from(numbers) })
       }),
       taken: Effect.fn("SessionQuestions.taken")(function* (session, item) {

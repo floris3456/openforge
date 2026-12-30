@@ -751,6 +751,21 @@ export const unsentFrom = Effect.fn("SessionHistory.unsentFrom")(function* (
 })
 
 /**
+ * openforge: the `seq` after which a stopped service can have left something of the chat open, such as a compaction: the
+ * chat's rest before its newest answer. The run that gave that answer settled what was open before its first step, and
+ * began after that rest. Only the index is read, never a message, however long the chat is.
+ */
+export const settledThrough = (sessionID: SessionSchema.ID) => sql`coalesce((
+  select rest.seq from ${SessionMessageTable} as rest
+  where rest.session_id = ${sessionID} and rest.type = 'idle' and rest.seq < (
+    select answer.seq from ${SessionMessageTable} as answer
+    where answer.session_id = ${sessionID} and answer.type = 'assistant'
+    order by answer.seq desc limit 1
+  )
+  order by rest.seq desc limit 1
+), -1)`
+
+/**
  * The unfinished assistant messages `load(db, sessionID, "latest")` would return, read without the rest of the
  * transcript. Only these can hold a tool call that is still streaming or running.
  */

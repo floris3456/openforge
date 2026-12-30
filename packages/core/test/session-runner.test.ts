@@ -107,7 +107,7 @@ import {
   Tracer,
 } from "effect"
 import { TestClock } from "effect/testing"
-import { and, asc, desc, eq, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm"
 import { TestDatabase } from "./lib/database"
 import { testEffect } from "./lib/effect"
 import { promptLocationNode } from "./fixture/prompt-location"
@@ -6924,6 +6924,40 @@ describe("SessionRunnerLLM", () => {
     expect(
       (yield* s.messages).filter((message) => message.type === "compaction" && message.status === "running"),
     ).toHaveLength(0)
+  })
+
+  scenario("a turn of a long chat looks into no summary from before its last turn", function* (s) {
+    yield* s.runPrompt("The chat's first message")
+    yield* s.bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto" })
+    yield* s.bus.publish(SessionEvent.Compaction.Ended, { sessionID, reason: "auto", text: "## Objective\n- Latest" })
+    yield* s.runPrompt("A message after it")
+    // Hundreds of summaries and thousands of notices of earlier days, none of which can be read as JSON: a statement
+    // that looks into one of them fails the turn.
+    const { db } = yield* Database.Service
+    const old = (type: string, from: number, count: number) =>
+      db.run(sql`
+        with recursive n(i) as (select 0 union all select i + 1 from n where i < ${count - 1})
+        insert into session_message (id, session_id, type, seq, time_created, time_updated, data)
+        select ${`msg_old_${type}_`} || i, ${sessionID}, ${type}, ${from} - i, 1, 1, '{' from n
+      `)
+    yield* old("compaction", -10_000, 300)
+    yield* old("synthetic", -20_000, 5_000)
+    // Left open by a service that was killed since, one of them behind a finished one.
+    const [behind, finished, last] = [SessionMessage.ID.create(), SessionMessage.ID.create(), SessionMessage.ID.create()]
+    yield* s.bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "manual", inputID: behind })
+    yield* s.bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "manual", inputID: finished })
+    yield* s.bus.publish(SessionEvent.Compaction.Ended, { sessionID, reason: "manual", text: "## Objective\n- Newer" })
+    yield* s.bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto", inputID: last })
+    yield* s.llm.push(TestLLM.text("Answered", "answered"))
+    yield* s.runPrompt("Hello again")
+    const status = yield* db
+      .select({ id: SessionMessageTable.id, status: sql<string>`json_extract(${SessionMessageTable.data}, '$.status')` })
+      .from(SessionMessageTable)
+      .where(inArray(SessionMessageTable.id, [behind, finished, last]))
+      .orderBy(asc(SessionMessageTable.seq))
+      .all()
+    expect(status.map((row) => row.status)).toEqual(["failed", "completed", "failed"])
+    expect(userTexts(s.requests.at(-1)!).at(-1)).toBe("Hello again")
   })
 
   scenario("settles an abandoned compaction before delivering another manual compaction", function* (s) {

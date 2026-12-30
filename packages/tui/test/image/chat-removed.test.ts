@@ -3,7 +3,7 @@ import type { SessionMessageAssistantTool, SessionMessageInfo, SessionMessageUse
 import { PictureRemoved } from "@opencode/util/picture-removed"
 import { chatImages, isRemovedPicture, toolImages, userImages } from "../../src/image/chat"
 
-// openforge (spec pictures-files): a picture removed once its chat was untouched for 30 days shows as the placeholder
+// openforge (spec pictures-files): a picture removed once its chat was untouched for so many days shows as the placeholder
 // where its line was, and the viewer skips it.
 
 const png = "iVBORw0KGgo="
@@ -56,4 +56,17 @@ test("the viewer goes through the pictures still there only", () => {
     content: [tool],
   } as unknown as SessionMessageInfo
   expect(chatImages([user, assistant]).map((image) => image.key)).toEqual(["msg_user:1", "prt_shot:2"])
+})
+
+test("a picture an earlier release removed shows as removed too, with the text it left", () => {
+  const earlier = "[Picture removed: this chat was untouched for 30 days.]"
+  const file = { data: btoa(earlier), mime: "text/plain", name: "gone.png", source: { type: "inline" as const } }
+  expect(userImages({ ...user, files: [file] })).toEqual([
+    { key: "msg_user:0", uri: "", name: "gone.png", line: earlier, removed: true },
+  ])
+  const state = { status: "completed", input: {}, content: [{ type: "text", text: earlier }] }
+  expect(toolImages({ ...tool, state } as unknown as SessionMessageAssistantTool)).toEqual([
+    { key: "prt_shot:0", uri: "", line: earlier, removed: true },
+  ])
+  expect(isRemovedPicture(file)).toBe(true)
 })

@@ -23,7 +23,7 @@ import { MediaMove } from "./move.js"
 
 export type Start = { readonly database: string; readonly folder: string }
 export type Request =
-  | { readonly _tag: "Expire"; readonly now: number; readonly subagents: number }
+  | { readonly _tag: "Expire"; readonly now: number; readonly subagents: number; readonly known: MediaExpiry.Persons }
   | { readonly _tag: "Move" }
   | { readonly _tag: "Go" }
   | { readonly _tag: "Locked" }
@@ -33,7 +33,7 @@ export type Reply =
   | { readonly _tag: "Between" }
   | { readonly _tag: "Lock" }
   | { readonly _tag: "Unlock" }
-  | { readonly _tag: "Expired"; readonly next: number | undefined }
+  | { readonly _tag: "Expired"; readonly next: number | undefined; readonly persons: MediaExpiry.Persons }
   | { readonly _tag: "Moved"; readonly moved: MediaMove.Moved }
   | { readonly _tag: "Log"; readonly level: LogLevel.Severity; readonly message: ReadonlyArray<unknown> }
   | { readonly _tag: "Failed"; readonly message: string }
@@ -120,9 +120,9 @@ if (port) {
     while (true) {
       const request = yield* Queue.take(requests)
       if (request._tag === "Expire") {
-        const next = yield* MediaExpiry.run(db, start.folder, request.now, gate, request.subagents)
+        const expired = yield* MediaExpiry.run(db, start.folder, request.now, gate, request.subagents, request.known)
         yield* write(truncate)
-        post({ _tag: "Expired", next })
+        post({ _tag: "Expired", ...expired })
       }
       if (request._tag === "Move") {
         const moved = yield* MediaMove.run(db, start.folder, gate)

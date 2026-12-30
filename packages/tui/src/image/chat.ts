@@ -26,17 +26,17 @@ export type ChatImage = {
   readonly name?: string
   readonly line?: string
   /**
-   * openforge (spec pictures-files): the picture went once its chat was untouched for 30 days; it shows as the
+   * openforge (spec pictures-files): the picture went once its chat was untouched for so many days; it shows as the
    * placeholder text where its line was, `uri` is empty, and the viewer skips it.
    */
   readonly removed?: true
 }
 
-const removedImage = (key: string, name: string | undefined): ChatImage => ({
+const removedImage = (key: string, line: string, name?: string): ChatImage => ({
   key,
   uri: "",
   ...(name !== undefined && { name }),
-  line: PictureRemoved.text,
+  line,
   removed: true,
 })
 
@@ -47,7 +47,8 @@ export function userImages(message: SessionMessageUser): ChatImage[] {
   const lines = message.metadata?.imageLines
   return deduplicateVisibleImages<PromptAttachment>(files).flatMap((file) => {
     const index = files.indexOf(file)
-    if (isRemovedPicture(file)) return [removedImage(`${message.id}:${index}`, file.name)]
+    const removed = removedLine(file)
+    if (removed !== undefined) return [removedImage(`${message.id}:${index}`, removed, file.name)]
     if (!file.mime.startsWith("image/")) return []
     const line = Array.isArray(lines) ? lines[index] : undefined
     return [
@@ -65,8 +66,8 @@ export function userImages(message: SessionMessageUser): ChatImage[] {
 export function toolImages(part: SessionMessageAssistantTool): ChatImage[] {
   const content = toolDisplayContent(part.state)
   return content.flatMap((item, index) => {
-    if (item.type === "text" && item.text === PictureRemoved.text)
-      return [removedImage(`${part.id}:${index}`, undefined)]
+    const removed = item.type === "text" ? PictureRemoved.line(item.text) : undefined
+    if (removed !== undefined) return [removedImage(`${part.id}:${index}`, removed)]
     if (item.type !== "file" || !item.mime.startsWith("image/")) return []
     // An emptied `data:` URI is a payload the store dropped while previews were off.
     const inline = item.uri.startsWith("data:image/") && !item.uri.endsWith(",")
@@ -94,9 +95,14 @@ export function chatImages(messages: readonly SessionMessageInfo[]): ChatImage[]
     .filter((image) => !image.removed)
 }
 
-/** A person's attached picture that went once its chat was untouched for 30 days: a text file of its placeholder. */
+/** A person's attached picture that went once its chat was untouched for so many days: a text file of its placeholder. */
 export function isRemovedPicture(file: PromptAttachment) {
-  return file.mime === "text/plain" && "data" in file && PictureRemoved.is(file.data)
+  return removedLine(file) !== undefined
+}
+
+/** The placeholder such a file holds. */
+function removedLine(file: PromptAttachment) {
+  return file.mime === "text/plain" && "data" in file ? PictureRemoved.line(file.data) : undefined
 }
 
 /** The line an image without one shows: its name and size. */

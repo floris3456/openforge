@@ -15,6 +15,7 @@ import { AGENT_THEME, themeLabel } from "../theme/agent"
 import { useDialog, type DialogContext } from "../ui/dialog"
 import { DialogSelect, DialogSelectChoice } from "../ui/dialog-select"
 import { useToast } from "../ui/toast"
+import { DialogPictureDays } from "./dialog-picture-days"
 import { DialogThemeList } from "./dialog-theme-list"
 import { DialogThemeCustomize } from "./dialog-theme-customize"
 import { DialogThemeAgent } from "./dialog-theme-agent"
@@ -36,7 +37,7 @@ type Setting = {
   format?: (value: unknown) => string
   keywords?: readonly string[]
   /** Under the "new-designs" experiment, enter opens this picker instead of cycling. ←/→ still cycle. */
-  open?: (dialog: DialogContext) => void
+  open?: (dialog: DialogContext, value: unknown) => void
   /**
    * Kept by CLIProxyPacer for all your chats instead of in the TUI config (spec cliproxypacer-cold-ask, section 2):
    * read from it when Settings opens, written to it, and shown only while one is set up and answering. `path` is then
@@ -700,6 +701,29 @@ export const settings: Setting[] = [
     keywords: ["storage", "sqlite", "freeze", "standstill", "performance", "thread"],
   },
   {
+    title: "Keep subagents' pictures",
+    category: "Service",
+    path: ["media", "subagent_picture_days"],
+    service: "pictureDays",
+    description: "How many days after its last change a subagent's chat keeps its pictures",
+    help: [
+      "Pictures take most of the space chats need. A chat that nothing changed for some days loses its pictures: a line of text stands where each was, and its messages stay. This is the number of days for the chats of subagents; 30 is usual.",
+      "A lower number removes the pictures of every subagent's chat older than that at once, and they don't come back. A higher number keeps what is still there. The change is in force at once, and ends a removal that is under way.",
+      "Your own chats keep their pictures for 30 days whatever this says, and so does a subagent's chat you wrote in. A picture that another chat still shows stays. Enter opens the number to type; type 30 to go back. Kept in the service's global config, so each machine has its own.",
+    ].join("\n\n"),
+    default: 30,
+    format: (value) => (value === 1 ? "1 day" : `${value} days`),
+    keywords: ["images", "screenshots", "storage", "disk space", "remove", "delete", "expire", "agents"],
+    open: (dialog, value) =>
+      dialog.replace(() => (
+        <DialogPictureDays
+          value={Number(value)}
+          usual={30}
+          onClose={() => dialog.replace(() => <DialogConfig current="media.subagent_picture_days" />)}
+        />
+      )),
+  },
+  {
     title: "Window title",
     category: "Terminal",
     path: ["terminal", "title"],
@@ -816,12 +840,10 @@ export function useShownSettings() {
     client?.api.config.get().then(
       (entries) =>
         setServiceConfig(
-          mapValues(
-            SERVICE_KEYS,
-            (key) =>
-              entries
-                .flatMap((entry) => (entry.type === "document" ? [key.read(entry.info)] : []))
-                .findLast((value) => value !== undefined) ?? false,
+          mapValues(SERVICE_KEYS, (key) =>
+            entries
+              .flatMap((entry) => (entry.type === "document" ? [key.read(entry.info)] : []))
+              .findLast((value) => value !== undefined),
           ),
         ),
       () => setServiceConfig(null),
@@ -865,15 +887,18 @@ export function useShownSettings() {
 }
 
 type ConfigInfo = Extract<ConfigEntry, { type: "document" }>["info"]
-type ServiceKey = "optimize" | "ownThread"
-type ServiceConfig = Readonly<Record<ServiceKey, boolean>>
+type ServiceKey = "optimize" | "ownThread" | "pictureDays"
+type ServiceConfig = Readonly<Record<ServiceKey, unknown>>
 
-/** The keys of the service's global config that Settings shows: where each is read, and how it is written. */
+/**
+ * The keys of the service's global config that Settings shows: where each is read, and how a switch is written; one
+ * without `write` is written by the picker its row opens.
+ */
 const SERVICE_KEYS: Record<
   ServiceKey,
   {
-    readonly read: (info: ConfigInfo) => boolean | undefined
-    readonly write: (value: boolean) => ExperimentalConfigUpdateInput
+    readonly read: (info: ConfigInfo) => unknown
+    readonly write?: (value: boolean) => ExperimentalConfigUpdateInput
   }
 > = {
   optimize: {
@@ -883,6 +908,9 @@ const SERVICE_KEYS: Record<
   ownThread: {
     read: (info) => info.database?.own_thread,
     write: (own_thread) => ({ database: { own_thread } }),
+  },
+  pictureDays: {
+    read: (info) => info.media?.subagent_picture_days,
   },
 }
 
@@ -1005,9 +1033,10 @@ export function DialogConfig(props: { current?: string }) {
         .finally(() => setSaving(false))
       return
     }
-    if (setting.service) {
+    const write = setting.service && SERVICE_KEYS[setting.service].write
+    if (write) {
       await client!.api.experimental.config
-        .update(SERVICE_KEYS[setting.service].write(next === true))
+        .update(write(next === true))
         .then(readServiceConfig)
         .catch(toast.error)
         .finally(() => setSaving(false))
@@ -1061,7 +1090,8 @@ export function DialogConfig(props: { current?: string }) {
       onMove={(option) => setSelected(option.value)}
       onSelect={(option) => {
         const setting = settings[option.value]
-        if (setting.open && (newDesigns() || list(setting) || themeRow(setting))) return setting.open(dialog)
+        if (setting.open && (newDesigns() || list(setting) || themeRow(setting)))
+          return setting.open(dialog, value(setting))
         void change(1, option.value)
       }}
       footerHints={

@@ -7219,7 +7219,9 @@ export type ConfigShellsOutput = Array<ConfigShellOption>
 
 export type ExperimentalConfigUpdateInput = {
   readonly shell?: string | null | undefined
-  readonly media?: { readonly image: { readonly optimize: boolean } } | undefined
+  readonly media?:
+    | { readonly image?: { readonly optimize: boolean }; readonly subagent_picture_days?: number }
+    | undefined
   readonly database?: { readonly own_thread: boolean } | undefined
   readonly agents?: { readonly [x: string]: { readonly model?: string | null } } | undefined
   readonly experimental?: { readonly mcp_apps?: boolean | null } | undefined

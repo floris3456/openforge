@@ -3,9 +3,8 @@ export * as MediaKeeper from "./keeper.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Event } from "@opencode/schema/config"
 import { inArray } from "drizzle-orm"
-import { Clock, Context, Duration, Effect, Layer, Queue, Stream } from "effect"
+import { Clock, Context, Deferred, Duration, Effect, Layer, Option, Queue, Stream } from "effect"
 import { Bus } from "../bus.js"
-import { Config } from "../config.js"
 import { ConfigGlobal } from "../config/global.js"
 import { SessionContinuity } from "../continuity.js"
 import { DatabaseBatch } from "../database/batch.js"
@@ -28,12 +27,16 @@ export const MOVED = "media.moved"
 /** How old a file no row names, or a write or removal left behind, must be before the sweep deletes it. */
 export const LEFTOVER_AGE = 24 * 60 * 60 * 1000
 
+const SETTING = "subagent_picture_days"
+const DAY = 24 * 60 * 60 * 1000
+
 export interface Interface {
   /**
    * Removes the pictures of chats untouched for 30 days, a subagent's for `media.subagent_picture_days` of the global
    * config, moves the media still in rows into files (once per database), and deletes leftover files; then again at the
    * moment the next chat reaches its age, or when that setting changes. Started once the service runs; while it is
-   * paused, it waits before its next chat or row.
+   * paused, it waits before its next chat or row. A changed setting ends a round under way before its next chat, and the
+   * next round goes by the new one.
    */
   readonly run: Effect.Effect<void>
 }
@@ -60,7 +63,8 @@ const layer = Layer.effect(
     // A round's work on the rows (task ze433w6fask0): on a worker thread over a connection of its own, so that it
     // never holds the service's thread; here when the database is no file or the worker can't start.
     const here: MediaWorker.Handle = {
-      expire: (now, subagents) => MediaExpiry.run(db, folder, now, MediaGate.here(db, between), subagents),
+      expire: (now, subagents, known, before) =>
+        MediaExpiry.run(db, folder, now, MediaGate.here(db, before), subagents, known),
       move: () =>
         folder ? MediaMove.run(db, folder, MediaGate.here(db, between)) : Effect.succeed({ blobs: 0, rows: 0 }),
     }
@@ -80,16 +84,36 @@ const layer = Layer.effect(
       )
     })
 
-    const subagentAge = Effect.map(config.entries(), (entries) => {
-      const days = Config.latest(entries, "media")?.subagent_picture_days
-      return days === undefined ? MediaExpiry.AGE : Duration.toMillis(Duration.days(days))
+    // What the config couldn't read may hold the setting. What a round removes doesn't come back, so subagents' chats
+    // keep their pictures until it is read again.
+    const subagentAge = Effect.gen(function* () {
+      const refused = (yield* config.refused?.() ?? Effect.succeed([])).filter(
+        ({ path: [top, key] }) =>
+          top === "$" || ((top === "media" || top === "attachment") && (key ?? SETTING) === SETTING),
+      )
+      if (refused.length > 0) return Infinity
+      // Each document may set its own part of `media`.
+      const days = (yield* config.entries())
+        .flatMap((entry) => (entry.type === "document" ? [entry.info.media?.[SETTING]] : []))
+        .findLast((days) => days !== undefined)
+      return days === undefined ? MediaExpiry.AGE : days * DAY
     })
 
-    // Before the move, so the pictures of chats already past their age are never written to files.
-    const expire = (work: MediaWorker.Handle, subagents: number) =>
+    // Before the move, so the pictures of chats already past their age are never written to files. None once the
+    // subagents' age changed: the worker then waits before its next chat, holding nothing, until its scope stops it.
+    const expire = (work: MediaWorker.Handle, subagents: number, known: MediaExpiry.Persons) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
-        return yield* work.expire(now, subagents, between)
+        const changed = yield* Deferred.make<void>()
+        const before = between.pipe(
+          Effect.andThen(subagentAge),
+          Effect.flatMap((age) =>
+            age === subagents ? Effect.void : Deferred.succeed(changed, undefined).pipe(Effect.andThen(Effect.never)),
+          ),
+        )
+        return yield* work
+          .expire(now, subagents, known, before)
+          .pipe(Effect.asSome, Effect.raceFirst(Deferred.await(changed).pipe(Effect.as(Option.none()))))
       })
 
     const move = (work: MediaWorker.Handle) =>
@@ -129,28 +153,37 @@ const layer = Layer.effect(
 
     return Service.of({
       run: Effect.gen(function* () {
-        const state = { first: true }
+        const state = { first: true, persons: new Map() as MediaExpiry.Persons }
         const updated = yield* Queue.sliding<void>(1)
         yield* bus.subscribe(Event.Updated).pipe(
           Stream.runForEach(() => Queue.offer(updated, undefined)),
           Effect.forkScoped({ startImmediately: true }),
         )
-        // No polling: each round sleeps until the next chat reaches its age, or 30 days with no chat to wait for, unless
-        // the subagents' age changes before.
+        // No polling: each round sleeps until the next chat reaches its age, or as long as one made now has to its own,
+        // unless the subagents' age changes before.
         while (true) {
           const subagents = yield* subagentAge
-          const next = yield* Effect.scoped(
+          if (subagents === Infinity)
+            yield* Effect.logWarning(
+              `the global config can't be read whole: subagents' chats keep their pictures until media.${SETTING} is known`,
+            )
+          const round = yield* Effect.scoped(
             Effect.gen(function* () {
               const work = yield* rows
-              const next = yield* logged("remove the pictures of old chats", expire(work, subagents))
+              const next = yield* logged("remove the pictures of old chats", expire(work, subagents, state.persons))
+              if (next && Option.isNone(next)) return next
               if (state.first) yield* logged("move stored media into files", move(work))
               return next
             }),
           )
+          if (round && Option.isNone(round)) continue
+          const next = round?.value.next
+          if (round) state.persons = round.value.persons
           state.first = false
           yield* logged("delete leftover media files", sweep)
           const now = yield* Clock.currentTimeMillis
-          yield* Effect.sleep(Duration.millis(Math.max(0, (next ?? now + MediaExpiry.AGE) - now))).pipe(
+          const longest = Math.min(MediaExpiry.AGE, subagents)
+          yield* Effect.sleep(Duration.millis(Math.max(0, Math.min((next ?? Infinity) - now, longest)))).pipe(
             Effect.raceFirst(
               Queue.take(updated).pipe(
                 Effect.andThen(subagentAge),

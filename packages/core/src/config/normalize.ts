@@ -221,6 +221,8 @@ export function normalize(input: unknown): Result {
   normalizeWatcher(input, encoded, diagnostics)
   normalizeFields("running_work", ConfigRunningWork.Info.fields, input, encoded, diagnostics)
   normalizeFields("database", ConfigDatabase.Info.fields, input, encoded, diagnostics)
+  normalizeFields("media", ConfigMedia.Info.fields, input, encoded, diagnostics)
+  if (legacyMedia !== undefined && !isDeepStrictEqual(legacyMedia, encoded.media)) conflict(["media"], diagnostics)
   normalizeSelection("formatter", input, encoded, diagnostics)
   normalizeSelection("lsp", input, encoded, diagnostics)
 
@@ -239,7 +241,6 @@ export function normalize(input: unknown): Result {
     timezone: Info.fields.timezone,
     automations: Info.fields.automations,
     snapshots: Info.fields.snapshots,
-    media: Info.fields.media,
     tool_output: Info.fields.tool_output,
     codemode: Info.fields.codemode,
     memory: Info.fields.memory,
@@ -283,7 +284,7 @@ function normalizeFields(
     Object.entries(fields).flatMap(([key, schema]) => {
       if (!own(value, key)) return []
       const decoded = Schema.decodeUnknownResult(schema)(value[key])
-      if (Decoded.isSuccess(decoded)) return [[key, decoded.success]]
+      if (Decoded.isSuccess(decoded)) return [[key, plain(Schema.encodeUnknownSync(schema)(decoded.success))]]
       diagnostics.push({
         kind: "invalid",
         path: [name, key],

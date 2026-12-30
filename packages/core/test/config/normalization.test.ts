@@ -414,6 +414,22 @@ describe("ConfigNormalize", () => {
     ])
   })
 
+  test.each([0, -1, 7.5, "7", null])(
+    "refuses %p for media.subagent_picture_days with its reason, and nothing else",
+    (value) => {
+      const media = { image: { optimize: true, max_width: 512 } }
+      const result = normalized({ media: { ...media, subagent_picture_days: value } })
+      expect(result.encoded).toEqual({ media })
+      expect(result.diagnostics).toEqual([
+        {
+          kind: "invalid",
+          path: ["media", "subagent_picture_days"],
+          message: expect.stringMatching(/^refused: .*(greater than 0|integer|number)/),
+        },
+      ])
+    },
+  )
+
   test("refuses a wrong number of running_work with its reason and keeps the other", () => {
     const result = normalized({ running_work: { max_items: -1, command_characters: 120 } })
     expect(result.encoded).toEqual({ running_work: { command_characters: 120 } })

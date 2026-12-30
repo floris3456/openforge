@@ -2872,4 +2872,59 @@ describe("Config", () => {
       }),
     ),
   )
+
+  // openforge (task tj7kntwz5n9a): a setting that isn't there and one that can't be read are two things to whoever
+  // removes something by it.
+  it.live("tells what it couldn't read: a file half written, a wrong value, a file closed to it", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) => {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const file = path.join(global, "opencode.jsonc")
+        const whole = JSON.stringify({ media: { subagent_picture_days: 365 } })
+        return Effect.promise(async () => {
+          await fs.mkdir(project, { recursive: true })
+          await fs.mkdir(global, { recursive: true })
+          await fs.writeFile(file, whole.slice(0, -5))
+        }).pipe(
+          Effect.andThen(
+            Effect.gen(function* () {
+              const config = yield* Config.Service
+              const bus = yield* Bus.Service
+              const told = { count: 0 }
+              yield* bus.subscribe(Event.Updated).pipe(
+                Stream.runForEach(() => Effect.sync(() => void told.count++)),
+                Effect.forkScoped({ startImmediately: true }),
+              )
+              const write = Effect.fnUntraced(function* (text: string) {
+                yield* Effect.promise(() => fs.writeFile(file, text))
+                yield* config.rescan!()
+                return yield* config.refused!()
+              })
+              const all = [{ source: file, path: ["$"] }]
+              expect(yield* config.refused!()).toEqual(all)
+              expect(yield* write(whole)).toEqual([])
+              expect(yield* write("")).toEqual(all)
+              expect(yield* write('{"media":{}}')).toEqual([])
+              yield* Effect.sleep("20 millis")
+              // The entries stay the same, and still it is told.
+              const before = told.count
+              expect(yield* write('{"media":{"subagent_picture_days":7.5}}')).toEqual([
+                { source: file, path: ["media", "subagent_picture_days"] },
+              ])
+              yield* Effect.sleep("20 millis")
+              expect(told.count).toBe(before + 1)
+              if (process.getuid?.() === 0) return
+              yield* Effect.promise(() => fs.chmod(file, 0))
+              yield* config.rescan!()
+              expect(yield* config.refused!()).toEqual(all)
+              yield* Effect.promise(() => fs.rm(file, { force: true }))
+              yield* config.rescan!()
+              expect(yield* config.refused!()).toEqual([])
+            }).pipe(Effect.scoped, Effect.provide(testLayer(project, global))),
+          ),
+        )
+      }),
+    ),
+  )
 })

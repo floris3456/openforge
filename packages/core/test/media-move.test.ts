@@ -965,7 +965,7 @@ describe("MediaWorker", () => {
                 { database: file, folder },
                 Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),
               )
-              yield* worker.expire(Date.now(), MediaExpiry.AGE, Effect.void).pipe(Effect.forkScoped)
+              yield* worker.expire(Date.now(), MediaExpiry.AGE, new Map(), Effect.void).pipe(Effect.forkScoped)
               yield* Deferred.await(asked)
               seen.worker?.once("exit", () => (seen.ended = true))
             }),

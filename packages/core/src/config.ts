@@ -65,6 +65,12 @@ export function parseInline(text: string): Option.Option<Document> {
 
 export type IntegrationResult = ConfigIntegration.IntegrationResult
 
+/** openforge: a setting left out of the config as it couldn't be read, `["$"]` for a whole file. */
+export interface Refused {
+  readonly source: string
+  readonly path: readonly string[]
+}
+
 export interface Interface {
   /** Returns location config documents and discovery sources from lowest to highest priority. */
   readonly entries: () => Effect.Effect<Entry[]>
@@ -73,6 +79,11 @@ export interface Interface {
    * computer openforge runs on (`MachineServerAccess.Skipped`); undefined elsewhere.
    */
   readonly machineSkipped?: () => Effect.Effect<MachineServerAccess.Skipped | undefined>
+  /**
+   * openforge: what the entries miss since it couldn't be read: a file half written or closed to this process, a wrong
+   * value. For a reader to which a setting that isn't there and one that can't be read are two things.
+   */
+  readonly refused?: () => Effect.Effect<readonly Refused[]>
   /** Compatibility roots consumed by internal compatibility plugins. */
   readonly compatibility?: () => Effect.Effect<{
     readonly claude: readonly AbsolutePath[]
@@ -190,10 +201,13 @@ export const layer = (options?: Options) =>
       const context = yield* Effect.context<FSUtil.Service | Global.Service | Location.Service>()
       const reloadLock = Semaphore.makeUnsafe(1)
       const updateLock = Semaphore.makeUnsafe(1)
+      // What the load under way left out; loads run one at a time.
+      let refusing: Refused[] = []
       const parseInfo = Effect.fn("Config.parseInfo")(function* (text: string, source: string) {
         const errors: ParseError[] = []
         const input: unknown = parse(text, errors, { allowTrailingComma: true })
         if (errors.length) {
+          refusing.push({ source, path: ["$"] })
           yield* Effect.logWarning("configuration normalization diagnostic", {
             source,
             path: "$",
@@ -205,6 +219,7 @@ export const layer = (options?: Options) =>
         const result = ConfigNormalize.normalize(input)
         // Every reload repeats routine notes. Rejected configs and dropped malformed or removed settings need a warning.
         yield* Effect.forEach(result.diagnostics, (diagnostic) => {
+          if (diagnostic.kind === "invalid") refusing.push({ source, path: diagnostic.path })
           const warn = result.type === "rejected" || diagnostic.kind === "invalid" || diagnostic.kind === "removed"
           const log = warn ? Effect.logWarning : Effect.logDebug
           return log("configuration normalization diagnostic", {
@@ -217,6 +232,7 @@ export const layer = (options?: Options) =>
         if (result.type === "rejected") return
         const info = Option.getOrUndefined(decodeInfo(result.encoded))
         if (info) return info
+        refusing.push({ source, path: ["$"] })
         yield* Effect.logWarning("configuration normalization diagnostic", {
           source,
           path: "$",
@@ -234,7 +250,10 @@ export const layer = (options?: Options) =>
         closed?: MachineServerAccess.Skipped,
       ) {
         const text = yield* fs.readFileStringSafe(filepath)
-        if (text === undefined) return
+        if (text === undefined) {
+          if (yield* fs.isFile(filepath)) refusing.push({ source: filepath, path: ["$"] })
+          return
+        }
         references.add(filepath)
         const substituted = yield* ConfigVariable.substitute({
           type: "path",
@@ -385,6 +404,7 @@ export const layer = (options?: Options) =>
       })
 
       const load = Effect.fn("Config.load")(function* (sources: ConfigDiscovery.Sources) {
+        refusing = []
         const references = new Set<string>()
         // openforge: on a machine, a file outside openforge's own folders here is read there (`MachinePlace`), where the
         // chat can write: its system config folder, its project's files, and the explicit file's path there.
@@ -531,11 +551,12 @@ export const layer = (options?: Options) =>
           sources: effective,
           isInput: yield* ConfigWatch.inputs(effective, references),
           skipped: closed,
+          refused: refusing,
         }
       })
 
       const initial = yield* ConfigDiscovery.discover(options)
-      let { configs, isInput, sources, integrationResults, skipped } = yield* load(initial)
+      let { configs, isInput, sources, integrationResults, skipped, refused } = yield* load(initial)
       const updates = yield* PubSub.unbounded<Watcher.Update>()
       const reloads = yield* PubSub.sliding<void>(1)
       // Readiness rescans recover writes made before a watch attached.
@@ -584,7 +605,9 @@ export const layer = (options?: Options) =>
         const compatibilityChanged =
           !isDeepStrictEqual(sources.claude, next.sources.claude) ||
           !isDeepStrictEqual(sources.agents, next.sources.agents)
-        if (isDeepStrictEqual(configs, next.configs) && !compatibilityChanged) return
+        const refusedChanged = !isDeepStrictEqual(refused, next.refused)
+        refused = next.refused
+        if (isDeepStrictEqual(configs, next.configs) && !compatibilityChanged && !refusedChanged) return
         sources = next.sources
         configs = next.configs
         yield* bus.publish(Event.Updated, {})
@@ -684,6 +707,7 @@ export const layer = (options?: Options) =>
             () => Effect.sync(() => reads.delete(read)),
           ).pipe(Effect.asVoid),
         machineSkipped: () => Effect.sync(() => skipped),
+        refused: () => Effect.sync(() => refused),
         compatibility: () =>
           Effect.all({
             claude: Effect.filter(sources.claude, fs.isDir),
@@ -743,12 +767,16 @@ export function configured(options?: Options) {
 export const node = configured()
 
 function applyPatch(text: string, patch: Patch) {
-  const withMedia = patch.media
+  const withMedia = patch.media?.image
     ? editConfigJson(text, ["media", "image", "optimize"], patch.media.image.optimize)
     : text
+  const withPictureDays =
+    patch.media?.subagent_picture_days !== undefined
+      ? editConfigJson(withMedia, ["media", "subagent_picture_days"], patch.media.subagent_picture_days)
+      : withMedia
   const withDatabase = patch.database
-    ? editConfigJson(withMedia, ["database", "own_thread"], patch.database.own_thread)
-    : withMedia
+    ? editConfigJson(withPictureDays, ["database", "own_thread"], patch.database.own_thread)
+    : withPictureDays
   const withShell =
     patch.shell !== undefined ? editConfigJson(withDatabase, ["shell"], patch.shell ?? undefined) : withDatabase
   const withAgents = patch.agents

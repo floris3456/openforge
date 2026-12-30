@@ -1,6 +1,6 @@
 export * as MemoryStart from "./start.js"
 
-import { and, desc, eq, sql } from "drizzle-orm"
+import { and, desc, eq, gt, type SQL, sql } from "drizzle-orm"
 import { Clock, Context, Effect, Layer, Option, Stream, type Duration } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
@@ -11,6 +11,7 @@ import { PacerHeaders } from "../pacer/headers.js"
 import { PacerModels } from "../pacer/models.js"
 import { PacerProject } from "../pacer/project.js"
 import { SessionEvent } from "../session/event.js"
+import { SessionMark } from "../session/mark.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SessionMessageTable } from "../session/sql.js"
 import { SessionTaskInput } from "../session/task-input.js"
@@ -223,15 +224,32 @@ const layer = Layer.effect(
     })
 
     const newestPrompt = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-      const row = yield* db
-        .select({ text: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.text')` })
-        .from(SessionMessageTable)
-        .where(and(eq(SessionMessageTable.session_id, sessionID), SessionTaskInput.row))
-        .orderBy(desc(SessionMessageTable.seq))
-        .limit(1)
-        .get()
-        .pipe(Effect.orDie)
-      return typeof row?.text === "string" ? row.text : undefined
+      const newest = (type: "user" | "synthetic", ...where: ReadonlyArray<SQL | undefined>) =>
+        db
+          .select({
+            seq: SessionMessageTable.seq,
+            text: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.text')`,
+          })
+          .from(SessionMessageTable)
+          .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, type), ...where))
+          .orderBy(desc(SessionMessageTable.seq))
+          .limit(1)
+          .get()
+          .pipe(Effect.orDie)
+      const person = yield* newest("user")
+      const [marked] = yield* SessionMark.find(db, sessionID, [SessionMark.AUTOMATION], { after: person?.seq, limit: 1 })
+      const automation = yield* newest(
+        "synthetic",
+        marked
+          ? eq(SessionMessageTable.seq, marked.seq)
+          : and(
+              person && gt(SessionMessageTable.seq, person.seq),
+              SessionMark.unmarked(sessionID),
+              SessionTaskInput.row,
+            ),
+      )
+      const text = (automation ?? person)?.text
+      return typeof text === "string" ? text : undefined
     })
 
     return Service.of({

@@ -840,6 +840,26 @@ const loadAndPrepare = Effect.fnUntraced(function* (sessionID: SessionSchema.ID,
     .pipe(Effect.orDie)
   const watermark = maxRow?.maxSeq
   const hi = watermark !== null && watermark !== undefined ? lte(SessionMessageTable.seq, watermark) : undefined
+  // openforge: a long chat has hundreds of summaries. One statement for each, so that no other chat waits for them all.
+  const compactions = db
+    .select({ seq: SessionMessageTable.seq })
+    .from(SessionMessageTable)
+    .where(and(byS, eq(SessionMessageTable.type, "compaction"), hi))
+    .orderBy(desc(SessionMessageTable.seq))
+    .all()
+    .pipe(
+      Effect.flatMap((all) =>
+        Effect.forEach(all, ({ seq }) =>
+          db
+            .select({ seq: SessionMessageTable.seq, model: modelCol, isNative: nativeCol })
+            .from(SessionMessageTable)
+            .where(and(completedComp, eq(SessionMessageTable.seq, seq)))
+            .all(),
+        ),
+      ),
+      Effect.map((rows) => rows.flat()),
+      Effect.orDie,
+    )
   const [lastAsst, compRows] =
     hi === undefined
       ? [undefined, []]
@@ -853,13 +873,7 @@ const loadAndPrepare = Effect.fnUntraced(function* (sessionID: SessionSchema.ID,
               .limit(1)
               .get()
               .pipe(Effect.orDie),
-            db
-              .select({ seq: SessionMessageTable.seq, model: modelCol, isNative: nativeCol })
-              .from(SessionMessageTable)
-              .where(and(completedComp, hi))
-              .orderBy(desc(SessionMessageTable.seq))
-              .all()
-              .pipe(Effect.orDie),
+            compactions,
           ],
           { concurrency: "unbounded" },
         )

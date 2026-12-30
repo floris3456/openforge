@@ -1,6 +1,6 @@
 export * as MemoryFollowed from "./followed.js"
 
-import { and, desc, eq, gt, gte, isNotNull, lt, sql } from "drizzle-orm"
+import { and, desc, eq, gt, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
@@ -9,6 +9,7 @@ import { PacerHeaders } from "../pacer/headers.js"
 import { PacerModels } from "../pacer/models.js"
 import { PacerProject } from "../pacer/project.js"
 import { SessionEvent } from "../session/event.js"
+import { SessionMark } from "../session/mark.js"
 import type { SessionMessage } from "../session/message.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SessionMessageTable, SessionPartTable } from "../session/sql.js"
@@ -233,6 +234,12 @@ const layer = Layer.effect(
       )
     })
 
+    /** The numbers of the chat's messages after `from` and before `to` that carry one of `names`. */
+    const marks = (sessionID: SessionSchema.ID, names: ReadonlyArray<string>, from: number, to: number) =>
+      SessionMark.find(db, sessionID, names, { after: from, before: to }).pipe(
+        Effect.map((found) => [...new Set(found.map((mark) => mark.seq))]),
+      )
+
     const seqOf = (messageID: SessionMessage.ID) =>
       db
         .select({ seq: SessionMessageTable.seq })
@@ -249,6 +256,7 @@ const layer = Layer.effect(
      * (from `from` on) that got no message (`MemoryPrompt`).
      */
     const blocks = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, from: number, to: number) {
+      const marked = yield* marks(sessionID, [SessionMark.MEMORY, SessionMark.MEMORY_PROMPT], from, to)
       const messages = yield* db
         .select({
           seq: SessionMessageTable.seq,
@@ -261,6 +269,7 @@ const layer = Layer.effect(
             eq(SessionMessageTable.type, "synthetic"),
             gt(SessionMessageTable.seq, from),
             lt(SessionMessageTable.seq, to),
+            or(marked.length ? inArray(SessionMessageTable.seq, marked) : undefined, SessionMark.unmarked(sessionID)),
             sql`coalesce(json_extract(${SessionMessageTable.data}, '$.metadata.memory.recall'), json_extract(${SessionMessageTable.data}, '$.metadata.memoryPrompt.recall')) is not null`,
           ),
         )
@@ -268,11 +277,14 @@ const layer = Layer.effect(
         .pipe(Effect.orDie)
       const asked = yield* db
         .select({ seq: SessionMessageTable.seq, project: MemoryPromptTable.project, recall: MemoryPromptTable.recall })
-        .from(MemoryPromptTable)
-        .innerJoin(SessionMessageTable, eq(SessionMessageTable.id, MemoryPromptTable.message_id))
+        // A cross join keeps this order: from the few messages there, not from every prompt of every chat.
+        .from(SessionMessageTable)
+        .crossJoin(MemoryPromptTable)
         .where(
           and(
-            eq(MemoryPromptTable.session_id, sessionID),
+            eq(MemoryPromptTable.message_id, SessionMessageTable.id),
+            eq(SessionMessageTable.session_id, sessionID),
+            inArray(SessionMessageTable.type, ["user", "synthetic"]),
             gte(SessionMessageTable.seq, from),
             lt(SessionMessageTable.seq, to),
             isNotNull(MemoryPromptTable.recall),
@@ -297,6 +309,8 @@ const layer = Layer.effect(
 
     /** Whether the chat has a start block's or a prompt's message, or a `recall` call: the marks every search leaves. */
     const searchedEver = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+      const every = [SessionMark.MEMORY, SessionMark.MEMORY_PROMPT, SessionMark.RECALL]
+      if ((yield* SessionMark.find(db, sessionID, every, { limit: 1 })).length > 0) return true
       const message = yield* db
         .select({ seq: SessionMessageTable.seq })
         .from(SessionMessageTable)
@@ -304,6 +318,7 @@ const layer = Layer.effect(
           and(
             eq(SessionMessageTable.session_id, sessionID),
             eq(SessionMessageTable.type, "synthetic"),
+            SessionMark.unmarked(sessionID),
             sql`coalesce(json_extract(${SessionMessageTable.data}, '$.metadata.memory'), json_extract(${SessionMessageTable.data}, '$.metadata.memoryPrompt')) is not null`,
           ),
         )
@@ -315,7 +330,12 @@ const layer = Layer.effect(
         .select({ seq: SessionMessageTable.seq })
         .from(SessionMessageTable)
         .where(
-          and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "assistant"), calledRecall),
+          and(
+            eq(SessionMessageTable.session_id, sessionID),
+            eq(SessionMessageTable.type, "assistant"),
+            SessionMark.unmarked(sessionID),
+            calledRecall,
+          ),
         )
         .limit(1)
         .get()
@@ -328,6 +348,7 @@ const layer = Layer.effect(
       sessionID: SessionSchema.ID,
       where: { readonly only: SessionMessage.ID } | { readonly from: number; readonly to: number },
     ) {
+      const marked = "only" in where ? [] : yield* marks(sessionID, [SessionMark.RECALL], where.from, where.to)
       // A step's calls are in its row or, once written as parts, in the part table: the steps that called recall.
       const rows = yield* db
         .select({ id: SessionMessageTable.id, seq: SessionMessageTable.seq })
@@ -338,7 +359,11 @@ const layer = Layer.effect(
             eq(SessionMessageTable.type, "assistant"),
             ...("only" in where
               ? [eq(SessionMessageTable.id, where.only)]
-              : [gt(SessionMessageTable.seq, where.from), lt(SessionMessageTable.seq, where.to)]),
+              : [
+                  gt(SessionMessageTable.seq, where.from),
+                  lt(SessionMessageTable.seq, where.to),
+                  or(marked.length ? inArray(SessionMessageTable.seq, marked) : undefined, SessionMark.unmarked(sessionID)),
+                ]),
             calledRecall,
           ),
         )

@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "4288eb81-54e7-4c82-be76-06f3cb69eaa4",
-  "prevIds": ["ff090f8f-3524-4281-a8e9-42df08fa52e7"],
+  "id": "8f687275-460a-4617-9813-60f79fbbb263",
+  "prevIds": ["4288eb81-54e7-4c82-be76-06f3cb69eaa4"],
   "ddl": [
     {
       "name": "memory_held",
@@ -10,6 +10,10 @@
     },
     {
       "name": "memory_prompt",
+      "entityType": "tables"
+    },
+    {
+      "name": "session_mark",
       "entityType": "tables"
     },
     {
@@ -271,6 +275,46 @@
       "name": "time_created",
       "entityType": "columns",
       "table": "memory_prompt"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "message_id",
+      "entityType": "columns",
+      "table": "session_mark"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "session_mark"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "mark",
+      "entityType": "columns",
+      "table": "session_mark"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "seq",
+      "entityType": "columns",
+      "table": "session_mark"
     },
     {
       "type": "text",
@@ -3497,6 +3541,17 @@
       "table": "memory_prompt"
     },
     {
+      "columns": ["message_id"],
+      "tableTo": "session_message",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_session_mark_message_id_session_message_id_fk",
+      "entityType": "fks",
+      "table": "session_mark"
+    },
+    {
       "columns": ["session_id"],
       "tableTo": "session_v2",
       "columnsTo": ["id"],
@@ -3781,6 +3836,13 @@
       "name": "fk_worktree_project_id_project_id_fk",
       "entityType": "fks",
       "table": "worktree"
+    },
+    {
+      "columns": ["message_id", "mark"],
+      "nameExplicit": false,
+      "name": "session_mark_pk",
+      "entityType": "pks",
+      "table": "session_mark"
     },
     {
       "columns": ["email", "url"],
@@ -4089,6 +4151,28 @@
       "name": "memory_held_lead_idx",
       "entityType": "indexes",
       "table": "memory_held"
+    },
+    {
+      "columns": [
+        {
+          "value": "session_id",
+          "isExpression": false
+        },
+        {
+          "value": "mark",
+          "isExpression": false
+        },
+        {
+          "value": "seq",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "session_mark_session_mark_seq_idx",
+      "entityType": "indexes",
+      "table": "session_mark"
     },
     {
       "columns": [

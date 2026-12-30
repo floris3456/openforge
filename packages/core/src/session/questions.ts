@@ -1,6 +1,6 @@
 export * as SessionQuestions from "./questions.js"
 
-import { and, desc, eq, sql } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Option, Scope } from "effect"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -11,6 +11,7 @@ import { MemoryWait } from "../memory/wait.js"
 import { PacerProject } from "../pacer/project.js"
 import { PacerQuestions } from "../pacer/questions.js"
 import { SessionEvent } from "./event.js"
+import { SessionMark } from "./mark.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionSender } from "./sender.js"
 import { SessionMessageTable } from "./sql.js"
@@ -25,7 +26,7 @@ import { SessionMessageTable } from "./sql.js"
 // shows.
 
 /** The metadata key the list of a chat's open questions is stored with. */
-export const NOTE = "openQuestions"
+export const NOTE = SessionMark.QUESTIONS
 
 export interface Interface {
   /** Before a step's request is built: the chat's open questions, when the step starts a turn. Never fails. */
@@ -49,33 +50,23 @@ const layer = Layer.effect(
     const questions = yield* PacerQuestions.Service
     const scope = yield* Scope.Scope
 
-    /** The chats this process gave a list: one stays given when a compaction takes it out of view. */
-    const given = new Set<SessionSchema.ID>()
-
-    /**
-     * The text of the list told last, while the chat's latest compaction leaves it in view. Nothing before that
-     * compaction is read: most chats never had a list, and a long one has thousands of messages to look through.
-     */
+    /** The list told last, and whether the chat's latest compaction leaves it in view. */
     const last = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+      const [marked] = yield* SessionMark.find(db, sessionID, [SessionMark.QUESTIONS], { limit: 1 })
+      if (marked === undefined) return undefined
       const row = yield* db
-        .select({ text: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.text')` })
+        .select({
+          text: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.text')`,
+          inView: sql<number>`${SessionMessageTable.seq} > coalesce((select ${sql.raw("before.seq")} from ${SessionMessageTable} as before
+            where ${sql.raw("before.session_id")} = ${sessionID} and ${sql.raw("before.type")} = 'compaction'
+              and json_extract(${sql.raw("before.data")}, '$.status') = 'completed'
+            order by ${sql.raw("before.seq")} desc limit 1), -1)`,
+        })
         .from(SessionMessageTable)
-        .where(
-          and(
-            eq(SessionMessageTable.session_id, sessionID),
-            eq(SessionMessageTable.type, "synthetic"),
-            sql`${SessionMessageTable.seq} > coalesce((select ${sql.raw("before.seq")} from ${SessionMessageTable} as before
-              where ${sql.raw("before.session_id")} = ${sessionID} and ${sql.raw("before.type")} = 'compaction'
-                and json_extract(${sql.raw("before.data")}, '$.status') = 'completed'
-              order by ${sql.raw("before.seq")} desc limit 1), -1)`,
-            sql`json_extract(${SessionMessageTable.data}, ${`$.metadata.${NOTE}`}) is not null`,
-          ),
-        )
-        .orderBy(desc(SessionMessageTable.seq))
-        .limit(1)
+        .where(eq(SessionMessageTable.id, marked.id))
         .get()
         .pipe(Effect.orDie)
-      return row
+      return row && { text: row.text, inView: row.inView === 1 }
     })
 
     /** Tells CLIProxyPacer in the background. What is lost of a message's the turn's requests make up for. */
@@ -107,14 +98,13 @@ const layer = Layer.effect(
       )
       if (Option.isNone(found)) return
       const [text, before] = found.value
-      if (text === "" || (before?.text === text)) return
+      if (text === "" || (before?.inView && before.text === text)) return
       yield* bus.publish(SessionEvent.Synthetic, {
         sessionID: session.id,
         text,
         description: "Questions still open",
         metadata: { [NOTE]: true },
       })
-      given.add(session.id)
     })
 
     return Service.of({
@@ -125,7 +115,7 @@ const layer = Layer.effect(
         ),
       listed: Effect.fn("SessionQuestions.listed")(function* (session) {
         if (session.parentID || !(yield* questions.offered())) return undefined
-        if (!given.has(session.id) && (yield* last(session.id)) === undefined) return undefined
+        if ((yield* last(session.id)) === undefined) return undefined
         return (numbers) => answered(session, { numbers: Array.from(numbers) })
       }),
       taken: Effect.fn("SessionQuestions.taken")(function* (session, item) {

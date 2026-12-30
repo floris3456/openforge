@@ -782,6 +782,8 @@ export const incompleteAssistants = Effect.fn("SessionHistory.incompleteAssistan
         eq(SessionMessageTable.session_id, sessionID),
         eq(SessionMessageTable.type, "assistant"),
         sql`json_extract(${SessionMessageTable.data}, '$.time.completed') is null`,
+        // openforge: a step is settled by the next one or its run's end, so the turns before the last need no look.
+        gt(SessionMessageTable.seq, settledThrough(sessionID)),
         compaction ? gte(SessionMessageTable.seq, compaction.seq) : undefined,
       ),
     )

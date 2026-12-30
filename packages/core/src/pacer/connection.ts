@@ -1443,7 +1443,10 @@ export const layer = Layer.effect(
       if (!room || claimed.items.length === 0) yield* later
       // A claim answers again what another took and hasn't acked (a step's, or one whose ack was lost): each item goes
       // in once, and all are acked.
-      const known = claimed.items.length === 0 ? new Set<string>() : yield* news.known(sessionID)
+      const known = yield* news.known(
+        sessionID,
+        claimed.items.map((item) => item.id),
+      )
       yield* PacerNews.admit(
         sessions,
         sessionID,

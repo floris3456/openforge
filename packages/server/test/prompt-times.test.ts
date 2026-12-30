@@ -5,7 +5,7 @@ import { Database } from "@opencode/core/database/database"
 import { StepReads } from "@opencode/core/database/step-reads"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionMessage } from "@opencode/core/session/message"
-import { Effect, Fiber, Layer } from "effect"
+import { Effect, Fiber, Layer, Option } from "effect"
 import { withOwnThread } from "../../core/test/fixture/own-thread"
 import { it } from "../../core/test/lib/effect"
 import { waitUntil } from "../../core/test/lib/eventually"
@@ -36,24 +36,15 @@ const measured = Effect.gen(function* () {
     },
     {
       overrides: [
-        Database.node.replace(
-          Database.node.mapLayer((layer) =>
-            Layer.effect(
-              Database.Service,
-              Effect.map(Database.Service, (database) => {
-                reach.db = database.db
-                return database
-              }),
-            ).pipe(Layer.provide(layer)),
-          ),
-        ),
         Bus.node.replace(
           Bus.node.mapLayer((layer) =>
             Layer.effect(
               Bus.Service,
-              Effect.map(
-                Bus.Service,
-                (bus): Bus.Interface => ({
+              Effect.gen(function* () {
+                const bus = yield* Bus.Service
+                // The server's own, on its file: the bus is made with it.
+                reach.db = Option.getOrThrow(yield* Effect.serviceOption(Database.Service)).db
+                return Bus.Service.of({
                   ...bus,
                   publish: (definition, data, options) =>
                     Effect.suspend(() => {
@@ -61,8 +52,8 @@ const measured = Effect.gen(function* () {
                       if (now) reach.delivering = undefined
                       return Effect.andThen(now ?? Effect.void, bus.publish(definition, data, options))
                     }),
-                }),
-              ),
+                })
+              }),
             ).pipe(Layer.provide(layer)),
           ),
         ),

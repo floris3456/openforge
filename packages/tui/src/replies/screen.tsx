@@ -157,6 +157,11 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     setSaid(undefined)
     setHeld({ key: to.key, at: rows().indexOf(to) })
   }
+  /** Off a question that is dealt with, to the next one that waits, or the last. */
+  const toNext = () => {
+    const left = top().length - 1
+    setHeld({ at: left > 0 ? Math.min(at(), left - 1) : at() })
+  }
   const show = (next: Part) => {
     setPart(next)
     setLabel(undefined)
@@ -239,7 +244,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     const text = draft().trim()
     const id = to.key
     drafts.delete(id)
-    setHeld({ at: at() })
+    toNext()
     questions.hide(id)
     setSaid(`Sent to ${to.more || "its chat"}.`)
     client.api.session
@@ -267,7 +272,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   function dismiss() {
     const question = dismissable()
     if (!question) return
-    setHeld({ at: at() })
+    toNext()
     questions.hide(question.id)
     dismissed.push(question.id)
     setSaid("Dismissed. Ctrl+Z brings it back.")

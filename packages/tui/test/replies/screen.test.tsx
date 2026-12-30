@@ -231,6 +231,16 @@ test("Ctrl+D dismisses a question and Ctrl+Z brings it back", async () => {
   ])
 }, 20_000)
 
+test("after the last one in the list the cursor goes to a question that still waits, not to the replies", async () => {
+  const s = await screen()
+  s.keys.pressArrow("down")
+  s.keys.pressArrow("down")
+  await s.shows("Your answer to House")
+  s.keys.pressKey("d", { ctrl: true })
+  await s.shows("2 questions wait for you")
+  await s.shows("QUESTION IN A REVIEW")
+}, 20_000)
+
 test("Tab shows one label alone, and Enter goes to a reply in its chat", async () => {
   const s = await screen()
   for (let label = 0; label < 4; label++) s.keys.pressTab()

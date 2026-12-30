@@ -6,6 +6,7 @@ import { useData } from "../context/data"
 import { useEvent } from "../context/event"
 import { usePacer } from "../context/pacer"
 import { useRoute } from "../context/route"
+import { reviewText, useOpenLinked } from "../names/open"
 import { openReview } from "../review/open"
 import { useReplyChat } from "../routes/session/reply-header"
 import { useDialog } from "../ui/dialog"
@@ -21,6 +22,7 @@ export function useOpenQuestions(sessionID: Accessor<string>) {
   const data = useData()
   const dialog = useDialog()
   const event = useEvent()
+  const open = useOpenLinked()
   const pacer = usePacer()
   const navigate = useRoute().navigate
   const root = createMemo(() => data.session.root(sessionID()))
@@ -62,14 +64,21 @@ export function useOpenQuestions(sessionID: Accessor<string>) {
     show() {
       const first = kept() ? held()?.list?.items[0] : undefined
       if (first?.review)
-        return openReview(dialog, {
-          sessionID: sessionID(),
-          task: first.review.task,
-          item: first.review.item,
-          linked: true,
-        })
-      if (first) return navigate({ type: "session", sessionID: first.sessionID ?? root(), messageID: first.messageID })
-      if (own()[0]) navigate({ type: "session", sessionID: root(), messageID: own()[0]!.id })
+        return open(sessionID(), reviewText(first.review.task, { item: first.review.item }), () =>
+          openReview(dialog, {
+            sessionID: sessionID(),
+            task: first.review!.task,
+            item: first.review!.item,
+            linked: true,
+          }),
+        )
+      const asked = first
+        ? { chat: first.sessionID ?? root(), messageID: first.messageID }
+        : own()[0] && { chat: root(), messageID: own()[0]!.id }
+      if (asked)
+        open(sessionID(), asked.chat, () =>
+          navigate({ type: "session", sessionID: asked.chat, messageID: asked.messageID }),
+        )
     },
   }
 }

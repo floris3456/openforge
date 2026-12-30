@@ -80,6 +80,12 @@ export function createNames(input: { readonly pacer: Pacer; readonly clock: Cloc
       }
       return held?.places
     },
+    /** What `text` names now, undefined when CPP doesn't say. */
+    read: (sessionID: string, text: string): Promise<readonly Place[] | undefined> =>
+      client.api.experimental.pacer.names({ sessionID, texts: [text] }).then(
+        (answer) => answer.texts[0],
+        () => undefined,
+      ),
     /** What is known of `text` now, without asking. */
     held: (sessionID: string, text: string) => known.get(key(sessionID, text))?.places,
   }

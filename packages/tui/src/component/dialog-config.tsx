@@ -254,7 +254,7 @@ export const settings: Setting[] = [
     category: "Session",
     path: ["links", "open"],
     description: "Where a click on a task, a review, a chat or anything else a chat names opens it",
-    help: 'What a chat names by an id, a reference or an address of CLIProxyPacer\'s dashboard shows by its kind and name, and a click opens it. "openforge" opens it here, and in your browser only what openforge has no screen for; "browser" always opens its page on the dashboard.',
+    help: 'What a chat names by an id, a reference or an address of CLIProxyPacer\'s dashboard shows by its kind and name, and a click opens it. "openforge" opens it here, and in your browser only what openforge has no screen for; "browser" always opens its page on the dashboard. The reviews and questions of the toolbar and the sidebar open there too.',
     default: "openforge",
     values: ["openforge", "browser"],
     keywords: ["click", "dashboard", "task", "review", "chat", "browser"],

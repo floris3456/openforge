@@ -24,10 +24,13 @@ const WORDS: Partial<Record<string, string>> = {
   handed: "Handed to you",
 }
 
+/** Why an item needs him, in words; none for one that doesn't, or for a reason openforge doesn't know. */
+export const reasonOf = (why: string | null | undefined) => (why ? WORDS[why] : undefined)
+
 /** Why an entry needs him, in words, the first reason first; one openforge doesn't know is left out. */
 export const reasonsOf = (item: Item) =>
   (item.needs ?? []).flatMap(({ why, items }) => {
-    const words = WORDS[why]
+    const words = reasonOf(why)
     return words ? [{ words, items }] : []
   })
 

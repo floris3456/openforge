@@ -8,6 +8,11 @@ import { usePacer } from "../context/pacer"
 import { useReplyChat } from "../routes/session/reply-header"
 import { openQuestions } from "./list"
 
+type Read = { of: string; list?: PacerQuestions; asOf: number; failed: boolean }
+
+/** What was read last, by connection and main chat, so that a screen opens with what the sidebar shows already. */
+const lists = new WeakMap<object, Map<string, Read>>()
+
 /**
  * openforge (the workspace's spec `docs/specs/questions.md`): the one place that says which questions wait for the person.
  * CLIProxyPacer's list for the chat's project, read as the chat shows and each time CLIProxyPacer says it changed; from
@@ -21,10 +26,16 @@ export function useOpenQuestions(sessionID: Accessor<string>) {
   const root = createMemo(() => data.session.root(sessionID()))
   const chat = useReplyChat(root)
   const kept = () => pacer?.questions() === true
-  const [read, setRead] = createSignal<{ of: string; list?: PacerQuestions; asOf: number; failed: boolean }>()
+  const known = lists.get(client) ?? new Map<string, Read>()
+  lists.set(client, known)
+  const [read, setRead] = createSignal<Read>()
   /** Those he has just answered or dismissed here, until the list says so too. */
   const [gone, setGone] = createSignal<ReadonlySet<string>>(new Set())
-  const held = () => (read()?.of === root() ? read() : undefined)
+  const held = () => (read()?.of === root() ? read() : known.get(root()))
+  const keep = (next: Read) => {
+    known.set(next.of, next)
+    setRead(next)
+  }
 
   let asked = 0
   const reread = () => {
@@ -34,10 +45,10 @@ export function useOpenQuestions(sessionID: Accessor<string>) {
     void client.api.experimental.pacer.questions({ sessionID: of }).then(
       (list) => {
         if (mine !== asked) return
-        setRead({ of, list, asOf: Date.now(), failed: false })
+        keep({ of, list, asOf: Date.now(), failed: false })
         setGone((ids) => new Set(list.items.flatMap((item) => (ids.has(item.id) ? [item.id] : []))))
       },
-      () => mine === asked && setRead({ asOf: Date.now(), ...held(), of, failed: true }),
+      () => mine === asked && keep({ asOf: Date.now(), ...held(), of, failed: true }),
     )
   }
   // CLIProxyPacer reached again: what it said meanwhile went by.
@@ -62,8 +73,18 @@ export function useOpenQuestions(sessionID: Accessor<string>) {
         })),
   )
   const items = createMemo(() => all().filter((item) => !gone().has(item.id)))
-  const hide = (id: string) => setGone((ids) => new Set([...ids, id]))
-  const show = (id: string) => setGone((ids) => new Set([...ids].filter((one) => one !== id)))
+  const hide = (id: string) => {
+    setGone((ids) => new Set([...ids, id]))
+    // What opens next doesn't show it again either.
+    const last = known.get(root())
+    const items = last?.list?.items.filter((item) => item.id !== id)
+    if (last?.list && items && items.length < last.list.items.length)
+      known.set(root(), { ...last, list: { ...last.list, items, open: Math.max(0, last.list.open - 1) } })
+  }
+  const show = (id: string) => {
+    setGone((ids) => new Set([...ids].filter((one) => one !== id)))
+    reread()
+  }
   return {
     /** Whether CLIProxyPacer keeps them: only then can he dismiss one. */
     kept,

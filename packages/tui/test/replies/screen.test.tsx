@@ -241,6 +241,19 @@ test("after the last one in the list the cursor goes to a question that still wa
   await s.shows("QUESTION IN A REVIEW")
 }, 20_000)
 
+test("opened again it shows the questions at once, before they are read anew", async () => {
+  const s = await screen()
+  await s.keys.typeText("Oak")
+  s.keys.pressEnter()
+  await s.shows("Sent to Floors.")
+  s.keys.pressEscape()
+  await until(() => s.dialog.stack.length === 0)
+  s.fake.delay = 60_000
+  s.dispatch("replies.open")
+  // Without the one he has just answered.
+  await s.shows("2 questions wait for you")
+}, 20_000)
+
 test("Tab shows one label alone, and Enter goes to a reply in its chat", async () => {
   const s = await screen()
   for (let label = 0; label < 4; label++) s.keys.pressTab()

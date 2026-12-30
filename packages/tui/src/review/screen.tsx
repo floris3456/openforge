@@ -6,7 +6,7 @@ import type {
   PacerReviewItem,
   PacerReviewRound,
 } from "@opencode/client"
-import { TextAttributes, type ScrollBoxRenderable, type TextareaRenderable, type TimerHandle } from "@opentui/core"
+import { TextAttributes, type ScrollBoxRenderable, type TimerHandle } from "@opentui/core"
 import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
@@ -16,6 +16,7 @@ import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
+import { createField } from "./field"
 import { refusalOf, useKept, type Whose } from "./keep"
 import { createKeeping } from "./keeping"
 import { commentNote, outOf, textOf, wordsOn, type Kept, type Word } from "./kept"
@@ -201,7 +202,6 @@ export function DialogReview(props: {
   const undo: Undo[] = []
   const views = new Map<string, View>()
   const scrolls = new Map<string, ScrollBoxRenderable>()
-  let textarea: TextareaRenderable | undefined
   let press: { pane: "result" | "compare"; at: Point; from: Box; dragged: boolean } | undefined
   /** Where the pointer is while a mark is made, and from how far each edge of the pane slides the picture. */
   let pointer: { pane: "result" | "compare"; at: Point; from: readonly number[] } | undefined
@@ -341,6 +341,7 @@ export function DialogReview(props: {
         setAskedWhy(false)
         setWholeVerdict(undefined)
         setField(undefined)
+        written.left()
         setSingle(undefined)
         resetView()
       })
@@ -1011,6 +1012,7 @@ export function DialogReview(props: {
 
   function openNote(id: string) {
     if (over()) return setSelected(id)
+    if (field()) leaveField(true)
     batch(() => {
       setMenu(undefined)
       setSelected(id)
@@ -1020,6 +1022,7 @@ export function DialogReview(props: {
   }
 
   function removeNote(id: string | undefined) {
+    if (field()) leaveField(true)
     const note = noteOf(id)
     if (!note || note.by !== undefined || over()) return
     batch(() => {
@@ -1226,23 +1229,16 @@ export function DialogReview(props: {
     if (field() === "note") return noteOf(editing())?.text ?? ""
     return comments[item()?.n ?? -1]?.text ?? ""
   }
-
-  // The field open: its text from what it edits, focused once drawn.
-  createEffect(
-    on(field, (which) => {
-      if (!which) return textarea?.blur()
-      setTimeout(() => {
-        if (!textarea || textarea.isDestroyed) return
-        textarea.setText(keptText())
-        textarea.gotoBufferEnd()
-        textarea.focus()
-      }, 1)
-    }),
-  )
+  const written = createField(() => {
+    const which = field()
+    if (which === "note") return `note ${editing()}`
+    const shown = item()
+    return which === "item" && shown ? `item ${keyOf(shown)}` : which
+  }, keptText)
 
   function leaveField(keep: boolean) {
     const which = field()
-    const text = textarea?.plainText ?? ""
+    const text = written.text()
     const shown = item()
     if (keep && which === "item" && shown) saveComment(shown.n, text, shown.kind)
     if (keep && which === "whole") saveWhole(text)
@@ -1252,6 +1248,7 @@ export function DialogReview(props: {
       setEditing(undefined)
     }
     setField(undefined)
+    written.left()
   }
 
   function submitField() {
@@ -1262,7 +1259,7 @@ export function DialogReview(props: {
       return
     }
     if (which === "whole") {
-      setWhole(textarea?.plainText ?? "")
+      setWhole(written.text())
       end()
     }
   }
@@ -1865,13 +1862,14 @@ export function DialogReview(props: {
     priority: 4,
     commands: [
       command("ctrl+z", "Undo", () => {
-        if (textarea && textarea.plainText !== keptText()) return void textarea.undo()
-        back()
+        if (!written.undo()) back()
       }),
     ],
   }))
 
-  onCleanup(() => textarea?.blur())
+  onCleanup(() => {
+    if (field() && sent !== visit()) leaveField(true)
+  })
 
   // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item.
   function wordsFor(shown: PacerReviewItem, pane: "result" | "compare"): Words {
@@ -2324,7 +2322,7 @@ export function DialogReview(props: {
               most={layout().words}
               opened={wordsOpened}
               editing={editing()}
-              onTextarea={(value) => (textarea = value)}
+              field={written}
               onLine={(kind, line, moved) => onLine(textPane(), kind, line, moved)}
               onLabel={onLabel}
               onScroll={(scroll) => scrolls.set(textPane(), scroll)}
@@ -2349,7 +2347,7 @@ export function DialogReview(props: {
             editing={editing()}
             hovered={hovered()}
             menu={menu()?.pane === paneProps.side ? menu() : undefined}
-            onTextarea={(value) => (textarea = value)}
+            field={written}
             onMouse={(kind, at, view) => onPicture(paneProps.side, kind, at, view)}
             onLabel={onLabel}
             onMenu={() => removeNote(menu()?.id)}
@@ -2549,7 +2547,7 @@ export function DialogReview(props: {
                   }
                   open={field() === "item" || field() === "whole"}
                   onOpen={openComment}
-                  onTextarea={(value) => (textarea = value)}
+                  field={written}
                 />
               </box>
               <KeysLine width={layout().width} keys={keys()} said={said() && cut(said()!, layout().width)} />

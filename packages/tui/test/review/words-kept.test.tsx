@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test"
 import type { PacerReview } from "@opencode/client"
+import stringWidth from "string-width"
 import { openReview } from "../../src/review/open"
 import { ReviewKeys } from "../../src/review/sidebar"
 import { diffImageFixture } from "../fixture/diff-image"
@@ -473,7 +474,11 @@ test("a round that closed as an agent passed it takes his answers and words whil
   const { reviews } = made.fake.review
   const { rounds } = reviews[TASK]!
   reviews[step] = { ...reviews[TASK]!, rounds: [{ ...rounds[0]!, closed: { why: "task" } }] }
-  reviews[TASK] = { ...reviews[TASK]!, rounds: [], waiting: [{ task: step, title: "Doors", round: 1, items: [1, 2, 3] }] }
+  reviews[TASK] = {
+    ...reviews[TASK]!,
+    rounds: [],
+    waiting: [{ task: step, title: "Doors", round: 1, items: [1, 2, 3] }],
+  }
   const shown = await screen(made)
   await using _ = shown.setup
   expect(shown.setup.app.captureCharFrame()).not.toContain("closed")
@@ -483,4 +488,114 @@ test("a round that closed as an agent passed it takes his answers and words whil
   press(shown, "d")
   await until(() => writes(shown, /items\/2$/).length === 1, 5_000)
   await shown.setup.frame(on("lamp"))
+})
+
+/** Presses the keys of `text` in one go, with nothing between two of them: as when he types faster than the screen draws. */
+const burst = (made: Made, text: string) => [...text].forEach((letter) => press(made, letter))
+const words = ({ state }: Made) => state.notes.map((note) => [note.item, note.text] as const).toSorted()
+
+describe("he types faster than the screen draws", () => {
+  test("a comment opened, typed and kept in one go is whole, on each item its own", async () => {
+    const made = await screen()
+    await using _ = made.setup
+    burst(made, "clow")
+    enter(made)
+    made.setup.app.mockInput.pressArrow("right")
+    burst(made, "cdark")
+    enter(made)
+    made.setup.app.mockInput.pressArrow("left")
+    burst(made, "c and flat")
+    enter(made)
+    await until(() => words(made).some(([, text]) => text === "low and flat"), 5_000)
+    expect(words(made)).toEqual([
+      [2, "low and flat"],
+      [3, "dark"],
+    ])
+    await made.setup.frame((frame) => on("door")(frame) && frame.includes("│low and flat "))
+  })
+
+  test("a mark's note and the comment on the whole review too", async () => {
+    const made = await screen()
+    await using _ = made.setup
+    burst(made, "n5")
+    enter(made)
+    burst(made, "hinge")
+    enter(made)
+    burst(made, "ppp")
+    burst(made, "fine")
+    enter(made)
+    await until(() => writes(made, /verdict$/).length === 1, 5_000)
+    expect(words(made)).toEqual([[2, "hinge"]])
+    expect(writes(made, /verdict$/)).toMatchObject([{ verdict: "pass", comment: "fine" }])
+  })
+
+  test("what he types right before the screen closes is kept", async () => {
+    const made = await screen()
+    await using _ = made.setup
+    burst(made, "clow")
+    made.setup.dialog.clear()
+    await until(() => words(made).length === 1, 5_000)
+    expect(words(made)).toEqual([[2, "low"]])
+  })
+})
+
+test("another note clicked while he types keeps his words with the one they are on", async () => {
+  const made = await screen()
+  await using _ = made.setup
+  const { setup } = made
+  for (const [key, text] of [
+    ["1", "hinge"],
+    ["9", "sill"],
+  ] as const) {
+    burst(made, `n${key}`)
+    enter(made)
+    await typed(made, text)
+    enter(made)
+    setup.app.mockInput.pressEscape()
+    await setup.frame((frame) => frame.includes(`· ${text}`))
+    await setup.settle()
+  }
+  const click = async (text: string) => {
+    const rows = (await setup.frame((frame) => frame.includes(`· ${text}`))).split("\n")
+    const y = rows.findIndex((row) => row.includes(`· ${text}`))
+    await setup.app.mockMouse.click(stringWidth(rows[y]!.split(`· ${text}`)[0]!), y)
+  }
+  await click("hinge")
+  await typed(made, " bent")
+  await click("sill")
+  await typed(made, " wet")
+  enter(made)
+  setup.app.mockInput.pressEscape()
+  await comments(made, "door")
+  await click("hinge")
+  await typed(made, "!")
+  enter(made)
+  await until(() => words(made).some(([, text]) => text.endsWith("!")), 5_000)
+  expect(words(made)).toEqual([
+    [2, "door"],
+    [2, "hinge bent!"],
+    [2, "sill wet"],
+  ])
+})
+
+test("a window too small for the screen for a moment, or a note that comes in, leaves his words in the field", async () => {
+  const made = await screen()
+  await using _ = made.setup
+  const { setup, state } = made
+  await marks(made, "hinge")
+  setup.app.resize(30, 8)
+  await setup.settle()
+  setup.app.resize(100, 40)
+  await setup.settle()
+  await typed(made, " bent")
+  state.notes = [
+    ...state.notes,
+    { id: "agent", item: 2, pane: "result", text: "look", by: "a job", x: 1, y: 1, w: 20, h: 20 },
+  ]
+  await reads(made)
+  await typed(made, " low")
+  setup.app.resize(127, 48)
+  await setup.settle()
+  enter(made)
+  await until(() => words(made).some(([, text]) => text === "hinge bent low"), 5_000)
 })

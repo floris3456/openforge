@@ -1,5 +1,5 @@
 import type { PacerReviewAnswer, PacerReviewItem } from "@opencode/client"
-import { TextAttributes, type Clock, type RGBA, type TextareaRenderable } from "@opentui/core"
+import { TextAttributes, type Clock, type RGBA } from "@opentui/core"
 import { createMemo, For, Index, Match, Show, Switch } from "solid-js"
 import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
@@ -7,6 +7,7 @@ import { coveredWords, type Covered } from "./asked"
 import { BAR, figuresWidth, TILE, type Bar } from "./layout"
 import { coverOf, type Point, type Stroke } from "./marks"
 import { MarkedPicture } from "./picture"
+import { FieldText, type Field } from "./field"
 import { wrap } from "./markdown"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, second version, "Same layout as the dashboard"):
@@ -613,7 +614,7 @@ export function Comment(props: {
   readonly placeholder: string
   readonly open: boolean
   readonly onOpen: () => void
-  readonly onTextarea: (textarea: TextareaRenderable) => void
+  readonly field: Field
 }) {
   const theme = useTheme().surface("dialog")
   const cap = () => (props.open || !props.cap ? "" : ` ${props.cap} `)
@@ -650,14 +651,7 @@ export function Comment(props: {
             </text>
           }
         >
-          <textarea
-            ref={props.onTextarea}
-            height={LINES}
-            wrapMode="word"
-            textColor={theme.text.formfield.base}
-            focusedTextColor={theme.text.formfield.base}
-            cursorColor={theme.text.base}
-          />
+          <FieldText field={props.field} height={LINES} />
         </Show>
       </box>
     </box>

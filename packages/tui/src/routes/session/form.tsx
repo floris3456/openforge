@@ -471,13 +471,13 @@ export function FormPrompt(props: { form: FormWithLocation }) {
   function cancel() {
     void data.session.form
       .cancel({ sessionID: props.form.sessionID, formID: props.form.id }, props.form.location)
-      .catch((error: unknown) => showError(error, "Question not dismissed"))
+      .catch((error: unknown) => showError(error, "Form not dismissed"))
   }
 
   // An answer or dismissal not sent within the resend limit is reported as a prompt not sent is.
   function showError(error: unknown, notSent: string) {
     setStore("error", errorMessage(error))
-    const report = notSentToast(error, notSent, `The question stays open; try again once ${Product.name} answers.`)
+    const report = notSentToast(error, notSent, `The form stays open; try again once ${Product.name} answers.`)
     if (report) toast.show(report)
   }
 

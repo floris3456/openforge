@@ -126,7 +126,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "Samler tanker",
   "ui.sessionTurn.status.consideringNextSteps": "Overvejer næste skridt",
 
-  "ui.messagePart.questions.dismissed": "Spørgsmål afvist",
   "ui.messagePart.compaction": "Session komprimeret",
   "ui.messagePart.context.read.one": "{{count}} læsning",
   "ui.messagePart.context.read.other": "{{count}} læsninger",
@@ -165,15 +164,11 @@ export const dict = {
   "ui.tool.websearch.provider": "{{provider}} Websøgning",
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "Patch",
-  "ui.tool.questions": "Spørgsmål",
-  "ui.tool.questions.numbered": "Spørgsmål {{number}}",
   "ui.tool.agent": "{{type}}-agent",
   "ui.tool.agent.default": "Agent",
 
   "ui.common.file.one": "fil",
   "ui.common.file.other": "filer",
-  "ui.common.question.one": "spørgsmål",
-  "ui.common.question.other": "spørgsmål",
 
   "ui.common.add": "Tilføj",
   "ui.common.clear": "Ryd",
@@ -209,11 +204,7 @@ export const dict = {
   "ui.patch.action.moved": "Flyttet",
   "ui.patch.action.patched": "Patchet",
 
-  "ui.question.subtitle.answered": "{{count}} besvaret",
-  "ui.question.answer.none": "(intet svar)",
-  "ui.question.review.notAnswered": "(ikke besvaret)",
-  "ui.question.multiHint": "Vælg alle der gælder",
-  "ui.question.custom.placeholder": "Skriv dit svar…",
+  "ui.form.custom.placeholder": "Skriv dit svar…",
 
   "ui.fileSearch.placeholder": "Find",
   "ui.fileSearch.previousMatch": "Forrige match",
@@ -421,7 +412,4 @@ export const dict = {
   "ui.sources.openFailed": "Kunne ikke åbne siden",
   "ui.sessionTimeline.notice.variantSwitched": "Skiftede variant til {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "Skiftede variant til Standard",
-  "ui.question.singleHint": "Vælg ét svar",
-  "ui.question.classic.multiHint": "Vælg alle svar, der passer",
-  "ui.question.custom.answerPlaceholder": "Skriv dit eget svar…",
 }

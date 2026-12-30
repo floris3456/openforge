@@ -24,7 +24,7 @@ export type Object = Schema.Schema.Type<typeof Object>
 export const Rule = Schema.Union([Action, Object]).annotate({ identifier: "PermissionRuleConfig" })
 export type Rule = Schema.Schema.Type<typeof Rule>
 
-const actionOnly = new Set(["question", "websearch", "doom_loop"])
+const actionOnly = new Set(["websearch", "doom_loop"])
 
 export const Info = Schema.Union([Action, Schema.ObjectKeyword])
   .pipe(
@@ -35,7 +35,7 @@ export const Info = Schema.Union([Action, Schema.ObjectKeyword])
   )
   .check(
     Schema.makeFilter((rules) => rules.every(([key, rule]) => !actionOnly.has(key) || typeof rule === "string"), {
-      expected: "question, websearch, and doom_loop to be ask, allow, or deny",
+      expected: "websearch and doom_loop to be ask, allow, or deny",
     }),
   )
   .annotate({ identifier: "PermissionConfig" })

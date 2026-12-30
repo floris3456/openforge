@@ -811,7 +811,7 @@ function ProviderSteps(props: { provider: string; controller: ProviderDialogCont
                         <TextInput
                           class="min-w-0 flex-1"
                           appearance="large"
-                          placeholder={language.t("ui.question.custom.placeholder")}
+                          placeholder={language.t("ui.form.custom.placeholder")}
                           aria-label={language.t("ui.messagePart.option.typeOwnAnswer")}
                           value={step().customText}
                           onInput={(event) => send({ type: "custom.text.changed", value: event.currentTarget.value })}
@@ -860,7 +860,7 @@ function ProviderSteps(props: { provider: string; controller: ProviderDialogCont
                             class="!w-full"
                             appearance="large"
                             aria-label={language.t("ui.messagePart.option.typeOwnAnswer")}
-                            placeholder={step().placeholder ?? language.t("ui.question.custom.placeholder")}
+                            placeholder={step().placeholder ?? language.t("ui.form.custom.placeholder")}
                             value={step().customText}
                             onInput={(event) => send({ type: "custom.text.changed", value: event.currentTarget.value })}
                           />

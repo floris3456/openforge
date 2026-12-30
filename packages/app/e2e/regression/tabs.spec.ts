@@ -2707,13 +2707,13 @@ test("opening an archived session peeks it under collapsed Archived instead of l
   await expect(rows).toHaveText([/Active inbox session/])
 })
 
-test("an archived session that asks a question joins Needs attention and goes back to Archived once answered", async ({
+test("an archived session that asks for input joins Needs attention and goes back to Archived once answered", async ({
   page,
 }) => {
   await page.clock.install({ time: T0 + 10 * 60_000 })
 
   const workspace = await mockWorkspace(page, {
-    name: "ArchivedQuestion",
+    name: "ArchivedForm",
     sessions: [
       { id: "ses_asking_read", title: "Read inbox session", time: { created: T0, updated: T0, idle: T0, viewed: T0 } },
       {
@@ -2747,16 +2747,16 @@ test("an archived session that asks a question joins Needs attention and goes ba
 
   workspace.push([
     {
-      id: "evt_archived_question",
+      id: "evt_archived_form",
       type: "form.created",
       created: T0 + 9 * 60_000,
       location: { directory: workspace.directory },
       data: {
         form: {
-          id: "form_archived_question",
+          id: "form_archived",
           sessionID: "ses_asking_archived",
           title: "Unsubscribe from these?",
-          metadata: { kind: "question" },
+          metadata: { kind: "mcp-elicitation" },
           fields: [{ key: "answer", type: "string", title: "Answer" }],
         },
       },
@@ -2775,11 +2775,11 @@ test("an archived session that asks a question joins Needs attention and goes ba
 
   workspace.push([
     {
-      id: "evt_archived_question_replied",
+      id: "evt_archived_form_replied",
       type: "form.replied",
       created: T0 + 10 * 60_000,
       location: { directory: workspace.directory },
-      data: { sessionID: "ses_asking_archived", id: "form_archived_question", answer: { answer: "yes" } },
+      data: { sessionID: "ses_asking_archived", id: "form_archived", answer: { answer: "yes" } },
     } satisfies Extract<OpenCodeEvent, { type: "form.replied" }>,
   ])
 
@@ -3285,16 +3285,16 @@ test("the inbox waits for initial requests and orders attention by waiting age r
   await expect(inbox.getByRole("status")).toBeEmpty()
   workspace.push([
     {
-      id: "evt_inbox_question",
+      id: "evt_inbox_form",
       type: "form.created",
       created: T0 + 8 * 60_000,
       location: { directory: workspace.directory },
       data: {
         form: {
-          id: "form_inbox_question",
+          id: "form_inbox",
           sessionID: "ses_waiting_live",
           title: "Choose a library",
-          metadata: { kind: "question" },
+          metadata: { kind: "mcp-elicitation" },
           fields: [{ key: "library", type: "string", title: "Library" }],
         },
       },

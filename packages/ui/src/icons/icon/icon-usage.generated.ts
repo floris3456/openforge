@@ -4,6 +4,8 @@ import type { artworkNames } from "../catalog"
 type ArtworkName = ReturnType<typeof artworkNames>[number]
 
 export const iconUsageByFile = {
+  "packages/app/src/app-shell/header.tsx": ["arrow-left", "arrow-up", "outline-dots"],
+  "packages/app/src/app-shell/shell.tsx": ["arrow-left", "close"],
   "packages/app/src/automations/code-block.tsx": ["check", "copy"],
   "packages/app/src/automations/route.tsx": ["clock", "close", "fill-triangle-down", "magnifying-glass", "plus"],
   "packages/app/src/automations/view.tsx": ["code", "comment", "prompt", "terminal"],
@@ -140,10 +142,8 @@ export const iconUsageByFile = {
   "packages/app/src/session/header/session-header-actions.tsx": ["layout-right", "layout-right-full"],
   "packages/app/src/session/lab-model.tsx": ["folder"],
   "packages/app/src/session/requests/session-permission-dock.tsx": ["warning"],
-  "packages/app/src/session/requests/session-question-dock-classic.tsx": ["check", "chevron-down", "close"],
-  "packages/app/src/session/route-error.tsx": ["close"],
   "packages/app/src/session/screen.tsx": ["chevron-down"],
-  "packages/app/src/session/server-unavailable-panel.tsx": ["close", "lock", "outline-hexagonal-warning"],
+  "packages/app/src/session/server-unavailable-panel.tsx": ["lock", "outline-hexagonal-warning"],
   "packages/app/src/session/session-identity-header.tsx": [
     "branch",
     "circle-check",
@@ -390,7 +390,6 @@ export const iconUsageByFile = {
     "chevron-right",
     "code",
     "code-lines",
-    "comment",
     "copy",
     "fill-triangle-down",
     "glasses",

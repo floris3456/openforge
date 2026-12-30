@@ -96,7 +96,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "Sređivanje misli",
   "ui.sessionTurn.status.consideringNextSteps": "Razmatranje sljedećih koraka",
 
-  "ui.messagePart.questions.dismissed": "Pitanja odbačena",
   "ui.messagePart.compaction": "Sesija sažeta",
   "ui.messagePart.context.read.one": "{{count}} čitanje",
   "ui.messagePart.context.read.few": "{{count}} čitanja",
@@ -157,15 +156,11 @@ export const dict = {
   "ui.tool.websearch.provider": "{{provider}} Pretraga weba",
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "Patch",
-  "ui.tool.questions": "Pitanja",
-  "ui.tool.questions.numbered": "Pitanja {{number}}",
   "ui.tool.agent": "{{type}} agent",
   "ui.tool.agent.default": "agent",
 
   "ui.common.file.one": "datoteka",
   "ui.common.file.other": "datoteke",
-  "ui.common.question.one": "pitanje",
-  "ui.common.question.other": "pitanja",
 
   "ui.common.add": "Dodaj",
   "ui.common.clear": "Očisti",
@@ -201,11 +196,7 @@ export const dict = {
   "ui.patch.action.moved": "Premješteno",
   "ui.patch.action.patched": "Primijenjeno",
 
-  "ui.question.subtitle.answered": "Odgovoreno: {{count}}",
-  "ui.question.answer.none": "(nema odgovora)",
-  "ui.question.review.notAnswered": "(nije odgovoreno)",
-  "ui.question.multiHint": "Odaberi sve primjenjive odgovore",
-  "ui.question.custom.placeholder": "Unesi svoj odgovor…",
+  "ui.form.custom.placeholder": "Unesi svoj odgovor…",
 
   "ui.fileSearch.placeholder": "Pronađi",
   "ui.fileSearch.previousMatch": "Prethodno",
@@ -250,7 +241,6 @@ export const dict = {
   "ui.message.thought": "Misao",
   "ui.sessionTimeline.notice.modelSwitched": "Prebačeno na {{model}}",
   "ui.common.file.few": "datoteke",
-  "ui.common.question.few": "pitanja",
   "ui.sessionTurn.retry.attemptLabel": "Pokušaj {{attempt}}",
   "ui.sessionTurn.retry.attemptRetrying": "Pokušaj {{attempt}} - {{line}}",
   "ui.messagePart.context.notice.one": "{{count}} obavijest",
@@ -459,7 +449,4 @@ export const dict = {
   "ui.sources.openFailed": "Otvaranje stranice nije uspjelo",
   "ui.sessionTimeline.notice.variantSwitched": "Varijanta promijenjena u {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "Varijanta promijenjena u zadanu",
-  "ui.question.singleHint": "Odaberite jedan odgovor",
-  "ui.question.classic.multiHint": "Odaberite sve primjenjive odgovore",
-  "ui.question.custom.answerPlaceholder": "Unesite svoj odgovor…",
 } satisfies Partial<Record<Keys, string>>

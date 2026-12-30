@@ -58,7 +58,6 @@ export const labelGroups = {
   ],
   "background outcomes only": [shellOutcome("n1", "sh_1", "finished", true), shellOutcome("n2", "sh_2", "finished")],
   "mixed tools": [
-    tool("q1", "question", "completed", { questions: [] }),
     tool("x1", "browser", "completed", {}),
     tool("x2", "custom_tool", "completed", {}),
     tool("x3", "custom_tool", "completed", {}),

@@ -323,6 +323,8 @@ import type {
   ExperimentalAttentionFollowOutput,
   ExperimentalAttentionWatchInput,
   ExperimentalAttentionWatchOutput,
+  ExperimentalAttentionFrontInput,
+  ExperimentalAttentionFrontOutput,
   ExperimentalAttentionClaimInput,
   ExperimentalAttentionClaimOutput,
   ExperimentalAttentionClipboardInput,
@@ -2219,6 +2221,20 @@ const EndpointExperimentalAttentionWatch =
       }).pipe(Effect.mapError(mapClientError)),
     )
 
+const EndpointExperimentalAttentionFront =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalAttentionFrontInput) =>
+    preserveEffect<ExperimentalAttentionFrontOutput>()(
+      raw["attention.front"]({
+        payload: {
+          stream: input["stream"],
+          at: input["at"],
+          front: input["front"],
+          ago: input["ago"],
+          kinds: input["kinds"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointExperimentalAttentionClaim =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalAttentionClaimInput) =>
     preserveEffect<ExperimentalAttentionClaimOutput>()(
@@ -2821,6 +2837,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     occurrence: EndpointExperimentalAttentionOccurrence(raw),
     follow: EndpointExperimentalAttentionFollow(raw),
     watch: EndpointExperimentalAttentionWatch(raw),
+    front: EndpointExperimentalAttentionFront(raw),
     claim: EndpointExperimentalAttentionClaim(raw),
     clipboard: EndpointExperimentalAttentionClipboard(raw),
     clipboardReply: EndpointExperimentalAttentionClipboardReply(raw),

@@ -90,9 +90,7 @@ export type SessionPreviewProps = {
   document: SessionDocument
   draft?: string
   composerPreview?: (finish: (activity: string) => void) => JSX.Element
-  request?:
-    | { type: "permission"; value: PermissionRequest }
-    | { type: "question" | "websearch" | "elicitation"; value: FormInfo }
+  request?: { type: "permission"; value: PermissionRequest } | { type: "websearch" | "elicitation"; value: FormInfo }
   reviewOpened?: boolean
   child?: Omit<ComponentProps<typeof SubagentBar>, "onBack">
   activity?: {
@@ -124,7 +122,7 @@ export function SessionPreview(props: SessionPreviewProps) {
             <SessionSurfaceState
               {...props}
               request={
-                props.request?.type === "question" || props.request?.type === "elicitation"
+                props.request?.type === "elicitation"
                   ? {
                       type: props.request.type,
                       value: { ...props.request.value, id: `${props.request.value.id}:${revision}` },
@@ -229,7 +227,6 @@ function SessionSurfaceState(props: SessionPreviewProps & { onReset: () => void 
 
   const region = {
     state: {
-      questionRequest: () => (state.request?.type === "question" ? state.request.value : undefined),
       elicitationRequest: () => (state.request?.type === "elicitation" ? state.request.value : undefined),
       websearch: {
         request: () => (state.request?.type === "websearch" ? state.request.value : undefined),

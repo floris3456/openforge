@@ -22,7 +22,6 @@ import {
   finiteNumber,
   taskCallLabel,
   primitiveInputSummary,
-  questionsReturned,
   toolDisplayContent,
   toolDisplayMetadata,
   webSearchProviderLabel,
@@ -68,7 +67,6 @@ type ToolInput = ToolDict & {
   content?: string
   command?: string
   workdir?: string
-  questions?: Array<{ question?: string }>
   diff?: string
 }
 
@@ -124,7 +122,6 @@ type ToolName =
   | "batch"
   | "subagent"
   | "todowrite"
-  | "question"
   | "read"
   | "glob"
   | "grep"
@@ -495,14 +492,6 @@ function runTodo(p: ToolProps): ToolInline {
   }
 }
 
-function runQuestion(p: ToolProps): ToolInline {
-  const total = list(p.frame.input.questions).length
-  return {
-    icon: "→",
-    title: p.metadata.returned ? questionsReturned(total) : `Asked ${total} question${total === 1 ? "" : "s"}`,
-  }
-}
-
 function runInvalid(p: ToolProps): ToolInline {
   return {
     icon: "✗",
@@ -653,24 +642,6 @@ function snapTodo(p: ToolProps): ToolSnapshot {
   return {
     kind: "todo",
     items: parseTodos(p.frame.input.todos),
-  }
-}
-
-function snapQuestion(p: ToolProps): ToolSnapshot | undefined {
-  if (p.metadata.returned) return undefined
-  const answers = list<unknown[]>(p.frame.meta.answers)
-  const items = list<{ question?: string }>(p.frame.input.questions).map((item, i) => {
-    const answer = list<string>(answers[i]).filter((entry) => typeof entry === "string")
-    return {
-      question: item.question || `Question ${i + 1}`,
-      answer: answer.length > 0 ? answer.join(", ") : "(no answer)",
-    }
-  })
-
-  return {
-    kind: "question",
-    items,
-    tail: "",
   }
 }
 
@@ -842,38 +813,6 @@ function scrollTaskFinal(p: ToolProps): string {
 
 function scrollTodoStart(_: ToolProps): string {
   return ""
-}
-
-function scrollQuestionStart(_: ToolProps): string {
-  return ""
-}
-
-function scrollQuestionFinal(p: ToolProps): string {
-  const q = p.input.questions ?? []
-  const a = p.metadata.answers ?? []
-  if (p.metadata.returned) return `→ ${questionsReturned(q.length)}`
-  const time = span(p.frame)
-  if (q.length === 0) {
-    if (!time) {
-      return "0 questions"
-    }
-
-    return `0 questions · ${time}`
-  }
-
-  const rows: string[] = []
-  for (const [i, item] of q.slice(0, 4).entries()) {
-    const prompt = item.question
-    const reply = a[i] ?? []
-    rows.push(`? ${prompt || `Question ${i + 1}`}`)
-    rows.push(`  ${reply.length > 0 ? reply.join(", ") : "(no answer)"}`)
-  }
-
-  if (q.length > 4) {
-    rows.push(`… and ${q.length - 4} more`)
-  }
-
-  return rows.join("\n")
 }
 
 function scrollLspStart(p: ToolProps): string {
@@ -1048,19 +987,6 @@ const TOOL_RULES = {
     snap: snapTodo,
     scroll: {
       start: scrollTodoStart,
-    },
-  },
-  question: {
-    view: {
-      output: false,
-      final: true,
-      snap: "structured",
-    },
-    run: runQuestion,
-    snap: snapQuestion,
-    scroll: {
-      start: scrollQuestionStart,
-      final: scrollQuestionFinal,
     },
   },
   read: {

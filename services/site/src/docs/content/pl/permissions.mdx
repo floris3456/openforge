@@ -114,7 +114,6 @@ akcji i zasobów:
 | `shell`              | Ciąg polecenia wytworzony przez skaner; polecenia złożone mogą wytworzyć kilka |
 | `subagent`           | ID agenta docelowego                                                        |
 | `skill`              | ID skilla                                                                   |
-| `question`           | `*`                                                                         |
 | `webfetch`           | Żądany URL                                                                  |
 | `websearch`          | Zapytanie wyszukiwania                                                      |
 | `generate_image` | Wybrany model obrazu jako `providerID/modelID`, plus `#variant`, gdy ustawiono |
@@ -232,9 +231,8 @@ Dostarczani agenci dopisują te zasady:
 
 | Agent        | Dodatkowa zasada                                                               |
 | ------------ | ------------------------------------------------------------------------------ |
-| `build`      | Zezwala na pytania                                                             |
-| `plan`       | Zezwala na pytania; zabrania edycji z wyjątkiem plików w `~/.opencode/plan`    |
-| `general`    | Zabrania pytań i uruchamiania subagentów                                       |
+| `plan`       | Zabrania edycji z wyjątkiem plików w `~/.opencode/plan`                        |
+| `general`    | Zabrania uruchamiania subagentów                                               |
 | `explore`    | Zabrania wszystkiego z wyjątkiem powłoki, odczytów, globów, grep, pobierania z sieci, wyszukiwania w internecie i zewnętrznych katalogów; pyta o odczyt `.env` |
 | `title`      | Zabrania wszystkich akcji                                                      |
 | `summary`    | Zabrania wszystkich akcji                                                      |

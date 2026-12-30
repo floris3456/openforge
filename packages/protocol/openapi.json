@@ -290,7 +290,7 @@
             }
           }
         },
-        "description": "Shut down and rebuild every loaded location. Pending permissions and forms are cancelled, except questions a session left open after their call returned, which are shown again with the same ID; running sessions continue with fresh services at the next step boundary. Emits location.shutdown for client recovery and responds once all replacement builds settle.",
+        "description": "Shut down and rebuild every loaded location. Pending permissions and forms are cancelled; running sessions continue with fresh services at the next step boundary. Emits location.shutdown for client recovery and responds once all replacement builds settle.",
         "summary": "Reload configuration"
       }
     },
@@ -17378,6 +17378,51 @@
         }
       }
     },
+    "/api/experimental/attention/front": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.attention.front",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "A client says that the person is at it, or no longer: the phone app while it is in front of them, a TUI while they use it. It says so again as they go on using it: of several, the one that said it last counts. It ends with the client's `/api/event` `stream`. A player passes on what the other services of its computer know, by the `stream` it follows with. While they are in the app the PC plays no sound; while they are at the PC, the push of what makes a sound there has `quiet`. Experimental: may change without compatibility guarantees.",
+        "summary": "Say where the person is",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Attention.Front"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/attention/claim": {
       "post": {
         "tags": ["experimental"],
@@ -24520,7 +24565,7 @@
             }
           }
         },
-        "description": "Retrieve the pending forms of sessions in every location the service holds now, its sessions' own instances included, in one list; a location's own forms (session `global`) are not in it. Builds no location: a stored open question is shown again where its session is, which holds that location. Experimental: may change without compatibility guarantees.",
+        "description": "Retrieve the pending forms of sessions in every location the service holds now, its sessions' own instances included, in one list; a location's own forms (session `global`) are not in it. Builds no location: a form waits only in one the service holds. Experimental: may change without compatibility guarantees.",
         "summary": "List pending forms of every location"
       }
     },
@@ -29717,6 +29762,9 @@
               },
               "version": {
                 "type": "string"
+              },
+              "stream": {
+                "type": "string"
               }
             },
             "required": ["type", "version"],
@@ -29757,6 +29805,30 @@
             },
             "required": ["type", "id", "ask"],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["front"]
+              },
+              "at": {
+                "type": "string",
+                "enum": ["phone", "pc"]
+              },
+              "ago": {
+                "type": "number"
+              },
+              "kinds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
           }
         ]
       },
@@ -29767,20 +29839,38 @@
           "$ref": "#/components/schemas/Attention.FollowEvent"
         }
       },
+      "Attention.Front": {
+        "type": "object",
+        "properties": {
+          "stream": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "at": {
+            "type": "string",
+            "enum": ["phone", "pc"]
+          },
+          "front": {
+            "type": "boolean"
+          },
+          "ago": {
+            "type": "number",
+            "minimum": 0
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["stream", "at", "front"],
+        "additionalProperties": false
+      },
       "Attention.Kind": {
         "type": "string",
-        "enum": [
-          "done",
-          "look",
-          "decision",
-          "blocked",
-          "reply",
-          "subagent_done",
-          "question",
-          "permission",
-          "error",
-          "default"
-        ]
+        "enum": ["done", "look", "blocked", "reply", "subagent_done", "question", "permission", "error", "default"]
       },
       "Attention.Occurrence": {
         "type": "object",
@@ -29908,7 +29998,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["done", "look", "decision", "blocked", "reply", "subagent_done", "question", "permission", "error"]
+            "enum": ["done", "look", "blocked", "reply", "subagent_done", "question", "permission", "error"]
           }
         },
         "required": ["kind"],
@@ -31566,19 +31656,6 @@
                     "maximum": 9007199254740991
                   }
                 ]
-              }
-            },
-            "additionalProperties": false
-          },
-          "question": {
-            "type": "object",
-            "properties": {
-              "wait": {
-                "type": "string",
-                "enum": ["background", "always"]
-              },
-              "main_chats": {
-                "type": "boolean"
               }
             },
             "additionalProperties": false
@@ -39592,7 +39669,7 @@
       },
       "PersonReply.Kind": {
         "type": "string",
-        "enum": ["done", "look", "decision", "question", "blocked"]
+        "enum": ["done", "look", "question", "blocked"]
       },
       "Plugin.Features": {
         "type": "object",

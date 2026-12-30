@@ -9,6 +9,7 @@ import { Agent } from "../agent.js"
 import { Config } from "../config.js"
 import { ConfigAgentSources } from "../config/agent-sources.js"
 import { ConfigGlobal } from "../config/global.js"
+import { SessionContinuity } from "../continuity.js"
 import { ImageBank } from "../image/bank.js"
 import type { ImageFit } from "../image/fit.js"
 import type { CodeModeCatalog } from "../codemode/catalog.js"
@@ -64,7 +65,8 @@ import { SessionPromptStart } from "./prompt-start.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
-import { SubagentQuestions } from "./subagent-questions.js"
+import { LeftQuestions } from "./left-questions.js"
+import { SubagentHeaders } from "./subagent-headers.js"
 import { ThinkingSignature } from "./thinking-signature.js"
 import { SubagentDepth } from "./subagent-depth.js"
 
@@ -166,6 +168,7 @@ const layer = Layer.effect(
     const pacerProject = yield* PacerProject.Service
     const starts = yield* Effect.serviceOption(SessionPromptStart.Service)
     const repliesToPerson = yield* PersonReplies.enabled
+    const continuity = yield* SessionContinuity.Service
     const images = (model: SessionRunnerModel.Resolved) => ImageBank.applies(Option.some(config), model)
     const services = yield* CodeModeTool.services
     const api = yield* CodeModeApi.Service
@@ -287,16 +290,42 @@ const layer = Layer.effect(
       return PacerOffer.catalog(catalog, hidden)
     })
 
-    /** openforge: whether each chat was told of headers for the person, as last read, so not every step reads it. */
-    const toldHeaders = new Map<SessionSchema.ID, boolean>()
-    const wasTold = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-      const state = yield* InstructionState.row(db, sessionID)
-      return (state?.initial_values[PersonHeaders.key] ?? state?.current_values[PersonHeaders.key]) !== undefined
+    /** openforge: what each chat was told of its reply's headers, as last read, so not every step reads it. */
+    const toldHeaders = new Map<SessionSchema.ID, string | undefined>()
+    const wasTold = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, key: Instructions.Key, text: string) {
+      if (toldHeaders.has(sessionID)) return toldHeaders.get(sessionID)
+      const told = yield* InstructionState.told(db, sessionID, key)
+      const value = told === "removed" ? text : typeof told === "string" ? told : undefined
+      toldHeaders.set(sessionID, value)
+      return value
+    })
+    const startHolds = (session: SessionSchema.Info, agent: Agent.ID, resolved?: SessionRunnerModel.Resolved) =>
+      Option.isSome(starts) && resolved !== undefined
+        ? Effect.map(
+            starts.value.recorded(SessionPromptStart.chat(session.id, agent, resolved)),
+            (recorded) => recorded !== undefined,
+          )
+        : Effect.succeed(false)
+
+    /** openforge: a subagent in a project is told of its reply's headers; one told in other words keeps those as well. */
+    const subagentHeaders = Effect.fnUntraced(function* (
+      session: SessionSchema.Info,
+      agent: Agent.ID,
+      resolved: SessionRunnerModel.Resolved | undefined,
+    ) {
+      if (session.parentID === undefined) return Instructions.empty
+      const told = yield* wasTold(session.id, SubagentHeaders.key, SubagentHeaders.text)
+      if (told !== undefined && told !== SubagentHeaders.text && (yield* startHolds(session, agent, resolved)))
+        return SubagentHeaders.instructions(told)
+      if (told !== undefined) toldHeaders.set(session.id, SubagentHeaders.text)
+      if (pacerTools.holds(session.id, "task") !== true) return Instructions.empty
+      if (told === undefined) toldHeaders.delete(session.id)
+      return SubagentHeaders.instructions()
     })
 
     /**
-     * openforge: what the chat is told of headers for the person. A chat that wasn't told and whose recorded start still
-     * holds hears of them at its next cold point.
+     * openforge: what the chat is told of headers for the person. A chat that wasn't told, or in other words, and whose
+     * recorded start still holds hears of them at its next cold point.
      */
     const personHeaders = Effect.fnUntraced(function* (
       session: SessionSchema.Info,
@@ -309,15 +338,11 @@ const layer = Layer.effect(
         toldHeaders.delete(session.id)
         return PersonHeaders.instructions(false)
       }
-      const told = toldHeaders.get(session.id) ?? (yield* wasTold(session.id))
-      toldHeaders.set(session.id, told)
-      if (told) return PersonHeaders.instructions(true)
-      if (project === undefined) return Instructions.empty
-      const recorded =
-        Option.isSome(starts) && resolved !== undefined
-          ? yield* starts.value.recorded(SessionPromptStart.chat(session.id, agent, resolved))
-          : undefined
-      if (recorded !== undefined) return Instructions.empty
+      const told = yield* wasTold(session.id, PersonHeaders.key, PersonHeaders.text)
+      if (told === PersonHeaders.text) return PersonHeaders.instructions(true)
+      if (told === undefined && project === undefined) return Instructions.empty
+      if (yield* startHolds(session, agent, resolved))
+        return told === undefined ? Instructions.empty : PersonHeaders.instructions(true, told)
       toldHeaders.delete(session.id)
       return PersonHeaders.instructions(true)
     })
@@ -385,6 +410,15 @@ const layer = Layer.effect(
       yield* primeList(session, agent.info, permissions, reread, reported)
       // The person's and the project's Code Mode pins, every config document's merged, with the agent's over them.
       const pins = CodeModePins.forAgent(configured, agent.info)
+      // openforge: how this chat asks the person, for a call of the question tool older releases offered.
+      const header: LeftQuestions.Header =
+        pacerTools.holds(session.id, "task") !== true
+          ? undefined
+          : session.parentID !== undefined
+            ? "parent"
+            : (yield* repliesToPerson)
+              ? "person"
+              : undefined
       // openforge: the tools with the chat's model's own texts (spec image-zoom), from its image entry.
       const chatModel =
         resolved ??
@@ -441,11 +475,7 @@ const layer = Layer.effect(
           pins,
           ...(variant === undefined ? {} : { variant }),
         })
-        .pipe(
-          Effect.map((tools) =>
-            SubagentQuestions.tools(session, tools, Config.latest(configured, "question")?.main_chats),
-          ),
-        )
+        .pipe(Effect.map((tools) => LeftQuestions.tools(tools, header, continuity.requests)))
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
         {
@@ -479,7 +509,7 @@ const layer = Layer.effect(
           loaded.machines,
           loaded.discovery,
           loaded.builtins,
-          SubagentQuestions.instructions(session, pacerTools.holds(session.id, "task") === true),
+          yield* subagentHeaders(session, agent.info.id, resolved),
           yield* personHeaders(session, agent.info.id, resolved),
           loaded.cwd,
           loaded.entries,
@@ -593,6 +623,7 @@ export const node = makeLocationNode({
     PacerTools.node,
     ReferenceInstructions.node,
     SessionPlaceInstructions.node,
+    SessionContinuity.node,
     SessionRunnerModel.node,
     SessionModelRequest.node,
     SessionPromptStart.node,

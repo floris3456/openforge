@@ -43,8 +43,6 @@ function toolTitle(tool: Summary["toolNames"][number], i18n: UiI18n) {
       return i18n.t("ui.messagePart.title.write")
     case "patch":
       return i18n.t("ui.tool.patch")
-    case "question":
-      return i18n.t("ui.tool.questions")
     case "skill":
       return i18n.t("ui.tool.skill")
     default:

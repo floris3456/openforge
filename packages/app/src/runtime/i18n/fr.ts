@@ -546,9 +546,6 @@ export const dict = {
   "session.files.selectToOpen": "Sélectionnez un fichier à ouvrir",
   "session.messages.loading": "Chargement des messages…",
   "session.messages.jumpToLatest": "Aller au message le plus récent",
-  "session.question.minimize": "Réduire la question",
-  "session.question.restore": "Restaurer la question",
-  "session.question.pending.many": "{{count}} de questions en attente",
   "session.new.project.new": "Nouveau projet",
   "session.new.project.search": "Rechercher des projets",
   "session.new.project.add": "Ajouter un projet",
@@ -746,7 +743,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "Connecté à partir de vos variables d'environnement",
 
   "dialog.server.add.passwordPlaceholder": "mot de passe",
-  "session.question.progress": "{{current}} questions sur {{total}}",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "Explorateur de fichiers",
   "session.header.reveal.finder": "Afficher dans le Finder",
@@ -1133,7 +1129,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Certaines modifications ne sont pas enregistrées",
   "toast.storage.writeFailed.description":
     "Le stockage du navigateur est plein ou indisponible : les modifications des paramètres et de la disposition risquent d’être perdues au rechargement.",
-  "notification.question.title": "Une question attend une réponse",
   "notification.elicitation.title": "Saisie demandée",
   "home.project.missing.title": "Dossier du projet introuvable",
   "home.project.missing.description": "Le dossier de {{name}} n’existe plus.",
@@ -1235,7 +1230,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Sous-agents",
   "session.activity.section.shells": "Shells",
-  "session.question.title": "Question",
   "session.elicitation.selectPlaceholder": "Sélectionnez une option",
   "session.websearch.unavailable": "Ce fournisseur de recherche n’est plus disponible. Choisissez-en un autre.",
   "session.new.project.trigger.tooltip": "Choisir un projet",

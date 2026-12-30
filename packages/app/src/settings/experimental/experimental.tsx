@@ -220,20 +220,6 @@ export const SettingsExperimental: Component = () => {
                 </Switch>
               </div>
             </SettingsRow>
-            <SettingsRow
-              title={language.t("settings.experimental.row.questionComposer.title")}
-              description={language.t("settings.experimental.row.questionComposer.description")}
-            >
-              <div data-action="settings-question-composer">
-                <Switch
-                  checked={settings.general.questionComposer()}
-                  onChange={(checked) => settings.general.setQuestionComposer(checked)}
-                  hideLabel
-                >
-                  {language.t("settings.experimental.row.questionComposer.title")}
-                </Switch>
-              </div>
-            </SettingsRow>
             <Show when={platform.platform === "desktop" && mcpApps.available()}>
               <SettingsRow
                 title={language.t("settings.experimental.row.mcpApps.title")}

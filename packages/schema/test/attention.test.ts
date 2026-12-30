@@ -55,7 +55,6 @@ describe("Attention", () => {
     expect(Attention.kindSounds).toEqual({
       done: "bip-bop-01",
       look: "bip-bop-05",
-      decision: "bip-bop-04",
       blocked: "alert-02",
       reply: "bip-bop-01",
       default: "bip-bop-01",

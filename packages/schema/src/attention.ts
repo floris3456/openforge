@@ -11,7 +11,6 @@ import { SessionID } from "./session-id.js"
 export const Kind = Schema.Literals([
   "done",
   "look",
-  "decision",
   "blocked",
   "reply",
   "subagent_done",
@@ -28,7 +27,6 @@ export type Kind = typeof Kind.Type
 export const testKinds = [
   "done",
   "look",
-  "decision",
   "blocked",
   "reply",
   "subagent_done",
@@ -93,7 +91,6 @@ export type SoundID = typeof SoundID.Type
 export const kindSounds: Record<Kind, SoundID> = {
   done: "bip-bop-01",
   look: "bip-bop-05",
-  decision: "bip-bop-04",
   blocked: "alert-02",
   reply: "bip-bop-01",
   default: "bip-bop-01",
@@ -221,6 +218,8 @@ export const FollowEvent = Schema.Union([
     type: Schema.Literal("following"),
     /** The service's version. */
     version: Schema.String,
+    /** This stream's ID, by which the player says where the person is (`Front`); a service from before has none. */
+    stream: Schema.String.pipe(optional),
   }),
   Schema.Struct({
     type: Schema.Literal("occurrence"),
@@ -233,6 +232,17 @@ export const FollowEvent = Schema.Union([
     type: Schema.Literal("clipboard"),
     id: Schema.String,
     ask: Schema.Literals(["where", "content"]),
+  }),
+  /**
+   * Where the person is by this service's own clients: at the one that said so last, `ago` ms ago; without `at` at none.
+   * The player tells the other services it knows of.
+   */
+  Schema.Struct({
+    type: Schema.Literal("front"),
+    at: Schema.Literals(["phone", "pc"]).pipe(optional),
+    ago: Schema.Finite.pipe(optional),
+    /** As that client said (`Front`). */
+    kinds: Schema.Array(Schema.String).pipe(optional),
   }),
 ]).annotate({ identifier: "Attention.FollowEvent" })
 export type FollowEvent = typeof FollowEvent.Type
@@ -248,3 +258,22 @@ export const Watch = Schema.Struct({
   client: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).pipe(optional),
   sessionIDs: Schema.Array(SessionID).check(Schema.isMaxLength(500)),
 }).annotate({ identifier: "Attention.Watch" })
+
+/**
+ * Whether the person is at the client that holds the `/api/event` stream `stream`: `phone` while the app is in front of
+ * them, `pc` while they use a TUI. Said again as they go on using it, so that of two the one used last counts; it ends
+ * with the stream. A player says it of the other services on its computer by the ID of the stream it follows with.
+ */
+export interface Front extends Schema.Schema.Type<typeof Front> {}
+export const Front = Schema.Struct({
+  stream: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  at: Schema.Literals(["phone", "pc"]),
+  front: Schema.Boolean,
+  /** How long ago the client was used, in ms, where another passes it on; now without it. */
+  ago: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(optional),
+  /**
+   * The kinds of notification the app makes a sound for, by the names a phone gets them under: the PC keeps its sound
+   * for every other one. Without it the app tells of all.
+   */
+  kinds: Schema.Array(Schema.String).pipe(optional),
+}).annotate({ identifier: "Attention.Front" })

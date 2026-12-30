@@ -41,7 +41,6 @@ import { Provider } from "@opencode/schema/provider"
 import { Pty } from "@opencode/schema/pty"
 import { Push } from "@opencode/schema/push"
 import { PtyTicket } from "@opencode/schema/pty-ticket"
-import { Question } from "@opencode/schema/question"
 import { Reference } from "@opencode/schema/reference"
 import { AbsolutePath, RelativePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
@@ -105,7 +104,6 @@ const effectTypeReferences = [
   ...namespaceTypes("Pty", "@opencode/schema/pty", Pty),
   ...namespaceTypes("Push", "@opencode/schema/push", Push),
   ...namespaceTypes("PtyTicket", "@opencode/schema/pty-ticket", PtyTicket),
-  ...namespaceTypes("Question", "@opencode/schema/question", Question),
   ...namespaceTypes("Reference", "@opencode/schema/reference", Reference),
   ...namespaceTypes("Session", "@opencode/schema/session", Session),
   ...namespaceTypes("SessionAsset", "@opencode/schema/session-asset", SessionAsset),

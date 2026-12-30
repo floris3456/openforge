@@ -52,7 +52,12 @@ import { SessionRunner } from "@opencode/core/session/runner/index"
 import { SessionRunnerLLM } from "@opencode/core/session/runner/llm"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStore } from "@opencode/core/session/store"
-import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
+import {
+  InstructionBlobTable,
+  InstructionStateTable,
+  SessionMessageTable,
+  SessionTable,
+} from "@opencode/core/session/sql"
 import { Skill } from "@opencode/core/skill"
 import { Snapshot } from "@opencode/core/snapshot"
 import { Tool } from "@opencode/core/tool"
@@ -61,6 +66,7 @@ import { Provider } from "@opencode/schema/provider"
 import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { createHash } from "crypto"
 import { and, eq, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect"
 import { FetchHttpClient } from "effect/http"
@@ -1326,7 +1332,7 @@ describe("SessionPromptStart: the headers of a reply for the person", () => {
       ),
     )
   const all = (request: LLMRequest | undefined) => JSON.stringify([request?.system, request?.messages])
-  const told = (request: LLMRequest | undefined) => startOf(request).includes("[person: look]")
+  const told = (request: LLMRequest | undefined) => startOf(request).includes("[person: question]")
 
   it.live(
     "are in a new chat's start, and in none of a subagent's, a chat outside a project or with the switch off",
@@ -1380,6 +1386,56 @@ describe("SessionPromptStart: the headers of a reply for the person", () => {
         }),
       ),
     )
+
+  it.live("stay in a running chat as an older release worded them, until its next compaction", () =>
+    inProject(
+      Effect.gen(function* () {
+        const h = yield* setup()
+        const { db } = yield* Database.Service
+        yield* h.prompt("one")
+        // As a release from before the options were numbered told it and recorded its start.
+        const added = ", the options numbered"
+        const older = PersonHeaders.text.replace(added, "")
+        const hash = Instructions.hash(older)
+        yield* db.insert(InstructionBlobTable).values({ hash, value: older }).run()
+        const state = yield* db
+          .select()
+          .from(InstructionStateTable)
+          .where(eq(InstructionStateTable.session_id, h.sessionID))
+          .get()
+        const values = { ...state!.initial_values, [PersonHeaders.key]: hash }
+        yield* db
+          .update(InstructionStateTable)
+          .set({ initial_values: values, current_values: values })
+          .where(eq(InstructionStateTable.session_id, h.sessionID))
+          .run()
+        const start = yield* db
+          .select({ value: PromptSystemTable.value })
+          .from(PromptStartTable)
+          .innerJoin(PromptSystemTable, eq(PromptSystemTable.hash, PromptStartTable.parts))
+          .where(eq(PromptStartTable.session_id, h.sessionID))
+          .get()
+        const value = start!.value.replace(added, "")
+        const parts = createHash("sha256").update(value).digest("hex")
+        yield* db.insert(PromptSystemTable).values({ hash: parts, value }).run()
+        yield* db
+          .update(PromptStartTable)
+          .set({ parts, told_parts: parts })
+          .where(eq(PromptStartTable.session_id, h.sessionID))
+          .run()
+        yield* h.prompt("two")
+        yield* h.prompt("three")
+        const [one, two, three] = h.requests()
+        expect(startOf(one)).toContain(added)
+        expect(startOf(two)).toBe(startOf(one).replace(added, ""))
+        expect(startOf(three)).toBe(startOf(two))
+        expect(JSON.stringify(three?.messages)).not.toContain("[person:")
+        yield* h.compact
+        yield* h.prompt("four")
+        expect(startOf(h.requests().at(-1))).toContain(added)
+      }),
+    ),
+  )
 
   it.live("are taken back in words when the switch goes off, the start unchanged", () =>
     inProject(

@@ -392,10 +392,6 @@ export const dict = {
   "session.messages.loading": "Завантаження повідомлень…",
   "session.messages.jumpToLatest": "Перейти до останніх",
 
-  "session.question.progress": "{{current}} з {{total}} запитань",
-  "session.question.minimize": "Згорнути запитання",
-  "session.question.restore": "Відновити запитання",
-
   "session.new.project.new": "Новий проєкт",
   "session.new.project.search": "Пошук проєктів",
   "session.new.project.add": "Додати проєкт",
@@ -1170,7 +1166,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Деякі зміни не зберігаються",
   "toast.storage.writeFailed.description":
     "Сховище браузера заповнене або недоступне, тому зміни налаштувань і макета можуть втратитися після перезавантаження.",
-  "notification.question.title": "Запитання потребує відповіді",
   "notification.elicitation.title": "Потрібне введення",
   "home.project.missing.title": "Папку проєкту не знайдено",
   "home.project.missing.description": "Папки для {{name}} більше не існує.",
@@ -1276,7 +1271,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Субагенти",
   "session.activity.section.shells": "Команди",
-  "session.question.title": "Запитання",
   "session.elicitation.selectPlaceholder": "Виберіть варіант",
   "session.websearch.unavailable": "Цей провайдер пошуку більше недоступний. Виберіть інший.",
   "session.new.project.trigger.tooltip": "Вибрати проєкт",

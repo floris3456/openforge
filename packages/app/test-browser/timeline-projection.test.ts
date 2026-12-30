@@ -117,8 +117,8 @@ for (const factory of [createTimelineProjection, createReactiveTimelineProjectio
               },
               {
                 type: "tool",
-                id: "question",
-                name: "question",
+                id: "custom",
+                name: "custom",
                 state: { status: "running", input: {}, metadata: {} },
                 time: { created: 1 },
               },
@@ -214,7 +214,7 @@ for (const factory of [createTimelineProjection, createReactiveTimelineProjectio
               status: "completed",
               input: {},
               metadata: {},
-              content: [{ type: "text", text: "answered" }],
+              content: [{ type: "text", text: "done" }],
             }
         })
         change((message) => {

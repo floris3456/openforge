@@ -174,7 +174,7 @@ it.live("a prompt refused by a paused start is resent with the same id and taken
   }),
 )
 
-/** A chat whose question the release before the switch asked, as its question tool stored it; no tool asks it yet. */
+/** A chat whose question the release before the switch asked, as its question tool stored it. */
 const storedQuestion = (prefix: string) =>
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped(prefix)
@@ -236,9 +236,9 @@ const storedQuestion = (prefix: string) =>
     return { sessionID, send, stored }
   })
 
-// An answer resent through a switch can reach the new release before the question's tool asks again: it is kept for
-// the rerun, not refused as an unknown question.
-it.live("an answer to a question asked before the switch is taken before its tool asks again", () =>
+// An answer resent through a switch can reach the new release before the chat goes on: it is kept for the chat, not
+// refused as an unknown question.
+it.live("an answer to a question an older release asked is taken before its chat goes on", () =>
   Effect.gen(function* () {
     const question = yield* storedQuestion("openforge-pause-answer-")
     const reply = (session: string) => question.send("POST", session, "/reply", { answer: { q0: "Yes" } })
@@ -250,8 +250,8 @@ it.live("an answer to a question asked before the switch is taken before its too
   }),
 )
 
-// So is a dismissal: the rerun of the question tool finds the question dismissed and does not ask it again.
-it.live("a dismissal of a question asked before the switch is taken before its tool asks again", () =>
+// So is a dismissal.
+it.live("a dismissal of a question an older release asked is taken before its chat goes on", () =>
   Effect.gen(function* () {
     const question = yield* storedQuestion("openforge-pause-dismiss-")
     const dismiss = (session: string) => question.send("DELETE", session, "")

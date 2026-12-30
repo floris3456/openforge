@@ -23,6 +23,8 @@ export const Item = Schema.Struct({
   round: Schema.optional(Schema.NullOr(Schema.Finite)),
   items: Schema.optional(Schema.Finite),
   waiting: Schema.optional(Schema.Finite),
+  /** How many wait of each kind; a server from before says none. */
+  kinds: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Finite))),
   first_item: Schema.optional(Schema.NullOr(Schema.Finite)),
   since: Schema.optional(Schema.Finite),
 })
@@ -34,7 +36,9 @@ export interface WaitingRound {
   readonly ref: string
   readonly task: string
   readonly title: string
+  readonly taskTitle: string
   readonly body: string
+  readonly kinds?: Readonly<Record<string, number>>
   readonly round?: number
   readonly item?: number
   readonly time: number
@@ -103,7 +107,9 @@ export const make = Effect.gen(function* () {
             ref: refOf(item),
             task: item.task.id,
             title: "Review waiting",
+            taskTitle: item.task.title,
             body: bodyOf(item),
+            ...(item.kinds && { kinds: item.kinds }),
             ...(item.round != null && { round: item.round }),
             ...(item.first_item != null && item.first_item > 0 && { item: item.first_item }),
             time: item.since ?? now,

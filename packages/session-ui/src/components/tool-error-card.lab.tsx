@@ -54,10 +54,6 @@ const samples: { tool: string; error: string; subtitle?: string; defaultOpen?: b
     tool: "websearch",
     error: "websearch Rate limited: Please try again in 30 seconds",
   },
-  {
-    tool: "question",
-    error: "question Dismissed: user dismissed this question",
-  },
 ]
 
 export default {
@@ -81,7 +77,7 @@ export default {
   argTypes: {
     tool: {
       control: "select",
-      options: ["patch", "shell", "read", "glob", "grep", "webfetch", "websearch", "question"],
+      options: ["patch", "shell", "read", "glob", "grep", "webfetch", "websearch"],
     },
     error: {
       control: "text",

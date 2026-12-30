@@ -408,7 +408,7 @@ export const make = Effect.gen(function* () {
         if (!streamInterrupted && Exit.isFailure(joined) && fibers.length > 0) yield* stopTools
         // Read each tool's exit once all have ended, so what they raised while stopping (a decline, a defect) counts.
         const exits = fibers.length === 0 ? [] : Exit.isSuccess(joined) ? joined.value : yield* Fiber.awaitAll(fibers)
-        const tools = classifyToolExits(exits, toolRuns, Exit.hasInterrupts(joined), input.isLocationClosed())
+        const tools = classifyToolExits(exits, toolRuns, Exit.hasInterrupts(joined))
         // A server handing its process daemon or Code Mode scripts over leaves the step as a crash would: unsettled
         // calls and no step end. The next server settles them when the Session resumes, and takes over the shell
         // commands still running for them. Any other interrupt settles the calls here.
@@ -662,12 +662,9 @@ export const make = Effect.gen(function* () {
   return { attempt }
 })
 
-function classifyInteraction(error: SessionModelRequest.InteractionError, closed: boolean) {
+function classifyInteraction(error: SessionModelRequest.InteractionError) {
   if (error._tag === "Permission.DeclinedError") return { user: true, message: "The user declined this tool call" }
-  if (error._tag === "Permission.CancelledError") return { user: false, message: error.message }
-  // Questions use the same error for a dismissal and for a form closed by shutdown.
-  if (closed) return { user: false, message: "Interaction cancelled because the location shut down" }
-  return { user: true, message: error.message }
+  return { user: false, message: error.message }
 }
 
 // Thinking the route streamed with an empty signature goes back the same way unless config requires signatures.
@@ -693,12 +690,11 @@ const classifyToolExits = (
   runs: ReadonlyArray<{ readonly call: ToolCall }>,
   // The step was interrupted while it waited for its tools.
   interruptedWhileWaiting: boolean,
-  closed: boolean,
 ) => {
   const interactions = exits.flatMap((exit, index) =>
     Exit.isFailure(exit)
       ? exit.cause.reasons.flatMap((reason) =>
-          Cause.isFailReason(reason) ? [{ call: runs[index].call, ...classifyInteraction(reason.error, closed) }] : [],
+          Cause.isFailReason(reason) ? [{ call: runs[index].call, ...classifyInteraction(reason.error) }] : [],
         )
       : [],
   )

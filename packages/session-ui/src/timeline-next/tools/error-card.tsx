@@ -37,7 +37,6 @@ const titles = new Map([
   ["write", "ui.messagePart.title.write"],
   ["skill", "ui.tool.skill"],
   ["patch", "ui.tool.patch"],
-  ["question", "ui.tool.questions"],
 ])
 
 /** A call that failed: the tool tagged Failed, open or closed; opening it shows the error itself. */

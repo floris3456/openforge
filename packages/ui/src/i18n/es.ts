@@ -135,7 +135,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "Organizando ideas",
   "ui.sessionTurn.status.consideringNextSteps": "Considerando siguientes pasos",
 
-  "ui.messagePart.questions.dismissed": "Preguntas descartadas",
   "ui.messagePart.compaction": "Sesión compactada",
   "ui.messagePart.context.read.one": "{{count}} lectura",
   "ui.messagePart.context.read.many": "{{count}} de lecturas",
@@ -196,17 +195,12 @@ export const dict = {
   "ui.tool.websearch.provider": "{{provider}} Búsqueda web",
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "Parche",
-  "ui.tool.questions": "Preguntas",
-  "ui.tool.questions.numbered": "Preguntas {{number}}",
   "ui.tool.agent": "Agente {{type}}",
   "ui.tool.agent.default": "Agente",
 
   "ui.common.file.one": "archivo",
   "ui.common.file.many": "archivos",
   "ui.common.file.other": "archivos",
-  "ui.common.question.one": "pregunta",
-  "ui.common.question.many": "preguntas",
-  "ui.common.question.other": "preguntas",
 
   "ui.common.add": "Añadir",
   "ui.common.clear": "Borrar",
@@ -242,11 +236,7 @@ export const dict = {
   "ui.patch.action.moved": "Movido",
   "ui.patch.action.patched": "Parcheado",
 
-  "ui.question.subtitle.answered": "{{count}} respondidas",
-  "ui.question.answer.none": "(sin respuesta)",
-  "ui.question.review.notAnswered": "(no respondida)",
-  "ui.question.multiHint": "Selecciona todas las que correspondan",
-  "ui.question.custom.placeholder": "Escribe tu respuesta…",
+  "ui.form.custom.placeholder": "Escribe tu respuesta…",
 
   "ui.fileSearch.placeholder": "Buscar",
   "ui.fileSearch.previousMatch": "Anterior",
@@ -436,9 +426,6 @@ export const dict = {
   "ui.sources.openFailed": "No se pudo abrir la página",
   "ui.sessionTimeline.notice.variantSwitched": "Se cambió la variante a {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "Se cambió la variante a Predeterminada",
-  "ui.question.singleHint": "Selecciona una respuesta",
-  "ui.question.classic.multiHint": "Selecciona todas las respuestas que correspondan",
-  "ui.question.custom.answerPlaceholder": "Escribe tu propia respuesta…",
   "ui.messagePart.context.matchCount.many": "{{count}} coincidencias",
   "ui.timeline.activity.files.many": "{{count}} archivos",
   "ui.timeline.activity.reads.many": "{{count}} lecturas",

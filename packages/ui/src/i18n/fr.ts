@@ -136,7 +136,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "Rassemblement des idées",
   "ui.sessionTurn.status.consideringNextSteps": "Examen des prochaines étapes",
 
-  "ui.messagePart.questions.dismissed": "Questions ignorées",
   "ui.messagePart.compaction": "Session compactée",
   "ui.messagePart.context.read.one": "{{count}} lecture",
   "ui.messagePart.context.read.many": "{{count}} de lectures",
@@ -198,17 +197,12 @@ export const dict = {
   "ui.tool.websearch.provider": "{{provider}} Recherche Web",
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "Patch",
-  "ui.tool.questions": "Questions",
-  "ui.tool.questions.numbered": "Questions {{number}}",
   "ui.tool.agent": "Agent {{type}}",
   "ui.tool.agent.default": "Agent",
 
   "ui.common.file.one": "fichier",
   "ui.common.file.many": "fichiers",
   "ui.common.file.other": "fichiers",
-  "ui.common.question.one": "question",
-  "ui.common.question.many": "questions",
-  "ui.common.question.other": "questions",
 
   "ui.common.add": "Ajouter",
   "ui.common.clear": "Effacer",
@@ -244,11 +238,7 @@ export const dict = {
   "ui.patch.action.moved": "Déplacé",
   "ui.patch.action.patched": "Correctif appliqué",
 
-  "ui.question.subtitle.answered": "Réponses : {{count}}",
-  "ui.question.answer.none": "(pas de réponse)",
-  "ui.question.review.notAnswered": "(non répondu)",
-  "ui.question.multiHint": "Sélectionnez tout ce qui s'applique",
-  "ui.question.custom.placeholder": "Tapez votre réponse…",
+  "ui.form.custom.placeholder": "Tapez votre réponse…",
 
   "ui.fileSearch.placeholder": "Rechercher",
   "ui.fileSearch.previousMatch": "Précédent",
@@ -461,7 +451,4 @@ export const dict = {
   "ui.sources.openFailed": "Impossible d’ouvrir la page",
   "ui.sessionTimeline.notice.variantSwitched": "Passage à la variante {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "Passage à la variante par défaut",
-  "ui.question.singleHint": "Sélectionnez une réponse",
-  "ui.question.classic.multiHint": "Sélectionnez toutes les réponses applicables",
-  "ui.question.custom.answerPlaceholder": "Saisissez votre propre réponse…",
 }

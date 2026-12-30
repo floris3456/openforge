@@ -2,7 +2,8 @@ import type { SessionMessageInfo } from "@opencode/client"
 import type { LineInfo, TextChunk } from "@opentui/core"
 import { SummaryText } from "@opencode/util/summary-text"
 import { stringWidth } from "../../util/string-width"
-import { replyContent, replyShown, type ReplyChat } from "./reply-label"
+import { ReplyHeader } from "@opencode/util/reply-header"
+import { replyShown, titlePart, type ReplyChat } from "./reply-header"
 import { resolvePart, type SessionRow } from "./rows"
 
 /** A user prompt or assistant text part, keyed like its transcript anchor. */
@@ -40,9 +41,12 @@ export function findParts(
     const item = message(row.ref.messageID)
     if (item?.type !== "assistant") return []
     const part = resolvePart(item, row.ref.partID)
-    return part?.type === "text"
-      ? [{ messageID: item.id, partID: row.ref.partID, text: replyContent(replyShown(item, part, chat)) }]
-      : []
+    if (part?.type !== "text") return []
+    const shown = replyShown(item, part, chat)
+    const body = { messageID: item.id, partID: row.ref.partID, text: shown.text }
+    if (!shown.label) return [body]
+    const { title, text } = ReplyHeader.titled(shown.text)
+    return [...(title ? [{ ...body, partID: titlePart(body.partID), text: title }] : []), { ...body, text }]
   })
 }
 

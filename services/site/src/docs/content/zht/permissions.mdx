@@ -112,7 +112,6 @@ V2 的動作名稱是字串，因此外掛可以定義更多動作。內建工�
 | `shell` | 掃描器產生的指令字串；複合指令可能會產生多個 |
 | `subagent` | 目標 agent ID |
 | `skill` | 技能 ID |
-| `question` | `*` |
 | `webfetch` | 請求的 URL |
 | `websearch` | 搜尋查詢 |
 | `generate_image` | 所選圖片模型，格式為 `providerID/modelID`；若已指定變體，會加上 `#variant` |
@@ -225,9 +224,8 @@ shell 權限檢查會使用 OpenCode 內建的 shell 掃描器，涵蓋 Bash、Z
 
 | Agent | 額外原則 |
 | --- | --- |
-| `build` | 允許提問 |
-| `plan` | 允許提問；除 `~/.opencode/plan` 下的檔案外，拒絕編輯 |
-| `general` | 拒絕提問與啟動 subagent |
+| `plan` | 除 `~/.opencode/plan` 下的檔案外，拒絕編輯 |
+| `general` | 拒絕啟動 subagent |
 | `explore` | 除 shell、讀取、glob、grep、網路擷取、網路搜尋與外部目錄外，拒絕所有動作；讀取 `.env` 時詢問 |
 | `title` | 拒絕所有動作 |
 | `summary` | 拒絕所有動作 |

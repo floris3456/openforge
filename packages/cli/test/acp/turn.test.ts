@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
-import { ACPElicitation } from "../../src/acp/elicitation"
 import {
   backgroundShell,
   childCreated,
@@ -321,10 +320,10 @@ describe("acp turn events over the wire", () => {
         delivered(sessionID, id),
         ephemeralEvent("form.created", {
           form: {
-            id: "frm_question",
+            id: "frm_choice",
             sessionID,
-            title: "Questions",
-            metadata: { kind: "question" },
+            title: "Web Search",
+            metadata: { kind: "websearch.provider" },
             fields: [{ key: "q0", title: "Choice", type: "string" }],
           },
         }),
@@ -337,7 +336,7 @@ describe("acp turn events over the wire", () => {
 
     expect((await acp.prompt(acp.sessionId, "hello")).stopReason).toBe("end_turn")
     expect(acp.server.cancelledForms).toEqual([
-      { sessionID: acp.sessionId, formID: "frm_question", message: ACPElicitation.UnshownQuestionMessage },
+      { sessionID: acp.sessionId, formID: "frm_choice" },
     ])
     expect(acp.elicitations).toEqual([])
   })

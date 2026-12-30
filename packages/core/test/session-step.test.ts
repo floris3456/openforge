@@ -26,7 +26,6 @@ import { SessionHistory } from "@opencode/core/session/history"
 import { Snapshot } from "@opencode/core/snapshot"
 import { Tool } from "@opencode/core/tool"
 import { Permission } from "@opencode/core/permission"
-import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { ToolOutput } from "@opencode/core/tool-output"
 import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -792,18 +791,6 @@ for (const closed of [false, true]) {
       expect(stops).toEqual([])
       if (closed) return expect(exit).toMatchObject({ value: { _tag: "Completed", needsContinuation: true } })
       expect(Exit.hasInterrupts(exit)).toBe(true)
-    }),
-  )
-
-  it.live(`distinguishes question dismissal from reload (location closed: ${closed})`, () =>
-    Effect.gen(function* () {
-      const { exit, stops, data } = yield* failTools(closed, new QuestionTool.CancelledError())
-      expect(stops).toEqual(closed ? [] : ["user"])
-      expect(Exit.hasInterrupts(exit)).toBe(!closed)
-      const message = closed
-        ? "Interaction cancelled because the location shut down"
-        : "The user dismissed this question"
-      expect(data).toMatchObject({ content: [{ state: { error: { message } } }] })
     }),
   )
 }

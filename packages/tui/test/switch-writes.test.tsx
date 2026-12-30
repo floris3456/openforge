@@ -9,7 +9,7 @@ import { shows, until } from "./fixture/wait"
 
 // Writes other than a prompt, sent from an open chat while openforge switches releases: the service refuses them as a
 // paused new release does until the test brings it `up`, and records what it took.
-function chat(options: { question?: boolean; transcript?: boolean } = {}) {
+function chat(options: { form?: boolean; transcript?: boolean } = {}) {
   // The draft stash is process-wide, so each test uses a fresh session for an empty composer.
   const sessionID = `ses_writes_${crypto.randomUUID()}`
   const location = { directory, project: { id: "project", directory, canonical: directory } }
@@ -22,8 +22,7 @@ function chat(options: { question?: boolean; transcript?: boolean } = {}) {
   const form = {
     id: "frm_switch",
     sessionID,
-    title: "Questions",
-    metadata: { kind: "question" },
+    title: "Release",
     fields: [
       {
         key: "q0",
@@ -77,7 +76,7 @@ function chat(options: { question?: boolean; transcript?: boolean } = {}) {
     if (url.pathname === `/api/session/${sessionID}/inbox` || url.pathname === `/api/session/${sessionID}/permission`)
       return json({ data: [] })
     if (url.pathname === `/api/session/${sessionID}/form` && request.method === "GET")
-      return json({ data: options.question && !state.dismissed ? [form] : [] })
+      return json({ data: options.form && !state.dismissed ? [form] : [] })
     if (url.pathname === "/api/agent")
       return json({ location, data: [{ id: "build", mode: "primary", hidden: false, permissions: [] }] })
     if (url.pathname === "/api/provider") return json({ location, data: [{ id: "demo", name: "Demo" }] })
@@ -185,8 +184,8 @@ test("a slash command typed while the new release is paused runs once it resumes
   expect(setup.captureCharFrame()).not.toContain("Failed to")
 }, 15_000)
 
-test("a question dismissed while the new release is paused is dismissed once it resumes", async () => {
-  const fake = chat({ question: true })
+test("a form dismissed while the new release is paused is dismissed once it resumes", async () => {
+  const fake = chat({ form: true })
   await using setup = await createAppFixture({ fetch: fake.fetch, args: { sessionID: fake.sessionID } })
   await setup.ready
   await shows(setup, (frame) => frame.includes("Carry on with the release?"))

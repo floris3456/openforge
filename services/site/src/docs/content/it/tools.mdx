@@ -175,19 +175,6 @@ Permesso: `generate_image` con il modello selezionato come risorsa.
 
 ## Interazione
 
-### Question
-
-`question` sospende l'esecuzione e presenta una o più domande all'utente.
-Ogni domanda ha un'intestazione breve, un prompt e delle scelte; `multiple` consente più
-di una scelta. Una risposta libera è sempre disponibile.
-
-```text
-Before changing the API, ask me to choose between a breaking change and a compatibility layer.
-```
-
-Permesso: `question` con `*` come risorsa. Un client deve supportare il
-modulo interattivo, e chiuderlo annulla la domanda.
-
 ### Skill
 
 `skill` carica nella conversazione le istruzioni e le risorse incluse nella skill disponibile con l'ID indicato.

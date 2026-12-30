@@ -578,10 +578,6 @@ export const dict = {
   "session.messages.loading": "Cargando mensajes…",
   "session.messages.jumpToLatest": "Ir al mensaje más reciente",
 
-  "session.question.minimize": "Minimizar pregunta",
-  "session.question.restore": "Restaurar pregunta",
-  "session.question.pending.many": "{{count}} de preguntas pendientes",
-
   "session.new.project.new": "Nuevo proyecto",
   "session.new.project.search": "Buscar proyectos",
   "session.new.project.add": "Añadir proyecto",
@@ -794,7 +790,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "Conectado desde tus variables de entorno",
 
   "dialog.server.add.passwordPlaceholder": "contraseña",
-  "session.question.progress": "{{current}} de {{total}} preguntas",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "Explorador de archivos",
   "session.header.reveal.finder": "Mostrar en Finder",
@@ -1176,7 +1171,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Algunos cambios no se están guardando",
   "toast.storage.writeFailed.description":
     "El almacenamiento del navegador está lleno o no está disponible, así que los cambios de ajustes y diseño pueden perderse al recargar.",
-  "notification.question.title": "Una pregunta requiere respuesta",
   "notification.elicitation.title": "Se solicita información",
   "home.project.missing.title": "No se encontró la carpeta del proyecto",
   "home.project.missing.description": "La carpeta de {{name}} ya no existe.",
@@ -1272,7 +1266,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Subagentes",
   "session.activity.section.shells": "Shells",
-  "session.question.title": "Pregunta",
   "session.elicitation.selectPlaceholder": "Selecciona una opción",
   "session.websearch.unavailable": "Ese proveedor de búsqueda ya no está disponible. Elige otro.",
   "session.new.project.trigger.tooltip": "Elegir proyecto",

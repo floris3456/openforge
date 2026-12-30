@@ -63,7 +63,6 @@ import {
   toolPlace,
   withoutPlaceMark,
   type ExecuteCall,
-  questionsReturned,
 } from "../../util/tool-display"
 import { DialogExecute } from "./dialog-execute"
 import { SessionArrival } from "@opencode/schema/session-arrival"
@@ -185,7 +184,7 @@ import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
 import { useRetryWait } from "../../util/retry-wait"
 import { findMatches, findParts, findPattern, sameFindMatch, type FindMatch } from "./find"
 import { FindBar, FindText, useFindHighlight } from "./find-view"
-import { replyShown, useReplyChat } from "./reply-label"
+import { replyShown, useReplyChat } from "./reply-header"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
 
@@ -922,13 +921,13 @@ export function Session(props: {
         const active = prompt()
         return Boolean(
           !sessionDisposed &&
-          route.sessionID === event.data.sessionID &&
-          active &&
-          active.current.text === expectedText &&
-          (active.current.files?.length ?? 0) === expectedFiles &&
-          (active.current.agents?.length ?? 0) === expectedAgents &&
-          (active.current.skills?.length ?? 0) === expectedSkills &&
-          active.current.pasted.length === expectedPasted,
+            route.sessionID === event.data.sessionID &&
+            active &&
+            active.current.text === expectedText &&
+            (active.current.files?.length ?? 0) === expectedFiles &&
+            (active.current.agents?.length ?? 0) === expectedAgents &&
+            (active.current.skills?.length ?? 0) === expectedSkills &&
+            active.current.pasted.length === expectedPasted,
         )
       }
       const canOpen = () =>
@@ -3427,9 +3426,6 @@ function ToolPart(props: { part: SessionMessageAssistantTool; messageID: string;
       <Match when={display() === "todowrite"}>
         <TodoWrite {...toolprops} />
       </Match>
-      <Match when={display() === "question"}>
-        <Question {...toolprops} />
-      </Match>
       <Match when={display() === "skill"}>
         <Skill {...toolprops} />
       </Match>
@@ -3597,7 +3593,6 @@ function InlineTool(props: {
 
   const denied = createMemo(
     () =>
-      error()?.includes("QuestionRejectedError") ||
       error()?.includes("rejected permission") ||
       error()?.includes("specified a rule") ||
       error()?.includes("user dismissed"),
@@ -4601,54 +4596,6 @@ function TodoWrite(props: ToolProps) {
   )
 }
 
-function Question(props: ToolProps) {
-  const theme = useTheme()
-  const questions = createMemo(() => parseQuestions(props.input.questions))
-  const answers = createMemo(() => parseQuestionAnswers(props.metadata.answers))
-  const count = createMemo(() => questions().length)
-
-  function format(answer?: ReadonlyArray<string>) {
-    if (!answer?.length) return "(no answer)"
-    return answer.join(", ")
-  }
-
-  return (
-    <Switch>
-      <Match when={answers()}>
-        <BlockTool title="# Questions" part={props.part}>
-          <box gap={1}>
-            <For each={questions()}>
-              {(q, i) => (
-                <box flexDirection="column">
-                  <text fg={theme.text.muted}>{q.question}</text>
-                  <text fg={theme.text.base}>{format(answers()?.[i()])}</text>
-                </box>
-              )}
-            </For>
-          </box>
-        </BlockTool>
-      </Match>
-      {/* openforge: it never reached the person, who must not think that he missed it. */}
-      <Match when={props.metadata.returned === true}>
-        <InlineTool icon="→" pending="Asking questions…" complete={count()} part={props.part}>
-          {questionsReturned(count())}
-        </InlineTool>
-      </Match>
-      <Match when={true}>
-        {/* openforge: "Asked" only once it was: until it is on the screen it may still be given back. */}
-        <InlineTool
-          icon="→"
-          pending="Asking questions…"
-          complete={props.part.state.status !== "running" && count()}
-          part={props.part}
-        >
-          Asked {count()} question{count() !== 1 ? "s" : ""}
-        </InlineTool>
-      </Match>
-    </Switch>
-  )
-}
-
 function Skill(props: ToolProps) {
   const name = createMemo(() => stringValue(props.metadata.name) ?? stringValue(props.input.id))
   // openforge: a call that loaded one part of a skill names it (workspace spec `docs/specs/skills-after-summary.md`).
@@ -4882,21 +4829,6 @@ export function parseApplyPatchFiles(value: unknown) {
       return []
     return [{ type, relativePath, filePath, patch, additions, deletions, movePath: stringValue(file.movePath) }]
   })
-}
-
-export function parseQuestions(value: unknown) {
-  if (!Array.isArray(value)) return []
-  return value.flatMap((item) => {
-    const question = stringValue(recordValue(item)?.question)
-    return question ? [{ question }] : []
-  })
-}
-
-export function parseQuestionAnswers(value: unknown) {
-  if (!Array.isArray(value)) return
-  return value.map((answer) =>
-    Array.isArray(answer) ? answer.filter((item): item is string => typeof item === "string") : [],
-  )
 }
 
 export function parseDiagnostics(value: unknown, filePath: string) {

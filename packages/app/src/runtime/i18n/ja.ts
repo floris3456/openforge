@@ -334,8 +334,6 @@ export const dict = {
   "session.files.selectToOpen": "開くファイルを選択",
   "session.messages.loading": "メッセージを読み込み中…",
   "session.messages.jumpToLatest": "最新へジャンプ",
-  "session.question.minimize": "質問を最小化",
-  "session.question.restore": "質問を復元",
   "session.new.project.new": "新しいプロジェクト",
   "session.new.project.search": "プロジェクトを検索",
   "session.new.project.add": "プロジェクトを追加",
@@ -584,7 +582,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "環境変数から接続されました",
 
   "dialog.server.add.passwordPlaceholder": "パスワード",
-  "session.question.progress": "{{total}} 問中 {{current}} 問",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "エクスプローラー",
   "session.header.reveal.finder": "Finderで表示",
@@ -1096,7 +1093,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "一部の変更が保存されていません",
   "toast.storage.writeFailed.description":
     "ブラウザーのストレージがいっぱいか利用できないため、再読み込みすると設定やレイアウトの変更が失われる可能性があります。",
-  "notification.question.title": "質問への回答が必要です",
   "notification.elicitation.title": "入力が求められています",
   "home.project.missing.title": "プロジェクトフォルダが見つかりません",
   "home.project.missing.description": "{{name}}のフォルダは存在しなくなりました。",
@@ -1193,7 +1189,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "サブエージェント",
   "session.activity.section.shells": "シェル",
-  "session.question.title": "質問",
   "session.elicitation.selectPlaceholder": "オプションを選択",
   "session.websearch.unavailable": "その検索プロバイダーは利用できなくなりました。別のプロバイダーを選択してください。",
   "session.new.project.trigger.tooltip": "プロジェクトを選択",

@@ -7,7 +7,7 @@ import { useToast } from "../../ui/toast"
 import { useClient } from "../../context/client"
 import { errorMessage } from "../../util/error"
 import { DialogFork } from "./dialog-fork"
-import { replyShown, useReplyChat } from "./reply-label"
+import { replyShown, useReplyChat } from "./reply-header"
 import { usePromptRestore } from "../../prompt/restore"
 import { appendToSessionPrompt } from "../../component/prompt/draft-stash"
 

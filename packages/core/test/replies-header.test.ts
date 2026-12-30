@@ -632,12 +632,19 @@ describe("replies to the person", () => {
     return { h, t, ends, say }
   })
 
-  for (const kind of ["done", "look", "decision", "question", "blocked"] as const)
-    it.effect(`[person: ${kind}] goes out once with its line and its message, while a shell still runs`, () =>
+  // A chat that was told of the label Decision writes it until its next compaction.
+  for (const [written, kind] of [
+    ["done", "done"],
+    ["look", "look"],
+    ["question", "question"],
+    ["decision", "question"],
+    ["blocked", "blocked"],
+  ] as const)
+    it.effect(`[person: ${written}] goes out once with its line and its message, while a shell still runs`, () =>
       Effect.gen(function* () {
-        const { h, t, ends, say } = yield* open(`person_${kind}`)
+        const { h, t, ends, say } = yield* open(`person_${written}`)
         yield* h.shell(t.planner)
-        const said = yield* say(t.planner, `[Person: ${kind}]  The doors are oak.\n\nMore below.`)
+        const said = yield* say(t.planner, `[Person: ${written}]  The doors are oak.\n\nMore below.`)
         expect(said.end).toEqual({
           sessionID: t.planner,
           reply: { kind, messageID: said.id!, line: "The doors are oak." },

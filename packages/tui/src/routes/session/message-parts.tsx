@@ -25,7 +25,8 @@ import { WEB_TOOLS } from "../../pacer/web-tools"
 import { useSessionLinks } from "../../ui/session-link"
 import { useInlineMath } from "../../ui/inline-math"
 import { useFindHighlight } from "./find-view"
-import { replyContent, replyShown, useReplyChat, useReplyLabel } from "./reply-label"
+import { ReplyHeader } from "@opencode/util/reply-header"
+import { ReplyHeaderBar, replyShown, useReplyChat } from "./reply-header"
 import { ReplyMarkdown } from "../../image/reply-markdown"
 
 export const INLINE_TOOL_ICON_WIDTH = 2
@@ -45,7 +46,6 @@ const toolDisplays = new Set([
   "execute",
   "patch",
   "todowrite",
-  "question",
   "skill",
   ...WEB_TOOLS,
 ])
@@ -236,19 +236,21 @@ export function TextPart(props: {
   const math = useInlineMath()
   const chat = useReplyChat(() => ctx.sessionID)
   const shown = createMemo(() => replyShown(props.message, props.part, chat()))
-  const content = createMemo(() => replyContent(shown()))
-  const label = useReplyLabel(() => shown().label)
+  const titled = createMemo(() => (shown().label ? ReplyHeader.titled(shown().text) : undefined))
+  const content = () => titled()?.text ?? shown().text
   const find = useFindHighlight(() => ({ messageID: props.message.id, partID: props.partID, text: content() }))
   return (
-    <Show when={content()}>
-      <box paddingLeft={3} flexShrink={0}>
+    <Show when={content() || shown().label}>
+      <Show when={shown().label}>
+        {(kind) => <ReplyHeaderBar {...props} kind={kind()} title={titled()?.title} spaced={content() !== ""} />}
+      </Show>
+      <box paddingLeft={3} flexShrink={0} visible={content() !== ""}>
         {/* Configure custom nodes before parsing; apply content before streaming so completion keeps the final tokens. */}
         <ReplyMarkdown
           directory={ctx.directory()}
           ref={(renderable) => {
             links(renderable)
             math(renderable)
-            label(renderable)
             find(renderable)
           }}
           syntaxStyle={syntax()}

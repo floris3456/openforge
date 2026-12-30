@@ -61,7 +61,6 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginPromise } from "@opencode/core/plugin/promise"
 import { OptimizePlugin } from "@opencode/core/plugin/optimize"
 import { IdentityPlugin } from "@opencode/core/plugin/identity"
-import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
 import { Document, Info } from "@opencode/schema/config"
@@ -7381,38 +7380,6 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests[0]?.affinity).toBe(parentID)
   })
 
-  // openforge: a subagent's question never goes on the person's screen (workspace task qty37j716xs8); whom it asks is
-  // its role's rule (workspace spec `docs/specs/standing-text.md`).
-  scenario("offers a subagent no question tool and tells it so, without saying whom to ask", function* (s) {
-    const registry = yield* Tool.Service
-    yield* transformTools(
-      registry,
-      {
-        [QuestionTool.name]: {
-          name: QuestionTool.name,
-          description: "Ask the user",
-          input: Schema.Struct({}),
-          output: Schema.Struct({}),
-          execute: () => Effect.die("a subagent asked the person"),
-        },
-      },
-      { codemode: false },
-    )
-    yield* insertSession(otherSessionID, sessionID)
-    yield* s.runPrompt("Lead's request")
-    yield* s.session.prompt({ sessionID: otherSessionID, text: "Helper's request", resume: false })
-    yield* s.session.resume(otherSessionID)
-
-    const [leadStep, helperStep] = s.requests
-    expect(leadStep?.tools.map((tool) => tool.name)).toContain(QuestionTool.name)
-    expect(helperStep?.tools.map((tool) => tool.name)).toContain("echo")
-    expect(helperStep?.tools.map((tool) => tool.name)).not.toContain(QuestionTool.name)
-    const helperSystem = helperStep?.system.map((part) => part.text).join("\n")
-    expect(helperSystem).toContain("You are a subagent, so you have no question tool.")
-    expect(helperSystem).not.toMatch(/your lead|in your reply/i)
-    expect(leadStep?.system.map((part) => part.text).join("\n")).not.toContain("You are a subagent")
-  })
-
   scenario("runs different sessions concurrently", function* (s) {
     yield* insertSession(otherSessionID)
     yield* s.admit("Run first")
@@ -7802,42 +7769,6 @@ describe("SessionRunnerLLM", () => {
       { type: "assistant", finish: "stop" },
     ])
     expect(yield* recordedEventTypes(sessionID)).not.toContain("session.step.failed.1")
-  })
-
-  scenario("interrupts runner continuation when a question is cancelled", function* (s) {
-    const registry = yield* Tool.Service
-    yield* transformTools(
-      registry,
-      {
-        question: {
-          name: "question",
-          description: "Ask the user",
-          input: Schema.Struct({}),
-          output: Schema.Struct({}),
-          execute: () => Effect.die(new QuestionTool.CancelledError()),
-        },
-      },
-      { codemode: false },
-    )
-    yield* s.admit("Ask then stop")
-
-    yield* s.llm.push(TestLLM.toolCall("call-question", "question", {}), [])
-
-    const run = yield* s.resume.pipe(Effect.exit, Effect.forkChild)
-    const exit = yield* Fiber.join(run)
-
-    expect(exit._tag).toBe("Failure")
-    if (exit._tag === "Failure") expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true)
-    expect(s.requests).toHaveLength(1)
-    expect(yield* s.context).toMatchObject([
-      Expected.user("Ask then stop"),
-      Expected.assistant({}, [
-        Expected.failedTool(
-          { id: "call-question" },
-          { error: { type: "aborted", message: "The user dismissed this question" } },
-        ),
-      ]),
-    ])
   })
 
   scenario("awaits started local tools before surfacing provider stream failure", function* (s) {

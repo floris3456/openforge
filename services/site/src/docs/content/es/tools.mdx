@@ -177,19 +177,6 @@ Permiso: `generate_image` con el modelo seleccionado como recurso.
 
 ## Interacción
 
-### Question
-
-`question` pausa la ejecución y presenta una o varias preguntas al usuario.
-Cada pregunta tiene un encabezado breve, un prompt y opciones; `multiple` permite más
-de una opción. Siempre hay disponible una respuesta de texto libre.
-
-```text
-Before changing the API, ask me to choose between a breaking change and a compatibility layer.
-```
-
-Permiso: `question` con `*` como recurso. El cliente debe admitir el
-formulario interactivo, y descartarlo cancela la pregunta.
-
 ### Skill
 
 `skill` carga en la conversación las instrucciones y los recursos de una skill disponible a partir de su ID.

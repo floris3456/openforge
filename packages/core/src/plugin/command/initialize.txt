@@ -33,7 +33,7 @@ Good `AGENTS.md` content is usually hard-earned context that took reading multip
 
 ## Questions
 
-Only ask the user questions if the repo cannot answer something important. Use the `question` tool for one short batch at most.
+Only ask the user questions if the repo cannot answer something important. Ask in your reply, one short batch at most, with any options numbered.
 
 Good questions:
 - undocumented team conventions

@@ -540,9 +540,6 @@ export const dict = {
   "session.files.selectToOpen": "Selecione um arquivo para abrir",
   "session.messages.loading": "Carregando mensagens…",
   "session.messages.jumpToLatest": "Ir para a mais recente",
-  "session.question.minimize": "Minimizar pergunta",
-  "session.question.restore": "Restaurar pergunta",
-  "session.question.pending.many": "{{count}} de perguntas pendentes",
   "session.new.project.new": "Novo projeto",
   "session.new.project.search": "Buscar projetos",
   "session.new.project.add": "Adicionar projeto",
@@ -741,7 +738,6 @@ export const dict = {
   "settings.providers.connected.environmentDescription": "Conectado a partir de suas variáveis de ambiente",
 
   "dialog.server.add.passwordPlaceholder": "senha",
-  "session.question.progress": "{{current}} de {{total}} perguntas",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "Explorador de Arquivos",
   "session.header.reveal.finder": "Revelar no Finder",
@@ -1122,7 +1118,6 @@ export const dict = {
   "toast.storage.writeFailed.title": "Algumas alterações não estão sendo salvas",
   "toast.storage.writeFailed.description":
     "O armazenamento do navegador está cheio ou indisponível, então alterações de configurações e layout podem ser perdidas ao recarregar.",
-  "notification.question.title": "Pergunta aguardando resposta",
   "notification.elicitation.title": "Informação solicitada",
   "home.project.missing.title": "Pasta do projeto não encontrada",
   "home.project.missing.description": "A pasta de {{name}} não existe mais.",
@@ -1223,7 +1218,6 @@ export const dict = {
   "session.activity.summary": "{{subagents}} · {{shells}}",
   "session.activity.section.subagents": "Subagentes",
   "session.activity.section.shells": "Shells",
-  "session.question.title": "Pergunta",
   "session.elicitation.selectPlaceholder": "Selecione uma opção",
   "session.websearch.unavailable": "Esse provedor de pesquisa não está mais disponível. Escolha outro.",
   "session.new.project.trigger.tooltip": "Escolher projeto",

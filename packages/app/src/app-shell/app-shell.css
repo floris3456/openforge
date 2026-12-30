@@ -46,7 +46,7 @@ html[data-app-shell] {
     line-height: 1.55;
   }
 
-  /* A finger needs more than a mouse: what is pressed in a question or a permission is 44px high. */
+  /* A finger needs more than a mouse: what is pressed in a form or a permission is 44px high. */
   [data-component="dock-prompt"] [data-component="button-v2"],
   [data-component="dock-prompt"] [data-component="icon-button-v2"] {
     min-width: 44px;
@@ -64,7 +64,6 @@ html[data-app-shell] {
   [data-slot="composer-suggestion-label"],
   [data-slot="composer-model-name"],
   [data-slot="option-label"],
-  [data-component="question-answers"] [data-slot="answer-text"],
   [data-slot="permission-action"],
   [data-slot="permission-patterns"] code,
   [data-slot="permission-input"] code,
@@ -78,7 +77,6 @@ html[data-app-shell] {
   [data-slot="text-part-meta"],
   [data-slot="session-timeline-notice-label"],
   [data-component="session-background-hint-row"] [data-component="button-v2"],
-  [data-component="question-answers"] [data-slot="question-text"],
   [data-slot="permission-hint"],
   [data-slot="app-chat-names"] :is(p, button) {
     font-weight: 300;

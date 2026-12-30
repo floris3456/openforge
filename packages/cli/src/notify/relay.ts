@@ -5,6 +5,7 @@ import { Product } from "@opencode/schema/product"
 import path from "node:path"
 import { Option, Schema } from "effect"
 import { errorMessage } from "../util/error"
+import { Front } from "./front"
 
 // `openforge notify <ssh-target>` and `notify --via <command>`: the player starts `openforge notify --relay` on the
 // other machine. The relay follows its own service and writes what it gets to stdout, one JSON object per line, so no
@@ -51,6 +52,16 @@ export const Line = Schema.Union([
     id: Schema.String,
     ask: Schema.Literals(["where", "content"]),
   }),
+  /**
+   * Where the person is, `ago` ms ago, and nowhere without `at`: from the relay by its service's clients, from the player
+   * by the other services its computer's players follow.
+   */
+  Schema.Struct({
+    type: Schema.Literal("front"),
+    at: Schema.optionalKey(Schema.Literals(["phone", "pc"])),
+    ago: Schema.optionalKey(Schema.Number),
+    kinds: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
   Schema.Struct({ type: Schema.Literal("clipboard_reply"), id: Schema.String, reply: Attention.ClipboardReply }),
   Schema.Struct({
     type: Schema.Literal("occurrence"),
@@ -77,6 +88,9 @@ export function decode(text: string) {
 export const playerAlive = (clipboard?: string) =>
   encode({ type: "alive", ...(clipboard === undefined ? {} : { clipboard }) })
 export const PLAYER_ALIVE = playerAlive()
+
+/** The line that says where the person is. */
+export const front = (word: Front.Word | undefined) => encode({ type: "front", ...(word && Front.sayOf(word)) })
 
 /** How long a relay waits for its player's first line, which says whether the player reads a clipboard. */
 const FIRST_LINE_MS = 1_000

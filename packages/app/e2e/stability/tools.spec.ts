@@ -42,12 +42,10 @@ test.describe("timeline tool state stability", () => {
       custom: "mcp_probe",
     }
 
-    const questionID = "prt_state_question"
     const todoID = "prt_state_todo"
 
     const initial = [
       ...ids.map((id) => toolPart(`prt_state_${id}`, names[id], "streaming", inputs[id])),
-      toolPart(questionID, "question", "streaming", questionInput()),
       toolPart(todoID, "todowrite", "streaming", { todos: [{ content: "Hidden", status: "pending" }] }),
       textPart("prt_state_following", "Following lightweight tools"),
     ]
@@ -63,7 +61,6 @@ test.describe("timeline tool state stability", () => {
     await timeline.send(status("busy"), 120)
 
     for (const id of ids) await timeline.waitForPart(`prt_state_${id}`)
-    await expect(page.locator(`[data-timeline-part-id="${renderedPartID(questionID)}"]`)).toHaveCount(0)
     await expect(page.locator(`[data-timeline-part-id="${renderedPartID(todoID)}"]`)).toHaveCount(0)
 
     const regionIDs = [
@@ -106,13 +103,6 @@ test.describe("timeline tool state stability", () => {
       )
     }
 
-    await timeline.send(
-      partUpdated(
-        toolPart(questionID, "question", "completed", questionInput(), { metadata: { answers: [["Keep it stable"]] } }),
-      ),
-      350,
-    )
-    await timeline.waitForPart(questionID)
     await timeline.send(status("idle"), 500)
     const trace = await stopVisualProbe<keyof typeof regions>(page)
     await reportVisualStability(
@@ -128,9 +118,6 @@ test.describe("timeline tool state stability", () => {
         { type: "motion", regions: "all", maxReversals: 4 },
         { type: "label-stability", regions: "all" },
       ]),
-    )
-    await expect(page.locator(`[data-timeline-part-id="${renderedPartID(questionID)}"]`)).toContainText(
-      "Keep it stable",
     )
     await expect(page.locator(`[data-timeline-part-id="${renderedPartID(todoID)}"]`)).toHaveCount(0)
     await expect(
@@ -222,10 +209,6 @@ test.describe("timeline tool state stability", () => {
     await expect(group.locator('[data-slot="collapsible-trigger"]')).toHaveAttribute("aria-expanded", "true")
   })
 })
-
-function questionInput() {
-  return { questions: [{ header: "Stability", question: "Keep it stable?", options: [] }] }
-}
 
 function toolRegion(id: string) {
   return { selector: `[data-timeline-part-id="${renderedPartID(id)}"]`, closest: '[data-timeline-row="AssistantPart"]' }

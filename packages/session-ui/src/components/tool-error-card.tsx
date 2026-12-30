@@ -81,7 +81,6 @@ export function ToolErrorCard(props: ToolErrorCardProps) {
       ["write", "ui.messagePart.title.write"],
       ["skill", "ui.tool.skill"],
       ["patch", "ui.tool.patch"],
-      ["question", "ui.tool.questions"],
     ])
 
     const key = map.get(split.tool)

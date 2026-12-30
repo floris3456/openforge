@@ -83,7 +83,6 @@ A request's `metadata`, such as the diff of an edit, is never in the message. An
   "data": {
     "formID": "frm_1",
     "replySessionID": "ses_child",
-    "kind": "question",
     "fieldCount": 1,
     "inlineReply": true,
     "source": { "type": "tool", "messageID": "msg_1", "id": "call_1" },
@@ -104,7 +103,7 @@ A request's `metadata`, such as the diff of an edit, is never in the message. An
 }
 ```
 
-A form is something the session asks the person to fill in. Today only forms whose `metadata.kind` is `"question"`, as the question tool's are, send a push. `fields` holds the form's first field; the others are only counted. An app reads `fields` as a list, since later servers may send more of them.
+A form is something the session asks the person to fill in. `fields` holds the form's first field; the others are only counted. An app reads `fields` as a list, since later servers may send more of them.
 
 A field uses the same names as the form the server returns from `GET`, and carries only these keys:
 
@@ -112,7 +111,7 @@ A field uses the same names as the form the server returns from `GET`, and carri
 | ---------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `formID`               | always                                             | The form to reply to.                                                                                              |
 | `replySessionID`       | always                                             | The session that owns the form, which may be a subagent's.                                                         |
-| `kind`                 | when the form has one                              | What the form is for. `"question"` is the question tool's.                                                         |
+| `kind`                 | when the form has one                              | What the form is for, such as `"websearch.provider"`.                                                              |
 | `fieldCount`           | always                                             | How many fields the form has.                                                                                      |
 | `inlineReply`          | when a reply can be built from this message alone  | `true`. See [Replying](#replying-from-a-notification).                                                             |
 | `source`               | when a tool call asked                             | The call: `type` `"tool"`, the `messageID` of its assistant message, its `id`.                                     |
@@ -155,13 +154,28 @@ A finished turn sends nothing while one of the session's own subagents is still 
 | `outcome`            | always                                | `succeeded` or `failed`.                                                                                                                                                                 |
 | `messageID`          | when the turn ran a model step        | The turn's final assistant message, where its answer is.                                                                                                                                 |
 | `idleMessageID`      | always                                | The message that records how the turn ended. A failed turn's full error is on it.                                                                                                        |
-| `text`               | when the turn wrote any               | An excerpt of that message's text that the server picks, in Markdown. For display only: it can start mid-word or inside a Markdown block. Never reasoning or tool output.                |
+| `replySessionID`     | for a subagent's turn                 | The subagent's session. `title` is then the subagent's.                                                                                                                                  |
+| `chatTitle`          | for a subagent's turn                 | The title of the top-level session it belongs to, the one `sessionID` names.                                                                                                             |
+| `text`               | when the turn wrote any               | The first 600 characters of that message's text, in Markdown. For display only: it can end mid-word or inside a Markdown block. Never reasoning or tool output.                          |
 | `error.type`         | on failure                            | The error's kind, such as `provider.rate-limit`, `provider.auth`, `tool.execution` or `aborted`.                                                                                         |
 | `error.message`      | on failure, when not empty            | The error's message.                                                                                                                                                                     |
 | `error.status`       | on failure, when there is one         | The HTTP status the provider answered with.                                                                                                                                              |
 | `error.retryAfterMs` | on failure, when there is one         | How long the provider asked to wait before trying again, in ms, counted from when it answered, shortly before `time`.                                                                    |
 | `background`         | when background work is still running | How many background jobs are still running under the session and its subagents, by kind: `shell`, `subagent`, `codemode`, `image` or `video`. Each one starts another turn when it ends. |
 | `truncated`          | when something in `data` was cut      | `true`. See [Size](#size).                                                                                                                                                               |
+
+## Review
+
+A round that waits for the person's review on CLIProxyPacer, `type` `review`. It is about no session: `sessionID` and `directory` are empty. `title` is "Review waiting" and `body` the task's title with how many items wait.
+
+| Key         | Sent                                | Meaning                                                                                                                     |
+| ----------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `ref`       | always                              | The round to open: `review:<project>/<task>/round-<n>/item-<n>`.                                                            |
+| `task`      | always                              | The task's ID.                                                                                                              |
+| `taskTitle` | always                              | The task's title alone.                                                                                                     |
+| `kinds`     | when CLIProxyPacer's list says them | How many items wait of each kind, as `{ "picture": 17 }`, by CLIProxyPacer's names, which the server passes on as they are. |
+| `round`     | when the round has a number         | Its number.                                                                                                                 |
+| `item`      | when known                          | The first waiting item's number.                                                                                            |
 
 ## Plugin
 
@@ -201,12 +215,12 @@ The server sends `inlineReply` when the form has one field, a `string` or `multi
 A message is at most 2,600 bytes, so its box fits the relay's limit. When it is bigger, the server cuts it in this order until it fits:
 
 1. `inlineReply` is left out.
-2. `text` is left out.
-3. `error.message` is cut from its end.
-4. `resources` are kept in order while they fit; the next one is shortened, or left out if even that won't fit, and the rest are left out.
-5. Option `description`s are left out.
-6. A field's `description` is cut from its end.
-7. `data` keeps only its ids (`requestID`, `formID`, `replySessionID`, `messageID`, `idleMessageID`), `kind`, `fieldCount`, `decisions`, `outcome`, `background` and `truncated`, and `directory` is left out. This is the one step that leaves out keys the tables above call always sent.
+2. `error.message` is cut from its end.
+3. `resources` are kept in order while they fit; the next one is shortened, or left out if even that won't fit, and the rest are left out.
+4. Option `description`s are left out.
+5. A field's `description` is cut from its end.
+6. `text` is cut from its end.
+7. `data` keeps only its ids (`requestID`, `formID`, `replySessionID`, `messageID`, `idleMessageID`), `chatTitle`, `kind`, `fieldCount`, `decisions`, `outcome`, `background` and `truncated`, and `directory` is left out. This is the one step that leaves out keys the tables above call always sent.
 
 Anything shortened ends in "…". A value is never sent as a bare "…": it is left out instead. When anything in `data` is cut or left out, `data.truncated` is `true`; otherwise it isn't sent. The server's choice of excerpt for `text` doesn't set it. Ids, `time`, `title` and `body` are never cut.
 

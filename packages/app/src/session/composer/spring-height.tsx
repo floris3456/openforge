@@ -54,13 +54,12 @@ const presets = {
   calm: { duration: 0.55, bounce: 0 },
 }
 
-// Opening and closing share one height spring, so a dock leaves the way it came. A question dock also resizes on it when
-// it switches questions.
+// Opening and closing share one height spring, so a dock leaves the way it came.
 export const morph = motionTuning.spring("docks.morph", {
   label: "Height",
   group,
   subsection,
-  description: "Todo, queue and question docks",
+  description: "Todo, queue and request docks",
   target: '[data-component="session-composer-dock"]',
   shipped: "smooth",
   presets,

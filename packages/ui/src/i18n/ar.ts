@@ -95,7 +95,6 @@ export const dict = {
   "ui.sessionTurn.status.gatheringThoughts": "جمع الأفكار",
   "ui.sessionTurn.status.consideringNextSteps": "النظر في الخطوات التالية",
 
-  "ui.messagePart.questions.dismissed": "تم إهمال الأسئلة",
   "ui.messagePart.compaction": "تم اختصار الجلسة",
   "ui.messagePart.context.read.one": "{{count}} قراءة",
   "ui.messagePart.context.read.zero": "{{count}} قراءة",
@@ -165,15 +164,11 @@ export const dict = {
   "ui.tool.websearch.provider": "{{provider}} بحث الويب",
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "تطبيق رقعة",
-  "ui.tool.questions": "أسئلة",
-  "ui.tool.questions.numbered": "أسئلة {{number}}",
   "ui.tool.agent": "وكيل {{type}}",
   "ui.tool.agent.default": "وكيل",
 
   "ui.common.file.one": "ملف",
   "ui.common.file.other": "ملفات",
-  "ui.common.question.one": "سؤال",
-  "ui.common.question.other": "أسئلة",
 
   "ui.common.add": "إضافة",
   "ui.common.clear": "مسح",
@@ -209,11 +204,7 @@ export const dict = {
   "ui.patch.action.moved": "منقول",
   "ui.patch.action.patched": "تم تطبيق رقعة",
 
-  "ui.question.subtitle.answered": "تمت الإجابة عن {{count}}",
-  "ui.question.answer.none": "(لا توجد إجابة)",
-  "ui.question.review.notAnswered": "(لم تتم الإجابة)",
-  "ui.question.multiHint": "حدد كل ما ينطبق",
-  "ui.question.custom.placeholder": "اكتب إجابتك…",
+  "ui.form.custom.placeholder": "اكتب إجابتك…",
 
   "ui.fileSearch.placeholder": "بحث",
   "ui.fileSearch.previousMatch": "المطابقة السابقة",
@@ -276,10 +267,6 @@ export const dict = {
   "ui.common.fileCount.few": "\u2068{{count}}\u2069 ملفات",
   "ui.common.fileCount.many": "\u2068{{count}}\u2069 ملفًا",
   "ui.common.fileCount.other": "\u2068{{count}}\u2069 ملف",
-  "ui.common.question.zero": "أسئلة",
-  "ui.common.question.two": "سؤالان",
-  "ui.common.question.few": "أسئلة",
-  "ui.common.question.many": "سؤالًا",
   "ui.sessionTurn.retry.attemptLabel": "المحاولة {{attempt}}",
   "ui.sessionTurn.retry.attemptRetrying": "المحاولة {{attempt}} - \u2068{{line}}\u2069",
   "ui.messagePart.context.notice.zero": "{{count}} إشعار",
@@ -561,7 +548,4 @@ export const dict = {
   "ui.sources.openFailed": "تعذر فتح الصفحة",
   "ui.sessionTimeline.notice.variantSwitched": "تم تبديل المتغير إلى {{variant}}",
   "ui.sessionTimeline.notice.variantDefault": "تم تبديل المتغير إلى الافتراضي",
-  "ui.question.singleHint": "حدد إجابة واحدة",
-  "ui.question.classic.multiHint": "حدد كل الإجابات التي تنطبق",
-  "ui.question.custom.answerPlaceholder": "اكتب إجابتك الخاصة…",
 }

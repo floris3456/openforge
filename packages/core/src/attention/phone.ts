@@ -1,6 +1,6 @@
 export * as PhoneAttention from "./phone.js"
 
-import { Clock, Context, Effect, Fiber, Layer, Option, Schema, Scope, Stream } from "effect"
+import { Clock, Context, Deferred, Effect, Fiber, Layer, Option, Schema, Scope, Stream } from "effect"
 import type { Attention } from "@opencode/schema/attention"
 import { Form } from "@opencode/schema/form"
 import { Pacer } from "@opencode/schema/pacer"
@@ -16,6 +16,7 @@ import { Bus } from "../bus.js"
 import { StepReads } from "../database/step-reads.js"
 import { Job } from "../job.js"
 import { KV } from "../kv.js"
+import { PacerAttention } from "../pacer/attention.js"
 import { PacerReviews } from "../pacer/reviews.js"
 import { PushList } from "../push/list.js"
 import { Session } from "../session.js"
@@ -38,6 +39,8 @@ const MESSAGE_LIMIT = 240
 // looking. Only a later view counts as the user having seen it.
 const VIEWED_AFTER = 5_000
 const WATCH_PREFIX = "attention:watch:"
+/** How long the push of what a TUI shows waits for that TUI to make its sound, while the person is at the PC. */
+export const SOUND_MS = 1_000
 
 const StoredSessions = Schema.Array(Session.ID)
 const decodeStoredSessions = Schema.decodeUnknownOption(StoredSessions)
@@ -97,6 +100,8 @@ export interface Notice {
   readonly params?: Readonly<Record<string, string>>
   readonly ref?: string
   readonly time: number
+  /** The person sits at the PC, which made a sound for it: the phone makes none. */
+  readonly quiet?: true
   readonly detail: NoticeDetail
 }
 
@@ -111,9 +116,34 @@ export type Clear =
   | { readonly chat: Session.ID; readonly time: number }
 export type ClearListener = (clear: Clear) => Effect.Effect<void>
 
+/** Where the person is, and when the client that says so was last used (ms). */
+export interface Word {
+  readonly at: Attention.Front["at"]
+  readonly time: number
+  /** The kinds of notification the app makes a sound for; without it all. */
+  readonly kinds?: ReadonlyArray<string>
+}
+
 export interface Interface {
   /** Sets the watched chats for a TUI `stream` (ephemeral) or a phone `client` (replaces its list, persisted). */
   readonly watch: (input: Attention.Watch) => Effect.Effect<void>
+  /** Notes whether the person is at the client of an open stream, or what a player's stream passes on; else ignored. */
+  readonly front: (input: Attention.Front) => Effect.Effect<void>
+  /**
+   * Where the person is for a notification of this kind: at the client used last. Undefined when none says so. An app
+   * that makes no sound for the kind doesn't count, nor does the app of another service where this one has no phone to
+   * tell: either would leave it unheard.
+   */
+  readonly at: (kind: string) => Effect.Effect<Attention.Front["at"] | undefined>
+  /** The word of this service's own clients, without what players pass on. */
+  readonly own: Effect.Effect<Word | undefined>
+  /** Subscribes to each word of this service's own clients; undefined when none has the person any more. */
+  readonly onOwn: (listener: (word: Word | undefined) => Effect.Effect<void>) => Effect.Effect<() => void>
+  /** Lets a player's stream pass on where the person is; its word ends with `closePlayer`. */
+  readonly openPlayer: (stream: string) => Effect.Effect<void>
+  readonly closePlayer: (stream: string) => Effect.Effect<void>
+  /** A sound was made at the PC for the occurrence with this key. */
+  readonly sounded: (key: string) => Effect.Effect<void>
   /** The top-level chats the TUIs show now. */
   readonly shown: Effect.Effect<ReadonlySet<Session.ID>>
   /** Lets an `/api/event` stream that just opened name the chats it shows; `watch` ignores any other stream. */
@@ -141,6 +171,13 @@ const layer = Layer.effect(
 
     const streams = new Map<string, ReadonlySet<Session.ID>>()
     const clients = new Map<string, ReadonlySet<Session.ID>>()
+    // The streams whose client has the person at it, and those of players that pass on another service's word.
+    const fronts = new Map<string, Word>()
+    const players = new Set<string>()
+    const ownListeners = new Set<(word: Word | undefined) => Effect.Effect<void>>()
+    // What made a sound at the PC, until when it is known, and the pushes that wait for one.
+    const heard = new Map<string, number>()
+    const awaited = new Map<string, Deferred.Deferred<void>>()
     const listeners = new Set<NoticeListener>()
     const clearListeners = new Set<ClearListener>()
 
@@ -196,16 +233,37 @@ const layer = Layer.effect(
       return false
     }
 
+    // What a TUI raises as well: whatever is about the chat it shows, and CLIProxyPacer's. No TUI tells of a review.
+    const onPC = (notice: Notice) =>
+      notice.kind === "pacer" ||
+      Array.from(streams.values()).some((set) => notice.rootSessionID !== undefined && set.has(notice.rootSessionID))
+
+    /** Whether the PC makes a sound for it, within `ms`. */
+    const sounds = Effect.fn("PhoneAttention.sounds")(function* (key: string, ms: number) {
+      if (heard.has(key)) return true
+      const sound = yield* Deferred.make<void>()
+      awaited.set(key, sound)
+      return yield* Deferred.await(sound).pipe(
+        Effect.timeoutOption(ms),
+        Effect.map(Option.isSome),
+        Effect.ensuring(Effect.sync(() => awaited.delete(key))),
+      )
+    })
+
     const hasReceivers = Effect.fn("PhoneAttention.hasReceivers")(function* () {
       if (listeners.size === 0) return false
       return yield* pushList.hasDevices()
     })
 
-    const emit = Effect.fn("PhoneAttention.emit")(function* (notice: Notice) {
+    const emit = Effect.fn("PhoneAttention.emit")(function* (notice: Notice, sound = notice.key, ms = SOUND_MS) {
       const now = yield* Clock.currentTimeMillis
       if (!first.take(notice.key, now)) return
+      const told: Notice =
+        onPC(notice) && (yield* at(notice.kind)) === "pc" && (yield* sounds(sound, ms))
+          ? { ...notice, quiet: true }
+          : notice
       for (const listener of listeners) {
-        yield* listener(notice).pipe(Effect.ignoreCause({ log: "Warn", message: "PhoneAttention listener failed" }))
+        yield* listener(told).pipe(Effect.ignoreCause({ log: "Warn", message: "PhoneAttention listener failed" }))
       }
     })
 
@@ -240,7 +298,65 @@ const layer = Layer.effect(
 
     const openStream = (stream: string) => Effect.sync(() => void streams.set(stream, new Set()))
 
-    const unwatchStream = (stream: string) => Effect.sync(() => void streams.delete(stream))
+    // Of two at one moment the later said.
+    const latest = (counts: (stream: string, word: Word) => boolean) =>
+      Array.from(fronts)
+        .filter(([stream, word]) => counts(stream, word))
+        .reduce<Word | undefined>((best, [, word]) => (best && best.time > word.time ? best : word), undefined)
+
+    const own = Effect.sync(() => latest((stream) => !players.has(stream)))
+
+    const tellOwn = Effect.gen(function* () {
+      const word = yield* own
+      for (const listener of ownListeners) yield* listener(word)
+    })
+
+    const unwatchStream = (stream: string) =>
+      Effect.suspend(() => {
+        streams.delete(stream)
+        return fronts.delete(stream) ? tellOwn : Effect.void
+      })
+
+    const front = Effect.fn("PhoneAttention.front")(function* (input: Attention.Front) {
+      const had = fronts.delete(input.stream)
+      const says = input.front && (streams.has(input.stream) || players.has(input.stream))
+      if (says)
+        fronts.set(input.stream, {
+          at: input.at,
+          time: (yield* Clock.currentTimeMillis) - (input.ago ?? 0),
+          ...(input.kinds && { kinds: input.kinds }),
+        })
+      if ((had || says) && !players.has(input.stream)) yield* tellOwn
+    })
+
+    const at = Effect.fnUntraced(function* (kind: string) {
+      const tells = (word: Word) => word.at === "pc" || word.kinds === undefined || word.kinds.includes(kind)
+      const word = latest((_, word) => tells(word))
+      if (word?.at !== "phone" || (yield* pushList.hasDevices())) return word?.at
+      return latest((stream, word) => tells(word) && (word.at === "pc" || !players.has(stream)))?.at
+    })
+
+    const onOwn = (listener: (word: Word | undefined) => Effect.Effect<void>) =>
+      Effect.sync(() => {
+        ownListeners.add(listener)
+        return () => void ownListeners.delete(listener)
+      })
+
+    const openPlayer = (stream: string) => Effect.sync(() => void players.add(stream))
+
+    const closePlayer = (stream: string) =>
+      Effect.sync(() => {
+        fronts.delete(stream)
+        players.delete(stream)
+      })
+
+    const sounded = Effect.fn("PhoneAttention.sounded")(function* (key: string) {
+      const now = yield* Clock.currentTimeMillis
+      for (const [id, until] of heard) if (until <= now) heard.delete(id)
+      heard.set(key, now + KEYED_MS)
+      const sound = awaited.get(key)
+      if (sound) yield* Deferred.succeed(sound, undefined)
+    })
 
     const prune = Effect.fn("PhoneAttention.prune")(function* (sessionID: Session.ID) {
       for (const [stream, set] of streams) {
@@ -446,16 +562,21 @@ const layer = Layer.effect(
       if (!(yield* hasReceivers())) return
       const message = normalizeText(raised.message, "", MESSAGE_LIMIT)
       if (!message) return
-      yield* emit({
-        kind: "pacer",
-        key: raised.key ?? `pacer/${raised.batch}`,
-        title: normalizeText(raised.title, Product.name, TITLE_LIMIT),
-        message,
-        page: raised.page,
-        params: raised.params,
-        time,
-        detail: { type: "pacer", raised },
-      })
+      // The players get it once no TUI claimed it; nothing clears it, so the events after it needn't wait.
+      yield* emit(
+        {
+          kind: "pacer",
+          key: raised.key ?? `pacer/${raised.batch}`,
+          title: normalizeText(raised.title, Product.name, TITLE_LIMIT),
+          message,
+          page: raised.page,
+          params: raised.params,
+          time,
+          detail: { type: "pacer", raised },
+        },
+        `pacer/${raised.batch}`,
+        PacerAttention.CLAIM_MS + SOUND_MS,
+      ).pipe(Effect.forkIn(scope, { startImmediately: true }))
     })
 
     const unsubWaiting = yield* pacerReviews.onWaiting((waiting) =>
@@ -587,6 +708,13 @@ const layer = Layer.effect(
 
     return Service.of({
       watch,
+      front,
+      at,
+      own,
+      onOwn,
+      openPlayer,
+      closePlayer,
+      sounded,
       shown,
       openStream,
       unwatchStream,

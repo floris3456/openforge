@@ -141,7 +141,6 @@ export type AttentionEventSound = Schema.Schema.Type<typeof AttentionEventSound>
 export const AttentionEvent = [
   "done",
   "look",
-  "decision",
   "question",
   "blocked",
   "reply",
@@ -163,7 +162,6 @@ export const AttentionEvents = Schema.Struct({
     ),
   ),
   look: Schema.optional(lenient(Schema.Struct(eventFields("a reply with something worth seeing now")))),
-  decision: Schema.optional(lenient(Schema.Struct(eventFields("a reply with a choice only you can make")))),
   blocked: Schema.optional(lenient(Schema.Struct(eventFields("a reply of a chat that can't go on without you")))),
   reply: Schema.optional(lenient(Schema.Struct(eventFields("every final reply of a chat")))),
   subagent_done: Schema.optional(
@@ -193,7 +191,6 @@ export type ResolvedAttentionEvents = Record<AttentionEvent, ResolvedAttentionEv
 export const attentionEventDefaults: Record<AttentionEvent, ResolvedAttentionEvent> = {
   done: { notification: true, sound: "bip-bop-01" },
   look: { notification: true, sound: "bip-bop-05" },
-  decision: { notification: true, sound: "bip-bop-04" },
   blocked: { notification: true, sound: "alert-02" },
   reply: { notification: false, sound: "off" },
   subagent_done: { notification: false, sound: "off" },
@@ -331,13 +328,17 @@ export const Info = Schema.Struct({
       sounds: Schema.optional(Schema.Record(AttentionSoundName, Schema.optionalKey(Schema.String))).annotate({
         description: "Sound file overrides by attention event",
       }),
+      away_after: Schema.optional(Schema.Finite.check(Schema.isBetween({ minimum: 0.5, maximum: 60 }))).annotate({
+        description:
+          "Minutes after the last key, mouse or change of focus in openforge that you still count as being at this PC, 0.5 to 60. While you are, your phone shows what this PC tells you too without a sound",
+      }),
       protocol: Schema.optional(AttentionProtocol).annotate({
         description:
           "Notification escape sequence: 'auto' detects it; osc99, osc777 or osc9 for a terminal that is not recognised through tmux or ssh. Read when the TUI starts",
       }),
       events: Schema.optional(lenient(AttentionEvents)).annotate({
         description:
-          "Each event's notification and sound: done, look, decision, question, blocked, reply, subagent_done, error and pacer (CLIProxyPacer: something new needs your attention). A value that is not valid counts as unset",
+          "Each event's notification and sound: done, look, question, blocked, reply, subagent_done, error and pacer (CLIProxyPacer: something new needs your attention). A value that is not valid counts as unset",
       }),
     }),
   ).annotate({ description: "System notification and sound settings" }),
@@ -559,6 +560,7 @@ export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader"
     notifications: boolean
     sound: boolean
     volume: number
+    away_after: number
     sound_pack: string
     sounds: AttentionSoundPaths
     protocol: AttentionProtocol
@@ -611,6 +613,7 @@ export function resolve(
       volume: input.attention?.volume ?? 0.4,
       sound_pack: input.attention?.sound_pack ?? "opencode.default",
       sounds: input.attention?.sounds ?? {},
+      away_after: input.attention?.away_after ?? 3,
       protocol: input.attention?.protocol ?? "auto",
       events: resolveEvents(input.attention),
     },
@@ -653,7 +656,6 @@ function resolveEvents(attention: Info["attention"]): ResolvedAttentionEvents {
   return {
     done: event("done", legacy.done),
     look: event("look", undefined),
-    decision: event("decision", undefined),
     blocked: event("blocked", undefined),
     reply: event("reply", undefined),
     subagent_done: { ...event("subagent_done", legacy.subagent_done), levels: events?.subagent_done?.levels ?? 1 },

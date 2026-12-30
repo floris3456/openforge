@@ -28,7 +28,6 @@ const CONTENT_MS = 30_000
 const TEST_MESSAGES: Record<Attention.TestKind, string> = {
   done: "A chat is done",
   look: "A chat has something to see",
-  decision: "A chat has a decision for you",
   blocked: "A chat can't go on without you",
   reply: "A chat replied",
   subagent_done: "A subagent is done",
@@ -80,7 +79,8 @@ export const makeAttention = Effect.gen(function* () {
   // notification and its sound. It goes as a `default` occurrence with the sound's ID, which every player reads (one
   // before 2026-11-19 knows no other kind for it).
   yield* pacer.unclaimed((raised) =>
-    Effect.sync(() =>
+    Effect.gen(function* () {
+      const silent = (yield* phone.at("pacer")) === "phone"
       deliver({
         type: "occurrence",
         occurrence: {
@@ -88,12 +88,24 @@ export const makeAttention = Effect.gen(function* () {
           title: raised.title,
           message: raised.message,
           notify: true,
-          sound: { name: "default", id: PacerAttention.SOUND },
+          ...(silent ? {} : { sound: { name: "default", id: PacerAttention.SOUND } }),
           focused: false,
         },
-      }),
-    ),
+      })
+      if (!silent && players.size > 0) yield* phone.sounded(`pacer/${raised.batch}`)
+    }),
   )
+
+  // A player tells the other services of its computer where the person is by this one's clients.
+  const front = (word: PhoneAttention.Word | undefined) =>
+    Effect.map(
+      Clock.currentTimeMillis,
+      (now): Attention.FollowEvent => ({
+        type: "front",
+        ...(word && { at: word.at, ago: now - word.time, ...(word.kinds && { kinds: word.kinds }) }),
+      }),
+    )
+  yield* phone.onOwn((word) => Effect.map(front(word), deliver))
 
   return {
     claim: (batch: string) => Effect.map(pacer.claim(batch), (data) => ({ data })),
@@ -105,6 +117,7 @@ export const makeAttention = Effect.gen(function* () {
         yield* phone.watch(payload)
         return HttpApiSchema.NoContent.make()
       }),
+    front: (payload: Attention.Front) => phone.front(payload).pipe(Effect.as(HttpApiSchema.NoContent.make())),
     occurrence: (occurrence: Attention.Occurrence) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
@@ -128,8 +141,14 @@ export const makeAttention = Effect.gen(function* () {
         })
         // `sound` and `desktop` say so to a TUI that knows no `handled` too.
         if (!mine) return { data: { sound: true, desktop: !shows, handled: true as const } }
-        deliver({ type: "occurrence", occurrence })
-        return { data: players }
+        // The app in front of the person tells it: here it makes no sound, as if a player played it.
+        // CLIProxyPacer's have a kind of their own on the phone only.
+        const kind = occurrence.key?.startsWith("pacer/") ? "pacer" : occurrence.kind
+        const silent = occurrence.sound !== undefined && (yield* phone.at(kind)) === "phone"
+        if (!silent && occurrence.sound !== undefined && occurrence.key !== undefined)
+          yield* phone.sounded(occurrence.key)
+        deliver({ type: "occurrence", occurrence: silent ? { ...occurrence, sound: undefined } : occurrence })
+        return { data: silent ? { ...players, sound: true } : players }
       }),
     test: (kind: Attention.TestKind) =>
       Effect.sync(() => {
@@ -202,16 +221,28 @@ export const makeAttention = Effect.gen(function* () {
     follow: (desktop: boolean, clipboard?: string) =>
       Effect.gen(function* () {
         const info = yield* ServerInfo.Service
+        const stream = crypto.randomUUID()
         const events = Stream.unwrap(
           Effect.acquireRelease(
             Queue.dropping<string>(PLAYER_BACKLOG).pipe(
-              Effect.tap((queue) => Effect.sync(() => players.set(queue, { desktop, clipboard }))),
+              Effect.tap((queue) =>
+                Effect.gen(function* () {
+                  players.set(queue, { desktop, clipboard })
+                  yield* phone.openPlayer(stream)
+                  const word = yield* phone.own
+                  if (word) Queue.offerUnsafe(queue, frame(yield* front(word)))
+                }),
+              ),
             ),
             (queue) =>
-              Effect.sync(() => players.delete(queue)).pipe(Effect.andThen(Queue.shutdown(queue)), Effect.asVoid),
+              Effect.sync(() => players.delete(queue)).pipe(
+                Effect.andThen(phone.closePlayer(stream)),
+                Effect.andThen(Queue.shutdown(queue)),
+                Effect.asVoid,
+              ),
           ).pipe(
             Effect.map((queue) =>
-              Stream.make(frame({ type: "following", version: info.app.version ?? "unknown" })).pipe(
+              Stream.make(frame({ type: "following", version: info.app.version ?? "unknown", stream })).pipe(
                 Stream.concat(Stream.fromQueue(queue)),
               ),
             ),

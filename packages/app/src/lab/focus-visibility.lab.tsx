@@ -567,30 +567,6 @@ const surfaces: Surface[] = [
           </button>
         ),
       },
-      {
-        name: "Question progress: ring runs into the next segment",
-        failure: "Clipped",
-        target: '[data-slot="question-progress-segment"]',
-        keys: "Open a multi-question prompt, Tab to the progress segments.",
-        sizing: "Any width. Segments sit 2px apart.",
-        source: "session-ui/src/components/question-prompt.css",
-        fix: "Was 2px at a 1px offset, which overlapped the neighbouring segment. Now inset (-2px), inside the segment.",
-        render: () => (
-          <div data-component="dock-prompt" data-kind="question" style={{ width: "240px" }}>
-            <div data-slot="question-progress">
-              <button type="button" data-slot="question-progress-segment" aria-label="Question 1">
-                <span data-slot="question-progress-bar" />
-              </button>
-              <button type="button" data-slot="question-progress-segment" aria-label="Question 2">
-                <span data-slot="question-progress-bar" />
-              </button>
-              <button type="button" data-slot="question-progress-segment" aria-label="Question 3">
-                <span data-slot="question-progress-bar" />
-              </button>
-            </div>
-          </div>
-        ),
-      },
     ],
     also: [
       "Fixed: the new timeline's command group lost the bottom of its shadow. The 5px row clip margin above covers it.",
@@ -1545,7 +1521,7 @@ const surfaces: Surface[] = [
       },
     ],
     also: [
-      "The same rule covers: Home sessions and projects, the sidebar's Inbox, Recent and pinned rows, the queue, the question and permission docks, banners above the composer, line comments, the review panel, the timeline's message menus, Show more buttons, and inline confirms in dialogs.",
+      "The same rule covers: Home sessions and projects, the sidebar's Inbox, Recent and pinned rows, the queue, the permission dock, banners above the composer, line comments, the review panel, the timeline's message menus, Show more buttons, and inline confirms in dialogs.",
       "An item inside an overlay (a menu item, a dialog button) leaves its overlay to return focus. Focus rescue steps in only when the overlay's opener is gone too, from where that opener was.",
     ],
   },

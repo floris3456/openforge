@@ -69,6 +69,16 @@ export const AttentionEndpoints = [
       "Sets the chats a TUI shows (keyed by its `/api/event` `stream` ID, dropped when that stream closes) or the chats a phone client has opened (keyed by `client`, replacing that client's whole list and persisted).",
     ),
   ),
+  HttpApiEndpoint.post("attention.front", "/api/experimental/attention/front", {
+    payload: Attention.Front,
+    success: HttpApiSchema.NoContent,
+  }).annotateMerge(
+    annotations(
+      "front",
+      "Say where the person is",
+      "A client says that the person is at it, or no longer: the phone app while it is in front of them, a TUI while they use it. It says so again as they go on using it: of several, the one that said it last counts. It ends with the client's `/api/event` `stream`. A player passes on what the other services of its computer know, by the `stream` it follows with. While they are in the app the PC plays no sound; while they are at the PC, the push of what makes a sound there has `quiet`.",
+    ),
+  ),
   HttpApiEndpoint.post("attention.claim", "/api/experimental/attention/claim", {
     payload: ClaimPayload,
     success: Schema.Struct({ data: Schema.Boolean }),

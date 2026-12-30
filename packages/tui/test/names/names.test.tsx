@@ -119,7 +119,14 @@ async function mounted(
   const fake = pacerFake()
   fake.status = status("on")
   fake.features = {
-    ...{ identities: false, badges: false, review: input.review ?? true, reviewLinks: true, questions: false, replies: false },
+    ...{
+      identities: false,
+      badges: false,
+      review: input.review ?? true,
+      reviewLinks: true,
+      questions: false,
+      replies: false,
+    },
     names: input.offered ?? true,
   }
   fake.names = namesIn
@@ -256,7 +263,9 @@ test("a read CLIProxyPacer didn't answer is asked again once it is back", async 
 
 test("a reply drawn before CLIProxyPacer stops serving reviews still shows the names it has once it is written", async () => {
   const [streaming, setStreaming] = createSignal(true)
-  const { setup, fake, plain, drawnUntil } = await mounted(() => <Reply text={`See ${TASK}.`} streaming={streaming()} />)
+  const { setup, fake, plain, drawnUntil } = await mounted(() => (
+    <Reply text={`See ${TASK}.`} streaming={streaming()} />
+  ))
   await using _ = setup
   await drawnUntil(() => plain().includes(`See ${TASK}.`) && setup.pacer.names() && setup.pacer.review())
   fake.features = { ...fake.features, review: false }

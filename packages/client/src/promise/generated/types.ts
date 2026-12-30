@@ -859,6 +859,7 @@ export type PacerEntry = {
 }
 
 export type PacerReviewWaiting = {
+  inTwo?: boolean
   items: Array<{
     task: { id: string; title: string; parent?: { id: string; title: string } }
     round?: number
@@ -867,6 +868,8 @@ export type PacerReviewWaiting = {
     items: number
     waiting: number
     questions?: number
+    part?: "waiting" | "passed"
+    needs?: Array<{ why: string; items: number }>
     steps?: number
     step?: { id: string; title: string }
     chat?: { sessionID: SessionID; title: string }
@@ -2984,6 +2987,15 @@ export type PacerQuestionsUpdated = {
   data: {}
 }
 
+export type PacerReviewsUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "pacer.reviews.updated"
+  location?: LocationRef
+  data: {}
+}
+
 export type PacerRequestsUpdated = {
   id: EventID
   created: number
@@ -4487,6 +4499,7 @@ export type V2Event =
   | PacerChatUpdated
   | PacerBadgeUpdated
   | PacerQuestionsUpdated
+  | PacerReviewsUpdated
   | PacerRequestsUpdated
   | PacerNoticeAdded
   | PacerNoticeDismissed
@@ -6233,6 +6246,7 @@ export type EventSubscribeInput = {
         | "pacer.chat.updated"
         | "pacer.badge.updated"
         | "pacer.questions.updated"
+        | "pacer.reviews.updated"
         | "pacer.requests.updated"
         | "pacer.notice.added"
         | "pacer.notice.dismissed"

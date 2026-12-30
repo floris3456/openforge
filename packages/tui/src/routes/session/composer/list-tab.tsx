@@ -7,7 +7,7 @@ import { openRowHelp, type RowHelpContent } from "../../../ui/row-help"
 import { useTerminalDimensions } from "../../../util/terminal-dimensions"
 import { context as sessionContext } from "../render-context"
 import { COMPOSER_FRAME } from "./bar"
-import { useComposerTab } from "./context"
+import { useComposerTab, type ComposerHint } from "./context"
 import { followCursor } from "./follow"
 
 /** What a row is drawn with: its columns, and its text's colours, which the row under the cursor changes. */
@@ -28,6 +28,10 @@ export function ListTab<Entry extends { readonly id: string }>(props: {
   /** The keys' commands: `composer.<command>.up`, `.down` and `.select`. */
   command: "reply" | "review"
   entries: readonly Entry[]
+  /** A line over the list, which stays as the list scrolls. */
+  head?: JSX.Element
+  /** Said beside the list's own keys. */
+  hints?: readonly ComposerHint[]
   /** Said in place of the list while it is empty. */
   empty: string
   open: (entry: Entry) => void
@@ -56,13 +60,15 @@ export function ListTab<Entry extends { readonly id: string }>(props: {
       composer.register({
         id: props.tab,
         label: props.label,
-        hints: () =>
-          selected()
+        hints: () => [
+          ...(selected()
             ? [
                 { label: "open", shortcut: shortcuts.get(`composer.${props.command}.select`) ?? "" },
                 { label: "help", shortcut: shortcuts.get("row.help") ?? "" },
               ]
-            : [],
+            : []),
+          ...(props.hints ?? []),
+        ],
       }),
     )
   })
@@ -120,6 +126,7 @@ export function ListTab<Entry extends { readonly id: string }>(props: {
 
   return (
     <Show when={active()}>
+      {props.head}
       <scrollbox scrollbarOptions={{ visible: false }} ref={(value: ScrollBoxRenderable) => (scroll = value)}>
         <For each={props.entries} fallback={<text fg={theme.text.muted}> {props.empty}</text>}>
           {(entry, at) => {

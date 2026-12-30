@@ -272,6 +272,7 @@ export const Definitions = {
   "composer.review.up": keybind("up", "Previous review"),
   "composer.review.down": keybind("down", "Next review"),
   "composer.review.select": keybind("return", "Open the review"),
+  "composer.review.part": keybind("tab", "Switch between the reviews waiting for you and those the reviewer passed"),
   "pacer.warming.toggle": keybind("<leader>k", "Switch cache warming for this chat"),
   "pacer.compact_before_cold.toggle": keybind("<leader>j", "Switch compact before cold for this chat"),
   "pacer.compact_cold_first.toggle": keybind("<leader>f", "Switch compact cold chats first for this chat"),

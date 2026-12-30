@@ -317,6 +317,25 @@ test("the Review tab lists the reviews its line counts, and a click on the line 
   await until(setup, "chat/ses_chat/review/task/t7")
 })
 
+test("in two parts the sidebar counts what needs him, and a click opens the newest of that", async () => {
+  await using setup = await app({
+    kept: {
+      questions: null,
+      reviews: [
+        { ...review("t1", "Road signs", 1_560), part: "waiting" },
+        { ...review("t7", "Kerb stones", 60), part: "passed", needs: [] },
+      ],
+    },
+  })
+  await waitForHighlightedFrame(setup, (frame) => /Review +2 open · 1h/.test(frame))
+  setup.fake.review.inTwo = true
+  // The switch shows at once, not with the list's next read.
+  setup.events.emit({ id: "evt_two", created: NOW, type: "pacer.reviews.updated", data: {} } as never)
+  await waitForHighlightedFrame(setup, (frame) => /Review +1 open · 26h/.test(frame))
+  await click(setup, "Review")
+  await until(setup, "chat/ses_chat/review/task/t1")
+})
+
 test("with none open the lines stay, and a click does nothing", async () => {
   await using setup = await createEmpty()
   const frame = await waitForHighlightedFrame(setup, (frame) => /Review +0 open/.test(frame))

@@ -590,6 +590,8 @@ export const ReviewRefs = Schema.Struct({
  */
 export interface ReviewWaiting extends Schema.Schema.Type<typeof ReviewWaiting> {}
 export const ReviewWaiting = Schema.Struct({
+  /** He sees the list in two parts, by each entry's `part`: CPP's setting; absent while he sees one list. */
+  inTwo: Schema.Boolean.pipe(optional),
   items: Schema.Array(
     Schema.Struct({
       task: Schema.Struct({
@@ -608,6 +610,10 @@ export const ReviewWaiting = Schema.Struct({
       waiting: NonNegativeInt,
       /** How many of its items ask the person something he hasn't answered; absent from a CPP that doesn't say. */
       questions: NonNegativeInt.pipe(optional),
+      /** Whether it waits for him or its reviewer passed all of it; absent from a CPP that doesn't say: it waits then. */
+      part: Schema.Literals(["waiting", "passed"]).pipe(optional),
+      /** Why it needs him, the first reason first, each with its number of items; `why` may be one yet to come. */
+      needs: Schema.Array(Schema.Struct({ why: Schema.String, items: NonNegativeInt })).pipe(optional),
       /** A task's: how many of its steps have items waiting; and the step, when its items are all that waits. */
       steps: NonNegativeInt.pipe(optional),
       step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
@@ -1220,6 +1226,9 @@ const RequestsUpdated = ephemeral({
 /** Which questions wait for the person changed, in any project, or may have while CPP wasn't reached. */
 const QuestionsUpdated = ephemeral({ type: "pacer.questions.updated", schema: {} })
 
+/** The person's review list is shown otherwise from now on, in one part or in two: it is read again. */
+const ReviewsUpdated = ephemeral({ type: "pacer.reviews.updated", schema: {} })
+
 /**
  * Something new needs the owner's attention on CLIProxyPacer (CPP's `GET /pacer/v1/attention`): one notification for
  * the new items, told once (`PacerAttention`). `batch` is what a TUI claims (`attention.claim`) before it raises it, so
@@ -1257,6 +1266,7 @@ export const Event = {
   ChatUpdated,
   BadgeUpdated,
   QuestionsUpdated,
+  ReviewsUpdated,
   RequestsUpdated,
   NoticeAdded,
   NoticeDismissed,
@@ -1269,6 +1279,7 @@ export const Event = {
     ChatUpdated,
     BadgeUpdated,
     QuestionsUpdated,
+    ReviewsUpdated,
     RequestsUpdated,
     NoticeAdded,
     NoticeDismissed,

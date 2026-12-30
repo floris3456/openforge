@@ -283,6 +283,8 @@ export function pacerFake(input: { delay?: number } = {}) {
       refs: {} as Record<string, PacerReviewRefs["items"][number]>,
       refsAnswered: Promise.resolve() as Promise<unknown>,
       waiting: {} as Record<string, PacerReviewWaiting["items"]>,
+      /** He sees them in two parts, by CLIProxyPacer's setting. */
+      inTwo: false,
       /** Set, what waits can't be read, as while CLIProxyPacer doesn't answer. */
       waitingDown: false,
       reviews: {} as Record<string, PacerReview>,
@@ -393,7 +395,10 @@ export function pacerFake(input: { delay?: number } = {}) {
         )
       }
       if (parts[3] === "waiting" && fake.review.waitingDown) return refuse()
-      if (parts[3] === "waiting") return json({ data: { items: fake.review.waiting[parts[1]!] ?? [] } })
+      if (parts[3] === "waiting")
+        return json({
+          data: { items: fake.review.waiting[parts[1]!] ?? [], ...(fake.review.inTwo ? { inTwo: true } : {}) },
+        })
       if (parts[3] === "task") {
         const task = decodeURIComponent(parts[4]!)
         if (call.method === "GET" && parts.length === 5) {

@@ -12634,6 +12634,7 @@
                     "pacer.chat.updated",
                     "pacer.badge.updated",
                     "pacer.questions.updated",
+                    "pacer.reviews.updated",
                     "pacer.requests.updated",
                     "pacer.notice.added",
                     "pacer.notice.dismissed",
@@ -12772,6 +12773,7 @@
                           "pacer.chat.updated",
                           "pacer.badge.updated",
                           "pacer.questions.updated",
+                          "pacer.reviews.updated",
                           "pacer.requests.updated",
                           "pacer.notice.added",
                           "pacer.notice.dismissed",
@@ -19559,7 +19561,7 @@
             }
           }
         },
-        "description": "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "description": "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. With `inTwo` the person sees those whose `part` is `passed` apart, and only the others count; `pacer.reviews.updated` says when that changed. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
         "summary": "List the reviews waiting for the person in a chat's project"
       }
     },
@@ -40025,6 +40027,9 @@
       "Pacer.ReviewWaiting": {
         "type": "object",
         "properties": {
+          "inTwo": {
+            "type": "boolean"
+          },
           "items": {
             "type": "array",
             "items": {
@@ -40081,6 +40086,28 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
+                },
+                "part": {
+                  "type": "string",
+                  "enum": ["waiting", "passed"]
+                },
+                "needs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "why": {
+                        "type": "string"
+                      },
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": ["why", "items"],
+                    "additionalProperties": false
+                  }
                 },
                 "steps": {
                   "type": "integer",
@@ -46155,6 +46182,9 @@
             "$ref": "#/components/schemas/pacer.questions.updated"
           },
           {
+            "$ref": "#/components/schemas/pacer.reviews.updated"
+          },
+          {
             "$ref": "#/components/schemas/pacer.requests.updated"
           },
           {
@@ -48024,6 +48054,34 @@
               }
             },
             "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "pacer.reviews.updated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["pacer.reviews.updated"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "not": {
+              "type": "null"
+            }
           }
         },
         "required": ["id", "created", "type", "data"],

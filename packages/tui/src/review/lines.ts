@@ -1,6 +1,7 @@
 import type { PacerReviewWaiting } from "@opencode/client"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { cut } from "./parts"
+import { reasonsOf } from "./two"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, section 3): a review that waits as one line of the
 // toolbar's Review tab.
@@ -18,18 +19,22 @@ export function namesOf(item: Item): { readonly name: string; readonly steps?: s
 const SOFT_COLUMNS = 6
 
 /** Said on a line whose review asks the person something, as on a reply that does. */
-const QUESTION = ReplyHeader.LABELS.question
+export const QUESTION = ReplyHeader.LABELS.question
+/** Of a line's width, the most its reason takes when that is long. */
+const REASON = 0.4
 /** Between the chat, that and the count. */
 export const SEPARATOR = " · "
 
 /**
  * A line in `width` columns: its age, its count or that there is a note to read, and that it asks something, always whole;
- * the task goes first, then the main chat it comes from, named where it is another.
+ * the task goes first, then the main chat it comes from, named where it is another. `inTwo`: it says why it needs him.
  */
-export function lineOf(item: Item, age: string, width: number) {
+export function lineOf(item: Item, age: string, width: number, inTwo = false) {
   const { name, steps, task } = namesOf(item)
   const tail = ` ${item.waiting === 0 ? "note" : item.waiting} · ${age}`
-  const label = item.waiting > 0 && (item.questions ?? 0) > 0 ? QUESTION : undefined
+  const asks = item.waiting > 0 && (item.questions ?? 0) > 0 ? QUESTION : undefined
+  const reason = inTwo ? reasonsOf(item)[0]?.words : asks
+  const label = reason && cut(reason, Math.max(QUESTION.length, Math.floor(width * REASON)))
   const beside = steps ? ` ${steps}` : ""
   const room = Math.max(1, width - tail.length - beside.length - (label ? label.length + SEPARATOR.length : 0))
   const shown = cut(name, room)

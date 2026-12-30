@@ -190,6 +190,8 @@ export interface Memory {
    * its kind and name (`PacerNames`).
    */
   readonly names: boolean
+  /** The person sees his review list in two parts, by the server's setting: its change has the list read again. */
+  readonly reviewInTwo?: true
   /**
    * Whether the server keeps blocker news for the chats to tell (workspace spec `docs/specs/blocker-tasks.md`): the
    * connection then claims the news of the chats this install holds and wakes them with it (`PacerNews`).
@@ -481,6 +483,7 @@ const MemoryBlock = Schema.Struct({
   questions: Schema.optional(Schema.Unknown),
   project_replies: Schema.optional(Schema.Unknown),
   names: Schema.optional(Schema.Unknown),
+  review_in_two: Schema.optional(Schema.Unknown),
   news: Schema.optional(Schema.Unknown),
   news_held: Schema.optional(Schema.Unknown),
   news_steps: Schema.optional(Schema.Unknown),
@@ -706,6 +709,7 @@ export function pacerOf(pacer: NonNullable<typeof CapabilitiesAnswer.Type.pacer>
           posts: memory.posts === true,
           datasets: memory.datasets === true,
           handIn: memory.hand_in === true,
+          ...(memory.review_in_two === true ? { reviewInTwo: true as const } : {}),
           ...(memory.keep_going === true ? { keepGoing: true as const } : {}),
         },
       }),

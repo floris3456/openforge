@@ -718,6 +718,7 @@ const harness = Effect.fnUntraced(function* (server?: Cpp, caps?: SubagentCaps.I
       Pacer.Event.AttentionRaised,
       Pacer.Event.BadgeUpdated,
       Pacer.Event.QuestionsUpdated,
+      Pacer.Event.ReviewsUpdated,
     ])
     .pipe(
       Stream.runForEach((event) => Effect.sync(() => void published.push({ type: event.type, data: event.data }))),
@@ -1353,6 +1354,29 @@ describe("PacerConnection states", () => {
       expect(told()).toBe(1)
       h.cpp.notice("questions", { kind: "questions", at: 1 })
       yield* until("told", () => told() === 2)
+    }),
+  )
+
+  it.effect("tells that the review list is shown otherwise once its two parts are turned on or off", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      const told = () => h.published.filter((event) => event.type === "pacer.reviews.updated").length
+      const plain = memoryCatalog(0, false)
+      const two = {
+        ...plain,
+        pacer: { ...plain.pacer!, memory: { ...plain.pacer!.memory!, reviewInTwo: true as const } },
+      }
+      yield* SubscriptionRef.set(h.catalog, plain)
+      yield* settle(h)
+      expect(told()).toBe(0)
+      yield* SubscriptionRef.set(h.catalog, two)
+      yield* until("turned on", () => told() === 1)
+      yield* SubscriptionRef.set(h.catalog, { ...two, at: 1 })
+      yield* settle(h)
+      expect(told()).toBe(1)
+      yield* SubscriptionRef.set(h.catalog, plain)
+      yield* until("turned off", () => told() === 2)
     }),
   )
 

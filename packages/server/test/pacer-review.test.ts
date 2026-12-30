@@ -266,6 +266,44 @@ it.live("a review that waits from another main chat comes with that chat's name"
   }),
 )
 
+it.live("the list says whether he sees it in two parts, each entry's part and why it needs him", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const entry = { task: { id: TASK, title: "Draw the counter" }, round: 1, since: 1_000, items: 3, waiting: 3 }
+    const needs = [
+      { why: "denied_before", items: 1 },
+      { why: "his_own", items: 2 },
+    ]
+    let answer: object = {
+      in_two: true,
+      items: [
+        { ...entry, part: "waiting", needs },
+        { ...entry, part: "passed", needs: [] },
+        { ...entry, part: null },
+      ],
+    }
+    const stand = yield* cpp(() => Response.json(answer))
+    const svc = yield* service(stand.origin, true)
+    const chat = yield* svc.session(repo)
+    const read = Effect.map(
+      svc.call("GET", `/api/experimental/pacer/chat/${chat}/review/waiting`),
+      ({ body }) => body.data as { inTwo?: boolean; items: { part?: string; needs?: unknown }[] },
+    )
+    const two = yield* read
+    expect(two.inTwo).toBe(true)
+    expect(two.items.map(({ part, needs }) => ({ part, needs }))).toEqual([
+      { part: "waiting", needs },
+      { part: "passed", needs: [] },
+      { part: undefined, needs: undefined },
+    ])
+    answer = { items: [entry] }
+    const one = yield* read
+    expect(one).not.toHaveProperty("inTwo")
+    expect(one.items[0]).not.toHaveProperty("part")
+  }),
+)
+
 it.live("without person_review in CPP's capabilities the review routes ask CPP nothing", () =>
   Effect.gen(function* () {
     const repo = (yield* tmpdirScoped("opencode-review-repo-")).path

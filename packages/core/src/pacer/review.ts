@@ -268,6 +268,7 @@ const WireRefs = Schema.Struct({
 })
 
 const WireWaiting = Schema.Struct({
+  in_two: Schema.optional(Schema.NullOr(Schema.Boolean)),
   items: Schema.Array(
     Schema.Struct({
       task: Schema.Struct({ id: Schema.String, title: Schema.String, parent: Parent }),
@@ -281,6 +282,8 @@ const WireWaiting = Schema.Struct({
       // Those without the person's answer; `kinds` has the answered ones too, from a CPP that doesn't tell them apart.
       questions: Schema.optional(Schema.NullOr(Schema.Finite)),
       kinds: Schema.optional(Schema.NullOr(Schema.Struct({ decision: Schema.Finite }))),
+      part: Schema.optional(Schema.NullOr(Schema.String)),
+      needs: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ why: Schema.String, items: Schema.Finite })))),
       by: Schema.optional(Actor),
       steps: Schema.optional(Schema.NullOr(Schema.Finite)),
       step: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
@@ -518,6 +521,7 @@ export const layer = Layer.effect(
           return main && main.sessionID !== own ? { chat: main } : {}
         }
         return {
+          ...(answer.body.in_two ? { inTwo: true } : {}),
           items: answer.body.items.map((item) => ({
             ...mainFor(item.by?.chat),
             task: {
@@ -533,6 +537,10 @@ export const layer = Layer.effect(
             ...((item.questions ?? item.kinds?.decision) == null
               ? {}
               : { questions: Math.max(0, Math.floor(item.questions ?? item.kinds!.decision)) }),
+            ...(item.part === "waiting" || item.part === "passed" ? { part: item.part } : {}),
+            ...(item.needs
+              ? { needs: item.needs.map(({ why, items }) => ({ why, items: Math.max(0, Math.floor(items)) })) }
+              : {}),
             ...(item.steps ? { steps: Math.max(0, Math.floor(item.steps)) } : {}),
             ...(item.step ? { step: item.step } : {}),
           })),

@@ -1238,6 +1238,20 @@ export const layer = Layer.effect(
       Effect.forkScoped({ startImmediately: true }),
     )
 
+    // Whether the person sees his review list in two parts, told when that changes. CPP's `reviews` notice comes with
+    // every change of a board: the lists on screen aren't read again for each.
+    let inTwo: boolean | undefined
+    yield* models.changes().pipe(
+      Stream.runForEach((catalog) => {
+        const next = catalog?.pacer?.memory && catalog.pacer.memory.reviewInTwo === true
+        if (next === undefined || next === inTwo) return Effect.void
+        const first = inTwo === undefined
+        inTwo = next
+        return first ? Effect.void : bus.publish(Pacer.Event.ReviewsUpdated, {})
+      }),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+
     const requests = yield* trigger("the new requests", readNew)
     const listing = yield* trigger("the chats", Effect.asVoid(readSessions))
     const meters = yield* trigger("the meters", readMeters, METERS_MS)

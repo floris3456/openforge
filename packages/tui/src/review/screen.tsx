@@ -41,8 +41,23 @@ import { AskedBlock } from "./asked-block"
 import { openReview } from "./open"
 import { keyOf, numberOf, placeOf, roundNow, sameVersion } from "./stays"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
-import { ago, Comment, Count, countWords, cut, Header, KeysLine, namedBy, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
+import {
+  ago,
+  Comment,
+  Count,
+  countWords,
+  cut,
+  Header,
+  KeysLine,
+  namedBy,
+  Strip,
+  StripLine,
+  type Button,
+  type Ended,
+  type Key,
+} from "./parts"
 import { useReview } from "./store"
+import { passedOf, waitingOf as waitsFor } from "./two"
 import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed
@@ -172,7 +187,21 @@ export function DialogReview(props: {
   let press: { pane: "result" | "compare"; at: Point; dragged: boolean } | undefined
   const now = () => store.now()
 
-  const list = () => props.list ?? store.waiting(props.sessionID)?.list.items.map((item) => item.task.id) ?? []
+  /** The part of his list this review stood in when it opened, while he sees two: he stays in it though the review leaves it. */
+  const stood = createMemo<{ readonly passed: boolean; readonly tasks: readonly string[] } | undefined>((was) => {
+    if (was) return was
+    const list = store.waiting(props.sessionID)?.list
+    if (!list?.inTwo) return
+    const passed = passedOf(list)
+    return [passed, waitsFor(list)].flatMap((part) => {
+      const tasks = part.map((item) => item.task.id)
+      return tasks.includes(props.task) ? [{ passed: part === passed, tasks }] : []
+    })[0]
+  })
+  const list = () => {
+    const held = store.waiting(props.sessionID)
+    return props.list ?? stood()?.tasks ?? (held ? waitsFor(held.list).map((item) => item.task.id) : [])
+  }
   const place_ = () => list().indexOf(target().entry)
   /** Opened by a link, and none of this chat's list: no review comes before or after it. */
   const alone = () => props.linked === true && place_() === -1
@@ -400,7 +429,9 @@ export function DialogReview(props: {
         setComments(produce((all) => void delete all[HELD]))
         setNotes((all) => [
           ...all.filter((note) => note.item !== HELD && !(late.has(note.id) && now)),
-          ...all.filter((note) => note.item === HELD && late.has(note.id) && now).map((note) => ({ ...note, item: now!.n })),
+          ...all
+            .filter((note) => note.item === HELD && late.has(note.id) && now)
+            .map((note) => ({ ...note, item: now!.n })),
         ])
         late.clear()
         setHeld(undefined)
@@ -627,9 +658,7 @@ export function DialogReview(props: {
     })
   /** Whether Enter asks for the end: every item answered, on a round not ended yet or once its end was asked for. */
   const endable = () =>
-    !closed() &&
-    answered() === items().length &&
-    (askedEnd() || (items().length > 0 && round()?.verdict === undefined))
+    !closed() && answered() === items().length && (askedEnd() || (items().length > 0 && round()?.verdict === undefined))
 
   /** Opens the comment of the item on show, or of the whole review at its end. */
   function openComment() {
@@ -688,9 +717,7 @@ export function DialogReview(props: {
     const shown = target()
     setWhole(text)
     if (over()) return
-    void store
-      .write(() => store.api().comment({ sessionID: props.sessionID, task: shown.task, text }))
-      .catch(fail)
+    void store.write(() => store.api().comment({ sessionID: props.sessionID, task: shown.task, text })).catch(fail)
   }
 
   function writeNote(before: Note | undefined, after: Note | undefined, undoable = true) {
@@ -1462,10 +1489,7 @@ export function DialogReview(props: {
     mode: "modal",
     enabled: field() !== undefined,
     priority: 3,
-    commands: [
-      command("return", "Keep", submitField),
-      command("escape", "Leave the field", () => leaveField(true)),
-    ],
+    commands: [command("return", "Keep", submitField), command("escape", "Leave the field", () => leaveField(true))],
   }))
 
   // The line over the strip says that Ctrl+Z brings the outline back: in the field the answer opened too, until he types.
@@ -1527,7 +1551,7 @@ export function DialogReview(props: {
     return {
       counter: ended()
         ? `Round ${round()!.round}, ${ended()}${ended() === "passed" ? coveredWords(covered()) : ""}${itself}`
-        : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `Review ${where + 1} of ${list().length}`}${
+        : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `${stood()?.passed ? "Passed" : "Review"} ${where + 1} of ${list().length}`}${
             (parts?.length ?? 0) > 1 ? ` · part ${at + 1} of ${parts!.length}` : ""
           }${itself}`,
       title: read.task.title,
@@ -1549,7 +1573,12 @@ export function DialogReview(props: {
         { word: short ? "↩ D" : "Send back D", verdict: "deny", lit: lit("deny") },
         { word: short ? "– X" : "Dismiss X", verdict: "dismiss", lit: lit("dismiss") },
         chosen
-          ? { word: short ? `✓ Option ${chosen}` : `✓ Option ${chosen} taken`, verdict: "pass", choice: chosen, lit: true }
+          ? {
+              word: short ? `✓ Option ${chosen}` : `✓ Option ${chosen} taken`,
+              verdict: "pass",
+              choice: chosen,
+              lit: true,
+            }
           : { word: short ? "Option 1 P" : "Take option 1 P", verdict: "pass", choice: 1, lit: false },
       ]
     }
@@ -1607,7 +1636,11 @@ export function DialogReview(props: {
     if (over() && !comments[item()?.n ?? 0]?.text) return ["Comment on the whole review"]
     if (ending() || field() === "whole") {
       const one = why()
-      if (one) return [`Why is ${WORD[one.kind]} ${one.n} denied? Enter sends it anyway.`, `Why is ${WORD[one.kind]} ${one.n} denied?`]
+      if (one)
+        return [
+          `Why is ${WORD[one.kind]} ${one.n} denied? Enter sends it anyway.`,
+          `Why is ${WORD[one.kind]} ${one.n} denied?`,
+        ]
       if (askedWhy()) return ["Why is it denied? Enter sends it anyway.", "Why is it denied?"]
       return [`Comment on the whole review: ${endWords()}`, `Whole review: ${endWords()}`, endWords()]
     }
@@ -1650,12 +1683,7 @@ export function DialogReview(props: {
       return [
         {
           keys: ["Enter"],
-          words:
-            field() !== "whole"
-              ? "keep"
-              : why()
-                ? "send it without words"
-                : endWords().replace(/^Enter /, ""),
+          words: field() !== "whole" ? "keep" : why() ? "send it without words" : endWords().replace(/^Enter /, ""),
           run: submitField,
         },
         { keys: ["Esc"], words: "leave the field", run: leave },
@@ -1704,9 +1732,7 @@ export function DialogReview(props: {
         ...reviewKeys(),
         ...whole,
         ...(moved() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
-        ...(picture
-          ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }]
-          : []),
+        ...(picture ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }] : []),
         ...(picture || shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
         ...(scrolling ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
         ...(empty() ? [] : [{ keys: ["T"], words: texts() ? "hide texts" : "show texts", run: showTexts }]),
@@ -1721,12 +1747,15 @@ export function DialogReview(props: {
       ...(shown?.kind === "decision" && (shown.options?.length ?? 0) > 0
         ? [{ keys: [(shown.options ?? []).map((_, at) => String(at + 1)).join(" ")], words: "option" }]
         : []),
-      ...(picture ? [{ keys: ["Drag"], words: "box" }, { keys: ["Click"], words: "outline" }] : []),
+      ...(picture
+        ? [
+            { keys: ["Drag"], words: "box" },
+            { keys: ["Click"], words: "outline" },
+          ]
+        : []),
       ...(text ? [{ keys: ["Drag"], words: "note on lines" }] : []),
       ...(shown && shown.kind !== "decision" ? [{ keys: ["N"], words: "note", run: startGrid }] : []),
-      ...(picture
-        ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }]
-        : []),
+      ...(picture ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }] : []),
       ...(picture || shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
       { keys: ["C"], words: "comment", run: openComment },
       ...(scrolling ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
@@ -1784,7 +1813,11 @@ export function DialogReview(props: {
   const heldWords = (width: number) => {
     const words = held()!.gone
       ? ["is no longer in the review; it stays until you go on", "is no longer in the review", "has left"]
-      : ["has a new version; you see the one before it: Enter shows the new one", "has a new version: Enter shows it", "has a new version"]
+      : [
+          "has a new version; you see the one before it: Enter shows the new one",
+          "has a new version: Enter shows it",
+          "has a new version",
+        ]
     return words.find((one) => one.length <= width) ?? words.at(-1)!
   }
   /** What its reviewer answered, a pass with what it covers. */
@@ -2059,7 +2092,13 @@ export function DialogReview(props: {
                       <PaneOf side="result" width={panes().result} />
                     </Show>
                     <Show when={panes().result > 0 && panes().compare > 0}>
-                      <box width={1} height={paneRows()} flexShrink={0} border={["left"]} borderColor={theme.border.base} />
+                      <box
+                        width={1}
+                        height={paneRows()}
+                        flexShrink={0}
+                        border={["left"]}
+                        borderColor={theme.border.base}
+                      />
                     </Show>
                     <Show when={panes().compare > 0}>
                       <PaneOf side="compare" width={panes().compare} />
@@ -2135,7 +2174,12 @@ export function DialogReview(props: {
   )
 }
 
-const partOf = (entry: string, parts: readonly Part[], at: number): Target => ({ entry, task: parts[at]!.task, parts, at })
+const partOf = (entry: string, parts: readonly Part[], at: number): Target => ({
+  entry,
+  task: parts[at]!.task,
+  parts,
+  at,
+})
 
 /** What a review shows of what was asked for: a round, or in words why there is none, and the round there is instead. */
 type Wanted = { readonly round?: PacerReviewRound; readonly missing?: string; readonly newest?: number }
@@ -2149,7 +2193,8 @@ export function wantedOf(
   if (!newest) return {}
   // Back in review with nothing new to look at: the note says why, not a round he judged already.
   if (read.unattached && newest.verdict && (part ?? shown.round ?? shown.item) === undefined) return {}
-  const holds = (one: PacerReviewRound) => shown.item === undefined || one.items.some((it) => numberOf(it) === shown.item)
+  const holds = (one: PacerReviewRound) =>
+    shown.item === undefined || one.items.some((it) => numberOf(it) === shown.item)
   const asked = part ?? shown.round
   if (asked === undefined) {
     const round = holds(newest) ? newest : read.rounds.findLast(holds)
@@ -2258,4 +2303,3 @@ function topLine(scroll: ScrollBoxRenderable) {
   const at = rows.findIndex((row) => row.screenY + row.height > top)
   return Math.max(1, at + 1)
 }
-

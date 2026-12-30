@@ -9,6 +9,7 @@ import type { SqlConnection } from "effect/sql"
 import type { SqlError } from "effect/sql/SqlError"
 import { EventCall } from "../event/store-call.js"
 import { OwnThread } from "./own-thread.js"
+import { StatementWaits } from "./statement-waits.js"
 import { StepReads } from "./step-reads.js"
 import { StoreThread } from "./store-thread.js"
 import { StoreUnit } from "./store-unit.js"
@@ -99,7 +100,12 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
       yield* Effect.addFinalizer(() => Effect.forkIn(Scope.close(reader.scope, Exit.void), scope))
       yield* StoreThread.open(
         { ...config, readonly: true },
-        { permit: Semaphore.makeUnsafe(1), onStop: () => void (reader.link = undefined), elsewhere },
+        {
+          permit: Semaphore.makeUnsafe(1),
+          onStop: () => void (reader.link = undefined),
+          elsewhere,
+          place: "reader",
+        },
       ).pipe(
         Effect.tap((opened) => opened.warm),
         Effect.tap((opened) => Effect.sync(() => void (reader.link = opened))),
@@ -130,11 +136,12 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     // A connection left in a transaction (a statement BEGIN of its own) keeps its statements one at a time.
     const borrower: SqlConnection.Borrower = (f) => {
       const { connection, link } = state.place
-      return link && !connection.isTransaction() ? f(link.pipelined) : acquirers.borrower(f)
+      return StatementWaits.asking(link && !connection.isTransaction() ? f(link.pipelined) : acquirers.borrower(f))
     }
     const client: SqlClient.SqlClient = yield* SqlClient.make({
       ...acquirers,
       borrower,
+      transactionAcquirer: Effect.suspend(() => StatementWaits.asking(acquirers.transactionAcquirer)),
       driver: "sqlite-bun",
       compiler: Statement.makeCompilerSqlite(config.transformQueryNames),
       releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
@@ -186,7 +193,8 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
     )
     EventCall.offer(client, {
       available,
-      run: (...call) => Effect.suspend(() => state.place.link?.events.run(...call) ?? Effect.succeed(undefined)),
+      run: (...call) =>
+        Effect.suspend(() => StatementWaits.asking(state.place.link?.events.run(...call) ?? Effect.succeed(undefined))),
       opened: (...event) => Effect.suspend(() => state.place.link?.events.opened(...event) ?? Effect.void),
     })
     StoreUnit.offer(client, {
@@ -198,8 +206,12 @@ export const make = (config: SqliteClient.SqliteClientConfig, options: Options =
           const sessionID = StoreUnit.wholeOf(call)
           if (sessionID !== undefined) reads.set(sessionID, performance.now())
           // It sees what was sent before it, as on the one connection.
-          if (link && apart) return Effect.andThen(link.settled, apart.units.alone(call))
-          return link?.units.run(call) ?? Effect.succeed(undefined)
+          if (link && apart)
+            return Effect.andThen(
+              StatementWaits.asking(link.settled),
+              StatementWaits.asking(apart.units.alone(call), "reader"),
+            )
+          return StatementWaits.asking(link?.units.run(call) ?? Effect.succeed(undefined))
         }),
     })
     OwnThread.offer(client, { on, use })

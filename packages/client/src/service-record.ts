@@ -1,11 +1,11 @@
 export * as ServiceRecord from "./service-record.js"
 
-// The service record: one line per start, stop and stall of the background service, in service-record.log beside
-// its registration file, each `<ISO time> <service pid> <event>: <text>`. A client writes why and from where it stops
-// a service before it signals it, and passes why it starts one in `reason`; the service writes the rest
+// The service record: one line per start, stop and stall of the background service and per message a person sends, in
+// service-record.log beside its registration file, each `<ISO time> <service pid> <event>: <text>`. A client writes why
+// and from where it stops a service before it signals it, and passes why it starts one in `reason`; the service writes the rest
 // (packages/cli/src/service-record.ts). Node APIs only, as the Promise client loads no Effect.
 
-import { appendFileSync } from "node:fs"
+import { appendFile, appendFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 /** The environment variable a client starts a service with, saying why. */
@@ -19,8 +19,17 @@ export function file(registration: string) {
 /** Appends one line. A record that can't be written never stops what it records. */
 export function write(registration: string, pid: number, event: string, text: string) {
   try {
-    appendFileSync(file(registration), `${new Date().toISOString()} ${pid} ${event}: ${text}\n`)
+    appendFileSync(file(registration), line(pid, event, text))
   } catch {}
+}
+
+/** `write`, for a line that nothing waits for: the caller goes on, however slow the disk is. */
+export function append(registration: string, pid: number, event: string, text: string) {
+  appendFile(file(registration), line(pid, event, text), () => {})
+}
+
+function line(pid: number, event: string, text: string) {
+  return `${new Date().toISOString()} ${pid} ${event}: ${text}\n`
 }
 
 /** This process as a record names it: its pid and command line. */

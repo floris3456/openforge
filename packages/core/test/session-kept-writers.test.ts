@@ -2,6 +2,8 @@ import { describe, expect } from "bun:test"
 import { Bus } from "@opencode/core/bus"
 import { SessionContinuity } from "@opencode/core/continuity"
 import { Database } from "@opencode/core/database/database"
+import { StatementWaits } from "@opencode/core/database/statement-waits"
+import { StepReads } from "@opencode/core/database/step-reads"
 import type { StoreSwitch } from "@opencode/core/database/store-switch"
 import type { StoreUnit } from "@opencode/core/database/store-unit"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -101,21 +103,37 @@ describe("a chat's whole history that was not read lately", () => {
           yield* waitUntil(Effect.sync(() => client.reader !== undefined))
           yield* reply("first")
           yield* db.run(sql`
-            with recursive n(i) as (select 1 union all select i + 1 from n where i < 5000)
+            with recursive n(i) as (select 1 union all select i + 1 from n where i < 20000)
             insert into session_message (id, session_id, type, seq, time_created, time_updated, data)
             select 'msg_old_' || i, ${sessionID}, 'synthetic', -i, 1, 1,
               json_object('text', printf('%.1000c', 'x'), 'time', json_object('created', 1)) from n
           `)
           const units = (client as unknown as Record<symbol, StoreUnit.Runner>)[Symbol.for("@openforge/StoreUnit")]!
+          // Messages of three chats that wait, each for what its own turn asks the database.
+          const waits = [sessionID, "ses_statement", "ses_behind"].map((id) => {
+            const watch = StatementWaits.watch(id, `msg_of_${id}`, Date.now(), Date.now())
+            watch.handed = true
+            return watch
+          })
+          const history = (id: string) =>
+            StepReads.during(id, units.run({ name: "session.history.whole", args: [id, "latest"] }))
           const order: string[] = []
-          const history = yield* units.run({ name: "session.history.whole", args: [sessionID, "latest"] }).pipe(
+          const long = yield* history(sessionID).pipe(
             Effect.tap((found) => Effect.sync(() => order.push(found ? "history" : "none"))),
             Effect.forkChild({ startImmediately: true }),
           )
-          yield* db.get(sql`select 1`)
+          const behind = yield* history("ses_behind").pipe(Effect.forkChild({ startImmediately: true }))
+          yield* StepReads.during("ses_statement", db.get(sql`select 1`))
           order.push("statement")
-          yield* Fiber.join(history)
+          yield* Fiber.join(long)
+          yield* Fiber.join(behind)
           expect(order).toEqual(["statement", "history"])
+          const [own, statement, other] = waits.map((watch) => StatementWaits.take(watch).longest)
+          waits.forEach(StatementWaits.unwatch)
+          // The service's record names the read for the chat it is for and for one whose history waits behind it.
+          for (const named of [own, other])
+            expect(named).toMatchObject({ chat: sessionID, sql: expect.stringContaining("session_message") })
+          expect(statement).toBeUndefined()
 
           for (let n = 0; n < 50; n++) {
             const id = Session.ID.make(`ses_kept_${n}`)

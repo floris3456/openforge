@@ -8,6 +8,7 @@ import { Hash } from "@opencode/util/hash"
 import { QuestionAnswer } from "@opencode/util/question-answer"
 import type { Database } from "../database/database.js"
 import type { SessionMessage } from "./message.js"
+import { SENDER_KEY } from "./sender-key.js"
 import { systemReminder, withPastes } from "./runner/to-llm-message.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionMessageTable, SessionPartTable } from "./sql.js"
@@ -20,7 +21,7 @@ import { SessionMessageTable, SessionPartTable } from "./sql.js"
 // lists who sent each of its texts (`list`, `X-Pacer-Senders`). The same messages say which questions the turn answers.
 
 /** The metadata key a message keeps its sender under. */
-export const KEY = "openforge_sender"
+export const KEY = SENDER_KEY
 
 /** A message's sender; `unknown` marks an injected message a person may have caused, such as a question's answer. */
 export type Mark = SessionInbox.Sender | "unknown"

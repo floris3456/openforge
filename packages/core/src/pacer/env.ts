@@ -1,7 +1,6 @@
 export * as PacerEnv from "./env.js"
 
 import { createHmac } from "node:crypto"
-import { readFileSync } from "node:fs"
 import path from "path"
 import type { HttpMiddleware } from "@opencode/ai/effect"
 import { Context, Deferred, Effect, Layer, Option, Schema } from "effect"
@@ -490,7 +489,7 @@ async function read(place: Place, state: State) {
     return gather(state)
   }
   const real = (await EnvFolders.pooled.real(root)) ?? root
-  state.mounts = await mountsOf(root, real)
+  state.mounts = await EnvFolders.mountsBelow(root, real)
   const known = await EnvKnown.of(root)
   const thread = EnvThread.open(root)
   const walk = () =>
@@ -630,7 +629,7 @@ function lookDistant(place: Place, state: State) {
 
 /** Puts what now lies behind a network mount there: a mount made since, or a folder a tool call named. */
 async function sortOut(place: Place, state: State) {
-  const mounts = await mountsOf(place.root, state.root!, state.mounts)
+  const mounts = await EnvFolders.mountsBelow(place.root, state.root!, state.mounts)
   const same = mounts.length === state.mounts.length && mounts.every((mount, index) => mount === state.mounts[index])
   state.mounts = mounts
   if (mounts.length === 0) return
@@ -661,32 +660,4 @@ const distantAt = (state: State, mount: string) => {
 const distantOf = (state: State, file: string) => {
   const mount = state.mounts.find((mount) => FSUtil.contains(mount, file))
   return mount === undefined ? undefined : distantAt(state, mount)
-}
-
-/** The network mounts below `root`, whose real path is `real`; `before` where asking again would start a program. */
-async function mountsOf(root: string, real: string, before?: ReadonlyArray<string>) {
-  const points = await (process.platform === "linux" ? linuxMounts() : (before ?? macMounts()))
-  if (points === before) return before!
-  return points.flatMap((point) =>
-    point !== real && FSUtil.contains(real, point) ? [path.join(root, path.relative(real, point))] : [],
-  )
-}
-
-const mounted: { text?: string; points: ReadonlyArray<string> } = { points: [] }
-
-/** The kernel answers this one itself, whatever the mounts do. */
-function linuxMounts() {
-  try {
-    const text = readFileSync(EnvFolders.mounts.file, "utf8")
-    if (text !== mounted.text) Object.assign(mounted, { text, points: EnvFolders.distantIn(text) })
-  } catch {}
-  return mounted.points
-}
-
-async function macMounts() {
-  if (process.platform !== "darwin") return []
-  const { execFile } = await import("node:child_process")
-  return new Promise<ReadonlyArray<string>>((resolve) =>
-    execFile("/sbin/mount", (_, text) => resolve(EnvFolders.distantOut(text ?? ""))),
-  )
 }

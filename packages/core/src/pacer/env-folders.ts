@@ -204,3 +204,31 @@ export function distantOut(mounts: string) {
     return point && type && DISTANT.test(type) ? [point] : []
   })
 }
+
+/** The network mounts below `root`, whose real path is `real`; `before` where asking again would start a program. */
+export async function mountsBelow(root: string, real: string, before?: ReadonlyArray<string>) {
+  const points = await (process.platform === "linux" ? linuxMounts() : (before ?? macMounts()))
+  if (points === before) return before!
+  return points.flatMap((point) =>
+    point !== real && FSUtil.contains(real, point) ? [path.join(root, path.relative(real, point))] : [],
+  )
+}
+
+const mounted: { text?: string; points: ReadonlyArray<string> } = { points: [] }
+
+/** The kernel answers this one itself, whatever the mounts do. */
+function linuxMounts() {
+  try {
+    const text = readFileSync(mounts.file, "utf8")
+    if (text !== mounted.text) Object.assign(mounted, { text, points: distantIn(text) })
+  } catch {}
+  return mounted.points
+}
+
+async function macMounts() {
+  if (process.platform !== "darwin") return []
+  const { execFile } = await import("node:child_process")
+  return new Promise<ReadonlyArray<string>>((resolve) =>
+    execFile("/sbin/mount", (_, text) => resolve(distantOut(text ?? ""))),
+  )
+}

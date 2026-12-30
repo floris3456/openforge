@@ -135,6 +135,8 @@ type PostCommit =
 
 export const make = (deps: Deps) => {
   const periods = new Map<SessionSchema.ID, Period>()
+  // openforge: read by a drain whose start isn't stored yet (`Bus.hold`).
+  const joins = new Map<SessionSchema.ID, boolean>()
   const held = new Map<SessionSchema.ID, Held>()
   const finishing = new Set<SessionSchema.ID>()
   const pendingRechecks = new Set<SessionSchema.ID>()
@@ -152,16 +154,20 @@ export const make = (deps: Deps) => {
     })
 
   const started = (sessionID: SessionSchema.ID, period: Period) => {
-    periods.set(sessionID, period)
+    const subagentJoin = joins.get(sessionID)
+    joins.delete(sessionID)
+    periods.set(sessionID, { ...period, ...(subagentJoin === undefined ? {} : { subagentJoin }) })
   }
 
   const setJoin = (sessionID: SessionSchema.ID, subagentJoin: boolean) => {
     const period = periods.get(sessionID)
     if (period) periods.set(sessionID, { ...period, subagentJoin })
+    else joins.set(sessionID, subagentJoin)
   }
 
   const clear = (sessionID: SessionSchema.ID) => {
     periods.delete(sessionID)
+    joins.delete(sessionID)
     held.delete(sessionID)
   }
 

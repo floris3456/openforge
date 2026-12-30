@@ -3800,6 +3800,7 @@ export type ConfigEntry =
           buffer?: ConfigCompactionPercent | number
         }
         running_work?: { max_items?: number; command_characters?: number }
+        database?: { own_thread?: boolean }
         skills?: Array<string>
         commands?: {
           [x: string]: {
@@ -7158,6 +7159,7 @@ export type ConfigShellsOutput = Array<ConfigShellOption>
 export type ExperimentalConfigUpdateInput = {
   readonly shell?: string | null | undefined
   readonly media?: { readonly image: { readonly optimize: boolean } } | undefined
+  readonly database?: { readonly own_thread: boolean } | undefined
   readonly agents?: { readonly [x: string]: { readonly model?: string | null } } | undefined
   readonly experimental?: { readonly mcp_apps?: boolean | null } | undefined
 }

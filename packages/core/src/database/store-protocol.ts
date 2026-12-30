@@ -1,5 +1,8 @@
 import type { MessagePort } from "node:worker_threads"
 import type { EventCall } from "../event/store-call.js"
+import type { ReadAhead } from "./read-ahead.js"
+import type { StoreUnit } from "./store-unit.js"
+import type { Written } from "./statement-tables.js"
 
 // openforge (spec database-off-main-thread): what the service and its store thread (store-worker.ts) send each other.
 // A module of its own, since importing the thread's module runs it.
@@ -20,12 +23,28 @@ export type Start = {
 /**
  * A statement, as an array since Bun copies one between threads faster than an object: its SQL, its parameters, and
  * VALUES (rows as arrays) and SAFE_INTEGERS or'ed; and the BEGIN of a transaction that starts with it, run first. A
- * BEGIN that fails is the statement's failure, and the statement doesn't run. `null` closes the store. An event sent
- * whole (EventCall) runs its own transaction; its answer's rows are its sequence, or none when nothing was committed.
+ * BEGIN that fails is the statement's failure, and the statement doesn't run. `null` closes the store. An aggregate's
+ * events sent whole (EventCall) run in a transaction of their own; the answer's rows are their sequences, or none when
+ * nothing was committed.
+ * A unit (StoreUnit) runs whole in a transaction that only reads; its answer's one row is its result, none when it was
+ * declined or failed.
+ * With `ahead` the thread runs those reads after the event or the statement, before its next message, and answers them
+ * too; `apart` answers them by themselves, after the events' own answer.
  */
 export type Request =
-  | { readonly event: EventCall.Call }
-  | readonly [sql: string, params: ReadonlyArray<unknown>, flags: number, begin?: string]
+  | { readonly unit: StoreUnit.Call }
+  | {
+      readonly events: readonly [EventCall.Call, ...EventCall.Call[]]
+      readonly ahead?: ReadonlyArray<ReadAhead.Read>
+      readonly apart?: true
+    }
+  | readonly [
+      sql: string,
+      params: ReadonlyArray<unknown>,
+      flags: number,
+      begin?: string,
+      ahead?: ReadonlyArray<ReadAhead.Read>,
+    ]
   | null
 
 export const VALUES = 1
@@ -40,13 +59,17 @@ export type Failure = {
   readonly byteOffset?: number
 }
 
-/** A statement's answer: its rows or its failure, and whether the connection is in a transaction after it. */
+/**
+ * A statement's answer: its rows or its failure, and whether the connection is in a transaction after it. An event's
+ * also names what it wrote; `ahead` are the rows of each read that went with it, null for one that failed.
+ */
 export type Answer =
   | readonly [
       rows: ReadonlyArray<unknown>,
       inTransaction: boolean,
       failure?: undefined,
-      written?: ReadonlyArray<string>,
+      written?: ReadonlyArray<Written>,
+      ahead?: ReadonlyArray<ReadonlyArray<unknown> | null>,
     ]
   | readonly [rows: null, inTransaction: boolean, failure: Failure]
 

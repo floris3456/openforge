@@ -7,6 +7,7 @@ import { SessionError } from "@opencode/schema/session-error"
 import { Bus } from "../../bus.js"
 import { CodeModeTool } from "../../codemode/tool.js"
 import { SessionContinuity } from "../../continuity.js"
+import { StoredCommit } from "../../event/stored-commit.js"
 import { Snapshot } from "../../snapshot.js"
 import { PacerAnswers } from "../../pacer/answers.js"
 import { PacerLinks } from "../../pacer/links.js"
@@ -14,18 +15,21 @@ import { Tool } from "../../tool.js"
 import { ToolOutput } from "../../tool-output.js"
 import { StepFailedError } from "../error.js"
 import { SessionEvent } from "../event.js"
+import { SessionStoreCommits } from "../store-commits.js"
 import { SessionMessage } from "../message.js"
 import { SessionModelRequest } from "../model-request.js"
 import { SessionSchema } from "../schema.js"
 import { legacyNames, toSessionError } from "../to-session-error.js"
 import { SessionThinkingRoute } from "../thinking-route.js"
 import { SessionUsage } from "../usage.js"
+import type { TokenUsage } from "@opencode/schema/token-usage"
 import { SessionRunnerModel } from "./model.js"
 import { createStreamEventPublisher } from "./publish-stream-event.js"
 import { SessionRunnerRetry } from "./retry.js"
 
 export type Outcome = Data.TaggedEnum<{
-  Completed: { readonly needsContinuation: boolean }
+  /** `tokens`: what the step used, when the provider told. */
+  Completed: { readonly needsContinuation: boolean; readonly tokens?: TokenUsage.Info }
   Retry: {
     readonly error: SessionError.Error
     readonly decision: SessionRunnerRetry.Decision
@@ -141,6 +145,7 @@ export const make = Effect.gen(function* () {
     })
     const metadataKey = input.model.model.api.metadataKey ?? input.model.model.provider
     const publisher = createStreamEventPublisher(bus, {
+      gathers: true,
       sessionID: input.sessionID,
       assistantMessageID: input.assistantMessageID,
       agent: input.agent,
@@ -306,7 +311,13 @@ export const make = Effect.gen(function* () {
     let checkpointed = resume !== undefined
     let rest = resume?.rest
     const settled = (): Bus.PublishOptions | undefined =>
-      checkpointed ? { commit: () => continuity.clearStep(input.sessionID, input.assistantMessageID) } : undefined
+      checkpointed
+        ? {
+            commit: StoredCommit.make([SessionStoreCommits.clearStep(input.sessionID, input.assistantMessageID)], () =>
+              continuity.clearStep(input.sessionID, input.assistantMessageID),
+            ),
+          }
+        : undefined
 
     // Keep the final tool and Step events uninterruptible, even when the work itself is cancelled.
     return yield* Effect.uninterruptibleMask((restore) =>
@@ -341,7 +352,16 @@ export const make = Effect.gen(function* () {
                 }
               : undefined
           rest = saved
-          yield* publisher.streamed(saved ? { commit: () => continuity.save(input.sessionID, saved) } : undefined)
+          yield* publisher.streamed(
+            saved
+              ? {
+                  commit: StoredCommit.make(
+                    [SessionStoreCommits.rest(input.sessionID, SessionContinuity.encodeRest(saved))],
+                    () => continuity.save(input.sessionID, saved),
+                  ),
+                }
+              : undefined,
+          )
         }
         activity?.endStream()
         if (streamInterrupted) yield* stopTools
@@ -631,7 +651,10 @@ export const make = Effect.gen(function* () {
         const needsContinuation = !endsTurn && !input.lastStep && (record.needsContinuation || resume !== undefined)
         if (record.finish?.finish === "length") return Outcome.OutputLimit({ needsContinuation })
         if (!resume && record.finish?.finish === "stop" && !record.hasVisibleOutput) return Outcome.EmptyResponse()
-        return Outcome.Completed({ needsContinuation })
+        return Outcome.Completed({
+          needsContinuation,
+          ...(record.finish?.usage ? { tokens: SessionUsage.tokens(record.finish.usage) } : {}),
+        })
       }),
     )
   }, Effect.scoped)

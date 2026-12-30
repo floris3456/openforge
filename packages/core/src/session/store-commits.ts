@@ -1,11 +1,12 @@
 export * as SessionStoreCommits from "./store-commits.js"
 
-import { and, eq, isNull, ne, sql } from "drizzle-orm"
+import { and, eq, isNull, ne, or, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import { PendingRequestTable, SessionRestTable } from "../continuity/sql.js"
 import type { Database } from "../database/database.js"
 import { StoredCommit } from "../event/stored-commit.js"
 import { SessionDoorbell } from "./doorbell.js"
+import type { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionTable } from "./sql.js"
 
@@ -47,6 +48,45 @@ export const clearBody = (db: Db, sessionID: SessionSchema.ID) =>
     { discard: true },
   ).pipe(Effect.orDie)
 
+/** Records where the session rests: `rest` as `SessionContinuity` encodes it. */
+export const restBody = (db: Db, sessionID: SessionSchema.ID, rest: unknown) =>
+  db
+    .insert(SessionRestTable)
+    .values({ session_id: sessionID, call_id: "", data: rest })
+    .onConflictDoUpdate({
+      target: [SessionRestTable.session_id, SessionRestTable.call_id],
+      set: { data: rest, time_updated: Date.now() },
+    })
+    .run()
+    .pipe(Effect.orDie, Effect.asVoid)
+
+/** Drops the records of a step that settled, and the requests a call of it that ran again did not ask again. */
+export const clearStepBody = (db: Db, sessionID: SessionSchema.ID, messageID: SessionMessage.ID) =>
+  Effect.all(
+    [
+      db
+        .delete(SessionRestTable)
+        .where(
+          and(
+            eq(SessionRestTable.session_id, sessionID),
+            or(eq(SessionRestTable.call_id, ""), eq(SessionRestTable.message_id, messageID)),
+          ),
+        )
+        .run(),
+      db
+        .delete(PendingRequestTable)
+        .where(
+          and(
+            eq(PendingRequestTable.session_id, sessionID),
+            eq(PendingRequestTable.message_id, messageID),
+            ne(PendingRequestTable.kind, "question"),
+          ),
+        )
+        .run(),
+    ],
+    { discard: true },
+  ).pipe(Effect.orDie)
+
 /** The session's title as the transaction sees it; null when the session is gone. */
 export const titleOf = (db: Db, sessionID: SessionSchema.ID) =>
   db
@@ -71,6 +111,8 @@ export const claim = StoredCommit.define("session.claim", claimBody)
 export const release = StoredCommit.define("session.release", releaseBody)
 export const silence = StoredCommit.define("session.doorbell.silence", SessionDoorbell.silenceBody)
 export const clear = StoredCommit.define("session.continuity.clear", clearBody)
+export const rest = StoredCommit.define("session.continuity.rest", restBody)
+export const clearStep = StoredCommit.define("session.continuity.clearStep", clearStepBody)
 export const titleIs = StoredCommit.define("session.title.is", titleIsBody)
 
 const ring = StoredCommit.define("session.doorbell.ring", SessionDoorbell.ringBody)

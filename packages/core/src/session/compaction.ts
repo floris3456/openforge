@@ -51,6 +51,7 @@ import { SessionStore } from "./store.js"
 import { SessionTaskInput } from "./task-input.js"
 import { contentFilterError, toSessionError } from "./to-session-error.js"
 import { SessionUsage } from "./usage.js"
+import type { TokenUsage } from "@opencode/schema/token-usage"
 
 export type Settings = {
   auto: boolean
@@ -68,6 +69,12 @@ export type Editor = {
 
 /** A prompt's size: `measured` is what the provider reported at the latest response, `estimated` is what came since. */
 export type Estimate = { readonly measured: number; readonly estimated: number }
+
+/** What the latest response used, and its model's limits. */
+export type Answered = {
+  readonly tokens: TokenUsage.Info | undefined
+  readonly limit: SessionContext.Loaded["model"]["limit"]
+}
 
 export type Trigger =
   /**
@@ -132,11 +139,13 @@ export interface Interface extends State.Transformable<Editor> {
   readonly threshold: (limit: SessionContext.Loaded["model"]["limit"]) => number | undefined
   /**
    * Starts a background summary when the context nears the threshold. Never waits for it. Loads `context` only when
-   * background summaries are on. `estimate`, when given, is `estimatePrompt` of the loaded context.
+   * background summaries are on. `estimate`, when given, is `estimatePrompt` of the loaded context. `answered`, when
+   * given, is what the response that ended the turn used: far below the threshold, nothing is loaded.
    */
   readonly precompute: <E>(
     context: Effect.Effect<SessionContext.Loaded, E>,
     estimate?: Estimate,
+    answered?: Answered,
   ) => Effect.Effect<void, E>
 }
 
@@ -248,6 +257,11 @@ const UNREAD_TAIL_SHARE = 0.25
  * reads arrive together. How far ahead to start depends on that growth, not on the window, so the lead is fixed.
  */
 const PRECOMPUTE_LEAD = 60_000
+/**
+ * openforge (task hwhy5dzpn3xr): what may have come into a chat beside its last response, in tokens, for a turn's end to
+ * tell without the history that no background summary is due. More than this only starts it with the next step.
+ */
+const PRECOMPUTE_UNSEEN = 30_000
 /** Prompt caches expire this long after their last use unless the model sets `cache.ttl`. */
 const CACHE_LIFETIME = 5 * 60_000
 /** A background summary starts only while this much of the latest response's cache lifetime is left. */
@@ -739,9 +753,15 @@ export const layer = Layer.effect(
     const precompute = Effect.fn("SessionCompaction.precompute")(function* <E>(
       load: Effect.Effect<SessionContext.Loaded, E>,
       given?: Estimate,
+      answered?: Answered,
     ) {
       const settings = state.get()
       if (!settings.background || !settings.auto) return
+      if (answered) {
+        const most = calculateCeiling(answered.limit, settings.buffer) - PRECOMPUTE_LEAD - PRECOMPUTE_UNSEEN
+        if (most === Number.POSITIVE_INFINITY) return
+        if (answered.tokens && promptTokens(answered.tokens) > 0 && measuredTokens(answered.tokens) < most) return
+      }
       const context = yield* load
       if (context.model.compaction?.type === "native") return
       // An unknown window has an infinite ceiling, which this never reaches. Past the ceiling it still starts: at the
@@ -1562,6 +1582,9 @@ const tailLimit = (budget: number) => Math.floor(budget * PRECOMPUTED_TAIL_SHARE
 export const promptTokens = (tokens: { input: number; cache: { read: number; write: number } }) =>
   tokens.input + tokens.cache.read + tokens.cache.write
 
+/** A response's prompt and its own output: what the next request sends of it. */
+const measuredTokens = (tokens: TokenUsage.Info) => promptTokens(tokens) + tokens.output + tokens.reasoning
+
 const DURATION_UNITS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }
 
 /** Milliseconds a prompt cache entry lives, from a `cache.ttl` such as "5m" or "1h". */
@@ -1807,7 +1830,7 @@ const promptSize = (context: SessionContext.Loaded, learned: boolean): Estimate 
   const tokens = anchor.tokens
   const ratio = learned ? charsPerToken(context) : Token.CHARS_PER_TOKEN
   return {
-    measured: tokens.input + tokens.cache.read + tokens.cache.write + tokens.output + tokens.reasoning,
+    measured: measuredTokens(tokens),
     estimated: unmeasured.reduce(
       (sum, message) => sum + estimateMessage(message, context.images, (text) => Token.estimate(text, ratio)),
       0,

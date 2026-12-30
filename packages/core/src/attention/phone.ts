@@ -13,6 +13,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { Bus } from "../bus.js"
+import { StepReads } from "../database/step-reads.js"
 import { Job } from "../job.js"
 import { KV } from "../kv.js"
 import { PacerAttention } from "../pacer/attention.js"
@@ -685,7 +686,10 @@ const layer = Layer.effect(
               case "pacer.attention.raised":
                 return pacerRaised(event.data, event.created)
             }
-          }).pipe(Effect.ignoreCause({ log: "Warn", message: "PhoneAttention failed to process event" })),
+          }).pipe(
+            Effect.ignoreCause({ log: "Warn", message: "PhoneAttention failed to process event" }),
+            (reaction) => StepReads.beside(event.id, reaction),
+          ),
         ),
         Effect.forkScoped({ startImmediately: true }),
       )

@@ -5,6 +5,7 @@ import { Effect, type Scope } from "effect"
 import type { Event } from "@opencode/schema/event"
 import type { SessionEvent } from "@opencode/schema/session-event"
 import type { Database } from "../database/database.js"
+import { StepReads } from "../database/step-reads.js"
 import { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 
@@ -291,8 +292,14 @@ const begin = (state: Registry) =>
     state.writing++
     state.writes++
     state.entries.clear()
+    // Also what a turn read ahead: the keeper writes on a connection of its own.
+    StepReads.unseen()
   })
-const finish = (state: Registry) => Effect.sync(() => state.writing--)
+const finish = (state: Registry) =>
+  Effect.sync(() => {
+    state.writing--
+    StepReads.unseen()
+  })
 
 /** Held for as long as a write without an event may run: nothing kept is used, and nothing is kept. */
 export const holdUnrecorded = (db: DatabaseService): Effect.Effect<void, never, Scope.Scope> =>
@@ -324,38 +331,41 @@ export interface Since<Window> extends Kept<Window> {
 }
 
 export interface Reading<Window> {
-  /** The window kept for `key` and what changed since, when it is known to be whole at the chat's number `seq`. */
-  readonly since: Since<Window> | undefined
-  /** Keeps the window this step read at `seq`; called in the transaction that read it. */
-  readonly keep: (window: Window, chars: number) => void
+  /** The window kept for `key` and what changed since: whole when the step reads the chat's number `since.through`. */
+  readonly since: (Since<Window> & { readonly through: number }) | undefined
+  /** Whether no write without an event ran since: what a step read meanwhile may show it by half. */
+  readonly holds: () => boolean
+  /** Keeps the window this step read at the chat's number `seq`. */
+  readonly keep: (seq: number, window: Window, chars: number) => void
 }
 
 /**
- * A step's reading of a chat at work, in the transaction that read the chat's number `seq`; undefined for one that
- * keeps nothing.
+ * A step's reading of a chat at work, from before it reads; undefined for one that keeps nothing. Events may be noted
+ * until it keeps what it read: the next step then finds a number it has no note for and reads everything again.
  */
 export const reading = <Window>(
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   key: string,
-  seq: number,
 ): Reading<Window> | undefined => {
   const state = registry(db)
   const most = limit()
   if (!state.working.has(sessionID) || state.writing > 0 || most <= 0) return undefined
   const writes = state.writes
   const entry = state.entries.get(sessionID)
-  const whole = entry !== undefined && entry.key === key && entry.through === seq
   return {
-    since: whole
-      ? {
-          ...(entry.kept as Kept<Window>),
-          messages: new Set(entry.messages),
-          shells: new Set(entry.shells),
-          open: entry.open,
-        }
-      : undefined,
-    keep: (window, chars) => {
+    since:
+      entry !== undefined && entry.key === key
+        ? {
+            ...(entry.kept as Kept<Window>),
+            through: entry.through,
+            messages: new Set(entry.messages),
+            shells: new Set(entry.shells),
+            open: entry.open,
+          }
+        : undefined,
+    holds: () => state.writes === writes && state.writing === 0,
+    keep: (seq, window, chars) => {
       const working = state.working.get(sessionID)
       if (state.writes !== writes || !working) return
       const last = working.read

@@ -32141,6 +32141,15 @@
             },
             "additionalProperties": false
           },
+          "database": {
+            "type": "object",
+            "properties": {
+              "own_thread": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
           "skills": {
             "type": "array",
             "items": {
@@ -32919,6 +32928,16 @@
               }
             },
             "required": ["image"],
+            "additionalProperties": false
+          },
+          "database": {
+            "type": "object",
+            "properties": {
+              "own_thread": {
+                "type": "boolean"
+              }
+            },
+            "required": ["own_thread"],
             "additionalProperties": false
           },
           "agents": {

@@ -7,6 +7,7 @@ import path from "path"
 import { Config } from "../config.js"
 import { Database } from "../database/database.js"
 import { DatabaseBatch } from "../database/batch.js"
+import { StepReads } from "../database/step-reads.js"
 import { Bus } from "../bus.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Model } from "@opencode/schema/model"
@@ -1044,7 +1045,7 @@ export const layer = Layer.effectDiscard(
           (event.data.cost === undefined || event.data.tokens === undefined)
         )
           return Effect.void
-        return publishSessionUsage(db, bus, event.data.sessionID)
+        return StepReads.beside(event.id, publishSessionUsage(db, bus, event.data.sessionID))
       }),
       Effect.forkScoped({ startImmediately: true }),
     )

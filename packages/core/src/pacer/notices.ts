@@ -60,11 +60,17 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pa
 
 interface Held {
   readonly notice: Pacer.Notice
+  /**
+   * When CPP received the request, by CPP's own clock: which of two is newer. The notice's time is on this clock, by an
+   * offset that moves as it is known better, up to half a second between two reads.
+   */
+  readonly received: number
   dismissed: boolean
 }
 
 interface Found {
   readonly request: Pacer.Request
+  readonly received: number
   readonly sessionID: SessionID
 }
 
@@ -78,7 +84,7 @@ export const make = Effect.gen(function* () {
   // Newest first.
   const held: Held[] = []
   // Oldest first, with the chat's UUID on CPP.
-  let waiting: Array<{ readonly uuid: string; readonly request: Pacer.Request }> = []
+  let waiting: Array<{ readonly uuid: string; readonly request: Pacer.Request; readonly received: number }> = []
 
   const recent = (request: Pacer.Request, now: number) => request.at >= started && request.at >= now - LIFETIME_MS
   const prune = (now: number) => {
@@ -124,12 +130,12 @@ export const make = Effect.gen(function* () {
       const notice = yield* shape(item.request, item.sessionID)
       // Looked up meanwhile by another read.
       if (!notice || holds(notice.requestID)) continue
-      held.unshift({ notice, dismissed: false })
+      held.unshift({ notice, received: item.received, dismissed: false })
       added.push(notice)
     }
     if (added.length === 0) return
     // Of two at the same time, the one read later stays first.
-    held.sort((a, b) => b.notice.at - a.notice.at)
+    held.sort((a, b) => b.received - a.received)
     held.splice(HELD)
     for (const notice of added)
       if (held.some((entry) => entry.notice === notice)) yield* bus.publish(Pacer.Event.NoticeAdded, { notice })
@@ -161,11 +167,11 @@ export const make = Effect.gen(function* () {
           if (request.cause !== undefined && EXPECTED.has(request.cause)) continue
           const sessionID = chat(uuid)
           if (sessionID) {
-            found.push({ request, sessionID })
+            found.push({ request, received: row.at, sessionID })
             continue
           }
           if (!recent(request, context.now)) continue
-          waiting.push({ uuid, request })
+          waiting.push({ uuid, request, received: row.at })
           waiting.splice(0, waiting.length - WAITING)
         }
         yield* add(found)
@@ -175,7 +181,7 @@ export const make = Effect.gen(function* () {
         const mine = waiting.filter((item) => item.uuid === uuid)
         if (mine.length === 0) return Effect.void
         waiting = waiting.filter((item) => item.uuid !== uuid)
-        return add(mine.map((item) => ({ request: item.request, sessionID })))
+        return add(mine.map((item) => ({ request: item.request, received: item.received, sessionID })))
       }),
   })
 })

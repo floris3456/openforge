@@ -614,6 +614,101 @@ describe("Bus", () => {
     }),
   )
 
+  // openforge (task e6satmz6yr7f): events held for their aggregate's next one (`Bus.hold`).
+  const held = Effect.gen(function* () {
+    const bus = yield* Bus.Service
+    const { db } = yield* Database.Service
+    const id = Event.ID.create()
+    const heard = new Array<string>()
+    yield* bus.listen((event) =>
+      Effect.sync(() => {
+        if (event.type === SyncMessage.type) heard.push((event.data as { text: string }).text)
+      }),
+    )
+    const stored = db
+      .select()
+      .from(EventTable)
+      .where(eq(EventTable.aggregate_id, id))
+      .all()
+      .pipe(Effect.map((rows) => rows.map((row) => `${row.seq} ${(row.data as { text: string }).text}`)))
+    return { bus, id, heard, stored }
+  })
+
+  it.live("stores a held event with the next one, in one transaction and before it", () =>
+    Effect.gen(function* () {
+      const { bus, id, heard, stored } = yield* held
+      const order = new Array<string>()
+      const first = yield* bus.hold(
+        SyncMessage,
+        { id, text: "first" },
+        { commit: () => Effect.sync(() => void order.push("commit first")), told: () => void order.push("told first") },
+      )
+      const second = yield* bus.hold(SyncMessage, { id, text: "second" }, { joining: true })
+      expect(yield* stored).toEqual([])
+      expect(heard).toEqual([])
+
+      const last = yield* bus.publish(
+        SyncMessage,
+        { id, text: "last" },
+        { commit: () => Effect.sync(() => void order.push("commit last")) },
+      )
+      expect(order).toEqual(["commit first", "commit last", "told first"])
+      expect(heard).toEqual(["first", "second", "last"])
+      expect(yield* stored).toEqual(["0 first", "1 second", "2 last"])
+      expect([(yield* first!.stored).durable.seq, (yield* second!.stored).durable.seq, last.durable.seq]).toEqual(
+        [0, 1, 2].map((seq) => Event.Seq.make(seq)),
+      )
+    }),
+  )
+
+  it.live("stores a held event by itself when no other comes, and holds none that joins nothing", () =>
+    Effect.gen(function* () {
+      const { bus, id, heard, stored } = yield* held
+      expect(yield* bus.hold(SyncMessage, { id, text: "joining" }, { joining: true })).toBeUndefined()
+      const alone = yield* bus.hold(SyncMessage, { id, text: "alone" })
+      yield* alone!.stored
+      expect(yield* stored).toEqual(["0 alone"])
+      expect(heard).toEqual(["alone"])
+
+      const flushed = yield* bus.hold(SyncMessage, { id, text: "flushed" })
+      yield* bus.flush(id)
+      expect(yield* stored).toEqual(["0 alone", "1 flushed"])
+      expect((yield* flushed!.stored).durable.seq).toBe(Event.Seq.make(1))
+    }),
+  )
+
+  it.live("a held event is stored although the next one can't be", () =>
+    Effect.gen(function* () {
+      const { bus, id, heard, stored } = yield* held
+      const first = yield* bus.hold(SyncMessage, { id, text: "first" })
+      const exit = yield* bus
+        .publish(SyncMessage, { id, text: "refused" }, { commit: () => Effect.fail(new CommitRejected()) })
+        .pipe(Effect.flip)
+      expect(exit).toBeInstanceOf(CommitRejected)
+      yield* first!.stored
+      expect(yield* stored).toEqual(["0 first"])
+      expect(heard).toEqual(["first"])
+    }),
+  )
+
+  it.live("what follows a held event isn't stored when that one can't be, and others are", () =>
+    Effect.gen(function* () {
+      const { bus, id, stored } = yield* held
+      const refused = { commit: () => Effect.fail(new CommitRejected()) }
+      yield* bus.hold(SyncMessage, { id, text: "first" })
+      const start = yield* bus.hold(SyncMessage, { id, text: "start" }, { ...refused, joining: true })
+      const exit = yield* bus.publish(SyncMessage, { id, text: "follows" }, { follows: true }).pipe(Effect.exit)
+      expect(String(exit)).toContain("HeldEvents.Lost")
+      expect(Exit.isFailure(yield* Effect.exit(start!.stored))).toBe(true)
+      yield* bus.publish(SyncMessage, { id, text: "other" })
+      expect(yield* stored).toEqual(["0 first", "1 other"])
+
+      yield* bus.flush(id)
+      yield* bus.publish(SyncMessage, { id, text: "later" }, { follows: true })
+      expect(yield* stored).toEqual(["0 first", "1 other", "2 later"])
+    }),
+  )
+
   it.effect("does not interleave a concurrent publish with batch notifications", () =>
     Effect.gen(function* () {
       const bus = yield* Bus.Service
@@ -1181,6 +1276,22 @@ describe("Bus", () => {
         .pipe(Effect.exit)
 
       expect(String(exit)).toContain(`Event ${id} already exists`)
+    }),
+  )
+
+  it.effect("a published event whose ID is stored already stores nothing", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const [aggregateID, other] = [Session.ID.create(), Session.ID.create()]
+      const id = Event.ID.create()
+      yield* bus.publish(DurableMessage, durableData(aggregateID, "first"), { id })
+
+      const exit = yield* bus.publish(DurableMessage, durableData(other, "second"), { id }).pipe(Effect.exit)
+
+      expect(String(exit)).toContain(`Event ${id} already exists at aggregate ${aggregateID} sequence 0`)
+      expect(yield* Bus.latestSequence(db, other)).toBe(-1)
+      expect(yield* Bus.latestSequence(db, aggregateID)).toBe(0)
     }),
   )
 

@@ -402,6 +402,18 @@ describe("ConfigNormalize", () => {
     expect(JSON.stringify(result.diagnostics)).not.toContain("TOPSECRET")
   })
 
+  test("refuses a database.own_thread that is neither true nor false, with its reason", () => {
+    expect(normalized({ database: { own_thread: true } })).toMatchObject({
+      encoded: { database: { own_thread: true } },
+      diagnostics: [],
+    })
+    const result = normalized({ database: { own_thread: "yes" } })
+    expect(result.encoded).toEqual({ database: {} })
+    expect(result.diagnostics).toEqual([
+      { kind: "invalid", path: ["database", "own_thread"], message: expect.stringMatching(/^refused: .*boolean/) },
+    ])
+  })
+
   test("refuses a wrong number of running_work with its reason and keeps the other", () => {
     const result = normalized({ running_work: { max_items: -1, command_characters: 120 } })
     expect(result.encoded).toEqual({ running_work: { command_characters: 120 } })

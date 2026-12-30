@@ -14,10 +14,13 @@ import { CodeModeRepl } from "../codemode/repl.js"
 import { MediaFiles } from "../media/files.js"
 // Defines the store-only commit steps the thread runs by name.
 import "../session/store-commits.js"
+// Defines the units the thread runs by name.
+import "../session/history.js"
 import { SessionEvent } from "../session/event.js"
 import { SessionProjector } from "../session/projector.js"
 import { Database } from "./database.js"
 import { EffectDrizzleSqlite } from "./drizzle.js"
+import { StoreUnit } from "./store-unit.js"
 import { SAFE_INTEGERS, VALUES, type Answer } from "./store-protocol.js"
 
 // openforge (task evak8bv5tsq2): the store thread's side of an event sent to it whole (EventCall). Loaded the first
@@ -25,7 +28,8 @@ import { SAFE_INTEGERS, VALUES, type Answer } from "./store-protocol.js"
 // the session projectors registered on a bus that only keeps them. An event runs as Bus.publish runs it on the main
 // thread: EventCommit.run in a BEGIN IMMEDIATE transaction, at once and synchronously, before the thread's next message.
 // Its answer is its sequence; one it declines or that fails is rolled back and answered with none, and the main thread
-// runs it itself, so it fails there as it always did, with the same errors.
+// runs it itself, so it fails there as it always did, with the same errors. Several of one aggregate run one after the
+// other in one transaction: all of them are stored, or none.
 
 // What these do to a chat's scripts, the main thread holds in memory: it runs them itself.
 const MAIN: ReadonlySet<Event.Definition> = new Set([
@@ -37,7 +41,8 @@ const MAIN: ReadonlySet<Event.Definition> = new Set([
 ])
 
 export interface Events {
-  readonly run: (call: EventCall.Call) => Answer
+  readonly run: (calls: ReadonlyArray<EventCall.Call>) => Answer
+  readonly unit: (call: StoreUnit.Call) => Answer
 }
 
 export const load = async (
@@ -83,45 +88,58 @@ export const load = async (
     ),
   )
   const db = (await runtime.runPromise(Database.Service)).db
+  // Runs what may touch the connection now, at once: one that waits is over for the store.
+  const atOnce = <A, E>(effect: Effect.Effect<A, E>) => {
+    gate.open = true
+    const exit = runtime.runSyncExit(effect)
+    gate.open = false
+    // A transaction that suspended would let the thread's next message run inside it: it is undone at once.
+    if (connection.inTransaction) connection.run("ROLLBACK")
+    return exit
+  }
   return {
-    run: (call) => {
+    unit: (call) => {
+      const body = StoreUnit.bodyOf(call.name)
+      if (!body) return [[], false]
+      const exit = atOnce(
+        db.transaction(() => body(db, ...(call.args as ReadonlyArray<never>)), { behavior: "deferred" }),
+      )
+      return [Exit.isSuccess(exit) ? [exit.value] : [], false]
+    },
+    run: (calls) => {
       // An event whose projectors aren't all here (a type it doesn't know, or one projected elsewhere too) is declined:
       // no rows, and the main thread runs it.
-      const definition = Durable.get(call.type)
-      const list = definition?.durable ? (projectors.get(call.type) ?? []) : undefined
-      if (!definition?.durable || list?.length !== call.projectors) return [[], false]
-      const event = {
-        id: call.id,
-        created: call.created,
-        type: definition.type,
-        ...(call.location ? { location: call.location } : {}),
-        ...(call.metadata ? { metadata: call.metadata } : {}),
-        data: Schema.decodeUnknownSync(definition.data)(call.data),
-      } as Event.Payload
-      gate.open = true
-      const exit = runtime.runSyncExit(
+      const events = calls.map((call) => {
+        const definition = Durable.get(call.type)
+        const list = definition?.durable ? (projectors.get(call.type) ?? []) : undefined
+        if (!definition?.durable || list?.length !== call.projectors) return undefined
+        const event = {
+          id: call.id,
+          created: call.created,
+          type: definition.type,
+          ...(call.location ? { location: call.location } : {}),
+          ...(call.metadata ? { metadata: call.metadata } : {}),
+          data: Schema.decodeUnknownSync(definition.data)(call.data),
+        } as Event.Payload
+        return EventCommit.run(db, {
+          definition,
+          event,
+          encoded: call.data as Record<string, unknown>,
+          aggregateID: call.aggregateID,
+          persist: call.persist,
+          projectors: list,
+          prepareRoutes: () => Effect.void,
+          ...(call.commit ? { commit: () => StoredCommit.run(db, call.commit!) } : {}),
+          ...(call.check ? { check: () => StoredCommit.run(db, call.check!) } : {}),
+        })
+      })
+      if (!events.every((event) => event !== undefined)) return [[], false]
+      const exit = atOnce(
         db
-          .transaction(
-            () =>
-              EventCommit.run(db, {
-                definition,
-                event,
-                aggregateID: call.aggregateID,
-                persist: call.persist,
-                projectors: list!,
-                prepareRoutes: () => Effect.void,
-                ...(call.commit ? { commit: () => StoredCommit.run(db, call.commit!) } : {}),
-                ...(call.check ? { check: () => StoredCommit.run(db, call.check!) } : {}),
-              }),
-            { behavior: "immediate" },
-          )
+          .transaction(() => Effect.forEach(events, (event) => event), { behavior: "immediate" })
           .pipe(Effect.catchIf(isSqlError, Effect.die)),
       )
-      gate.open = false
-      // A transaction that suspended would let the thread's next message run inside it: it is undone at once.
-      if (connection.inTransaction) connection.run("ROLLBACK")
-      if (Exit.isSuccess(exit)) return [[exit.value!.seq], false]
-      return [[], false]
+      return [Exit.isSuccess(exit) ? exit.value.map((committed) => committed!.seq) : [], false]
     },
   }
 }

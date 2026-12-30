@@ -27,7 +27,9 @@ export const folder = (db: object): string | undefined => folders.get(db)?.folde
 /** The database file of a connection with a folder, which a second connection opens (MediaWorker). */
 export const database = (db: object): string | undefined => folders.get(db)?.database
 
-export const file = (folder: string, hash: string) => path.join(folder, hash.slice(0, 2), hash)
+const within = (hash: string) => path.join(hash.slice(0, 2), hash)
+
+export const file = (folder: string, hash: string) => path.join(folder, within(hash))
 
 // A file being written or removed carries one of these after its name; the sweep deletes old ones.
 const WRITING = ".partial"
@@ -58,11 +60,18 @@ export async function put(folder: string, hash: string, bytes: Uint8Array) {
   await parent.sync().finally(() => parent.close())
 }
 
-/** The bytes of `hash`'s file, here or in its archive (`MediaArchive`); undefined when it can't be read. */
+/**
+ * The bytes of `hash`'s file, here or in its archive (`MediaArchive`); undefined when it can't be read. One from there is
+ * here again for the next time; without room it stays there alone.
+ */
 export const read = (folder: string, hash: string) =>
   readFile(file(folder, hash)).then(
     (bytes): Uint8Array | typeof MediaArchive.AWAY | undefined => bytes,
-    () => MediaArchive.read(folder, hash),
+    async () => {
+      const found = await MediaArchive.read(folder, within(hash), hash)
+      if (found && found !== MediaArchive.AWAY) void put(folder, hash, found).catch(() => {})
+      return found
+    },
   )
 
 /**

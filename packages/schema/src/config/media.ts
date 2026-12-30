@@ -22,6 +22,6 @@ export class Info extends Schema.Class<Info>("Config.Media")({
   }),
   archive_folder: AbsolutePath.pipe(optional).annotate({
     description:
-      "A second folder, on a disk with more room, where openforge also looks for a chat's picture that isn't beside its database (default: none). It has the layout of the `media` folder there. openforge only reads it, on threads of its own, and puts what it read back beside the database; moving files there, and removing those no chat has any more, is up to whoever keeps that disk. While the disk is away its pictures are said to be out of reach, and open again once it is back. Read from global config only, and in force at once",
+      "A second folder, on a disk with more room, where openforge also looks for a chat's picture that isn't beside its database (default: none). It has the layout of the `media` folder there. openforge only reads it, in processes of its own, and puts what it read back beside the database; moving files there, and removing those no chat has any more, is up to whoever keeps that disk. While the disk is away its pictures are said to be out of reach, and open again once it is back. Read from global config only, and in force at once",
   }),
 }) {}

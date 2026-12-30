@@ -2,10 +2,11 @@ import path from "node:path"
 import { expect, test } from "bun:test"
 import { entrypoints } from "../script/entrypoints"
 
-test("every worker of the executable lies next to its index", async () => {
+test("every worker of the executable lies next to its index, also with one entrypoint more", async () => {
+  const files = [...entrypoints.entrypoints, "./src/cli.ts"]
   const cli = path.resolve(import.meta.dir, "..")
   const result = await Bun.build({
-    entrypoints: entrypoints.entrypoints.map((file) => path.join(cli, file)),
+    entrypoints: files.map((file) => path.join(cli, file)),
     root: path.join(cli, entrypoints.root),
     splitting: true,
     format: "esm",
@@ -23,5 +24,5 @@ test("every worker of the executable lies next to its index", async () => {
       .filter((output) => output.kind === "entry-point")
       .map((output) => output.path)
       .toSorted(),
-  ).toEqual(entrypoints.entrypoints.map((file) => `./${path.basename(file, ".ts")}.js`).toSorted())
+  ).toEqual(files.map((file) => `./${path.basename(file, ".ts")}.js`).toSorted())
 })

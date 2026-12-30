@@ -7,7 +7,6 @@ export const entrypoints = {
     "./src/photon-worker.ts",
     "./src/database-worker.ts",
     "./src/media-worker.ts",
-    "./src/archive-worker.ts",
     "./src/store-worker.ts",
     "./src/stats-worker.ts",
     "./src/env-worker.ts",

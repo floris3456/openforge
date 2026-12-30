@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
-import { existsSync } from "node:fs"
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { existsSync, statSync } from "node:fs"
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { afterEach, describe, expect } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
@@ -24,11 +24,11 @@ import { waitUntil } from "./lib/eventually"
 // Pictures in a second folder, on a disk that may be slow or away (the workspace's task wbcbrahf1bpg).
 
 const it = testEffect(Layer.empty)
-const usual = { limits: { ...MediaArchive.limits }, entry: { ...MediaArchive.entry } }
+const usual = { limits: { ...MediaArchive.limits }, program: { ...MediaArchive.program } }
 const used: string[] = []
 afterEach(() => {
   Object.assign(MediaArchive.limits, usual.limits)
-  Object.assign(MediaArchive.entry, { data: undefined }, usual.entry)
+  Object.assign(MediaArchive.program, usual.program)
   for (const media of used.splice(0)) MediaArchive.use(media, undefined)
 })
 
@@ -52,19 +52,24 @@ const folders = Effect.fnUntraced(function* (names: readonly string[]) {
   return { media, archive }
 })
 
-/** Its threads begin on a disk that stands still while `gate`'s first number is 1. */
-const standing = () => {
-  const gate = new Int32Array(new SharedArrayBuffer(8))
-  gate[0] = 1
-  Object.assign(MediaArchive.entry, { url: new URL("./fixture/archive-gate.ts", import.meta.url), data: { gate } })
-  return {
-    gate,
-    go: () => {
-      Atomics.store(gate, 0, 0)
-      Atomics.notify(gate, 0)
-    },
+/** Its readers have a disk that stands still while `gate` is there, and say in `began` which reads began. */
+const standing = Effect.fnUntraced(function* () {
+  const dir = (yield* tmpdirScoped("opencode-media-gate-")).path
+  const [gate, began] = [path.join(dir, "gate"), path.join(dir, "began")]
+  yield* Effect.promise(() => Promise.all([gate, began].map((file) => writeFile(file, ""))))
+  MediaArchive.program.text = `
+{
+  const fs = require("node:fs")
+  const { readFileSync } = fs
+  fs.readFileSync = (file) => {
+    fs.appendFileSync(${JSON.stringify(began)}, "x")
+    while (fs.existsSync(${JSON.stringify(gate)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+    return readFileSync(file)
   }
 }
+${usual.program.text}`
+  return { began: () => statSync(began).size, go: Effect.promise(() => rm(gate)) }
+})
 
 /** The keeper of a database in `dir`, going by what `service` says the global config holds and couldn't read. */
 const keeper = (dir: string, service: { entries: Entry[]; refused: Config.Refused[] }) =>
@@ -115,13 +120,13 @@ describe("MediaArchive", () => {
       const names = Array.from({ length: 40 }, (_, index) => `held ${index}`)
       const { media } = yield* folders(names)
       yield* Effect.promise(() => write(media, "here"))
-      const disk = standing()
+      const disk = yield* standing()
       Object.assign(MediaArchive.limits, { read: 1_500, rest: 400 })
       const began = Date.now()
       const all = Effect.forEach(names, (name) => read(media, name), { concurrency: "unbounded" })
       const waiting = yield* Effect.forkScoped(all, { startImmediately: true })
-      yield* waitUntil(Effect.sync(() => Atomics.load(disk.gate, 1) === 4))
-      // The four that wait there hold no thread of the pool: far more reads than it has go on.
+      yield* waitUntil(Effect.sync(() => disk.began() === 4))
+      // The four that wait there hold no thread of ours: far more reads than it has go on.
       const others = Effect.forEach(Array.from({ length: 100 }), () => read(media, "here"), { concurrency: 50 })
       expect(new Set(yield* others)).toEqual(new Set(["here"]))
       expect(Date.now() - began).toBeLessThan(1_400)
@@ -132,8 +137,8 @@ describe("MediaArchive", () => {
       yield* Effect.sleep(450)
       expect(yield* read(media, "held 1")).toBe(MediaArchive.AWAY)
       expect(Date.now() - again).toBeLessThan(1_000)
-      expect(Atomics.load(disk.gate, 1)).toBe(4)
-      disk.go()
+      expect(disk.began()).toBe(4)
+      yield* disk.go
       yield* waitUntil(read(media, "held 30").pipe(Effect.map((found) => found === "held 30")))
       expect(new Set(yield* all)).toEqual(new Set(names))
     }),

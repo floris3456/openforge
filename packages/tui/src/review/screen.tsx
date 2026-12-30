@@ -39,6 +39,7 @@ import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type 
 import { askedOf, coveredBy, coveredIn, coveredLines, coveredWords, passesPart, restWords } from "./asked"
 import { AskedBlock } from "./asked-block"
 import { openReview } from "./open"
+import { passedOf, waitingOf as waitsFor } from "./two"
 import { keyOf, numberOf, placeOf, roundNow, sameVersion } from "./stays"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
 import {
@@ -57,7 +58,6 @@ import {
   type Key,
 } from "./parts"
 import { useReview } from "./store"
-import { passedOf, waitingOf as waitsFor } from "./two"
 import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, and its second version, which the owner passed

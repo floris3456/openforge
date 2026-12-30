@@ -626,6 +626,7 @@ export type PacerFeatures = {
   review: boolean
   reviewLinks: boolean
   questions: boolean
+  replies: boolean
   names: boolean
 }
 
@@ -1203,6 +1204,17 @@ export type EventLogSynced = { type: "log.synced"; aggregateID: string; seq?: Ev
 export type LocationRef = { directory: AbsolutePath; workspaceID?: WorkspaceID }
 
 export type PersonReplyInfo = { kind: PersonReplyKind; messageID: SessionMessageID; line: string }
+
+export type PacerReply = {
+  id: string
+  sessionID?: SessionID
+  title?: string
+  label?: PersonReplyKind
+  text: string
+  messageID?: string
+  question?: { id: string; state: "open" | "answered" | "dismissed" }
+  at: number
+}
 
 export type SessionMessageAssistantText1 = { type: "text"; text: string; native?: SessionMessageNative1 }
 
@@ -3264,6 +3276,8 @@ export type SessionExecutionSucceeded = {
   location?: LocationRef
   data: { sessionID: SessionID; reply?: PersonReplyInfo; told?: true }
 }
+
+export type PacerReplies = { items: Array<PacerReply>; next?: string }
 
 export type SessionToolSuccess = {
   id: EventID
@@ -6799,6 +6813,15 @@ export type ExperimentalPacerEntriesInput = {
 }
 
 export type ExperimentalPacerEntriesOutput = { data: PacerEntries }["data"]
+
+export type ExperimentalPacerRepliesInput = {
+  readonly sessionID: string
+  readonly label?: ("done" | "look" | "question" | "blocked") | undefined
+  readonly search?: string | undefined
+  readonly cursor?: string | undefined
+}
+
+export type ExperimentalPacerRepliesOutput = { data: PacerReplies }["data"]
 
 export type ExperimentalPacerNamesInput = { readonly sessionID: string; readonly texts: ReadonlyArray<string> }
 

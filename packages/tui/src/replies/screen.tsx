@@ -1,4 +1,5 @@
 import { QuestionAnswer } from "@opencode/util/question-answer"
+import type { PersonReply } from "@opencode/schema/person-reply"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { TextAttributes, type InputRenderable, type ScrollBoxRenderable, type TextareaRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from "solid-js"
@@ -10,6 +11,7 @@ import { usePacer } from "../context/pacer"
 import { useRoute } from "../context/route"
 import { useTheme, useThemes } from "../context/theme"
 import { ReplyMarkdown } from "../image/reply-markdown"
+import { useNamedLine } from "../names/line"
 import { reviewText, useOpenLinked } from "../names/open"
 import { openReview } from "../review/open"
 import { ago, cut, KeysLine, type Key } from "../review/parts"
@@ -19,7 +21,7 @@ import { useSessionLinks } from "../ui/session-link"
 import { ageOf, useNow } from "../util/age"
 import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { useOpenQuestions } from "./open"
-import { createPages, entryOf, holds, questionOf, readReplies, type Written } from "./reads"
+import { createPages, entryOf, holds, projectReplyOf, questionOf, readReplies, type Written } from "./reads"
 
 // openforge (the workspace's spec `docs/specs/questions.md`, "The Replies screen in the terminal"): the project's open
 // questions over the chat's replies, and beside them its decisions and memories. The row under the cursor stands whole
@@ -33,8 +35,10 @@ const PARTS = [
 type Part = (typeof PARTS)[number]["id"]
 
 /** The labels he can pick one of, those that wait for him first. */
-const LABELS = ["blocked", "question", "look", "done"] as const satisfies readonly ReplyHeader.Label[]
+const LABELS = ["blocked", "question", "look", "done"] as const satisfies readonly PersonReply.Kind[]
 const WIDEST = Math.max(...LABELS.map((label) => ReplyHeader.LABELS[label].length))
+/** What became of a question that no longer waits. */
+const STATES = { answered: "Answered", dismissed: "Dismissed", open: undefined } as const
 const PART_OF = { question: "Question", reply: "Reply", decision: "Decision", memory: "Memory" } as const
 
 /** From how many columns on the text stands beside the list. */
@@ -59,6 +63,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   const dialog = useDialog()
   const navigate = useRoute().navigate
   const open = useOpenLinked()
+  const named = useNamedLine()
   const theme = useTheme().surface("dialog")
   const { mode, currentSyntax } = useThemes()
   const dimensions = useTerminalDimensions()
@@ -67,10 +72,14 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   const questions = useOpenQuestions(() => props.sessionID)
 
   const [part, setPart] = createSignal<Part>("replies")
-  const [label, setLabel] = createSignal<ReplyHeader.Label>()
+  const [label, setLabel] = createSignal<PersonReply.Kind>()
   const [words, setWords] = createSignal("")
   const [searching, setSearching] = createSignal(false)
-  const [found, setFound] = createSignal<{ words: string; items: readonly Written[]; failed: boolean }>()
+  /** What each of a search's reads found, or null once it failed. */
+  const [found, setFound] = createSignal<{
+    replies?: readonly Written[] | null
+    entries?: readonly Written[] | null
+  }>({})
   const [held, setHeld] = createSignal<{ key?: string; at: number }>({ key: props.on, at: 0 })
   const [draft, setDraft] = createSignal("")
   const [said, setSaid] = createSignal<string>()
@@ -90,12 +99,30 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     decisions: entries("decisions"),
     memories: entries("memories"),
   }
-  createEffect(on(part, (shown) => void pages[shown].refresh()))
+  const projectReplies = () => pacer?.replies() === true
+  const labelled = (label: PersonReply.Kind) =>
+    createPages(async (cursor) => {
+      const page = await api().experimental.pacer.replies({ sessionID: props.sessionID, label, cursor })
+      return { items: page.items.map((one) => projectReplyOf(one, props.sessionID)), next: page.next }
+    })
+  const byLabel = {
+    blocked: labelled("blocked"),
+    question: labelled("question"),
+    look: labelled("look"),
+    done: labelled("done"),
+  }
+  /** Under a label the project's, where CLIProxyPacer gives them; else those among the chat's own that were read. */
+  const list = createMemo(() => {
+    const only = label()
+    return part() === "replies" && only && projectReplies() ? byLabel[only] : pages[part()]
+  })
+  createEffect(on(list, (shown) => void shown.refresh()))
   onCleanup(
     event.on("session.step.ended", (ended) => {
       if (ended.data.sessionID === props.sessionID) void pages.replies.refresh()
     }),
   )
+  onCleanup(event.on("pacer.questions.updated", () => label() && void list().refresh()))
 
   const nameOf = (sessionID: string | undefined) => (sessionID ? data.session.get(sessionID)?.title : undefined)
   const asked = createMemo(() =>
@@ -106,21 +133,36 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   // The chat's own replies and the open questions are searched as he types; the rest once he pauses.
   createEffect(
     on(search, (text) => {
-      setFound(undefined)
+      setFound({})
       if (!text || pacer?.status()?.state !== "on") return
-      const timer = setTimeout(
-        () =>
-          void api()
-            .experimental.pacer.entries({ sessionID: props.sessionID, search: text })
-            .then(
-              (page) => text === search() && setFound({ words: text, items: page.items.map(entryOf), failed: false }),
-              () => text === search() && setFound({ words: text, items: [], failed: true }),
-            ),
-        SEARCH_MS,
-      )
+      const put = (of: "replies" | "entries", rows: Promise<readonly Written[]>) =>
+        void rows.then(
+          (rows) => text === search() && setFound((had) => ({ ...had, [of]: rows })),
+          () => text === search() && setFound((had) => ({ ...had, [of]: null })),
+        )
+      const timer = setTimeout(() => {
+        const input = { sessionID: props.sessionID, search: text }
+        const pacer = api().experimental.pacer
+        put(
+          "entries",
+          pacer.entries(input).then((page) => page.items.map(entryOf)),
+        )
+        if (projectReplies())
+          put(
+            "replies",
+            pacer.replies(input).then((page) => page.items.map((one) => projectReplyOf(one, props.sessionID))),
+          )
+      }, SEARCH_MS)
       onCleanup(() => clearTimeout(timer))
     }),
   )
+  const looking = () =>
+    pacer?.status()?.state === "on" &&
+    (found().entries === undefined || (projectReplies() && found().replies === undefined))
+  const missed = () => [
+    ...(found().replies === null ? ["other replies"] : []),
+    ...(found().entries === null ? ["decisions and memories"] : []),
+  ]
 
   /** The questions fixed on top; none in another part or while he searches, where they are found as the rest is. */
   const top = createMemo(() => (part() === "replies" && !search() ? asked() : []))
@@ -128,16 +170,23 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     const text = search()
     if (text) {
       const here = [...asked(), ...(pages.replies.items() ?? [])].filter((one) => holds(one, text))
-      return [...here, ...(found()?.items ?? [])]
+      const words = (one: Written) => `${one.sessionID}\n${one.text}`
+      // An older reply's message isn't known there: its words tell that it is here already.
+      const known = new Set(here.flatMap((one) => [one.key, one.messageID, words(one)]))
+      const more = (found().replies ?? []).filter(
+        (one) => !known.has(one.key) && !known.has(words(one)) && !(one.asked && known.has(one.asked.id)),
+      )
+      return [...here, ...more, ...(found().entries ?? [])]
     }
-    const read = pages[part()].items() ?? []
+    const read = list().items() ?? []
     if (part() !== "replies") {
       // A standing rule older than what was read so far waits for its place.
-      const from = pages[part()].whole() ? 0 : Math.min(...read.flatMap((one) => (one.rule ? [] : [one.at])))
+      const from = list().whole() ? 0 : Math.min(...read.flatMap((one) => (one.rule ? [] : [one.at])))
       return read.filter((one) => one.at >= from).toSorted((a, b) => b.at - a.at)
     }
-    const waiting = new Set(asked().flatMap((one) => (one.messageID ? [one.messageID] : [])))
-    return read.filter((one) => !waiting.has(one.key) && (label() === undefined || one.label === label()))
+    const waiting = new Set(asked().flatMap((one) => [one.key, ...(one.messageID ? [one.messageID] : [])]))
+    const waits = (one: Written) => waiting.has(one.key) || (one.asked !== undefined && waiting.has(one.asked.id))
+    return read.filter((one) => !waits(one) && (label() === undefined || one.label === label()))
   })
   const rows = createMemo(() => [...top(), ...below()])
 
@@ -170,7 +219,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     setSaid(undefined)
     setHeld({ at: 0 })
   }
-  const only = (next: ReplyHeader.Label | undefined) => {
+  const only = (next: PersonReply.Kind | undefined) => {
     setLabel(next)
     setSaid(undefined)
     setHeld({ at: next === undefined ? 0 : top().length })
@@ -204,7 +253,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   // The next page once the end of what was read comes into view.
   createEffect(() => {
     if (search()) return
-    const shown = pages[part()]
+    const shown = list()
     if (shown.items() && !shown.whole() && !shown.failed() && belowFirst() + belowPlaces() >= below().length - 2)
       void shown.more()
   })
@@ -284,18 +333,26 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
       setSaid(`Not dismissed: ${reason(error)}`)
     })
   }
+  /** The row's question, if it no longer waits. */
+  const closed = () => {
+    const past = questions.kept() ? row()?.asked : undefined
+    return past && past.state !== "open" ? past.id : undefined
+  }
   function bringBack() {
-    const id = dismissed.pop()
+    const here = closed()
+    const id = here ?? dismissed.at(-1)
     if (id === undefined) return
+    if (dismissed.includes(id)) dismissed.splice(dismissed.indexOf(id), 1)
     questions.mark(id, "open").then(
       () => {
         questions.show(id)
+        if (search()) leaveSearch()
         if (part() !== "replies") show("replies")
         setHeld({ key: id, at: 0 })
         setSaid("Back among the open questions.")
       },
       (error: unknown) => {
-        dismissed.push(id)
+        if (here === undefined) dismissed.push(id)
         setSaid(`Not brought back: ${reason(error)}`)
       },
     )
@@ -330,7 +387,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     if (!shown) return
     if (shown.question?.review) return "open its review"
     if (!shown.sessionID) return
-    return shown.part === "decision" || shown.part === "memory" ? "open its chat" : "go to it"
+    return shown.messageID ? "go to it" : "open its chat"
   }
 
   // Keys: within an answer the arrows go through its lines and words first.
@@ -356,7 +413,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
   }
   const nextLabel = (by: 1 | -1) => () => {
     if (part() !== "replies" || search()) return
-    const all: readonly (ReplyHeader.Label | undefined)[] = [undefined, ...LABELS]
+    const all: readonly (PersonReply.Kind | undefined)[] = [undefined, ...LABELS]
     only(all[(all.indexOf(label()) + by + all.length) % all.length])
   }
   const leaveSearch = () => {
@@ -386,8 +443,8 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
       command("return", "Send the answer, or go to it", enter),
       command("shift+return", "New line", () => (typing() ? textarea?.insertText("\n") : undefined)),
       command("ctrl+d", "Dismiss the question", dismiss),
-      command("ctrl+z", "Bring the dismissed question back", () => {
-        if ((typing() && draft()) || dismissed.length === 0) return false
+      command("ctrl+z", "Bring the question back", () => {
+        if ((typing() && draft()) || (closed() === undefined && dismissed.length === 0)) return false
         bringBack()
       }),
       command("ctrl+f", "Search", () => void setSearching(true)),
@@ -406,7 +463,9 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
         ? [{ keys: ["Enter"], words: goes()!, run: () => go(row()) }]
         : []),
     ...(dismissable() ? [{ keys: ["Ctrl+D"], words: "dismiss", run: dismiss }] : []),
-    ...(dismissed.length > 0 && !draft() ? [{ keys: ["Ctrl+Z"], words: "bring back", run: bringBack }] : []),
+    ...((closed() !== undefined || dismissed.length > 0) && !draft()
+      ? [{ keys: ["Ctrl+Z"], words: "bring back", run: bringBack }]
+      : []),
     { keys: ["↑", "↓"], words: "move" },
     ...(draft() || searching() ? [] : [{ keys: ["←", "→"], words: "part", run: () => void horizontal(1)() }]),
     ...(part() === "replies" && !search() ? [{ keys: ["Tab"], words: "label", run: nextLabel(1) }] : []),
@@ -421,8 +480,8 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
 
   const colour = (of: ReplyHeader.Label) => REPLY_COLOURS[mode()][of]
   const empty = () => {
-    if (search()) return pacer?.status()?.state === "on" && !found() ? "Searching…" : "Nothing found"
-    const shown = pages[part()]
+    if (search()) return looking() ? "Searching…" : "Nothing found"
+    const shown = list()
     if (shown.failed()) return "Couldn't be read"
     if (!shown.items()) return "Reading…"
     return label() ? `No replies with ${ReplyHeader.LABELS[label()!]}` : PARTS.find((one) => one.id === part())!.empty
@@ -436,7 +495,11 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
     // A row's sign: that a question waits unread, or a reply's label.
     const sign = () => (one().question ? 2 : one().part === "reply" ? WIDEST + 1 : 0)
     const room = () => listWidth() - 2
-    const mark = () => (search() ? PART_OF[one().part] : one().question?.review ? "Review" : undefined)
+    const mark = () => {
+      const past = one().asked
+      const state = past && STATES[past.state]
+      return state ?? (search() ? PART_OF[one().part] : one().question?.review ? "Review" : undefined)
+    }
     return (
       <box
         height={2}
@@ -464,7 +527,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
                 attributes: calm() ? undefined : TextAttributes.BOLD,
               }}
             >
-              {cut(one().name, room() - sign() - age().length - 1)}
+              {cut(named(props.sessionID, one().name), room() - sign() - age().length - 1)}
             </span>
           </text>
           <text wrapMode="none" flexShrink={0} selectable={false} fg={theme.text.muted}>
@@ -485,7 +548,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
               </span>
             )}
           </Show>
-          {cut(one().more, room() - sign() - (mark() ? mark()!.length + 2 : 0))}
+          {cut(named(props.sessionID, one().more), room() - sign() - (mark() ? mark()!.length + 2 : 0))}
         </text>
       </box>
     )
@@ -594,7 +657,7 @@ export function DialogReplies(props: { readonly sessionID: string; readonly on?:
               fallback={
                 <text fg={theme.text.muted} wrapMode="none">
                   {search()
-                    ? ` ${below().length} found${found()?.failed ? ", without decisions and memories" : ""}`
+                    ? ` ${below().length} found${missed().length > 0 ? `, without ${missed().join(", ")}` : ""}`
                     : ""}
                 </text>
               }

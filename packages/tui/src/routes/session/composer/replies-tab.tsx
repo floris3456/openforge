@@ -3,6 +3,7 @@ import { ReplyHeader } from "@opencode/util/reply-header"
 import { createMemo } from "solid-js"
 import { useData } from "../../../context/data"
 import { useThemes } from "../../../context/theme"
+import { useNamedLine } from "../../../names/line"
 import { labelled } from "../../../replies/list"
 import { openReplies } from "../../../replies/show"
 import { cut } from "../../../review/parts"
@@ -20,6 +21,7 @@ export function RepliesTab(props: { sessionID: string }) {
   const data = useData()
   const { mode } = useThemes()
   const dialog = useDialog()
+  const named = useNamedLine()
   const chat = useReplyChat(() => props.sessionID)
   const age = useAge(() => composer.active("replies"))
   const replies = createMemo(() =>
@@ -50,7 +52,7 @@ export function RepliesTab(props: { sessionID: string }) {
           </text>
           <box flexGrow={1} minWidth={0} flexDirection="row">
             <text fg={ink.fg()} attributes={rowWeight(ink)} wrapMode="none">
-              {cut(reply.line, ink.width() - WIDEST - age(reply.at).length - 2)}
+              {cut(named(props.sessionID, reply.line), ink.width() - WIDEST - age(reply.at).length - 2)}
             </text>
           </box>
           <text fg={ink.soft()} wrapMode="none" flexShrink={0}>

@@ -943,7 +943,7 @@ const ReviewEndpoints = [
   ),
 ] as const
 
-/** The project's open questions, decisions and memories, for the chat's screens; read from and written to CLIProxyPacer as the review is. */
+/** The project's open questions, replies, decisions and memories, for the chat's screens; read from and written to CLIProxyPacer as the review is. */
 const QuestionEndpoints = [
   HttpApiEndpoint.get("pacer.questions", "/api/experimental/pacer/chat/:sessionID/questions", {
     params: ChatParams,
@@ -978,6 +978,18 @@ const QuestionEndpoints = [
       "entries",
       "List the project's decisions or memories",
       "A page of one part, the newest first; the first page of `decisions` has every standing rule in force too, however old. With `search`, what its words find in both, the best first. Unavailable while CLIProxyPacer serves no inspection.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.replies", "/api/experimental/pacer/chat/:sessionID/replies", {
+    params: ChatParams,
+    query: Pacer.RepliesQuery,
+    success: Schema.Struct({ data: Pacer.Replies }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "replies",
+      "List the replies of the project's main chats",
+      "A page of them, the newest first: with `label` those with that label, a question with whether it is open, answered or dismissed; with `search`, what its words find, the best first. `question.mark` with `open` brings a dismissed question back. Unavailable while CLIProxyPacer's capabilities don't say `memory.project_replies`.",
     ),
   ),
 ] as const
@@ -1091,7 +1103,7 @@ export const PacerEndpoints = [
     annotations(
       "features",
       "Get what CLIProxyPacer offers the TUI's commands",
-      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review; `questions`, whether it keeps which questions wait for the person. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`; `names`, whether it reads what a chat's texts name. Never waits on CPP.",
+      "From CLIProxyPacer's capabilities as last read: `identities`, whether it keeps agents' identities (the TUI offers `/identity` only then); `badges`, whether it gives each chat's agent's badge (the TUI colours chats' titles only then); `review`, whether it serves the person's review; `questions`, whether it keeps which questions wait for the person; `replies`, whether it gives the replies of a project's main chats. These are false before they are read, and without CPP. `reviewLinks`, whether references to reviews are links, by the service's flag `review_links`; `names`, whether it reads what a chat's texts name. Never waits on CPP.",
     ),
   ),
   HttpApiEndpoint.post("pacer.badges", "/api/experimental/pacer/badges", {

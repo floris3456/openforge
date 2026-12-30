@@ -148,7 +148,15 @@ it.live("reads a chat's project's identities and links it with the headers of th
     expect(yield* svc.call("GET", "/api/experimental/pacer/features")).toEqual({
       status: 200,
       body: {
-        data: { identities: true, badges: false, review: false, reviewLinks: true, questions: false, names: false },
+        data: {
+          identities: true,
+          badges: false,
+          review: false,
+          reviewLinks: true,
+          questions: false,
+          replies: false,
+          names: false,
+        },
       },
     })
     chats.push(yield* svc.session(repo), yield* svc.session(repo))
@@ -208,7 +216,15 @@ it.live("refuses in words: a chat outside git, CPP's refusal, a CPP without iden
     })
     const older = yield* service(stand.origin, false)
     expect((yield* older.call("GET", "/api/experimental/pacer/features")).body).toEqual({
-      data: { identities: false, badges: false, review: false, reviewLinks: true, questions: false, names: false },
+      data: {
+        identities: false,
+        badges: false,
+        review: false,
+        reviewLinks: true,
+        questions: false,
+        replies: false,
+        names: false,
+      },
     })
     const refused = yield* older.call("GET", `/api/experimental/pacer/chat/${yield* older.session(repo)}/identities`)
     expect(refused).toMatchObject({ status: 400, body: { message: PacerIdentity.NOT_OFFERED } })

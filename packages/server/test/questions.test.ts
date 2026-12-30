@@ -30,7 +30,7 @@ const entry = (id: string, kind: string, at: number) => ({
   at,
 })
 
-const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean }) {
+const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean; readonly replies?: boolean }) {
   const seen: Seen[] = []
   const state = { own: "", reply: ["Well."] }
   const cpp = yield* Effect.acquireRelease(
@@ -78,6 +78,30 @@ const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean 
                     },
                   ],
             })
+          if (url.pathname.endsWith("/replies")) {
+            const asked = (id: number, text: string, more: object) => ({
+              ...{ id, at: 9_000 - id, chat: "ses_other", session: "3f", chat_title: "Floors", for: "person", text },
+              ...{ tag: null, message: null, agent: null, depth: 0, step: null, ...more },
+            })
+            return Response.json({
+              replies: [
+                asked(1, "[person: question] Which wood?\n\nOak or ash.", {
+                  tag: "question",
+                  message: "msg_asked",
+                  question: { id: "a.1", state: "dismissed", read: 4_000 },
+                }),
+                asked(2, "[person: decision] Which doors?", {
+                  tag: "question",
+                  question: { id: "a.2", state: "answered", answered_by: "chat", read: null },
+                }),
+                asked(3, "Oak it is.\n[answered: 1]", { for: null, chat: "3f2a", chat_title: null }),
+              ],
+              total: Number(url.searchParams.get("offset") ?? 0) + 3 + (url.searchParams.has("q") ? 0 : 1),
+              limit: 50,
+              offset: 0,
+              searched: "list",
+            })
+          }
           if (url.pathname.endsWith("/rules"))
             return Response.json({
               rules: [{ id: "r1", title: "No squeaks", text: "Screw every board.", author: "the lead", at: 1_000 }],
@@ -112,7 +136,13 @@ const setup = Effect.fnUntraced(function* (options: { readonly offered: boolean 
   const directory = (yield* tmpdirScoped()).path
   yield* Effect.promise(() => initRepo(directory))
   const endpoint = PacerEndpoint.resolve({ baseURL: `http://127.0.0.1:${cpp.port}/v1`, apiKey: KEY }, undefined)
-  const catalog = catalogOf(true, { questions: options.offered, inspect: true, tools: false, prompt: false })
+  const catalog = catalogOf(true, {
+    questions: options.offered,
+    projectReplies: options.replies ?? options.offered,
+    inspect: true,
+    tools: false,
+    prompt: false,
+  })
   const { handler } = yield* ServerFetch.makeWithContext(
     {
       app: { version: "test" },
@@ -371,6 +401,58 @@ it.live(
       expect(memories).not.toHaveProperty("next")
       expect(ids(yield* read("search=oak%20floor"))).toEqual(["m1", "d1"])
       expect(test.seen.at(-1)!.path).toContain("/recall?q=oak+floor")
+    }),
+  60_000,
+)
+
+it.live(
+  "the replies of the project's main chats come by label and by search, a question with what became of it",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup({ offered: true })
+      const route = `/api/experimental/pacer/chat/${test.session}/replies`
+      const page = yield* test.send("GET", `${route}?label=question`)
+      expect(page).toMatchObject({
+        status: 200,
+        body: {
+          data: {
+            next: "3",
+            items: [
+              {
+                sessionID: "ses_other",
+                title: "Floors",
+                label: "question",
+                text: "Which wood?\n\nOak or ash.",
+                messageID: "msg_asked",
+                question: { id: "a.1", state: "dismissed" },
+              },
+              { label: "question", text: "Which doors?", question: { id: "a.2", state: "answered" } },
+              // What was said to openforge alone is taken out here too.
+              { text: "Oak it is." },
+            ],
+          },
+        },
+      })
+      expect(page.body.data.items[1]).not.toHaveProperty("messageID")
+      expect(page.body.data.items[2]).not.toHaveProperty("sessionID")
+      expect(page.body.data.items[2]).not.toHaveProperty("label")
+      expect(test.seen.at(-1)!.path).toMatch(/\/pacer\/v1\/memory\/[^/]+\/replies\?tag=question&for=person&limit=50$/)
+      yield* test.send("GET", `${route}?label=question&cursor=3`)
+      expect(test.seen.at(-1)!.path).toEndWith("limit=50&offset=3")
+      expect((yield* test.send("GET", `${route}?search=oak%20floor`)).body.data).not.toHaveProperty("next")
+      expect(test.seen.at(-1)!.path).toEndWith("/replies?q=oak+floor&limit=50")
+      expect((yield* test.send("GET", "/api/experimental/pacer/features")).body.data.replies).toBe(true)
+    }),
+  60_000,
+)
+
+it.live(
+  "a CLIProxyPacer that gives no project's replies isn't asked for them",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup({ offered: true, replies: false })
+      expect((yield* test.send("GET", `/api/experimental/pacer/chat/${test.session}/replies`)).status).toBe(503)
+      expect(test.seen.filter((one) => one.path.includes("/replies"))).toEqual([])
     }),
   60_000,
 )

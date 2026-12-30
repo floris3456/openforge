@@ -3408,6 +3408,17 @@ export type ExperimentalPacerEntriesOperation<E = never> = (
   input: ExperimentalPacerEntriesInput,
 ) => Effect.Effect<ExperimentalPacerEntriesOutput, E>
 
+export type ExperimentalPacerRepliesInput = {
+  readonly sessionID: Session.ID
+  readonly label?: ("done" | "look" | "question" | "blocked") | undefined
+  readonly search?: string | undefined
+  readonly cursor?: string | undefined
+}
+export type ExperimentalPacerRepliesOutput = Pacer.Replies
+export type ExperimentalPacerRepliesOperation<E = never> = (
+  input: ExperimentalPacerRepliesInput,
+) => Effect.Effect<ExperimentalPacerRepliesOutput, E>
+
 export type ExperimentalPacerNamesInput = { readonly sessionID: Session.ID; readonly texts: ReadonlyArray<string> }
 export type ExperimentalPacerNamesOutput = Pacer.Names
 export type ExperimentalPacerNamesOperation<E = never> = (
@@ -3897,6 +3908,7 @@ export interface ExperimentalApi<E = never> {
     readonly questions: ExperimentalPacerQuestionsOperation<E>
     readonly question: { readonly mark: ExperimentalPacerQuestionMarkOperation<E> }
     readonly entries: ExperimentalPacerEntriesOperation<E>
+    readonly replies: ExperimentalPacerRepliesOperation<E>
     readonly names: ExperimentalPacerNamesOperation<E>
     readonly review: {
       readonly known: ExperimentalPacerReviewKnownOperation<E>

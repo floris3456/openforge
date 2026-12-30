@@ -365,6 +365,8 @@ import type {
   ExperimentalPacerQuestionMarkOutput,
   ExperimentalPacerEntriesInput,
   ExperimentalPacerEntriesOutput,
+  ExperimentalPacerRepliesInput,
+  ExperimentalPacerRepliesOutput,
   ExperimentalPacerNamesInput,
   ExperimentalPacerNamesOutput,
   ExperimentalPacerReviewKnownInput,
@@ -2471,6 +2473,18 @@ const EndpointExperimentalPacerEntries =
       ),
     )
 
+const EndpointExperimentalPacerReplies =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerRepliesInput) =>
+    preserveEffect<ExperimentalPacerRepliesOutput>()(
+      raw["pacer.replies"]({
+        params: { sessionID: input["sessionID"] },
+        query: { label: input["label"], search: input["search"], cursor: input["cursor"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalPacerNames =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerNamesInput) =>
     preserveEffect<ExperimentalPacerNamesOutput>()(
@@ -2938,6 +2952,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     questions: EndpointExperimentalPacerQuestions(raw),
     question: { mark: EndpointExperimentalPacerQuestionMark(raw) },
     entries: EndpointExperimentalPacerEntries(raw),
+    replies: EndpointExperimentalPacerReplies(raw),
     names: EndpointExperimentalPacerNames(raw),
     review: {
       known: EndpointExperimentalPacerReviewKnown(raw),

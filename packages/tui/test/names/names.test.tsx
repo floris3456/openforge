@@ -92,7 +92,7 @@ async function mounted(
   const fake = pacerFake()
   fake.status = status("on")
   fake.features = {
-    ...{ identities: false, badges: false, review: true, reviewLinks: true, questions: false },
+    ...{ identities: false, badges: false, review: true, reviewLinks: true, questions: false, replies: false },
     names: input.offered ?? true,
   }
   fake.names = namesIn

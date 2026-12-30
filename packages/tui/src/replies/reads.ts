@@ -1,4 +1,4 @@
-import type { OpenCodeClient, PacerEntry, PacerQuestion, SessionMessageInfo } from "@opencode/client"
+import type { OpenCodeClient, PacerEntry, PacerQuestion, PacerReply, SessionMessageInfo } from "@opencode/client"
 import { ReplyHeader } from "@opencode/util/reply-header"
 import { createSignal } from "solid-js"
 
@@ -19,6 +19,8 @@ export type Written = {
   readonly sessionID?: string
   readonly messageID?: string
   readonly question?: PacerQuestion
+  /** What became of a question the reply asked, as CLIProxyPacer's log has it. */
+  readonly asked?: PacerReply["question"]
   /** A standing rule: all of them come with the first page, however old. */
   readonly rule?: true
 }
@@ -128,6 +130,25 @@ export function questionOf(question: PacerQuestion, chat: string | undefined): W
     ...(question.sessionID ? { sessionID: question.sessionID } : {}),
     ...(question.messageID ? { messageID: question.messageID } : {}),
     question,
+  }
+}
+
+/** A reply of the project's; one of another chat than `sessionID` says which. */
+export function projectReplyOf(reply: PacerReply, sessionID: string): Written {
+  const line = parted(reply.text)
+  const other = reply.sessionID === sessionID ? undefined : reply.title
+  return {
+    key: reply.messageID ?? `reply.${reply.id}`,
+    part: "reply",
+    ...(reply.label ? { label: reply.label } : {}),
+    name: line.name,
+    more: other ?? line.more,
+    text: reply.text,
+    ...(other ? { by: other } : {}),
+    at: reply.at,
+    ...(reply.sessionID ? { sessionID: reply.sessionID } : {}),
+    ...(reply.messageID ? { messageID: reply.messageID } : {}),
+    ...(reply.question ? { asked: reply.question } : {}),
   }
 }
 

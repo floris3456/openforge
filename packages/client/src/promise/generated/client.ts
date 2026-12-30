@@ -369,6 +369,8 @@ import type {
   ExperimentalPacerQuestionMarkOutput,
   ExperimentalPacerEntriesInput,
   ExperimentalPacerEntriesOutput,
+  ExperimentalPacerRepliesInput,
+  ExperimentalPacerRepliesOutput,
   ExperimentalPacerNamesInput,
   ExperimentalPacerNamesOutput,
   ExperimentalPacerReviewKnownInput,
@@ -2640,6 +2642,18 @@ export function make(options: ClientOptions) {
               method: "GET",
               path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/entries`,
               query: { part: input["part"], search: input["search"], cursor: input["cursor"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 503],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        replies: (input: ExperimentalPacerRepliesInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalPacerRepliesOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/replies`,
+              query: { label: input["label"], search: input["search"], cursor: input["cursor"] },
               successStatus: 200,
               declaredStatuses: [400, 401, 404, 503],
               empty: false,

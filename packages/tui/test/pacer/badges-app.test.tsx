@@ -115,6 +115,7 @@ async function app(input: {
     review: false,
     reviewLinks: false,
     questions: false,
+    replies: false,
     names: false,
   }
   fake.badges = input.badges

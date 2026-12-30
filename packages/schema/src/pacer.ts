@@ -4,6 +4,7 @@ import { Schema } from "effect"
 import { Agent } from "./agent.js"
 import { ephemeral, inventory } from "./event.js"
 import { Money } from "./money.js"
+import { PersonReply } from "./person-reply.js"
 import { NonNegativeInt, optional } from "./schema.js"
 import { SessionID } from "./session-id.js"
 
@@ -330,6 +331,8 @@ export const Features = Schema.Struct({
    * chat's project only then, else the shown chat's own, by its replies.
    */
   questions: Schema.Boolean,
+  /** CPP gives the replies of a project's main chats, by label and by search ({@link Replies}). */
+  replies: Schema.Boolean,
   /** What a chat's text names shown by its kind and name ({@link Names}): it then takes the place of the two before. */
   names: Schema.Boolean,
 }).annotate({ identifier: "Pacer.Features" })
@@ -709,6 +712,40 @@ export interface QuestionsLeft extends Schema.Schema.Type<typeof QuestionsLeft> 
 export const QuestionsLeft = Schema.Struct({ ...questionsLeft, unknown: Schema.Array(Schema.String) }).annotate({
   identifier: "Pacer.QuestionsLeft",
 })
+
+/** The final reply of a turn in one of a project's main chats, as CPP's log has it. */
+export interface Reply extends Schema.Schema.Type<typeof Reply> {}
+export const Reply = Schema.Struct({
+  id: Schema.String,
+  /** The chat that wrote it, if it is openforge's, and its title. */
+  sessionID: SessionID.pipe(optional),
+  title: Schema.String.pipe(optional),
+  label: PersonReply.Kind.pipe(optional),
+  /** Without the header its label comes from. */
+  text: Schema.String,
+  /** Its message; not known of an older one. */
+  messageID: Schema.String.pipe(optional),
+  /** For one labelled Question: its id among the questions, and what became of it. */
+  question: Schema.Struct({
+    id: Schema.String,
+    state: Schema.Literals(["open", "answered", "dismissed"]),
+  }).pipe(optional),
+  at: Instant,
+}).annotate({ identifier: "Pacer.Reply" })
+
+/** A page of them, the newest first; `next` names the page after it. */
+export interface Replies extends Schema.Schema.Type<typeof Replies> {}
+export const Replies = Schema.Struct({ items: Schema.Array(Reply), next: Schema.String.pipe(optional) }).annotate({
+  identifier: "Pacer.Replies",
+})
+
+/** Which of them: those with a label, or what `search` finds by words and meaning, the best first; else all. */
+export interface RepliesQuery extends Schema.Schema.Type<typeof RepliesQuery> {}
+export const RepliesQuery = Schema.Struct({
+  label: PersonReply.Kind.pipe(optional),
+  search: Schema.String.pipe(optional),
+  cursor: Schema.String.pipe(optional),
+}).annotate({ identifier: "Pacer.RepliesQuery" })
 
 /**
  * One of a project's decisions or memories on CPP. A `rule` is a decision too: one of the standing rules every chat it is

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, expect, test } from "bun:test"
-import type { PacerQuestion, SessionMessageInfo } from "@opencode/client"
+import type { PacerQuestion, PacerReply, SessionMessageInfo } from "@opencode/client"
 import { RepliesKeys } from "../../src/replies/keys"
 import { json } from "../fixture/tui-client"
 import { until } from "../fixture/wait"
@@ -48,11 +48,44 @@ const doors: PacerQuestion = {
   messageID: "msg_doors",
 }
 
-async function screen(input: { width?: number; height?: number; questions?: PacerQuestion[]; refuse?: string } = {}) {
+const said = (id: string, label: PacerReply["label"], text: string, more: Partial<PacerReply> = {}): PacerReply => ({
+  ...{ id, label, text, sessionID: OTHER as PacerReply["sessionID"], title: "Floors", at: NOW - 200 * MINUTE },
+  ...more,
+})
+/** What the project's main chats said, as CLIProxyPacer has it. */
+const project = [
+  said("1", "question", "Which wood for the floor?\n\n1. Oak\n2. Ash", {
+    ...{ at: wood.at, messageID: "msg_wood", question: { id: "q.wood", state: "open" } },
+  }),
+  said("2", "question", "Which nails?", { messageID: "msg_nails", question: { id: "q.nails", state: "dismissed" } }),
+  said("3", "question", "Which roof?", { question: { id: "q.roof", state: "answered" } }),
+  said("4", "done", "The cellar is dry"),
+]
+
+async function screen(
+  input: {
+    width?: number
+    height?: number
+    questions?: PacerQuestion[]
+    refuse?: string
+    replies?: PacerReply[]
+    names?: boolean
+  } = {},
+) {
   const items = input.questions ?? [wood, clip, doors]
   const fake = pacerFake()
   fake.status = status("on")
-  fake.features = { ...fake.features, questions: true, review: true }
+  fake.features = {
+    ...fake.features,
+    ...{ questions: true, review: true, replies: input.replies !== undefined, names: input.names === true },
+  }
+  fake.replies = input.replies ?? []
+  fake.names = (text) => {
+    const start = text.indexOf("7rm9fa7ctm35")
+    return start < 0
+      ? []
+      : [{ start, end: start + 12, kind: "task", word: "Task", name: "Cheap clip previews", id: "7rm9fa7ctm35" }]
+  }
   fake.questions = { open: items.length, unread: items.filter((one) => !one.read).length, items }
   fake.entries.decisions = {
     items: [
@@ -288,6 +321,64 @@ test("Ctrl+F searches the questions, the replies, the decisions and the memories
   expect(s.frame()).toMatch(/Decision +Every floor is oak/)
   s.keys.pressEscape()
   await s.shows("3 questions wait for you")
+}, 20_000)
+
+test("under Question stand the project's, each with what became of it, and Ctrl+Z brings a dismissed one back", async () => {
+  const s = await screen({ replies: project })
+  for (let label = 0; label < 2; label++) s.keys.pressTab()
+  await s.shows(/Question +Which nails\?/)
+  expect(s.frame()).toMatch(/Dismissed +Floors/)
+  expect(s.frame()).toMatch(/Answered +Floors/)
+  // The open one stands on top alone.
+  expect(s.frame()).not.toMatch(/Question +Which wood/)
+  expect(s.frame()).toContain("3 questions wait for you")
+  expect(s.frame()).toContain("bring back")
+  const nails = { ...wood, id: "q.nails", line: "Which nails?", text: "Which nails?", messageID: "msg_nails", at: 1 }
+  s.fake.questions = { open: 4, unread: 3, items: [wood, clip, doors, nails] }
+  s.keys.pressKey("z", { ctrl: true })
+  await s.shows("4 questions wait for you")
+  await s.shows("Your answer to Floors")
+  await s.shows("Back among the open questions.")
+  expect(s.marks()).toContainEqual({ ids: ["q.nails"], what: "open" })
+  expect(s.frame()).not.toMatch(/Dismissed +Floors/)
+}, 20_000)
+
+test("a label shows the replies of all the project's main chats, a page at a time", async () => {
+  const many = Array.from({ length: 80 }, (_, index) => said(`${index}`, "done", `Room ${index} is painted`))
+  const s = await screen({ replies: many })
+  for (let label = 0; label < 4; label++) s.keys.pressTab()
+  await s.shows(/Done +Room 0 is painted/)
+  for (let row = 0; row < 52; row++) s.keys.pressArrow("down")
+  await s.shows(/Done +Room 49 is painted/)
+  await until(() => s.fake.calls.some((call) => call.query.cursor === "50"))
+  await Bun.sleep(50)
+  for (let row = 0; row < 11; row++) s.keys.pressArrow("down")
+  await s.shows(/Done +Room 60 is painted/)
+}, 20_000)
+
+test("the search finds replies no page here has, once each, and opens one in its chat", async () => {
+  const doubled = said("5", undefined, "Went on with the hall.", { sessionID: CHAT as never, title: "House" })
+  const s = await screen({ replies: [...project, doubled] })
+  s.fake.finds = (one) => ["4", "5"].includes(one.id)
+  s.keys.pressKey("f", { ctrl: true })
+  await s.shows("Search all three")
+  await s.keys.typeText("hall")
+  await s.shows("The cellar is dry")
+  await s.shows("Oak everywhere")
+  expect(s.frame().split("Went on with the hall.")).toHaveLength(3)
+  expect(s.frame()).toContain("3 found")
+  s.keys.pressArrow("down")
+  await s.shows("open its chat")
+  s.keys.pressEnter()
+  await until(() => s.route.data.type === "session" && s.route.data.sessionID === OTHER)
+}, 20_000)
+
+test("a row names a task as the texts do", async () => {
+  const s = await screen({
+    names: true,
+    questions: [{ ...wood, line: "May 7rm9fa7ctm35 go?", text: "May 7rm9fa7ctm35 go?" }, clip],
+  })
+  await s.shows(/● May Task:.Cheap clip previews go\?/)
 }, 20_000)
 
 test("in a narrow window the text stands under the list, and with many questions the replies keep their place", async () => {

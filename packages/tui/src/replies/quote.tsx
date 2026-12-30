@@ -3,11 +3,13 @@ import { QuestionAnswer } from "@opencode/util/question-answer"
 import { Show } from "solid-js"
 import { useRoute } from "../context/route"
 import { useTheme } from "../context/theme"
+import { useNamedLine } from "../names/line"
 
 /** openforge: over an answer the person gave on a question itself, that question; a click goes to it. */
 export function AnsweredQuestion(props: { sessionID: string; message: SessionMessageUser }) {
   const theme = useTheme()
   const navigate = useRoute().navigate
+  const named = useNamedLine()
   return (
     <Show when={QuestionAnswer.read(props.message.metadata)}>
       {(answers) => (
@@ -22,7 +24,7 @@ export function AnsweredQuestion(props: { sessionID: string; message: SessionMes
             navigate({ type: "session", sessionID: props.sessionID, messageID })
           }}
         >
-          {`↳ ${answers().line}`}
+          {`↳ ${named(props.sessionID, answers().line)}`}
         </text>
       )}
     </Show>

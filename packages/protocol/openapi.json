@@ -32328,6 +32328,11 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "subagent_picture_days": {
+                "type": "integer",
+                "maximum": 9007199254740991,
+                "exclusiveMinimum": 0
               }
             },
             "additionalProperties": false

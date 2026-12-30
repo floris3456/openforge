@@ -1,8 +1,12 @@
 export * as MediaKeeper from "./keeper.js"
 
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import { Event } from "@opencode/schema/config"
 import { inArray } from "drizzle-orm"
-import { Clock, Context, Duration, Effect, Layer } from "effect"
+import { Clock, Context, Duration, Effect, Layer, Queue, Stream } from "effect"
+import { Bus } from "../bus.js"
+import { Config } from "../config.js"
+import { ConfigGlobal } from "../config/global.js"
 import { SessionContinuity } from "../continuity.js"
 import { DatabaseBatch } from "../database/batch.js"
 import { Checkpoints } from "../database/checkpoints.js"
@@ -26,9 +30,10 @@ export const LEFTOVER_AGE = 24 * 60 * 60 * 1000
 
 export interface Interface {
   /**
-   * Removes the pictures of chats untouched for 30 days, moves the media still in rows into files (once per database),
-   * and deletes leftover files; then again at the moment the next chat turns 30 days old. Started once the service
-   * runs; while it is paused, it waits before its next chat or row.
+   * Removes the pictures of chats untouched for 30 days, a subagent's for `media.subagent_picture_days` of the global
+   * config, moves the media still in rows into files (once per database), and deletes leftover files; then again at the
+   * moment the next chat reaches its age, or when that setting changes. Started once the service runs; while it is
+   * paused, it waits before its next chat or row.
    */
   readonly run: Effect.Effect<void>
 }
@@ -41,6 +46,8 @@ const layer = Layer.effect(
     const db = (yield* Database.Service).db
     const kv = yield* KV.Service
     const continuity = yield* SessionContinuity.Service
+    const config = yield* ConfigGlobal.Service
+    const bus = yield* Bus.Service
     const folder = MediaFiles.folder(db)
     const database = MediaFiles.database(db)
     const between = continuity.awaitOpen
@@ -53,7 +60,7 @@ const layer = Layer.effect(
     // A round's work on the rows (task ze433w6fask0): on a worker thread over a connection of its own, so that it
     // never holds the service's thread; here when the database is no file or the worker can't start.
     const here: MediaWorker.Handle = {
-      expire: (now) => MediaExpiry.run(db, folder, now, MediaGate.here(db, between)),
+      expire: (now, subagents) => MediaExpiry.run(db, folder, now, MediaGate.here(db, between), subagents),
       move: () =>
         folder ? MediaMove.run(db, folder, MediaGate.here(db, between)) : Effect.succeed({ blobs: 0, rows: 0 }),
     }
@@ -73,11 +80,16 @@ const layer = Layer.effect(
       )
     })
 
-    // Before the move, so the pictures of chats already 30 days old are never written to files.
-    const expire = (work: MediaWorker.Handle) =>
+    const subagentAge = Effect.map(config.entries(), (entries) => {
+      const days = Config.latest(entries, "media")?.subagent_picture_days
+      return days === undefined ? MediaExpiry.AGE : Duration.toMillis(Duration.days(days))
+    })
+
+    // Before the move, so the pictures of chats already past their age are never written to files.
+    const expire = (work: MediaWorker.Handle, subagents: number) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
-        return yield* work.expire(now, between)
+        return yield* work.expire(now, subagents, between)
       })
 
     const move = (work: MediaWorker.Handle) =>
@@ -118,12 +130,19 @@ const layer = Layer.effect(
     return Service.of({
       run: Effect.gen(function* () {
         const state = { first: true }
-        // No polling: each round sleeps until the next chat turns 30 days old, or 30 days with no chat to wait for.
+        const updated = yield* Queue.sliding<void>(1)
+        yield* bus.subscribe(Event.Updated).pipe(
+          Stream.runForEach(() => Queue.offer(updated, undefined)),
+          Effect.forkScoped({ startImmediately: true }),
+        )
+        // No polling: each round sleeps until the next chat reaches its age, or 30 days with no chat to wait for, unless
+        // the subagents' age changes before.
         while (true) {
+          const subagents = yield* subagentAge
           const next = yield* Effect.scoped(
             Effect.gen(function* () {
               const work = yield* rows
-              const next = yield* logged("remove the pictures of chats untouched for 30 days", expire(work))
+              const next = yield* logged("remove the pictures of old chats", expire(work, subagents))
               if (state.first) yield* logged("move stored media into files", move(work))
               return next
             }),
@@ -131,10 +150,17 @@ const layer = Layer.effect(
           state.first = false
           yield* logged("delete leftover media files", sweep)
           const now = yield* Clock.currentTimeMillis
-          yield* Effect.sleep(Duration.millis(Math.max(0, (next ?? now + MediaExpiry.AGE) - now)))
+          yield* Effect.sleep(Duration.millis(Math.max(0, (next ?? now + MediaExpiry.AGE) - now))).pipe(
+            Effect.raceFirst(
+              Queue.take(updated).pipe(
+                Effect.andThen(subagentAge),
+                Effect.repeat({ until: (age) => age !== subagents }),
+              ),
+            ),
+          )
           yield* between
         }
-      }),
+      }).pipe(Effect.scoped),
     })
   }),
 )
@@ -142,5 +168,5 @@ const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [Database.node, KV.node, SessionContinuity.node],
+  deps: [Database.node, KV.node, SessionContinuity.node, ConfigGlobal.node, Bus.node],
 })

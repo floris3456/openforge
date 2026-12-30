@@ -8,7 +8,7 @@ import { MediaFiles } from "./files.js"
 import type { MediaGate } from "./gate.js"
 import { MediaMove } from "./move.js"
 
-// openforge (task ze433w6fask0): the media keeper's work on a database's rows, the 30-day removal and the move into
+// openforge (task ze433w6fask0): the media keeper's work on a database's rows, the removal of old pictures and the move into
 // files, on a thread of its own over its own connection to the database file. Reading and rewriting large rows,
 // hashing their bytes and the garbage that leaves never hold the service's thread. Before each chat or row it asks
 // (Between) and waits for Go, which the service sends once it is open, so a pause holds the work and a busy service
@@ -23,7 +23,7 @@ import { MediaMove } from "./move.js"
 
 export type Start = { readonly database: string; readonly folder: string }
 export type Request =
-  | { readonly _tag: "Expire"; readonly now: number }
+  | { readonly _tag: "Expire"; readonly now: number; readonly subagents: number }
   | { readonly _tag: "Move" }
   | { readonly _tag: "Go" }
   | { readonly _tag: "Locked" }
@@ -120,7 +120,7 @@ if (port) {
     while (true) {
       const request = yield* Queue.take(requests)
       if (request._tag === "Expire") {
-        const next = yield* MediaExpiry.run(db, start.folder, request.now, gate)
+        const next = yield* MediaExpiry.run(db, start.folder, request.now, gate, request.subagents)
         yield* write(truncate)
         post({ _tag: "Expired", next })
       }

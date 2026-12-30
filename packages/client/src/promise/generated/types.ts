@@ -3784,6 +3784,7 @@ export type ConfigEntry =
             max_base64_bytes?: number
             optimize?: boolean
           }
+          subagent_picture_days?: number
         }
         tool_output?: { max_lines?: number; max_bytes?: number }
         codemode?: { pinned?: { [x: string]: boolean } }

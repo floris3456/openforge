@@ -16,4 +16,8 @@ export class Image extends Schema.Class<Image>("Config.Media.Image")({
 
 export class Info extends Schema.Class<Info>("Config.Media")({
   image: Image.pipe(optional),
+  subagent_picture_days: PositiveInt.pipe(optional).annotate({
+    description:
+      "How many days after its last change a subagent's chat keeps its pictures, a whole number from 1 (default: 30). Other chats keep theirs for 30 days. Read from global config only, and in force at once: a lower number removes the pictures of the chats past it",
+  }),
 }) {}

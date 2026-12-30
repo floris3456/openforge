@@ -17,8 +17,8 @@ export class UnavailableError extends Schema.TaggedError<UnavailableError>()("Me
 const STOP_MILLIS = 5_000
 
 export interface Handle {
-  /** MediaExpiry.run on the worker's connection: when the next chat turns 30 days old. */
-  readonly expire: (now: number, between: Effect.Effect<void>) => Effect.Effect<number | undefined>
+  /** MediaExpiry.run on the worker's connection: when the next chat reaches its age, `subagents` for a subagent's. */
+  readonly expire: (now: number, subagents: number, between: Effect.Effect<void>) => Effect.Effect<number | undefined>
   /** MediaMove.run on the worker's connection. */
   readonly move: (between: Effect.Effect<void>) => Effect.Effect<MediaMove.Moved>
 }
@@ -34,8 +34,8 @@ export const open = Effect.fnUntraced(function* (
 ) {
   const worker = yield* Effect.acquireRelease(spawn(start, url), stop)
   return {
-    expire: (now, between) =>
-      request(worker, { _tag: "Expire", now }, between, hold).pipe(
+    expire: (now, subagents, between) =>
+      request(worker, { _tag: "Expire", now, subagents }, between, hold).pipe(
         Effect.flatMap((reply) =>
           reply._tag === "Expired" ? Effect.succeed(reply.next) : Effect.die(new Error(`unexpected ${reply._tag}`)),
         ),

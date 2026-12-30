@@ -1,7 +1,7 @@
 export * as MediaExpiry from "./expiry.js"
 
 import { PictureRemoved } from "@opencode/util/picture-removed"
-import { and, asc, eq, gt, gte, isNull, lt, min, ne, or, type SQL, sql } from "drizzle-orm"
+import { and, asc, eq, gt, gte, isNull, lt, ne, or, type SQL, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import { map } from "effect/Array"
 import type { Tool } from "@opencode/schema/tool"
@@ -16,7 +16,8 @@ import { MediaFiles } from "./files.js"
 import type { MediaGate } from "./gate.js"
 import { MediaClearedTable } from "./sql.js"
 
-// openforge (spec pictures-files): a chat untouched for 30 days loses its pictures. Each picture in its messages, tool
+// openforge (spec pictures-files): a chat untouched for 30 days loses its pictures, a subagent's after the days
+// `media.subagent_picture_days` gives. Each picture in its messages, tool
 // results and queued prompts becomes the placeholder text, its refs and its bank's originals go, and the files no other
 // chat names are deleted. Only pictures go; other files stay.
 
@@ -25,7 +26,7 @@ type MessageRow = typeof SessionMessageTable.$inferSelect
 type InboxRow = typeof SessionInboxTable.$inferSelect
 type Part = typeof SessionPartTable.$inferSelect.data
 
-/** How long a chat stays untouched before its pictures go. */
+/** How long a chat stays untouched before its pictures go, a subagent's too unless the global config says otherwise. */
 export const AGE = 30 * 24 * 60 * 60 * 1000
 
 /** The bank's ref to a chat's originals (ImageBank). */
@@ -35,24 +36,25 @@ const BANK = SessionMessage.ID.make("msg_image_bank")
 const PAGE = 50
 
 /**
- * Removes the pictures of every chat whose last change is `AGE` before `now` and that wasn't gone through since. Returns
- * when the next chat turns `AGE` old, or undefined when no chat will. `gate.between` runs before each chat, and
- * `gate.write` around each of its writes.
+ * Removes the pictures of every chat whose last change is its age before `now`, `subagents` for a subagent's and `AGE`
+ * for any other, and that wasn't gone through since. Returns when the next chat reaches its age, or undefined when no
+ * chat will. `gate.between` runs before each chat, and `gate.write` around each of its writes.
  */
 export const run = Effect.fnUntraced(function* (
   db: DatabaseService,
   folder: string | undefined,
   now: number,
   gate: MediaGate.Interface,
+  subagents = AGE,
 ) {
-  const cutoff = now - AGE
+  const ends = sql<number>`${SessionTable.time_updated} + CASE WHEN ${SessionTable.parent_id} IS NULL THEN ${AGE} ELSE ${subagents} END`
   const due = yield* db
     .select({ id: SessionTable.id, time_updated: SessionTable.time_updated })
     .from(SessionTable)
     .leftJoin(MediaClearedTable, eq(MediaClearedTable.session_id, SessionTable.id))
     .where(
       and(
-        lt(SessionTable.time_updated, cutoff),
+        lt(ends, now),
         or(isNull(MediaClearedTable.time_updated), ne(MediaClearedTable.time_updated, SessionTable.time_updated)),
       ),
     )
@@ -63,12 +65,12 @@ export const run = Effect.fnUntraced(function* (
     yield* clear(db, folder, chat, now, gate)
   }
   const next = yield* db
-    .select({ at: min(SessionTable.time_updated) })
+    .select({ at: sql<number | null>`min(${ends})` })
     .from(SessionTable)
-    .where(gte(SessionTable.time_updated, cutoff))
+    .where(gte(ends, now))
     .get()
     .pipe(Effect.orDie)
-  return next?.at === null || next?.at === undefined ? undefined : next.at + AGE
+  return next?.at ?? undefined
 })
 
 /** One chat: its messages, its queued prompts and its bank, then the files nothing names any more. */

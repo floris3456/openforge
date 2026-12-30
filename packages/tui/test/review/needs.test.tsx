@@ -125,6 +125,14 @@ describe("the parts of a review that holds both kinds", () => {
     expect(partsIn(review(TASK, "One", [item(1, "handed")])).parts).toBeUndefined()
   })
 
+  test("an item that stands in two steps is two to judge: with both needing him, all of it does", () => {
+    const twice = item(2, "handed", { item: "it-1" })
+    expect(his(read([[item(1, "handed")], [twice]]))).toEqual([
+      [STEPS[0], [1], undefined],
+      [STEPS[1], [2], undefined],
+    ])
+  })
+
   test("one of the others that he answered stays among them until he opens the review anew", () => {
     const before = read([[item(1, null), item(2, "handed"), item(3, null)]])
     const { keys } = partsIn(before)

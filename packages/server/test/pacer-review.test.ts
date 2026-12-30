@@ -375,6 +375,14 @@ it.live("a review says which items need him and why, and his end asks for those 
         passed: [1],
       },
     ])
+    // Its lead closed the round; while his list shows it, its items are his to answer in place.
+    const closed = { verdict: "closed", closed: { why: "task" }, decided: 2_000 }
+    answer = { ...answer, rounds: [round({ round: 0, ...closed, items: [item(1, {} as { needs: null })] }), round(closed)] }
+    const [before, his] = (yield* read).rounds
+    expect(before!.closed).toEqual({ why: "task" })
+    expect(his).not.toHaveProperty("closed")
+    answer = { ...answer, in_two: false }
+    expect((yield* read).rounds[1]!.closed).toEqual({ why: "task" })
     yield* svc.call("POST", `${at}/verdict`, { verdict: "pass", needed: true })
     expect(asked).toEqual([{ verdict: "pass", needed: true }])
     // An older CPP says none of it.

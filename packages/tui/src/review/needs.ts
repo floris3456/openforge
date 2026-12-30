@@ -39,7 +39,8 @@ export function partsIn(
   })
   const keys = new Set(found.flatMap(({ part, needs }) => needs.map((one) => knownBy(part.task, one))))
   const all = waiting.reduce((sum, part) => sum + part.items.length, 0)
-  if (keys.size === 0 || keys.size === all) return { parts: plain, keys }
+  const his = found.reduce((sum, { needs }) => sum + needs.length, 0)
+  if (his === 0 || his === all) return { parts: plain, keys }
   const parts = found.toReversed().map(({ part: { needs: _, passed, ...part }, needs }): Part => {
     const his = new Set(needs.map((one) => one.n))
     return {

@@ -708,6 +708,13 @@ function placeOf(note: typeof WireNote.Type) {
   return { x: note.x, y: note.y, w: note.w, h: note.h, ...(points && points.length >= 3 ? { points } : {}) }
 }
 
+/**
+ * Whether the person's list shows this round, while he sees it in two parts: he answers its items in place then, though
+ * its lead or its task ended it, and his own end settles them.
+ */
+const isHis = (round: WireRound, wire: typeof WireReview.Type) =>
+  wire.in_two === true && round.items.some((item) => item.needs !== undefined)
+
 /** How a round ended: the person's verdict, or closed without one, as every word not known here is; nothing while open. */
 function endOf(round: WireRound): Pick<Pacer.ReviewRound, "verdict" | "closed"> {
   if (!round.verdict) return {}
@@ -795,8 +802,9 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
         ...(by === undefined ? {} : { by }),
         ...(round.notice?.trim() ? { notice: round.notice.trim() } : {}),
         ...(round.comment ? { comment: round.comment } : {}),
-        ...endOf(round),
-        ...(round.decided == null ? {} : { decided: round.decided - skew }),
+        ...(isHis(round, wire)
+          ? {}
+          : { ...endOf(round), ...(round.decided == null ? {} : { decided: round.decided - skew }) }),
         items: round.items.map((item) => {
           const file = fileOf(item.file)
           const compare = fileOf(item.compare)

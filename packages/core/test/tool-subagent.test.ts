@@ -1313,7 +1313,7 @@ describe("SubagentTool", () => {
     ),
   )
 
-  completionIt.live("follow-ups to a running child return immediately and notify once", () =>
+  completionIt.live("follow-ups to a running child return immediately, and each marked reply notifies once", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((dir) =>
         Effect.gen(function* () {
@@ -1329,7 +1329,7 @@ describe("SubagentTool", () => {
           const gate = yield* llm.gate()
           const delivered = yield* bus.subscribe(SessionEvent.InboxDelivered).pipe(
             Stream.filter((event) => event.data.sessionID === parent.id),
-            Stream.take(1),
+            Stream.take(2),
             Stream.runCollect,
             Effect.forkScoped({ startImmediately: true }),
           )
@@ -1360,9 +1360,12 @@ describe("SubagentTool", () => {
           const notices = (yield* sessions.context(parent.id))
             .filter((message) => message.type === "synthetic")
             .filter((message) => message.metadata?.source === "subagent")
-          expect(notices).toHaveLength(1)
-          expect(notices[0]?.text).toContain(
-            `<background-result kind="subagent" sessionID="${childID}" state="completed"`,
+          // openforge: the reply the follow-ups crossed, and the one that answers them.
+          expect(notices).toHaveLength(2)
+          notices.forEach((notice) =>
+            expect(notice.text).toContain(
+              `<background-result kind="subagent" sessionID="${childID}" state="completed"`,
+            ),
           )
           expect(yield* jobs.pendingBackground).toEqual([])
         }),

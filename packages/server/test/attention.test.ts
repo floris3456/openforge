@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test"
 import { OpenCode } from "@opencode/client"
+import { PhoneAttention } from "@opencode/core/attention/phone"
+import { PacerAttention } from "@opencode/core/pacer/attention"
 import type { Attention } from "@opencode/schema/attention"
 import { SessionID } from "@opencode/schema/session-id"
 import { Effect, Schedule } from "effect"
-import { HttpServer } from "effect/http"
+import { HttpServer, HttpServerResponse } from "effect/http"
 import { it } from "../../core/test/lib/effect"
-import { createFirsts, UNKEYED_MS } from "../src/handlers/attention"
+import { createFirsts, makeAttention, UNKEYED_MS } from "../src/handlers/attention"
 import { ServerProcess } from "../src/process"
+import { ServerInfo } from "../src/server-info"
 
 const authorization = `Basic ${btoa("opencode:secret")}`
 const occurrence = {
@@ -471,6 +474,55 @@ it.live("while the app is in front of the person, no TUI and no player plays a s
       Effect.repeat({ until: (players) => !players.sound, schedule: Schedule.spaced("50 millis"), times: 100 }),
     )
     expect(yield* report()).toEqual({ sound: false, desktop: false })
+  }),
+)
+
+// Each service on the person's computer tells of the same thing on CLIProxyPacer (workspace task vm0q8yr6b1y8).
+it.live("the players get CLIProxyPacer's under the key every service gives it, claimed by a TUI or not", () =>
+  Effect.gen(function* () {
+    const unclaimed: Parameters<PacerAttention.Interface["unclaimed"]>[0][] = []
+    const attention = yield* makeAttention.pipe(
+      Effect.provideService(PacerAttention.Service, {
+        read: () => Effect.void,
+        claim: () => Effect.succeed(true),
+        keyOf: (batch) => Effect.succeed(batch === "7-1" ? "pacer/everywhere" : undefined),
+        unclaimed: (deliver) => Effect.sync(() => void unclaimed.push(deliver)),
+      }),
+      Effect.provideService(PhoneAttention.Service, {
+        at: () => Effect.succeed(undefined),
+        own: Effect.succeed(undefined),
+        onOwn: () => Effect.succeed(() => {}),
+        openPlayer: () => Effect.void,
+        closePlayer: () => Effect.void,
+        sounded: () => Effect.void,
+      } as unknown as PhoneAttention.Interface),
+    )
+    const response = yield* attention
+      .follow(false, {})
+      .pipe(Effect.provide(ServerInfo.layer(() => [], "/tmp", { version: "test-version" })))
+    const reader = HttpServerResponse.toWeb(response).body!.getReader()
+    const next = Effect.promise(async () => {
+      while (true) {
+        const text = new TextDecoder().decode((await reader.read()).value)
+        // Between them the heartbeat.
+        const line = text.split("\n").find((line) => line.startsWith("data: "))
+        if (line) return JSON.parse(line.slice("data: ".length)) as Attention.FollowEvent
+      }
+    })
+    expect(yield* next).toMatchObject({ type: "following" })
+    yield* attention.occurrence({ ...occurrence, kind: "default", sessionID: undefined, key: "pacer/7-1" })
+    expect(yield* next).toMatchObject({ occurrence: { kind: "default", key: "pacer/everywhere" } })
+    yield* unclaimed[0]({
+      batch: "7-2",
+      key: "pacer/another",
+      title: "CLIProxyPacer",
+      message: "No account",
+      link: "",
+      page: "providers",
+      items: [],
+    })
+    expect(yield* next).toMatchObject({ occurrence: { kind: "default", key: "pacer/another" } })
+    yield* Effect.promise(() => reader.cancel())
   }),
 )
 

@@ -52,6 +52,9 @@ it.live("a paused start answers reads and refuses writes until it is resumed", (
     expect(refused.status).toBe(503)
     expect(refused.headers.get("retry-after")).toBe("1")
     expect(yield* Effect.promise(() => refused.json())).toEqual(ServiceSwitch.refused)
+    // Where the person is hangs on a stream of this very process, and the streams open while it is paused.
+    const front = JSON.stringify({ stream: "one", at: "phone", front: true })
+    expect((yield* request("/api/experimental/attention/front", { method: "POST", body: front })).status).toBe(204)
 
     const resumed = yield* request("/api/experimental/service/resume", { method: "POST" })
     expect(resumed.status).toBe(200)

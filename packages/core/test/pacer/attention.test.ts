@@ -161,6 +161,8 @@ describe("PacerAttention", () => {
       const batch = h.raised[0].batch
       expect(yield* service.claim(batch)).toBe(true)
       expect(yield* service.claim(batch)).toBe(false)
+      expect(yield* service.keyOf(batch)).toBe(h.raised[0].key)
+      expect(yield* service.keyOf("another")).toBeUndefined()
       yield* TestClock.adjust(PacerAttention.CLAIM_MS)
       yield* Fiber.join(fiber)
       expect(delivered).toEqual([])

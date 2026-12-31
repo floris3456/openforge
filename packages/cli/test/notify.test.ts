@@ -14,6 +14,7 @@ import { it } from "../../core/test/lib/effect"
 import { Desktop } from "../src/notify/desktop"
 import { Follow } from "../src/notify/follow"
 import { Front } from "../src/notify/front"
+import { Once } from "../src/notify/once"
 import { Player } from "../src/notify/player"
 import { Relay } from "../src/notify/relay"
 import { Speaker } from "../src/notify/speaker"
@@ -362,6 +363,36 @@ describe("player", () => {
     await it.elapse()
     expect(it.played).toEqual(["done"])
     expect(it.shown).toEqual([])
+  })
+
+  // Each service here tells of the same thing on CLIProxyPacer (workspace task vm0q8yr6b1y8).
+  test("what every service tells sounds and shows once on this computer; anything else each time", async () => {
+    await using dir = await tmpdir()
+    const told: string[] = []
+    const player = (name: string, folder = "told") =>
+      Player.create({
+        play: async () => (told.push(`${name} plays`), "alert-01"),
+        show: async () => void told.push(`${name} shows`),
+        log: () => {},
+        debug: () => {},
+        first: Once.shared(path.join(dir.path, folder)),
+        wait: (_ms, then) => then(),
+      })
+    const players = [player("one"), player("two")]
+    for (const each of players) each.receive(occurrence({ kind: "default", key: "pacer/0123" }))
+    expect(told).toEqual(["one plays", "one shows"])
+    for (const each of players) each.receive(occurrence({ kind: "default", key: "pacer/4567", notify: false }))
+    expect(told.slice(2)).toEqual(["one plays"])
+    for (const each of players) each.receive(occurrence({ key: "ses_1/evt_1" }))
+    expect(told.slice(3)).toEqual(["one plays", "one shows", "two plays", "two shows"])
+    player("another computer's", "other").receive(occurrence({ kind: "default", key: "pacer/0123" }))
+    expect(told.at(-1)).toBe("another computer's shows")
+
+    const first = Once.shared(path.join(dir.path, "told"), 20)
+    expect(first("pacer/89", "sound")).toBe(true)
+    expect(first("pacer/89", "sound")).toBe(false)
+    await Bun.sleep(30)
+    expect(first("pacer/89", "sound")).toBe(true)
   })
 
   test("without --desktop it only plays; a failing sound is told once", async () => {

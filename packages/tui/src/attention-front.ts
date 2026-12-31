@@ -11,7 +11,8 @@ export const AGAIN_MS = 10_000
 
 export function createFront(input: {
   readonly renderer: Pick<CliRenderer, "on" | "off" | "keyInput" | "root">
-  readonly say: (front: boolean) => void
+  /** `ago`: how long ago they used it, in ms. */
+  readonly say: (front: boolean, ago?: number) => void
   /** How long after the last use the person still counts as being here. */
   readonly awayMs: () => number
 }) {
@@ -27,14 +28,14 @@ export function createFront(input: {
     used = said = undefined
     input.say(false)
   }
-  const tell = () => {
+  const tell = (at: number) => {
     said = Date.now()
-    input.say(true)
+    input.say(true, said - at)
   }
   const use = () => {
     used = Date.now()
     timer ??= setTimeout(away, input.awayMs())
-    if (said === undefined || used - said >= AGAIN_MS) tell()
+    if (said === undefined || used - said >= AGAIN_MS) tell(used)
   }
 
   input.renderer.on("focus", use)
@@ -43,9 +44,9 @@ export function createFront(input: {
   input.renderer.keyInput.on("paste", use)
   input.renderer.root.onMouse = use
   return {
-    /** The service is another one, or its stream: what was said is gone. */
+    /** The service is another one, or its stream: what was said is gone. That is no use of it. */
     again: () => {
-      if (used !== undefined) tell()
+      if (used !== undefined) tell(used)
     },
     dispose() {
       clearTimeout(timer)

@@ -52,6 +52,8 @@ export interface Interface {
   readonly read: (endpoint: PacerEndpoint.Endpoint, items: ReadonlyArray<Item>, base: string) => Effect.Effect<void>
   /** The first claim of a batch wins: true once, false after (and for a batch it doesn't know). */
   readonly claim: (batch: string) => Effect.Effect<boolean>
+  /** The key a batch has at every service that tells of the same things; none for one it doesn't know. */
+  readonly keyOf: (batch: string) => Effect.Effect<string | undefined>
   /** Adds a deliverer of the batches no TUI claimed: the service's players. */
   readonly unclaimed: (deliver: (raised: Pacer.AttentionRaised) => Effect.Effect<void>) => Effect.Effect<void>
 }
@@ -61,14 +63,15 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pa
 export const make = Effect.gen(function* () {
   const bus = yield* Bus.Service
   const kv = yield* KV.Service
-  const claims = new Map<string, boolean>()
+  const claims = new Map<string, { taken: boolean; readonly key?: string }>()
   const deliverers = new Set<(raised: Pacer.AttentionRaised) => Effect.Effect<void>>()
   let batches = 0
 
   const claim = (batch: string) =>
     Effect.sync(() => {
-      if (claims.get(batch) !== false) return false
-      claims.set(batch, true)
+      const found = claims.get(batch)
+      if (!found || found.taken) return false
+      found.taken = true
       return true
     })
 
@@ -83,15 +86,16 @@ export const make = Effect.gen(function* () {
         const fresh = items.filter((item) => next.fresh.has(item.id)).map((item) => newMembers(item, next.things))
         if (fresh.length === 0) return
         const batch = `${now}-${++batches}`
-        claims.set(batch, false)
-        for (const old of claims.keys()) if (claims.size > CLAIMS) claims.delete(old)
         const raised = raise(batch, fresh, base, next.things)
+        claims.set(batch, { taken: false, key: raised.key })
+        for (const old of claims.keys()) if (claims.size > CLAIMS) claims.delete(old)
         yield* bus.publish(Pacer.Event.AttentionRaised, raised)
         yield* Effect.sleep(CLAIM_MS)
         if (!(yield* claim(batch))) return
         for (const deliver of deliverers) yield* deliver(raised)
       }),
     claim,
+    keyOf: (batch) => Effect.sync(() => claims.get(batch)?.key),
     unclaimed: (deliver) => Effect.sync(() => void deliverers.add(deliver)),
   })
 })

@@ -13,12 +13,18 @@ export const path = "/api/experimental/service/"
  */
 export const handoff = "/api/experimental/persistent-pty/handoff"
 
+/**
+ * Where the person is. It hangs on an event stream of this very process and nothing of it is kept, so a rollback loses
+ * nothing; the streams open while it is paused, and a client says it as its stream opens.
+ */
+export const front = "/api/experimental/attention/front"
+
 /** The methods a paused start answers. It refuses every other request outside `path` with `refused`. */
 export const reads: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"])
 
-/** Whether a paused start answers this request: a read, one of the service's own endpoints, or the handoff. */
+/** Whether a paused start answers this request: a read, one of the service's own endpoints, the handoff, or where the person is. */
 export function answers(method: string, pathname: string) {
-  return reads.has(method) || pathname.startsWith(path) || pathname === handoff
+  return reads.has(method) || pathname.startsWith(path) || pathname === handoff || pathname === front
 }
 
 /**

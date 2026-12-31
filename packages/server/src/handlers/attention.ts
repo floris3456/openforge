@@ -134,6 +134,7 @@ export const makeAttention = Effect.gen(function* () {
           notify: true,
           ...(silent ? {} : { sound: { name: "default", id: PacerAttention.SOUND } }),
           focused: false,
+          key: raised.key,
         },
       })
       if (!silent && players.size > 0) yield* phone.sounded(`pacer/${raised.batch}`)
@@ -191,7 +192,12 @@ export const makeAttention = Effect.gen(function* () {
         const silent = occurrence.sound !== undefined && (yield* phone.at(kind)) === "phone"
         if (!silent && occurrence.sound !== undefined && occurrence.key !== undefined)
           yield* phone.sounded(occurrence.key)
-        deliver({ type: "occurrence", occurrence: silent ? { ...occurrence, sound: undefined } : occurrence })
+        // Every service on the person's computer tells of the same thing on CLIProxyPacer: its players know it by this key.
+        const shared = kind === "pacer" ? yield* pacer.keyOf(occurrence.key!.slice("pacer/".length)) : undefined
+        deliver({
+          type: "occurrence",
+          occurrence: { ...occurrence, ...(silent && { sound: undefined }), ...(shared && { key: shared }) },
+        })
         return { data: silent ? { ...players, sound: true } : players }
       }),
     test: (kind: Attention.TestKind) =>

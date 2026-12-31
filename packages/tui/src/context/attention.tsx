@@ -66,10 +66,12 @@ export function AttentionProvider(props: ParentProps) {
   const front = createFront({
     renderer,
     awayMs: () => config.data.attention.away_after * 60_000,
-    say: (front) => {
+    say: (front, ago) => {
       const stream = client.stream?.()
       if (!stream) return
-      void client.api.experimental.attention.front({ stream, at: "pc", front }).catch(() => undefined)
+      void client.api.experimental.attention
+        .front({ stream, at: "pc", front, ...(ago && { ago }) })
+        .catch(() => undefined)
     },
   })
   createEffect(on(() => client.stream?.(), front.again))

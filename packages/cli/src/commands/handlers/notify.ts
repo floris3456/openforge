@@ -112,6 +112,7 @@ export default Runtime.handler(
     const { Handover } = yield* Effect.promise(() => import("../../notify/handover"))
     const { Desktop } = yield* Effect.promise(() => import("../../notify/desktop"))
     const { Player } = yield* Effect.promise(() => import("../../notify/player"))
+    const { Once } = yield* Effect.promise(() => import("../../notify/once"))
     const { Speaker } = yield* Effect.promise(() => import("../../notify/speaker"))
     // The TUI's own built-in sounds, from this install.
     const { SOUND_FILES } = yield* Effect.promise(() => import("@opencode/tui/attention"))
@@ -158,6 +159,7 @@ export default Runtime.handler(
       show,
       log,
       debug,
+      first: Once.shared(path.join(global.state, "told")),
     })
     // The one that shows notifications here is at the person's desktop. A stand-in reads it as well: a paste may
     // come while the player restarts.

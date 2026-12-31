@@ -310,7 +310,7 @@ export const Front = Schema.Struct({
   stream: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
   at: Schema.Literals(["phone", "pc"]),
   front: Schema.Boolean,
-  /** How long ago the client was used, in ms, where another passes it on; now without it. */
+  /** How long ago the client was used, in ms, where another passes it on or its stream is a new one; now without it. */
   ago: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(optional),
   /**
    * The kinds of notification the app makes a sound for, by the names a phone gets them under: the PC keeps its sound

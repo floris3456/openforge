@@ -42,6 +42,22 @@ test("they are from the first use on, said again at most every ten seconds, unti
   renderer.destroy()
 })
 
+test("a new stream hears when they used it last, not that they use it now", async () => {
+  const terminal = await createTestRenderer({ width: 10, height: 4 })
+  const ages: (number | undefined)[] = []
+  const front = createFront({
+    renderer: terminal.renderer,
+    say: (_front, ago) => ages.push(ago),
+    awayMs: () => 60_000,
+  })
+  terminal.renderer.keyInput.emit("keypress", {} as never)
+  jest.advanceTimersByTime(30_000)
+  front.again()
+  expect(ages).toEqual([0, 30_000])
+  front.dispose()
+  terminal.renderer.destroy()
+})
+
 test("the mouse counts as use", async () => {
   const { renderer, said, front, mockMouse, renderOnce } = await setup()
   renderer.root.add(new BoxRenderable(renderer, { width: "100%", height: "100%" }))

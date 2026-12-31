@@ -21,6 +21,8 @@ export interface Deps {
   readonly log: (line: string) => void
   /** Every occurrence and what was done with it (--verbose). */
   readonly debug: (line: string) => void
+  /** Whether no other player of this computer has told this part of what every service tells; without it none has. */
+  readonly first?: (key: string, part: "sound" | "notification") => boolean
   readonly wait?: (ms: number, then: () => void) => void
 }
 
@@ -34,9 +36,16 @@ export function create(deps: Deps) {
     deps.log(line)
   }
 
+  // What needs the person on CLIProxyPacer comes from each service here, under one key.
+  const elsewhere = (occurrence: Attention.Occurrence, part: "sound" | "notification", label: string) => {
+    if (!occurrence.key?.startsWith("pacer/") || (deps.first?.(occurrence.key, part) ?? true)) return false
+    deps.debug(`${label}: no ${part}, the player of another service here told it`)
+    return true
+  }
+
   const sound = (occurrence: Attention.Occurrence, label: string, test: boolean) => {
     const requested = occurrence.sound
-    if (requested === undefined) return
+    if (requested === undefined || elsewhere(occurrence, "sound", label)) return
     void deps.play(requested).then(
       (played) => (test ? deps.log : deps.debug)(`${label}: played ${played}`),
       (error: unknown) => {
@@ -56,6 +65,7 @@ export function create(deps: Deps) {
     if (show === undefined) return
     if (!merged.notify) return deps.debug(`${label}: no desktop notification, the TUI shows none for it`)
     if (merged.focused) return deps.debug(`${label}: no desktop notification, a TUI showing it was focused`)
+    if (elsewhere(occurrence, "notification", label)) return
     void show(occurrence.title, occurrence.message).then(
       () => (test ? deps.log : deps.debug)(`${label}: desktop notification shown`),
       (error: unknown) => {

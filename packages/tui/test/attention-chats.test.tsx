@@ -300,7 +300,8 @@ test("a TUI says that the person is at the PC as they use it, and again on a new
   connect("two")
   await until(2)
   expect(said).toEqual([
-    { stream: "one", at: "pc", front: true },
-    { stream: "two", at: "pc", front: true },
+    expect.objectContaining({ stream: "one", at: "pc", front: true }),
+    // Connecting again is no use of it: the new stream hears how long ago they used it.
+    { stream: "two", at: "pc", front: true, ago: expect.any(Number) },
   ])
 })

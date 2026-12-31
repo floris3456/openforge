@@ -493,6 +493,15 @@ describe("PacerModels", () => {
               ),
               // No context known: without an entry CPP answers null, so a number is an entry.
               { id: "manual-1", routes: [{ provider: "provc" }], compaction_limits: limits["manual-1"] },
+              // Its providers compact at sizes of their own: the largest, until an answer says which one a chat is on.
+              {
+                id: "custom-1",
+                routes: [
+                  { provider: "provb", context_length: 100_000, compact_at: 40_000 },
+                  { provider: "provc", context_length: 100_000, compact_at: 70_000 },
+                ],
+                compaction_limits: { max_input_tokens: 40_000 },
+              },
             ],
           }),
       })
@@ -504,7 +513,7 @@ describe("PacerModels", () => {
         // Pinned to a provider: its base model's.
         "provb/claude-test-1": 60_000,
         "vendor/slashed-1": undefined,
-        "custom-1": undefined,
+        "custom-1": 70_000,
         "manual-1": 30_000,
       })
 
@@ -519,7 +528,7 @@ describe("PacerModels", () => {
         "claude-test-1": 80_000,
         "provb/claude-test-1": 80_000,
         "vendor/slashed-1": undefined,
-        "custom-1": undefined,
+        "custom-1": 70_000,
         "manual-1": undefined,
       })
       expect(moved?.models.find((model) => model.id === "manual-1")?.providers).toEqual(["provc"])

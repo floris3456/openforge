@@ -11,6 +11,7 @@ import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { Model } from "@opencode/core/model"
+import { PacerCompactAt } from "@opencode/core/pacer/compact-at"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
@@ -98,6 +99,29 @@ describe("SessionProxyRequest.capture", () => {
       proxy.http(request, (input) => Effect.succeed(answer(input, { "X-CPA-Dispatched-Ms": "x" }))),
     )
     expect(proxy.reached()).toBeLessThanOrEqual(Date.now())
+  })
+
+  // protects: a chat on a model that two of CLIProxyPacer's providers serve compacts at its own account's size.
+  test("tells where the chat compacts on the account that answered, and that an answer says nothing of it", async () => {
+    const told: (number | undefined)[] = []
+    const proxy = SessionProxyRequest.capture(undefined, undefined, (tokens) => told.push(tokens))
+    const request = HttpClientRequest.post("https://proxy.test/v1/messages")
+    const answers: Record<string, string>[] = [{ "X-Pacer-Compact-At": "300000" }, {}, { "X-Pacer-Compact-At": "soon" }]
+    for (const headers of answers)
+      await Effect.runPromise(proxy.http(request, (input) => Effect.succeed(answer(input, headers))))
+    expect(told).toEqual([300_000, undefined, undefined])
+
+    const chat = Session.ID.create()
+    const other = Session.ID.create()
+    const ref = { providerID: Provider.ID.make("cliproxypacer"), id: Model.ID.make("claude-opus-5-6") }
+    const model = { ref, limit: { context: 1_000_000, output: 128_000, compact: 900_000 } }
+    PacerCompactAt.seen(chat, ref, 300_000)
+    expect(PacerCompactAt.apply(chat, model).limit.compact).toBe(300_000)
+    expect(PacerCompactAt.apply(other, model)).toBe(model)
+    const moved = { ...model, ref: { ...ref, id: Model.ID.make("claude-haiku-5-5") } }
+    expect(PacerCompactAt.apply(chat, moved)).toBe(moved)
+    PacerCompactAt.seen(chat, ref, undefined)
+    expect(PacerCompactAt.apply(chat, model)).toBe(model)
   })
 
   test("reads the provider's own answer, inside the hooks", async () => {

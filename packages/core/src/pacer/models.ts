@@ -416,6 +416,8 @@ const Route = Schema.Struct({
   remote_compaction: maybe(Schema.String),
   /** Whether CPP writes the route's summary itself for a chat whose `compaction.writer` is `server`. */
   server_writes: maybe(Schema.Boolean),
+  /** Where chats on it compact, where the model's own settings on some provider say it (CPP since 2026-12-31). */
+  compact_at: maybe(Schema.Number),
   context_length: maybe(Schema.Number),
   max_output: maybe(Schema.Number),
   input: maybe(Schema.Array(Schema.String)),
@@ -803,7 +805,13 @@ function model(
   const maxOutput = facts.maxOutput ?? positive(setting?.max_output) ?? positive(listed.max_completion_tokens)
   // CPP answers a model's context when the key has no entry for it, and null when it knows none: a number with no
   // context known here is an entry.
-  const point = positive(Option.getOrUndefined(decodeLimits((exact ?? base)?.compaction_limits))?.max_input_tokens)
+  // Where its providers compact at sizes of their own, the largest until an answer says which one the chat is on
+  // (`PacerCompactAt`): a smaller one would summarize a chat of another provider for nothing.
+  const points = routes.flatMap((route) => positive(route.compact_at) ?? [])
+  const point =
+    points.length > 0
+      ? Math.max(...points)
+      : positive(Option.getOrUndefined(decodeLimits((exact ?? base)?.compaction_limits))?.max_input_tokens)
   const compact = point !== undefined && (context === undefined || point < context) ? point : undefined
   const price = prices && lookup(prices, lower, pinned, routes[0]?.provider.toLowerCase())
   const summaries = routes.some(

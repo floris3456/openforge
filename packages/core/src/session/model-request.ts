@@ -62,6 +62,7 @@ import { SessionHookMessage } from "./hook-message.js"
 import { MediaLimit } from "./media-limit.js"
 import { SessionModelTransport } from "./model-transport.js"
 import { SessionPromptStart } from "./prompt-start.js"
+import { PacerCompactAt } from "../pacer/compact-at.js"
 import { SessionProxyRequest } from "./proxy-request.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
@@ -918,7 +919,11 @@ export const layer = Layer.effect(
       const proxy =
         protocolOf(prepared.request.model) === "ai-sdk" || interceptor
           ? undefined
-          : SessionProxyRequest.capture(prepared.options.http, (version) => pacerTools.seen(session.id, version))
+          : SessionProxyRequest.capture(
+              prepared.options.http,
+              (version) => pacerTools.seen(session.id, version),
+              kind === "primary" ? (tokens) => PacerCompactAt.seen(session.id, model.ref, tokens) : undefined,
+            )
       // The set goes nearest the wire: the hooks and the request ID see one request and its last answer.
       const http = composeMiddleware(proxy?.http ?? prepared.options.http, envHttp)
 

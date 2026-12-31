@@ -16,13 +16,18 @@ export function requestID(trace: string | undefined) {
 
 /**
  * HTTP middleware that keeps the request ID of the latest answer, around `inner` when there is one, so the answer
- * seen is the provider's own and not one a hook rewrote. It reads two headers and leaves the request and its body as
- * they are: the request ID, and the chat's tool list version (`X-Pacer-Tools`, undefined when absent), which goes to
- * `tools`. It also keeps when that answer began (`responded`), where a step's thinking can start, and when its request
- * reached the model (`reached`): when it was sent, plus the wait CLIProxyPacer reports for itself in
- * `X-CPA-Dispatched-Ms` (its pacing, the account's selection, a retry), which is no thinking.
+ * seen is the provider's own and not one a hook rewrote. It reads their headers and leaves the request and its body as
+ * they are: the request ID, the chat's tool list version (`X-Pacer-Tools`, undefined when absent), which goes to
+ * `tools`, and where the chat compacts on the account that answered (`X-Pacer-Compact-At`), which goes to `compactAt`.
+ * It also keeps when that answer began (`responded`), where a step's thinking can start, and when its request reached
+ * the model (`reached`): when it was sent, plus the wait CLIProxyPacer reports for itself in `X-CPA-Dispatched-Ms` (its
+ * pacing, the account's selection, a retry), which is no thinking.
  */
-export function capture(inner: HttpMiddleware | undefined, tools?: (version: string | undefined) => void) {
+export function capture(
+  inner: HttpMiddleware | undefined,
+  tools?: (version: string | undefined) => void,
+  compactAt?: (tokens: number | undefined) => void,
+) {
   const seen: { id?: string; at?: number; sent?: number; dispatched?: number } = {}
   let sending: ((at: number) => Effect.Effect<void>) | undefined
   const http: HttpMiddleware = (request, handler) => {
@@ -38,6 +43,8 @@ export function capture(inner: HttpMiddleware | undefined, tools?: (version: str
               seen.at = at
               seen.dispatched = dispatched(response.headers["x-cpa-dispatched-ms"])
               tools?.(response.headers["x-pacer-tools"])
+              const tokens = Number(response.headers["x-pacer-compact-at"])
+              compactAt?.(Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined)
             }),
           ),
         ),

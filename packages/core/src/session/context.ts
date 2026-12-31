@@ -37,6 +37,7 @@ import { MachineInstructions } from "../machine/instructions.js"
 import { Environments } from "../environments.js"
 import { McpInstructions } from "../mcp/instructions.js"
 import { McpTool } from "../tool/mcp.js"
+import { PacerCompactAt } from "../pacer/compact-at.js"
 import { PacerEndpoint } from "../pacer/endpoint.js"
 import { PacerLeads } from "../pacer/leads.js"
 import { PacerInstructions } from "../pacer/instructions.js"
@@ -541,7 +542,11 @@ const layer = Layer.effect(
     ) {
       const model = resolved ?? (yield* resolveModel(session, { kind: "primary", agent: agent.id }))
       const history = yield* SessionHistory.entriesForRunner(db, session.id, instructions, model)
-      return { model, initial: history.initial, messages: history.entries.map((entry) => entry.message) }
+      return {
+        model: PacerCompactAt.apply(session.id, model),
+        initial: history.initial,
+        messages: history.entries.map((entry) => entry.message),
+      }
     })
 
     const replay = Effect.fn("SessionContext.replay")(function* (

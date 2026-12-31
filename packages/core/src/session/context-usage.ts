@@ -21,6 +21,7 @@ import { Mime } from "../mime.js"
 import { Model } from "../model.js"
 import { IdentityPlugin } from "../plugin/identity.js"
 import { OptimizePlugin } from "../plugin/optimize.js"
+import { PacerCompactAt } from "../pacer/compact-at.js"
 import { SessionCompaction } from "./compaction.js"
 import {
   type GlobalPaths,
@@ -788,18 +789,21 @@ function attributeEpoch(items: readonly EpochItem[], prompt: ResolvedPrompt, top
   }
 }
 
-const resolveWindowLimits = Effect.fnUntraced(function* (modelRef: Model.Ref | undefined) {
+const resolveWindowLimits = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, modelRef: Model.Ref | undefined) {
   const models = modelRef ? Option.getOrUndefined(yield* Effect.serviceOption(Model.Service)) : undefined
   const info = modelRef && models ? yield* models.get(modelRef.providerID, modelRef.id) : undefined
   const limit = info ? nonNeg(SessionCompaction.inputWindow(info.limit)) : 0
-  if (!info || limit <= 0) return { limit: 0 }
+  if (!modelRef || !info || limit <= 0) return { limit: 0 }
   const cfg = Option.getOrUndefined(yield* Effect.serviceOption(Config.Service))
   let buffer: SessionCompaction.Settings["buffer"]
   if (cfg) {
     for (const e of (yield* cfg.entries()) as readonly Entry[])
       if (e.type === "document" && e.info.compaction?.buffer !== undefined) buffer = e.info.compaction.buffer
   }
-  const ceiling = SessionCompaction.calculateCeiling(info.limit, buffer)
+  const ceiling = SessionCompaction.calculateCeiling(
+    PacerCompactAt.apply(sessionID, { ...info, ref: modelRef }).limit,
+    buffer,
+  )
   if (!Number.isFinite(ceiling)) return { limit }
   const compactionTrigger = Math.max(0, Math.min(limit, Math.round(ceiling)))
   return { limit, compactionTrigger, reserve: Math.max(0, limit - compactionTrigger) }
@@ -962,7 +966,7 @@ export const get = Effect.fn("SessionContextUsage.get")(function* (
   input: Input,
 ): Effect.fn.Return<SCU.Info, SessionErrors.NotFoundError | SessionErrors.MessageDecodeError, Database.Service> {
   const p = yield* loadAndPrepare(input.sessionID, input.includeText === true)
-  const limits = yield* resolveWindowLimits(p.model)
+  const limits = yield* resolveWindowLimits(input.sessionID, p.model)
   const attr = attributeEpoch(p.items, p.prompt, input.topItems ?? 12)
   const system = p.prompt.system.map(({ label, source, chars, tokens, text }) => ({
     label,

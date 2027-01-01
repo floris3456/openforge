@@ -61,7 +61,8 @@ function Reviews(props: { review: Review; sessionID: string }) {
     (["waiting", "passed", "held"] as const).filter(
       (one) => one === "waiting" || (one === "held" ? holds.count() : parts().passed.length) > 0,
     )
-  const part = () => (shown().includes(chosen()) ? chosen() : "waiting")
+  // Known as it is: a switch turned or a review more held draws no row anew, which a click then would miss.
+  const part = createMemo(() => (shown().includes(chosen()) ? chosen() : "waiting"))
   const entries = createMemo((): readonly Entry[] => {
     const one = part()
     if (one === "held") return holds.items().map((held) => ({ id: held.task.id, held }))

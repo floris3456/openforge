@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test"
+import { TextRenderable, type Renderable } from "@opentui/core"
 import type { PacerReview, PacerReviewHeld } from "@opencode/client"
 import { answersWords, endWords, heldLine, sentWords } from "../../src/review/held"
 import { openReview } from "../../src/review/open"
@@ -159,6 +160,23 @@ describe("his reviews held, at his list", () => {
     await setup.settle()
     // Nothing was held: there is nothing to say of it.
     expect(made.toast()).toBeNull()
+  })
+
+  test("turned on, the list keeps its rows: a click meets what it was aimed at", async () => {
+    const { setup, held, press } = await list()
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("●━ Hold reviews"))
+    const row = () => {
+      const all = (one: Renderable): Renderable[] => [one, ...one.getChildren().flatMap(all)]
+      return all(setup.app.renderer.root).find((one) => one instanceof TextRenderable && one.plainText === "Lamps")
+    }
+    const before = row()
+    expect(before).toBeDefined()
+    press.pressKey("l")
+    await until(() => held.on)
+    await setup.settle()
+    await setup.frame((frame) => frame.includes("━● Hold reviews"))
+    expect(row() === before).toBe(true)
   })
 
   test("pressed again before the answer is in it turns back: no press is lost", async () => {

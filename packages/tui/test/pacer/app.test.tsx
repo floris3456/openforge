@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test"
-import type { SessionMessageInfo } from "@opencode/client"
+import type { PacerActiveTasks, SessionMessageInfo } from "@opencode/client"
 import { createAppFixture } from "../fixture/app"
 import { waitForHighlightedFrame } from "../fixture/frame"
-import { json } from "../fixture/tui-client"
+import { directory, json, worktree } from "../fixture/tui-client"
 import { CHAT, chat, accounts, miss, notice, NOW, OTHER, pacerFake, promptChange, sessionInfo, status } from "./fixture"
 
 // The fixture's chats and accounts are as of NOW, and the whole app's countdowns run on the wall clock (WallClock):
@@ -42,9 +42,19 @@ function messages(providerID: string): SessionMessageInfo[] {
 /** The model a chat moves to, off CPP. */
 const OTHER_MODEL = { id: "gpt-5", providerID: "openai" }
 
-/** `shown`: the chat the TUI starts on, `CHAT` or `OTHER` (another chat on CPP, with one reply). */
-async function app(input: { state: Parameters<typeof status>[0]; providerID: string; shown?: string }) {
+/** `shown`: the chat the TUI starts on, `CHAT` or `OTHER` (another chat on CPP, with one reply). `tasks`: the active ones
+ * of `CHAT`, with an MCP server beside them. */
+async function app(input: {
+  state: Parameters<typeof status>[0]
+  providerID: string
+  shown?: string
+  tasks?: PacerActiveTasks["items"]
+}) {
   const fake = pacerFake()
+  if (input.tasks) {
+    fake.features = { ...fake.features, review: true }
+    fake.tasks[CHAT] = [...input.tasks]
+  }
   fake.status = status(input.state)
   fake.chats[CHAT] = chat()
   fake.chats[OTHER] = chat({ sessionID: OTHER })
@@ -62,6 +72,11 @@ async function app(input: { state: Parameters<typeof status>[0]; providerID: str
     fetch: async (url, request) => {
       const pacer = await fake.handle(url, request)
       if (pacer) return pacer
+      if (url.pathname === "/api/mcp" && input.tasks)
+        return json({
+          location: { directory, project: { id: "proj_test", directory: worktree, canonical: worktree } },
+          data: [{ name: "docs", status: { status: "connected" } }],
+        })
       if (url.pathname === `/api/session/${CHAT}`)
         return json({ data: sessionInfo(CHAT, input.providerID, undefined, 1.23) })
       if (url.pathname === `/api/session/${CHAT}/message`) return json({ data: transcript.toReversed(), cursor: {} })
@@ -92,6 +107,30 @@ test("on CPP: the cache item in the toolbar, Usage where Context was", async () 
   expect(frame).toContain("●  62%      1h 20m   80%      ~3d 4h")
   expect(frame).not.toMatch(/^\s*Context\s*$/m)
   expect(frame).not.toContain("spent")
+})
+
+test("the sidebar's tasks stand under everything else there, all of them, as they came", async () => {
+  const titles = Array.from({ length: 60 }, (_, n) => `Task number ${n + 1}`)
+  const { setup } = await app({
+    state: "on",
+    providerID: "cliproxypacer",
+    tasks: titles.map((title, n) => ({ id: `t${n}`, title, steps: { done: 0, total: 0 } })),
+  })
+  await using _ = setup
+  const first = await waitForHighlightedFrame(
+    setup,
+    (frame) => frame.includes("Task number 1 ") && frame.includes("• docs") && frame.includes("Claude Max"),
+  )
+  const line = (words: string) => first.split("\n").findIndex((line) => line.includes(words))
+  expect(line("Claude Max")).toBeLessThan(line("• docs"))
+  expect(line("• docs")).toBeLessThan(line("Task number 1 "))
+  const seen = new Set<string>()
+  for (let turn = 0; turn < 60 && !seen.has(titles.at(-1)!); turn++) {
+    for (const [title] of setup.captureCharFrame().matchAll(/Task number \d+/g)) seen.add(title)
+    await setup.mockMouse.scroll(150, 20, "down")
+    await Bun.sleep(20)
+  }
+  expect([...seen]).toEqual(titles)
 })
 
 test("moved to another provider: the cache item and Usage go", async () => {

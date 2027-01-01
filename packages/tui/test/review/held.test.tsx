@@ -161,6 +161,24 @@ describe("his reviews held, at his list", () => {
     expect(made.toast()).toBeNull()
   })
 
+  test("pressed again before the answer is in it turns back: no press is lost", async () => {
+    const { setup, fake, held, press, calls } = await list()
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("●━ Hold reviews"))
+    const answered = Promise.withResolvers<void>()
+    fake.review.writeAnswered = answered.promise
+    for (const shows of ["━●", "●━", "━●"]) {
+      press.pressKey("l")
+      await setup.frame((frame) => frame.includes(`${shows} Hold reviews`))
+    }
+    answered.resolve()
+    await until(() => calls().length === 3)
+    await setup.settle()
+    expect(held.on).toBe(true)
+    expect(calls().map(([, body]) => body)).toEqual([{ on: true }, { on: false }, { on: true }])
+    expect(setup.app.captureCharFrame()).toContain("━● Hold reviews")
+  })
+
   test.each(WAYS)("what is held shows in the list's place by %s, the one ended last first, and back", async (way) => {
     const made = await list({ held: ["t0", "t2"] })
     const { setup } = made

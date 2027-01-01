@@ -36,11 +36,12 @@ export function createHeld(input: {
   const [items, setItems] = createSignal<readonly HeldReview[]>([], { equals: same })
   /** The switch as he set it, until the server's word is in. */
   const [wanted, setWanted] = createSignal<boolean>()
-  const [busy, setBusy] = createSignal(false)
+  /** The switches and sendings under way: a press meanwhile waits behind them. */
+  const [pending, setPending] = createSignal(0)
   const on = () => wanted() ?? state()?.on === true
 
   const act = async (send: () => Promise<PacerReviewHeldSent | undefined>, failed: string) => {
-    setBusy(true)
+    setPending((count) => count + 1)
     const said = await input.write(send).then(
       (sent) => sent && sentWords(sent),
       (error: unknown): Said => {
@@ -50,8 +51,8 @@ export function createHeld(input: {
     )
     await input.refresh()
     batch(() => {
-      setWanted(undefined)
-      setBusy(false)
+      // The last one's answer is the word of the server.
+      if (setPending((count) => count - 1) === 0) setWanted(undefined)
     })
     return said
   }
@@ -66,7 +67,7 @@ export function createHeld(input: {
     /** Whether one stayed when the others were sent. */
     stayed: () => items().some((one) => one.held.why !== undefined),
     /** A switch or a sending is under way. */
-    busy,
+    busy: () => pending() > 0,
     /** What the server says beside what waits for him. */
     async follow(says: State | undefined) {
       setState(says)
@@ -85,7 +86,6 @@ export function createHeld(input: {
     },
     /** Turns it on, or off, which sends what is held. */
     async turn() {
-      if (busy()) return
       const to = !on()
       setWanted(to)
       return act(
@@ -98,7 +98,7 @@ export function createHeld(input: {
       )
     },
     async send() {
-      if (busy() || !state()?.count) return
+      if (!state()?.count) return
       return act(() => input.api().sendHeld(), "Not sent")
     },
   }

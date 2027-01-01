@@ -103,6 +103,14 @@ export function chat(input: {
 }
 
 /**
+ * On a write of the person's review that a chat's command makes: that chat, beside the one the review is open in. CPP
+ * takes the answer as that chat's, by the rights it has without it.
+ */
+export function command(sessionID: SessionID | undefined): Readonly<Record<string, string>> {
+  return sessionID === undefined ? {} : { "X-Pacer-Command-Chat": sessionID }
+}
+
+/**
  * The agent a chat runs as (build, explore, a person's own), its role to CPP: on model requests and tool list reads,
  * which name the chat by `X-Pacer-Session` alone (workspace spec `docs/specs/agent-tools.md`, section 2).
  */

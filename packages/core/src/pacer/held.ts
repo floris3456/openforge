@@ -3,21 +3,24 @@ export * as PacerHeld from "./held.js"
 import { Context, Effect, Layer, Schema } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import type { Pacer } from "@opencode/schema/pacer"
+import type { SessionID } from "@opencode/schema/session-id"
+import { PacerHeaders } from "./headers.js"
 import { PacerHttp } from "./http.js"
 import { PacerReview } from "./review.js"
 
 // The person's reviews while they are held (the workspace's spec `docs/specs/review-in-openforge.md`, "Held reviews"):
 // what he ended and nobody hears of until he sends it, one state for all his projects and devices. CLIProxyPacer keeps
-// it and answers the key of the person it is mapped to; these calls name no chat, as they are of every project. Its
-// reviews' own answers say whether he may hold them (`PacerReview.waiting`'s `held`).
+// it and answers the key of the person it is mapped to; these calls name no chat, as they are of every project, but the
+// one whose command makes a write. Its reviews' own answers say whether he may hold them (`PacerReview.waiting`'s
+// `held`).
 
 const PATH = "/pacer/v1/reviews/held"
 
 export interface Interface {
   readonly list: () => Effect.Effect<Pacer.ReviewHeld, PacerReview.Error>
-  /** Holds his reviews from now on, or no longer, which sends what is held. */
-  readonly hold: (on: boolean) => Effect.Effect<Pacer.ReviewHeld, PacerReview.Error>
-  readonly send: () => Effect.Effect<Pacer.ReviewHeldSent, PacerReview.Error>
+  /** Holds his reviews from now on, or no longer, which sends what is held; `command` the chat whose command does it. */
+  readonly hold: (on: boolean, command?: SessionID) => Effect.Effect<Pacer.ReviewHeld, PacerReview.Error>
+  readonly send: (command?: SessionID) => Effect.Effect<Pacer.ReviewHeldSent, PacerReview.Error>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PacerHeld") {}
@@ -55,9 +58,15 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const http = yield* PacerHttp.Service
 
-    const write = <A, I>(method: "PUT" | "POST", path: string, body: unknown, schema: Schema.Codec<A, I>) =>
+    const write = <A, I>(
+      method: "PUT" | "POST",
+      path: string,
+      body: unknown,
+      schema: Schema.Codec<A, I>,
+      command: SessionID | undefined,
+    ) =>
       Effect.gen(function* () {
-        const answer = yield* http.relay(path, undefined, { method, body })
+        const answer = yield* http.relay(path, { headers: PacerHeaders.command(command) }, { method, body })
         if (answer.status < 200 || answer.status >= 300) return yield* refusal(answer)
         return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(answer.body).pipe(
           Effect.mapError(() => new PacerReview.Unavailable({ reason: "CLIProxyPacer's answer couldn't be read." })),
@@ -75,11 +84,11 @@ export const layer = Layer.effect(
         return listOf(answer.body, PacerReview.skewOf(answer.offset))
       }),
       // A write's answer comes without its offset: its times are by CPP's clock, until the list is read again.
-      hold: Effect.fn("PacerHeld.hold")(function* (on) {
-        return listOf(yield* write("PUT", PATH, { on }, WireList), 0)
+      hold: Effect.fn("PacerHeld.hold")(function* (on, command) {
+        return listOf(yield* write("PUT", PATH, { on }, WireList, command), 0)
       }),
-      send: Effect.fn("PacerHeld.send")(function* () {
-        return sentOf(yield* write("POST", `${PATH}/send`, {}, WireSent))
+      send: Effect.fn("PacerHeld.send")(function* (command) {
+        return sentOf(yield* write("POST", `${PATH}/send`, {}, WireSent, command))
       }),
     })
   }),

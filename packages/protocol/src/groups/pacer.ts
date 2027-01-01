@@ -10,6 +10,12 @@ import {
   SessionNotFoundError,
 } from "../errors.js"
 
+/**
+ * The token of the chat's command that makes a call signed in with the server's password (`openforge api`), which takes
+ * `Authorization`. It opens nothing: it says whose answer a review's write is.
+ */
+export const COMMAND_TOKEN_HEADER = "x-openforge-command-token"
+
 const EXPERIMENTAL = "Experimental: may change without compatibility guarantees."
 export const annotations = (identifier: string, summary: string, description: string) =>
   OpenApi.annotations({

@@ -3,7 +3,9 @@ import { Effect, Option } from "effect"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { Service, type Endpoint } from "@opencode/client/effect/service"
+import { COMMAND_TOKEN_HEADER } from "@opencode/protocol/groups/pacer"
 import { ServerConnection } from "../../services/server-connection"
+import { chat } from "../../util/chat"
 
 const methods = new Set(["delete", "get", "head", "options", "patch", "post", "put"])
 
@@ -25,6 +27,8 @@ export default Runtime.handler(
     const params = Option.getOrElse(input.param, () => ({}))
     const request = yield* resolveRequest(endpoint, input.request, params)
     const headers = new Headers(Service.headers(endpoint))
+    const token = chat()?.service?.token
+    if (token) headers.set(COMMAND_TOKEN_HEADER, token)
     for (const header of input.header) {
       const index = header.indexOf(":")
       if (index < 1) return yield* Effect.fail(new Error(`Invalid header, expected name:value: ${header}`))

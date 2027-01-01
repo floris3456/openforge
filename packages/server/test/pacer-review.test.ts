@@ -38,7 +38,7 @@ const cpp = (answer: (seen: Seen) => Response) =>
         fetch: async (request) => {
           const url = new URL(request.url)
           // The connection's own reads (state, capabilities, the stream) find nothing here.
-          if (!url.pathname.includes("/review") && !url.pathname.startsWith("/pacer/v1/files/"))
+          if (!/\/review|\/tasks\/active$|^\/pacer\/v1\/files\//.test(url.pathname))
             return Response.json({ error: { type: "not_found" } }, { status: 404 })
           const text = request.method === "PUT" || request.method === "POST" ? await request.text() : ""
           const one = {
@@ -487,5 +487,57 @@ it.live("without person_review in CPP's capabilities the review routes ask CPP n
     const refs = yield* svc.call("POST", `/api/experimental/pacer/chat/${chat}/review/refs`, { ids: [TASK] })
     expect(refs).toMatchObject({ status: 200, body: { data: { items: [] } } })
     expect(stand.seen).toEqual([])
+  }),
+)
+
+it.live("a chat's active tasks come with their numbers, and none from a CLIProxyPacer that answers 404", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    let status = 200
+    const number = { counts: "cards left", from: 299, now: 120, good: 20, reached: false, by: { person: "P" }, at: 1 }
+    const stand = yield* cpp(() =>
+      status === 200
+        ? Response.json({
+            items: [
+              { id: "t1", title: "Cards", state: "active", changed: 5, steps_done: 1, steps_total: 4, number },
+              {
+                ...{ id: "t2", title: "Lamps", state: "active", changed: 4, steps_done: 0, steps_total: 1 },
+                ...{ step: { id: "s1", title: "Draw them" }, number: { shows: "the street", reached: false } },
+                meter: { times: 14.2, choose: false },
+              },
+              { id: "t3", title: "Names", state: "active", changed: 3, steps_done: 0, steps_total: 0 },
+            ],
+          })
+        : Response.json({ error: { type: "not_found", message: "no such task" } }, { status }),
+    )
+    const svc = yield* service(stand.origin, true)
+    const chat = yield* svc.session(repo)
+    const active = svc.call("GET", `/api/experimental/pacer/chat/${chat}/tasks/active`)
+    expect(yield* active).toMatchObject({
+      status: 200,
+      body: {
+        data: {
+          items: [
+            {
+              ...{ id: "t1", title: "Cards", steps: { done: 1, total: 4 } },
+              number: { counts: "cards left", from: 299, now: 120, good: 20, reached: false },
+            },
+            {
+              ...{ id: "t2", title: "Lamps", steps: { done: 0, total: 1 }, step: { id: "s1", title: "Draw them" } },
+              ...{ shows: "the street", meter: { times: 14.2 } },
+            },
+            { id: "t3", title: "Names", steps: { done: 0, total: 0 } },
+          ],
+        },
+      },
+    })
+    const seen = stand.seen.at(-1)!
+    expect(seen.path).toEndWith("/tasks/active")
+    expect(seen.headers["x-pacer-session"]).toBe(PacerSessionID.make(chat as never))
+    status = 404
+    expect(yield* active).toMatchObject({ status: 200, body: { data: { items: [] } } })
+    status = 503
+    expect((yield* active).status).toBe(503)
   }),
 )

@@ -1,4 +1,4 @@
-import type { PacerReview, PacerReviewKnown, PacerReviewWaiting } from "@opencode/client"
+import type { PacerActiveTasks, PacerReview, PacerReviewKnown, PacerReviewWaiting } from "@opencode/client"
 import type { Clock, TimerHandle } from "@opentui/core"
 import { createContext, createSignal, onCleanup, useContext, type ParentProps } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
@@ -49,6 +49,10 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
   const [waiting, setWaiting] = createStore<
     Record<string, { list: PacerReviewWaiting; asOf: number; failed: boolean }>
   >({})
+  /** By chat: its active tasks and those of the chats under it, as last read. */
+  const [tasks, setTasks] = createStore<Record<string, PacerActiveTasks["items"]>>({})
+  /** The chats whose active tasks some screen shows. */
+  const listed = new Map<string, number>()
   /** The chats whose list was never read, though it was asked for. */
   const [unread, setUnread] = createStore<Record<string, boolean>>({})
   const reads = new Map<string, Promise<PacerReview>>()
@@ -115,8 +119,17 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     queueMicrotask(flush)
   }
 
+  const readTasks = (sessionID: string) => {
+    if (!on() || !listed.has(sessionID)) return
+    client.api.experimental.pacer.tasks.active({ sessionID }).then(
+      ({ items }) => setTasks(sessionID, reconcile(items)),
+      () => undefined,
+    )
+  }
+
   const readWaiting = (sessionID: string) => {
     if (!on()) return Promise.resolve()
+    readTasks(sessionID)
     return client.api.experimental.pacer.review.waiting({ sessionID }).then(
       ({ held: holds, ...read }) => {
         // CPP gives the one waiting longest first, as its other clients show them: here the newest stands on top.
@@ -249,6 +262,18 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
         const timer = timers.get(sessionID)
         if (timer !== undefined) input.clock.clearTimeout(timer)
         timers.delete(sessionID)
+      }
+    },
+    /** The active tasks of the chat and the chats under it, the last changed first ({@link list}). */
+    tasks: (sessionID: string) => (on() ? tasks[sessionID] : undefined),
+    /** Reads them now and whenever what waits for the chat is read, until the returned function stops it. */
+    list(sessionID: string) {
+      listed.set(sessionID, (listed.get(sessionID) ?? 0) + 1)
+      readTasks(sessionID)
+      return () => {
+        const count = listed.get(sessionID)! - 1
+        if (count > 0) return void listed.set(sessionID, count)
+        listed.delete(sessionID)
       }
     },
     /** Reads what waits for the chat again now, as after a task call. */

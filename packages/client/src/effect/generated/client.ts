@@ -369,6 +369,8 @@ import type {
   ExperimentalPacerRepliesOutput,
   ExperimentalPacerNamesInput,
   ExperimentalPacerNamesOutput,
+  ExperimentalPacerTasksActiveInput,
+  ExperimentalPacerTasksActiveOutput,
   ExperimentalPacerReviewKnownInput,
   ExperimentalPacerReviewKnownOutput,
   ExperimentalPacerReviewRefsInput,
@@ -2500,6 +2502,15 @@ const EndpointExperimentalPacerNames =
       ),
     )
 
+const EndpointExperimentalPacerTasksActive =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerTasksActiveInput) =>
+    preserveEffect<ExperimentalPacerTasksActiveOutput>()(
+      raw["pacer.tasks.active"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalPacerReviewKnown =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewKnownInput) =>
     preserveEffect<ExperimentalPacerReviewKnownOutput>()(
@@ -3006,6 +3017,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     entries: EndpointExperimentalPacerEntries(raw),
     replies: EndpointExperimentalPacerReplies(raw),
     names: EndpointExperimentalPacerNames(raw),
+    tasks: { active: EndpointExperimentalPacerTasksActive(raw) },
     review: {
       known: EndpointExperimentalPacerReviewKnown(raw),
       refs: EndpointExperimentalPacerReviewRefs(raw),

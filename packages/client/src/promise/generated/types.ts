@@ -650,6 +650,18 @@ export type PacerNamedPlace = {
   url?: string
 }
 
+export type PacerActiveTasks = {
+  items: Array<{
+    id: string
+    title: string
+    steps: { done: number; total: number }
+    step?: { id: string; title: string }
+    number?: { counts: string; from: number; now: number; good: number; reached: boolean }
+    shows?: string
+    meter?: { times: number }
+  }>
+}
+
 export type PacerReviewKnown = {
   items: Array<{
     id: string
@@ -6886,6 +6898,10 @@ export type ExperimentalPacerRepliesOutput = { data: PacerReplies }["data"]
 export type ExperimentalPacerNamesInput = { readonly sessionID: string; readonly texts: ReadonlyArray<string> }
 
 export type ExperimentalPacerNamesOutput = { data: PacerNames }["data"]
+
+export type ExperimentalPacerTasksActiveInput = { readonly sessionID: string }
+
+export type ExperimentalPacerTasksActiveOutput = { data: PacerActiveTasks }["data"]
 
 export type ExperimentalPacerReviewKnownInput = { readonly sessionID: string; readonly ids: ReadonlyArray<string> }
 

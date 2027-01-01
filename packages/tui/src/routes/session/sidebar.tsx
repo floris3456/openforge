@@ -14,6 +14,7 @@ import { PacerResets } from "../../pacer/resets"
 import { PacerUsage } from "../../pacer/usage"
 import { SidebarQuestions } from "../../replies/sidebar"
 import { SidebarReview } from "../../review/sidebar"
+import { SidebarTasks } from "../../review/tasks"
 import { useTitleColour } from "../../pacer/title-colour"
 import { sidebarModel } from "./sidebar-model"
 import { SnoozeLines } from "./snooze"
@@ -123,6 +124,7 @@ export function Sidebar(props: { sessionID: string; width: number }) {
               <SidebarReview sessionID={props.sessionID} />
               <SidebarQuestions sessionID={props.sessionID} />
             </box>
+            <SidebarTasks sessionID={props.sessionID} />
             <Slot path="sidebar.content" input={{ sessionID: props.sessionID }} />
           </box>
         </scrollbox>

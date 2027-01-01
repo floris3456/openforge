@@ -23,6 +23,7 @@ import { PacerQuestions } from "@opencode/core/pacer/questions"
 import { PacerNames } from "@opencode/core/pacer/names"
 import { PacerHeld } from "@opencode/core/pacer/held"
 import { PacerReview } from "@opencode/core/pacer/review"
+import { PacerTasks } from "@opencode/core/pacer/tasks"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
@@ -71,6 +72,7 @@ export const makePacer = Effect.gen(function* () {
   const entries = yield* PacerEntries.Service
   const replies = yield* PacerReplies.Service
   const names = yield* PacerNames.Service
+  const tasks = yield* PacerTasks.Service
   const sessions = yield* Session.Service
   const locations = yield* LocationServiceMap.Service
   const app = yield* App.Service
@@ -284,6 +286,7 @@ export const makePacer = Effect.gen(function* () {
       reviewed(sessionID, (chat) => entries.list(chat, query)),
     replies: (sessionID: Session.ID, query: Pacer.RepliesQuery) =>
       reviewed(sessionID, (chat) => replies.list(chat, query)),
+    activeTasks: (sessionID: Session.ID) => reviewed(sessionID, tasks.active),
     names: (sessionID: Session.ID, texts: ReadonlyArray<string>) =>
       identityChat(sessionID).pipe(
         Effect.flatMap((chat) => names.read(chat, texts).pipe(Effect.mapError(unavailable))),

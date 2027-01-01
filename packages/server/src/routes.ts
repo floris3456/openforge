@@ -69,6 +69,7 @@ import { PacerInspect } from "@opencode/core/pacer/inspect"
 import { PacerModels } from "@opencode/core/pacer/models"
 import { PacerNotices } from "@opencode/core/pacer/notices"
 import { PacerAttention } from "@opencode/core/pacer/attention"
+import { PacerTasks } from "@opencode/core/pacer/tasks"
 import { PacerReviews } from "@opencode/core/pacer/reviews"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { AutoUpdate } from "./auto-update"
@@ -191,6 +192,7 @@ const applicationServiceNodes = [
   PacerIdentity.node,
   PacerBadges.node,
   PacerNames.node,
+  PacerTasks.node,
   PacerReview.node,
   PacerHeld.node,
   PacerEntries.node,

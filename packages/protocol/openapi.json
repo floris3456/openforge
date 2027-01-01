@@ -19269,6 +19269,98 @@
         }
       }
     },
+    "/api/experimental/pacer/chat/{sessionID}/tasks/active": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.tasks.active",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.ActiveTasks"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError | LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "The active tasks the chat or a chat under it made, changed or works on, the last changed first, each with its steps and its number: where it is and where it is good enough, or what the person will see when it is done. `meter` says how much went in with nothing shown, only while that is a lot. Empty from a CLIProxyPacer that can't say. Experimental: may change without compatibility guarantees.",
+        "summary": "List the active tasks of a chat"
+      }
+    },
     "/api/experimental/pacer/chat/{sessionID}/review/known": {
       "post": {
         "tags": ["experimental"],
@@ -38762,6 +38854,94 @@
           }
         },
         "required": ["items", "asOf"],
+        "additionalProperties": false
+      },
+      "Pacer.ActiveTasks": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "steps": {
+                  "type": "object",
+                  "properties": {
+                    "done": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": ["done", "total"],
+                  "additionalProperties": false
+                },
+                "step": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "title"],
+                  "additionalProperties": false
+                },
+                "number": {
+                  "type": "object",
+                  "properties": {
+                    "counts": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "number"
+                    },
+                    "now": {
+                      "type": "number"
+                    },
+                    "good": {
+                      "type": "number"
+                    },
+                    "reached": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["counts", "from", "now", "good", "reached"],
+                  "additionalProperties": false
+                },
+                "shows": {
+                  "type": "string"
+                },
+                "meter": {
+                  "type": "object",
+                  "properties": {
+                    "times": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["times"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["id", "title", "steps"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["items"],
         "additionalProperties": false
       },
       "Pacer.Badge": {

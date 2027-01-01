@@ -656,6 +656,33 @@ export const ReviewWaiting = Schema.Struct({
   ),
 }).annotate({ identifier: "Pacer.ReviewWaiting" })
 
+/** The active tasks of a chat and the chats under it, the last changed first; none from a CPP that can't say. */
+export interface ActiveTasks extends Schema.Schema.Type<typeof ActiveTasks> {}
+export const ActiveTasks = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      /** How many of its steps are done, of how many; `total` 0 for a task without steps. */
+      steps: Schema.Struct({ done: NonNegativeInt, total: NonNegativeInt }),
+      /** The step being worked on. */
+      step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+      /** What it counts, where that began, is and is good enough; `reached` once it is there, up or down. */
+      number: Schema.Struct({
+        counts: Schema.String,
+        from: Schema.Finite,
+        now: Schema.Finite,
+        good: Schema.Finite,
+        reached: Schema.Boolean,
+      }).pipe(optional),
+      /** What the person will see when it is done, where no number makes sense. */
+      shows: Schema.String.pipe(optional),
+      /** What went in since something last came out, in normal results; there only while that is a lot. */
+      meter: Schema.Struct({ times: Schema.Finite }).pipe(optional),
+    }),
+  ),
+}).annotate({ identifier: "Pacer.ActiveTasks" })
+
 /** What a sending of the held reviews did: how many went, to how many chats, and those that stayed, each with why. */
 export interface ReviewHeldSent extends Schema.Schema.Type<typeof ReviewHeldSent> {}
 export const ReviewHeldSent = Schema.Struct({

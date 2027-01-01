@@ -2,6 +2,7 @@
 import type {
   OpenCodeEvent,
   PacerAccounts,
+  PacerActiveTasks,
   PacerBadge,
   PacerChat,
   PacerEntries,
@@ -249,6 +250,8 @@ export function pacerFake(input: { delay?: number } = {}) {
     /** The providers serving each of CPP's models (spec cliproxypacer-usage-meters). */
     models: null as PacerModels | null,
     chats: {} as Record<string, PacerChat | null>,
+    /** Each chat's active tasks; null: they can't be read. */
+    tasks: {} as Record<string, PacerActiveTasks["items"] | null>,
     prompts: {} as Record<string, PacerPromptChange | null>,
     /** CLIProxyPacer's settings for all chats, as they apply at the key level (spec cliproxypacer-cold-ask, section 2). */
     settings: { compactColdFirst: false, compactBeforeCold: false } as PacerSettings,
@@ -385,6 +388,10 @@ export function pacerFake(input: { delay?: number } = {}) {
     }
     if (parts[0] === "chat" && parts[2] === "entries")
       return json({ data: fake.entries[call.query.search ? "search" : (call.query.part as "decisions")] })
+    if (parts[0] === "chat" && parts[2] === "tasks") {
+      const items = fake.tasks[parts[1]!]
+      return items === null ? refuse() : json({ data: { items: items ?? [] } })
+    }
     if (parts[0] === "chat" && parts[2] === "names") {
       if (fake.namesDown) return refuse()
       const { texts } = call.body as { texts: string[] }

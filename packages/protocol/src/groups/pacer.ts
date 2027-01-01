@@ -839,6 +839,17 @@ const ReviewEndpoints = [
       "Where each of the texts holds an id, a reference or an address of something CLIProxyPacer knows, with its kind, its name, its project when that isn't the chat's own, and its page on the dashboard. The texts are sent as written, Markdown included. Unavailable when CPP can't be asked or its capabilities don't say `memory.names`.",
     ),
   ),
+  HttpApiEndpoint.get("pacer.tasks.active", "/api/experimental/pacer/chat/:sessionID/tasks/active", {
+    params: ChatParams,
+    success: Schema.Struct({ data: Pacer.ActiveTasks }),
+    error: reviewErrors,
+  }).annotateMerge(
+    annotations(
+      "tasks.active",
+      "List the active tasks of a chat",
+      "The active tasks the chat or a chat under it made, changed or works on, the last changed first, each with its steps and its number: where it is and where it is good enough, or what the person will see when it is done. `meter` says how much went in with nothing shown, only while that is a lot. Empty from a CLIProxyPacer that can't say.",
+    ),
+  ),
   HttpApiEndpoint.post("pacer.review.known", "/api/experimental/pacer/chat/:sessionID/review/known", {
     params: ChatParams,
     payload: Pacer.ReviewKnownQuery,

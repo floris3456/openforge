@@ -137,6 +137,7 @@ test("exposes every standard HTTP API group", () => {
     "hold",
     "sendHeld",
     "get",
+    "earlier",
     "mark",
     "note",
     "unnote",

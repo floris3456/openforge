@@ -11,9 +11,9 @@ import { shorten } from "./names"
 import { openReview } from "./open"
 import { useReview, type Review } from "./store"
 
-// openforge (the workspace's task kndbbxemjtaq): the sidebar's Tasks, under the Review and Questions lines: the active
-// tasks of the chat and the chats under it, each with where its number is and where that is good enough, or what the
-// person will see when it is done, or its steps; and under it, only once a lot went in, that nothing was shown. Names
+// openforge (the workspace's task kndbbxemjtaq): the sidebar's Tasks, under everything else there: the active tasks of
+// the chat and the chats under it, each with where its number is and where that is good enough, or what the person will
+// see when it is done, or its steps; and under it, only once a lot went in, that nothing was shown. Names
 // are cut to fit, numbers never; the mouse on a task shows all of it beside the sidebar, and a click opens it.
 
 type Task = PacerActiveTasks["items"][number]

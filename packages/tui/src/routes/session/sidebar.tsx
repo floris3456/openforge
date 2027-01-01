@@ -124,8 +124,9 @@ export function Sidebar(props: { sessionID: string; width: number }) {
               <SidebarReview sessionID={props.sessionID} />
               <SidebarQuestions sessionID={props.sessionID} />
             </box>
-            <SidebarTasks sessionID={props.sessionID} />
             <Slot path="sidebar.content" input={{ sessionID: props.sessionID }} />
+            {/* Last, as it can be hundreds of lines long: what stands under it would be out of sight. */}
+            <SidebarTasks sessionID={props.sessionID} />
           </box>
         </scrollbox>
 

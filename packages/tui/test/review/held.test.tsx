@@ -102,6 +102,11 @@ const rows = (frame: string) =>
     .slice(2, -1)
     .map((line) => line.slice(line.indexOf("┃") + 1).trim())
     .filter(Boolean)
+/** What draws the text `words` now. */
+function textAt({ app }: Made["setup"], words: string) {
+  const all = (one: Renderable): Renderable[] => [one, ...one.getChildren().flatMap(all)]
+  return all(app.renderer.root).find((one) => one instanceof TextRenderable && one.plainText.trim() === words)
+}
 /** Both ways to a thing: its key, and a click on its words. */
 const WAYS = ["key", "mouse"] as const
 const by = ({ press, click }: Made, way: (typeof WAYS)[number], key: string, words: string) =>
@@ -166,10 +171,7 @@ describe("his reviews held, at his list", () => {
     const { setup, held, press } = await list()
     await using _ = setup
     await setup.frame((frame) => frame.includes("●━ Hold reviews"))
-    const row = () => {
-      const all = (one: Renderable): Renderable[] => [one, ...one.getChildren().flatMap(all)]
-      return all(setup.app.renderer.root).find((one) => one instanceof TextRenderable && one.plainText === "Lamps")
-    }
+    const row = () => textAt(setup, "Lamps")
     const before = row()
     expect(before).toBeDefined()
     press.pressKey("l")
@@ -343,6 +345,22 @@ describe("his reviews held, on an open review", () => {
     toast()!.action!.run()
     await until(() => held.items.length === 2, 5_000, "taken back")
     expect(calls().at(-1)).toEqual(["task/t2/undo", { round: 1 }])
+  })
+
+  test("read again as it shows, the review keeps its buttons: a click meets what it was aimed at", async () => {
+    const { setup, fake, press } = await list()
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("Caps"))
+    await setup.settle()
+    const answered = Promise.withResolvers<void>()
+    fake.review.readAnswered = answered.promise
+    press.pressEnter()
+    await setup.frame((frame) => frame.includes("About Caps?") && frame.includes("1 decision"))
+    const before = textAt(setup, "Take option 1 P")
+    expect(before).toBeDefined()
+    answered.resolve()
+    await setup.settle()
+    expect(textAt(setup, "Take option 1 P") === before).toBe(true)
   })
 
   test("Ctrl+Z takes an end that is held back", async () => {

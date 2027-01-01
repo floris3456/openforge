@@ -91,22 +91,22 @@ export function Header(props: {
           <span style={{ fg: theme.text.muted }}>{`  ${left().judged}`}</span>
         </Show>
       </text>
-      <For each={props.buttons}>
+      <Index each={props.buttons}>
         {(button) => (
           <text
             wrapMode="none"
             flexShrink={0}
             marginLeft={1}
             selectable={false}
-            fg={button.lit ? theme.background.base : props.colourOf(button.verdict)}
-            bg={button.lit ? props.colourOf(button.verdict) : theme.background.raised.high}
-            attributes={button.lit ? TextAttributes.BOLD : undefined}
-            onMouseUp={() => props.onAnswer(button.verdict, button.choice)}
+            fg={button().lit ? theme.background.base : props.colourOf(button().verdict)}
+            bg={button().lit ? props.colourOf(button().verdict) : theme.background.raised.high}
+            attributes={button().lit ? TextAttributes.BOLD : undefined}
+            onMouseUp={() => props.onAnswer(button().verdict, button().choice)}
           >
-            {` ${button.word} `}
+            {` ${button().word} `}
           </text>
         )}
-      </For>
+      </Index>
       <text
         wrapMode="none"
         flexShrink={0}

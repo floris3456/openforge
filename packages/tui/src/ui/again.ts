@@ -1,4 +1,4 @@
-import { NativeError, NativeStatus, RendererControlState, type CliRenderer, type KeyEvent } from "@opentui/core"
+import type { KeyEvent, TimerHandle } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { createEffect, createSignal, onCleanup } from "solid-js"
 
@@ -6,62 +6,51 @@ import { createEffect, createSignal, onCleanup } from "solid-js"
 // it is pressed once more, as what it does can't be taken back. The first press asks, in words that say what the second
 // will do; any other key drops that and does what it always does.
 
-/** What openforge asks of a terminal that speaks the kitty keyboard protocol (`useKittyKeyboard` in `app.tsx`). */
-const PLAIN = 0b00101
-/** What tells a key that repeats, as it is held down, from one pressed again. */
-export const REPEATS = {
-  /** Of every key but Enter, Tab and Backspace. */
-  letters: 0b00010,
-  /** Of those too: every key comes as a code then, with the text it types. */
-  all: 0b11010,
-} as const
-
-const asked = new WeakMap<CliRenderer, readonly number[]>()
-
-function setKeys(renderer: CliRenderer) {
-  if (renderer.isDestroyed || renderer.controlState === RendererControlState.EXPLICIT_SUSPENDED) return
-  try {
-    renderer.enableKittyKeyboard((asked.get(renderer) ?? []).reduce((all, flags) => all | flags, PLAIN))
-  } catch (error) {
-    if (!(error instanceof NativeError) || error.status !== NativeStatus.OutputBackpressure) throw error
-    setTimeout(() => setKeys(renderer), 100)
-  }
-}
-
-/** Has the terminal say which keys repeat while `when` holds; one that can't goes on as it was. */
-export function useRepeats(when: () => boolean, flags: number) {
-  const renderer = useRenderer()
-  createEffect(() => {
-    if (!when()) return
-    asked.set(renderer, [...(asked.get(renderer) ?? []), flags])
-    setKeys(renderer)
-    onCleanup(() => {
-      const all = asked.get(renderer)!
-      asked.set(renderer, all.toSpliced(all.indexOf(flags), 1))
-      setKeys(renderer)
-    })
-  })
-}
+/**
+ * How long no key may come after the second press before it counts. A key held down comes again within it, and most
+ * terminals, tmux among them, don't tell that from a press: 40 ms apart by KDE's defaults, after 600 ms.
+ */
+const QUIET_MS = 150
 
 /** What was asked to be pressed again, while `holds` says that the second press would still do it. */
 export function createAgain<What extends string>(holds: (what: What) => boolean) {
   const renderer = useRenderer()
   const [what, setWhat] = createSignal<What>()
-  const drop = () => void setWhat(undefined)
-  /** What the key before the one that is handled now asked. */
-  let before: What | undefined
-  let pressed: KeyEvent | undefined
+  let waiting: TimerHandle | undefined
+  const drop = () => {
+    if (waiting !== undefined) renderer.clock.clearTimeout(waiting)
+    waiting = undefined
+    setWhat(undefined)
+  }
+  /** Whether the keys come too fast for presses: until it has been quiet, none of them counts. */
+  let running = false
+  let last: { readonly at: number; readonly letter: boolean } | undefined
+  /** The key that is handled now: what the one before it had asked, whether it came within the quiet, and in a word. */
+  let now:
+    | {
+        readonly event: KeyEvent
+        readonly asked?: What
+        readonly waited: boolean
+        readonly soon: boolean
+        readonly word: boolean
+      }
+    | undefined
   const key = (event: KeyEvent) => {
-    pressed = event
-    if (event.repeated) return
-    before = what()
+    const at = renderer.clock.now()
+    const letter = event.name.length === 1
+    const soon = last !== undefined && at - last.at < QUIET_MS
+    now = { event, asked: what(), waited: waiting !== undefined, soon, word: soon && letter && last!.letter }
+    last = { at, letter }
     drop()
   }
   renderer.keyInput.prependListener("keypress", key)
-  onCleanup(() => renderer.keyInput.off("keypress", key))
+  onCleanup(() => {
+    renderer.keyInput.off("keypress", key)
+    drop()
+  })
   createEffect(() => {
-    const now = what()
-    if (now !== undefined && !holds(now)) drop()
+    const asked = what()
+    if (asked !== undefined && !holds(asked)) drop()
   })
   // A click does what it always does, and drops it then.
   createEffect(() => {
@@ -73,15 +62,20 @@ export function createAgain<What extends string>(holds: (what: What) => boolean)
     what,
     drop,
     /**
-     * Whether this press is the second one; the first asks, and a key held down counts as neither. What runs without its
-     * key, as from the list of commands, needs no second one: `event` is none of a key then.
+     * Asks for `next` to be pressed again, or does it once that was and no key followed. What runs without its key, as
+     * from the list of commands, is done at once: `event` is none of a key then.
      */
-    press(next: What, event: KeyEvent | undefined) {
-      if (event === undefined || event !== pressed) return true
-      if (event.repeated) return false
-      if (before === next) return true
+    press(next: What, event: KeyEvent | undefined, act: () => void) {
+      if (event === undefined || event !== now?.event) return act()
+      const first = now.asked !== next
+      // A letter right after another is part of a word he types, whose next one may be the same.
+      running = first ? now.word : now.soon && (running || now.waited)
       setWhat(() => next)
-      return false
+      if (first || running) return
+      waiting = renderer.clock.setTimeout(() => {
+        drop()
+        act()
+      }, QUIET_MS)
     },
   }
 }

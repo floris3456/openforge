@@ -299,6 +299,8 @@ export function pacerFake(input: { delay?: number } = {}) {
       /** When a review's read and a write of one may answer: until then they are under way. */
       readAnswered: Promise.resolve() as Promise<unknown>,
       writeAnswered: Promise.resolve() as Promise<unknown>,
+      /** When what waits for him may be read. */
+      listAnswered: Promise.resolve() as Promise<unknown>,
       /** His held reviews (`heldFake`); none from a CLIProxyPacer that holds none. */
       held: undefined as HeldFake | undefined,
       /** Set, the round a verdict says it ended. */
@@ -331,6 +333,7 @@ export function pacerFake(input: { delay?: number } = {}) {
       }
       fake.calls.push(call)
       if (fake.delay > 0) await Bun.sleep(fake.delay)
+      if (call.path.endsWith("/review/waiting")) await fake.review.listAnswered
       if (call.path.includes("/review/task/"))
         await (call.method === "GET" ? fake.review.readAnswered : fake.review.writeAnswered)
       call.done = performance.now()

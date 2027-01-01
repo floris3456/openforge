@@ -1105,16 +1105,15 @@ export function DialogReview(props: {
           // Nothing attached: his verdict opened the round it ended.
           const judged = written.round ?? shown?.round ?? 1
           remember({ kind: "verdict", target: ended, round: judged })
+          const reading = store.refresh(props.sessionID)
           // The task's other parts first, by what waits now: one ended elsewhere is gone, one handed in since is there.
           // What needs him is as CPP says now: what he answered among the others and hasn't sent does too.
-          const [now] = await Promise.all([
-            ended.parts &&
-              store.read(props.sessionID, ended.entry, true, props.held).then(
+          const now = ended.parts
+            ? await store.read(props.sessionID, ended.entry, true, props.held).then(
                 (read) => partsIn(read),
                 () => ({ parts: ended.parts, keys: undefined }),
-              ),
-            store.refresh(props.sessionID),
-          ])
+              )
+            : undefined
           const none = ended.parts?.some((one) => one.his) && now?.keys?.size === 0
           // Of a held one those after it; of any other those he hasn't ended, as all of them show once he has.
           const left = none
@@ -1125,14 +1124,20 @@ export function DialogReview(props: {
           if (!left?.length) put.add(ended.entry)
           if (at !== visit()) return
           needed = now?.keys && { entry: ended.entry, keys: now.keys }
-          // Then the reviews after it, then those before it that he skipped, as far as they wait by CPP's answer now.
+          // Then the reviews after it, then those before it that he skipped, as far as they wait by what is known now:
+          // the list is long to read. That none is left is said by CPP's answer alone.
+          const another = () => {
+            if (loose) return
+            const open = props.held ? store.held.items() : store.waiting(props.sessionID)?.list.items
+            const waits = open?.map((one) => one.task.id) ?? order
+            return [...order.slice(from + 1), ...order.slice(0, Math.max(0, from)), ...list()].find(
+              (one) => !put.has(one) && waits.includes(one),
+            )
+          }
+          if (!left?.length && !another()) await reading
+          if (at !== visit()) return
+          const other = another()
           const waits = store.waiting(props.sessionID)
-          const open = (props.held ? store.held.items() : waits?.list.items)?.map((one) => one.task.id)
-          const other = loose
-            ? undefined
-            : [...order.slice(from + 1), ...order.slice(0, Math.max(0, from)), ...list()].find(
-                (one) => !put.has(one) && (open ?? order).includes(one),
-              )
           const next: Target | undefined = left?.length
             ? partOf(ended.entry, left, 0)
             : other

@@ -2,9 +2,9 @@ import path from "path"
 import { createMemo, createResource, createSignal, useContext } from "solid-js"
 import { parseSessionID } from "@opencode/util/session-mention"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
-import { againWords, createAgain, REPEATS, useRepeats } from "../ui/again"
+import { againWords, createAgain } from "../ui/again"
 import { DialogSelect, type DialogSelectOption, type DialogSelectRef } from "../ui/dialog-select"
-import { DIALOG_LIST_INSET, type DialogContext } from "../ui/dialog"
+import { DIALOG_LIST_INSET, useDialog, type DialogContext } from "../ui/dialog"
 import { ClientContext } from "../context/client"
 import { DataContext } from "../context/data"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "../context/keymap"
@@ -25,6 +25,7 @@ function isSuggestedPaletteCommand(command: KeymapCommand) {
 export function CommandPaletteDialog() {
   const commands = Keymap.useCommands()
   const shortcuts = Keymap.useShortcuts()
+  const dialog = useDialog()
   const client = useContext(ClientContext)
   const data = useContext(DataContext)
   const route = useContext(RouteContext)
@@ -132,7 +133,6 @@ export function CommandPaletteDialog() {
   let ref: DialogSelectRef<string>
   // A command that says what can't be taken back is asked for once more, in its row.
   const again = createAgain<string>((id) => againWords(id) !== undefined && ref?.selected?.value === id)
-  useRepeats(() => again.what() !== undefined, REPEATS.all)
   const enter = () => Locale.titlecase(shortcuts.get("dialog.select.submit") ?? "")
   const list = () => {
     const asked = again.what()
@@ -175,7 +175,11 @@ export function CommandPaletteDialog() {
         again.drop()
         setFilter(query)
       }}
-      beforeKey={(option, event) => againWords(option.value) === undefined || again.press(option.value, event)}
+      beforeKey={(option, event) => {
+        if (againWords(option.value) === undefined) return true
+        again.press(option.value, event, () => option.onSelect?.(dialog))
+        return false
+      }}
       noMatchView={
         sessionID() && matched.loading ? (
           <box paddingLeft={DIALOG_LIST_INSET} paddingRight={DIALOG_LIST_INSET}>

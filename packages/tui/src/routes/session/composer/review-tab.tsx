@@ -10,7 +10,7 @@ import { openReview } from "../../../review/open"
 import { lineOf, namesOf, QUESTION, SEPARATOR } from "../../../review/lines"
 import { handedIn, useReview, type Review } from "../../../review/store"
 import { passedOf, reasonsOf, waitingOf } from "../../../review/two"
-import { createAgain, REPEATS, useRepeats } from "../../../ui/again"
+import { createAgain } from "../../../ui/again"
 import { useDialog } from "../../../ui/dialog"
 import { useAge } from "../../../util/age"
 import { useTerminalDimensions } from "../../../util/terminal-dimensions"
@@ -99,10 +99,9 @@ function Reviews(props: { review: Review; sessionID: string }) {
   }
   const holding = () => composer.active("review") && holds.offered()
   const again = createAgain<Act>((act) => holding() && goesOut(holds, act) !== undefined)
-  useRepeats(holding, REPEATS.letters)
   // A key that would send asks to be pressed again.
   const byKey = (act: Act, run: () => void) => (_: string | undefined, event: KeyEvent | undefined) => {
-    if (goesOut(holds, act) === undefined || again.press(act, event)) run()
+    return goesOut(holds, act) === undefined ? run() : again.press(act, event, run)
   }
   Keymap.createLayer(() => ({
     mode: "composer",

@@ -113,10 +113,12 @@ const WAYS = ["key", "mouse"] as const
 const by = ({ press, click }: Made, way: (typeof WAYS)[number], key: string, words: string) =>
   way === "key" ? press.pressKey(key) : click(words)
 
-/** What the terminal sends for `key` held down, and for Enter once every key comes as a code. */
-const held = { s: "\x1b[115;1:2u", l: "\x1b[108;1:2u", enter: "\x1b[13;1:2u" }
-const repeat = ({ setup }: Made, key: keyof typeof held) =>
-  Array.from({ length: 5 }, () => setup.app.renderer.stdin.emit("data", Buffer.from(held[key])))
+/** Until the keys before it are no part of a word any more, or of a key held down. */
+const quiet = () => Bun.sleep(200)
+/** A key as it comes while it is held down: nothing of it says that it repeats, as in tmux. */
+const repeat = ({ press }: Made, key: "s" | "l" | "enter") => {
+  for (let n = 0; n < 6; n++) key === "enter" ? press.pressEnter() : press.pressKey(key)
+}
 /** A key that sends, which is pressed twice at his list. */
 async function twice({ setup, press }: Made, key: "s" | "l") {
   press.pressKey(key)
@@ -383,9 +385,10 @@ describe("nothing is sent by one press of a key", () => {
     await using _ = setup
     press.pressKey(key)
     repeat(made, key)
+    await quiet()
     await setup.frame((frame) => frame.includes(key === "s" ? SEND : OFF))
     repeat(made, key)
-    await setup.settle()
+    await quiet()
     expect(setup.app.captureCharFrame()).toContain(key === "s" ? SEND : OFF)
     expect(calls()).toEqual([])
   })
@@ -469,7 +472,7 @@ describe("nothing is sent by one press of a key", () => {
       expect(before).toMatch(/━● Hold reviews {2,}2 reviews held +V +Send now ─/)
       for (const key of ["s", "s", "l", "l"]) press.pressKey(key)
       repeat(made, "s")
-      await setup.settle()
+      await quiet()
       expect(setup.app.captureCharFrame()).toBe(before)
     }
     press.pressEnter()
@@ -492,6 +495,7 @@ describe("nothing is sent by one press of a key", () => {
       made.setup.dialog.replace(() => <CommandPaletteDialog />)
       await made.setup.frame((frame) => frame.includes("Commands") || frame.includes("Search"))
       await made.press.typeText(query)
+      await quiet()
       return made
     }
 
@@ -504,7 +508,7 @@ describe("nothing is sent by one press of a key", () => {
       const asks = await setup.frame((frame) => frame.includes("Enter again: send 2 reviews"))
       expect(asks).not.toContain("Send the held reviews now")
       repeat(made, "enter")
-      await setup.settle()
+      await quiet()
       expect(calls()).toEqual([])
       press.pressEnter()
       await until(() => held.sent.length === 2, 5_000, "sent")
@@ -593,12 +597,38 @@ describe("after the last review", () => {
     expect(toast()!.message).toBe("Passed: Caps. Nothing is left to review.")
   })
 
-  test("one answered elsewhere meanwhile is passed over", async () => {
+  test("the next one comes at once, by the list as it is known; only that none is left waits for it read anew", async () => {
+    const made = await begin()
+    const { setup, fake, toast, calls } = made
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("About Caps?"))
+    await setup.settle()
+    const answered = Promise.withResolvers<void>()
+    fake.review.listAnswered = answered.promise
+    await judge(made, "Caps", "p")
+    await judge(made, "Lamps", "p")
+    await judge(made, "Signs", "p")
+    await until(() => calls().some(([path]) => path === "task/t2/verdict"), 5_000, "its end")
+    await Bun.sleep(100)
+    await setup.app.renderOnce()
+    expect(toast()).toBeNull()
+    expect(setup.app.captureCharFrame()).toContain("About Signs?")
+    answered.resolve()
+    await until(() => toast() !== null, 5_000, "the message")
+    expect(toast()!.message).toBe("Passed: Signs. Nothing is left to review.")
+  })
+
+  test("one answered elsewhere is passed over once that is known", async () => {
     const made = await begin()
     const { setup, fake } = made
     await using _ = setup
     await setup.frame((frame) => frame.includes("About Caps?"))
     fake.review.waiting[CHAT] = fake.review.waiting[CHAT]!.filter((one) => one.task.id !== "t1")
+    const reads = () => fake.calls.filter((call) => call.path.endsWith("review/waiting")).length
+    const before = reads()
+    setup.emit({ type: "pacer.reviews.updated", data: {} })
+    await until(() => reads() > before, 5_000, "the list read anew")
+    await setup.settle()
     await judge(made, "Caps", "p")
     await setup.frame((frame) => frame.includes("About Signs?"))
   })

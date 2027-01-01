@@ -21,6 +21,7 @@ import { PacerEntries } from "@opencode/core/pacer/entries"
 import { PacerReplies } from "@opencode/core/pacer/replies"
 import { PacerQuestions } from "@opencode/core/pacer/questions"
 import { PacerNames } from "@opencode/core/pacer/names"
+import { PacerHeld } from "@opencode/core/pacer/held"
 import { PacerReview } from "@opencode/core/pacer/review"
 import { PacerTools } from "@opencode/core/pacer/tools"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -65,6 +66,7 @@ export const makePacer = Effect.gen(function* () {
   const identity = yield* PacerIdentity.Service
   const badges = yield* PacerBadges.Service
   const reviews = yield* PacerReview.Service
+  const held = yield* PacerHeld.Service
   const questions = yield* PacerQuestions.Service
   const entries = yield* PacerEntries.Service
   const replies = yield* PacerReplies.Service
@@ -209,6 +211,11 @@ export const makePacer = Effect.gen(function* () {
       Effect.flatMap((chat) => call(chat).pipe(Effect.mapError(reviewError))),
       Effect.map((data) => ({ data })),
     )
+  const heldBy = <A>(call: Effect.Effect<A, PacerReview.Error>) =>
+    call.pipe(
+      Effect.mapError(reviewError),
+      Effect.map((data) => ({ data })),
+    )
   // The model picker's read of CPP's models outlives its request. While one runs, another call starts none: the read
   // under way already brings what a second would.
   const reading = yield* FiberHandle.make<void, never>()
@@ -292,7 +299,14 @@ export const makePacer = Effect.gen(function* () {
       refs: (sessionID: Session.ID, ids: ReadonlyArray<string>) =>
         reviewed(sessionID, (chat) => reviews.refs(chat, ids)),
       waiting: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.waiting(chat, mainOf)),
-      read: (sessionID: Session.ID, task: string) => reviewed(sessionID, (chat) => reviews.read(chat, task)),
+      /** What he ended and hasn't sent, of every project: no chat's. */
+      held: {
+        list: heldBy(held.list()),
+        hold: (on: boolean) => heldBy(held.hold(on)),
+        send: heldBy(held.send()),
+      },
+      read: (sessionID: Session.ID, task: string, held: boolean) =>
+        reviewed(sessionID, (chat) => reviews.read(chat, task, held)),
       mark: (sessionID: Session.ID, task: string, n: number, mark: Pacer.ReviewMark) =>
         reviewed(sessionID, (chat) => reviews.mark(chat, task, n, mark)),
       note: (sessionID: Session.ID, task: string, note: string, write: Pacer.ReviewNoteWrite) =>
@@ -305,8 +319,8 @@ export const makePacer = Effect.gen(function* () {
         reviewed(sessionID, (chat) => reviews.taskNote(chat, task, note)),
       verdict: (sessionID: Session.ID, task: string, verdict: Pacer.ReviewVerdict) =>
         reviewed(sessionID, (chat) => reviews.verdict(chat, task, verdict)),
-      undo: (sessionID: Session.ID, task: string, round: number) =>
-        reviewed(sessionID, (chat) => reviews.undo(chat, task, round)),
+      undo: (sessionID: Session.ID, task: string, what: Pacer.ReviewUndo) =>
+        reviewed(sessionID, (chat) => reviews.undo(chat, task, what)),
       file: (sha256: string, copy: "2560" | "320" | undefined) =>
         reviews.file(sha256, copy === undefined ? undefined : copy === "2560" ? 2560 : 320).pipe(
           Effect.map((file) =>

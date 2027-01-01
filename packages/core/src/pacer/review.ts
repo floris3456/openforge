@@ -70,7 +70,8 @@ export interface Interface {
     chat: Chat,
     mainOf: (sessionID: SessionID) => Effect.Effect<Main | undefined>,
   ) => Effect.Effect<Pacer.ReviewWaiting, Error>
-  readonly read: (chat: Chat, task: string) => Effect.Effect<Pacer.Review, Error>
+  /** `held`: as he left it when he ended it, of one that is held (`PacerHeld`). */
+  readonly read: (chat: Chat, task: string, held?: boolean) => Effect.Effect<Pacer.Review, Error>
   readonly mark: (
     chat: Chat,
     task: string,
@@ -92,7 +93,7 @@ export interface Interface {
     task: string,
     verdict: Pacer.ReviewVerdict,
   ) => Effect.Effect<Pacer.ReviewWritten, Error>
-  readonly undo: (chat: Chat, task: string, round: number) => Effect.Effect<Pacer.ReviewWritten, Error>
+  readonly undo: (chat: Chat, task: string, what: Pacer.ReviewUndo) => Effect.Effect<Pacer.ReviewWritten, Error>
   /** A file's bytes and type; `copy` a picture's copy at most that many pixels long (2560 or 320). */
   readonly file: (
     sha256: string,
@@ -186,6 +187,14 @@ const WireNote = Schema.Struct({
   frame: Schema.optional(Schema.NullOr(Schema.Finite)),
 })
 
+/** An end of his that is held, of a round or a list's entry. */
+export const WireEnd = Schema.Struct({
+  at: Schema.Finite,
+  verdict: Schema.String,
+  why: Schema.optional(Schema.NullOr(Schema.String)),
+})
+const WireHeld = Schema.optional(Schema.NullOr(WireEnd))
+
 const WireReview = Schema.Struct({
   in_two: Schema.optional(Schema.NullOr(Schema.Boolean)),
   task: Schema.Struct({
@@ -228,6 +237,7 @@ const WireReview = Schema.Struct({
         ),
       ),
       decided: Schema.optional(Schema.NullOr(Schema.Finite)),
+      held: WireHeld,
       items: Schema.Array(WireItem),
       notes: Schema.Array(WireNote),
     }),
@@ -241,6 +251,7 @@ const WireReview = Schema.Struct({
             task: Schema.String,
             title: Schema.String,
             round: Schema.Finite,
+            held: WireHeld,
             items: Schema.Array(WireItem),
           }),
         ),
@@ -278,28 +289,30 @@ const WireRefs = Schema.Struct({
   ),
 })
 
+/** A review in one of the person's lists. */
+export const WireEntry = Schema.Struct({
+  task: Schema.Struct({ id: Schema.String, title: Schema.String, parent: Parent }),
+  // None on a task that waits for its steps' items alone.
+  round: Schema.optional(Schema.NullOr(Schema.Finite)),
+  since: Schema.Finite,
+  newest: Schema.optional(Schema.NullOr(Schema.Finite)),
+  // Both 0 on one with nothing attached.
+  items: Schema.Finite,
+  waiting: Schema.Finite,
+  // Those without the person's answer; `kinds` has the answered ones too, from a CPP that doesn't tell them apart.
+  questions: Schema.optional(Schema.NullOr(Schema.Finite)),
+  kinds: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Finite))),
+  part: Schema.optional(Schema.NullOr(Schema.String)),
+  needs: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ why: Schema.String, items: Schema.Finite })))),
+  by: Schema.optional(Actor),
+  steps: Schema.optional(Schema.NullOr(Schema.Finite)),
+  step: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
+})
+
 const WireWaiting = Schema.Struct({
   in_two: Schema.optional(Schema.NullOr(Schema.Boolean)),
-  items: Schema.Array(
-    Schema.Struct({
-      task: Schema.Struct({ id: Schema.String, title: Schema.String, parent: Parent }),
-      // None on a task that waits for its steps' items alone.
-      round: Schema.optional(Schema.NullOr(Schema.Finite)),
-      since: Schema.Finite,
-      newest: Schema.optional(Schema.NullOr(Schema.Finite)),
-      // Both 0 on one with nothing attached.
-      items: Schema.Finite,
-      waiting: Schema.Finite,
-      // Those without the person's answer; `kinds` has the answered ones too, from a CPP that doesn't tell them apart.
-      questions: Schema.optional(Schema.NullOr(Schema.Finite)),
-      kinds: Schema.optional(Schema.NullOr(Schema.Struct({ decision: Schema.Finite }))),
-      part: Schema.optional(Schema.NullOr(Schema.String)),
-      needs: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ why: Schema.String, items: Schema.Finite })))),
-      by: Schema.optional(Actor),
-      steps: Schema.optional(Schema.NullOr(Schema.Finite)),
-      step: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
-    }),
-  ),
+  held: Schema.optional(Schema.NullOr(Schema.Struct({ on: Schema.Boolean, count: Schema.Finite }))),
+  items: Schema.Array(WireEntry),
 })
 
 const WireWritten = Schema.Struct({
@@ -307,6 +320,7 @@ const WireWritten = Schema.Struct({
   round: Schema.optional(Schema.NullOr(Schema.Finite)),
   state: Schema.optional(Schema.NullOr(Schema.String)),
   moved: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  held: Schema.optional(Schema.NullOr(Schema.Boolean)),
 })
 const decodeWritten = Schema.decodeUnknownOption(Schema.fromJsonString(WireWritten))
 const decodeError = Schema.decodeUnknownOption(
@@ -393,6 +407,7 @@ export const layer = Layer.effect(
             ...(written.value.round == null ? {} : { round: written.value.round }),
             ...(written.value.state == null ? {} : { state: written.value.state }),
             ...(written.value.moved == null ? {} : { moved: written.value.moved }),
+            ...(written.value.held ? { held: true as const } : {}),
           } satisfies Pacer.ReviewWritten
         }
         const said = decodeError(answer.body)
@@ -556,36 +571,16 @@ export const layer = Layer.effect(
         }
         return {
           ...(answer.body.in_two ? { inTwo: true } : {}),
-          items: answer.body.items.map((item) => ({
-            ...mainFor(item.by?.chat),
-            task: {
-              id: item.task.id,
-              title: item.task.title,
-              ...(item.task.parent ? { parent: item.task.parent } : {}),
-            },
-            ...(item.round == null ? {} : { round: item.round }),
-            since: item.since - skew,
-            ...(item.newest == null ? {} : { newest: item.newest - skew }),
-            items: Math.max(0, Math.floor(item.items)),
-            waiting: Math.max(0, Math.floor(item.waiting)),
-            ...((item.questions ?? item.kinds?.decision) == null
-              ? {}
-              : { questions: Math.max(0, Math.floor(item.questions ?? item.kinds!.decision)) }),
-            ...(item.part === "waiting" || item.part === "passed" ? { part: item.part } : {}),
-            ...(item.needs
-              ? { needs: item.needs.map(({ why, items }) => ({ why, items: Math.max(0, Math.floor(items)) })) }
-              : {}),
-            ...(item.steps ? { steps: Math.max(0, Math.floor(item.steps)) } : {}),
-            ...(item.step ? { step: item.step } : {}),
-          })),
+          ...(answer.body.held ? { held: { on: answer.body.held.on, count: count(answer.body.held.count) } } : {}),
+          items: answer.body.items.map((item) => ({ ...mainFor(item.by?.chat), ...entryOf(item, skew) })),
         }
       }),
 
-      read: Effect.fn("PacerReview.read")(function* (chat, task) {
+      read: Effect.fn("PacerReview.read")(function* (chat, task, held) {
         yield* refuseUnoffered
         const at = yield* place(chat, task)
         const answer = yield* http
-          .get(`${at.path}/review`, WireReview, { headers: at.headers, failover: true })
+          .get(`${at.path}/review${held ? "?held=1" : ""}`, WireReview, { headers: at.headers, failover: true })
           .pipe(Effect.mapError(failure))
         const read = reviewOf(answer.body, skewOf(answer.offset))
         // The review opens without them too, by its rounds alone.
@@ -603,7 +598,7 @@ export const layer = Layer.effect(
       comment: (chat, task, text) => write(chat, task, "/review/comment", "PUT", { text }),
       taskNote: (chat, task, note) => write(chat, task, "/review/note", "POST", { note }),
       verdict: (chat, task, verdict) => write(chat, task, "/review/verdict", "POST", verdict),
-      undo: (chat, task, round) => write(chat, task, "/review/undo", "POST", { round }),
+      undo: (chat, task, what) => write(chat, task, "/review/undo", "POST", what),
 
       file: Effect.fn("PacerReview.file")(function* (sha256, copy) {
         const key = `${sha256}:${copy ?? ""}`
@@ -633,6 +628,40 @@ export const layer = Layer.effect(
 )
 
 export const node = makeGlobalNode({ service: Service, layer, deps: [PacerHttp.node, PacerModels.node] })
+
+/** A number of things as CPP counts them. */
+export const count = (value: number) => Math.max(0, Math.floor(value))
+
+/** A list's entry in openforge's own shape; `skew` as {@link skewOf} gives it. */
+export function entryOf(item: typeof WireEntry.Type, skew: number) {
+  const questions = item.questions ?? item.kinds?.decision
+  return {
+    task: {
+      id: item.task.id,
+      title: item.task.title,
+      ...(item.task.parent ? { parent: item.task.parent } : {}),
+    },
+    ...(item.round == null ? {} : { round: item.round }),
+    since: item.since - skew,
+    ...(item.newest == null ? {} : { newest: item.newest - skew }),
+    items: count(item.items),
+    waiting: count(item.waiting),
+    ...(questions == null ? {} : { questions: count(questions) }),
+    ...(item.part === "waiting" || item.part === "passed" ? { part: item.part } : {}),
+    ...(item.needs ? { needs: item.needs.map(({ why, items }) => ({ why, items: count(items) })) } : {}),
+    ...(item.steps ? { steps: count(item.steps) } : {}),
+    ...(item.step ? { step: item.step } : {}),
+  } satisfies Pacer.ReviewWaiting["items"][number]
+}
+
+/** An end that is held, in openforge's own shape. */
+export function heldEndOf(end: typeof WireEnd.Type, skew: number) {
+  return {
+    at: end.at - skew,
+    verdict: end.verdict === "pass" ? ("pass" as const) : ("deny" as const),
+    ...(end.why ? { why: end.why } : {}),
+  }
+}
 
 /** CPP's clock minus this one's, from an answer's `Date`; 0 without one. */
 export function skewOf(offset: PacerHttp.Offset | undefined) {
@@ -822,6 +851,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
         ...(isHis(round, wire)
           ? {}
           : { ...endOf(round), ...(round.decided == null ? {} : { decided: round.decided - skew }) }),
+        ...(round.held ? { held: heldEndOf(round.held, skew) } : {}),
         items: round.items.map((item) => {
           const file = fileOf(item.file)
           const compare = fileOf(item.compare)
@@ -881,6 +911,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
             round: part.round,
             items: part.items.map((item) => item.n),
             ...needsOf(part.items),
+            ...(part.held ? { held: heldEndOf(part.held, skew) } : {}),
           })),
         }
       : {}),
@@ -898,7 +929,7 @@ export function failure(error: PacerHttp.Error): Error {
   return new Unavailable({ reason: error.message })
 }
 
-function sentence(text: string) {
+export function sentence(text: string) {
   const trimmed = text.trim()
   return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}${/[.!?]$/.test(trimmed) ? "" : "."}`
 }

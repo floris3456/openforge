@@ -19561,8 +19561,200 @@
             }
           }
         },
-        "description": "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. With `inTwo` the person sees those whose `part` is `passed` apart, and only the others count; `pacer.reviews.updated` says when that changed. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "description": "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. With `inTwo` the person sees those whose `part` is `passed` apart, and only the others count; `pacer.reviews.updated` says when that changed. `held` says whether his reviews are held and how many are, where he may hold them. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
         "summary": "List the reviews waiting for the person in a chat's project"
+      }
+    },
+    "/api/experimental/pacer/review/held": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.review.held",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.ReviewHeld"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The reviews the person ended while his reviews were held, of every project his key reaches, the one he ended last first: nobody hears of them until he sends them. Each with how he ended it, his answers in numbers, and why it stayed when the others were sent. `pacer.reviews.updated` says when that changed. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "summary": "List the held reviews"
+      },
+      "put": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.review.hold",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.ReviewHeld"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "From now on what he does in his reviews is kept and told to nobody, in every project and on each of his devices, or told at once again, which sends what is held first (`sent`). The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "summary": "Hold the person's reviews",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["on"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/pacer/review/held/send": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.review.sendHeld",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.ReviewHeldSent"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Sends every review that is held at once; his reviews stay held or not as they were. One that can't go stays held, with why. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "summary": "Send the held reviews"
       }
     },
     "/api/experimental/pacer/chat/{sessionID}/review/task/{task}": {
@@ -19585,6 +19777,15 @@
               "type": "string"
             },
             "required": true
+          },
+          {
+            "name": "held",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            },
+            "required": false
           }
         ],
         "security": [],
@@ -19661,7 +19862,7 @@
             }
           }
         },
-        "description": "The task's review as CLIProxyPacer's dashboard shows it, every round with its items and notes, newest last, with its project and goal. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "description": "The task's review as CLIProxyPacer's dashboard shows it, every round with its items and notes, newest last, with its project and goal. With `held=1` one the person ended that is held, as he left it: of a task's steps those alone. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
         "summary": "Get a task's review"
       }
     },
@@ -20447,20 +20648,13 @@
             }
           }
         },
-        "description": "Takes the round's verdict back, within CPP's 60 seconds. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "description": "Takes the round's verdict back, within CPP's 60 seconds. With `held`, all that is held of the review, whatever its age: it is open again with his answers in it. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
         "summary": "Undo an end of review",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "round": {
-                    "type": "number"
-                  }
-                },
-                "required": ["round"],
-                "additionalProperties": false
+                "$ref": "#/components/schemas/Pacer.ReviewUndo"
               }
             }
           },
@@ -39640,6 +39834,24 @@
                   "items": {
                     "type": "number"
                   }
+                },
+                "held": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "number",
+                      "description": "Milliseconds since the Unix epoch, on the service's clock"
+                    },
+                    "verdict": {
+                      "type": "string",
+                      "enum": ["pass", "deny"]
+                    },
+                    "why": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["at", "verdict"],
+                  "additionalProperties": false
                 }
               },
               "required": ["task", "title", "round", "items"],
@@ -39721,6 +39933,216 @@
           }
         },
         "required": ["sha256", "mime"],
+        "additionalProperties": false
+      },
+      "Pacer.ReviewHeld": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "parent": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["id", "title"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["id", "title"],
+                  "additionalProperties": false
+                },
+                "round": {
+                  "type": "number"
+                },
+                "since": {
+                  "type": "number",
+                  "description": "Milliseconds since the Unix epoch, on the service's clock"
+                },
+                "newest": {
+                  "type": "number",
+                  "description": "Milliseconds since the Unix epoch, on the service's clock"
+                },
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "waiting": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "questions": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "part": {
+                  "type": "string",
+                  "enum": ["waiting", "passed"]
+                },
+                "needs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "why": {
+                        "type": "string"
+                      },
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": ["why", "items"],
+                    "additionalProperties": false
+                  }
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "step": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "title"],
+                  "additionalProperties": false
+                },
+                "project": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "name"],
+                  "additionalProperties": false
+                },
+                "kinds": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "held": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "number",
+                      "description": "Milliseconds since the Unix epoch, on the service's clock"
+                    },
+                    "verdict": {
+                      "type": "string",
+                      "enum": ["pass", "deny"]
+                    },
+                    "why": {
+                      "type": "string"
+                    },
+                    "passed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "denied": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "dismissed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": ["at", "verdict", "passed", "denied", "dismissed"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["task", "since", "items", "waiting", "project", "held"],
+              "additionalProperties": false
+            }
+          },
+          "sent": {
+            "$ref": "#/components/schemas/Pacer.ReviewHeldSent"
+          }
+        },
+        "required": ["on", "count", "items"],
+        "additionalProperties": false
+      },
+      "Pacer.ReviewHeldSent": {
+        "type": "object",
+        "properties": {
+          "sent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "chats": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "left": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": ["task", "title", "why"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["sent", "chats", "left"],
         "additionalProperties": false
       },
       "Pacer.ReviewItem": {
@@ -40142,6 +40564,24 @@
             "type": "number",
             "description": "Milliseconds since the Unix epoch, on the service's clock"
           },
+          "held": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "number",
+                "description": "Milliseconds since the Unix epoch, on the service's clock"
+              },
+              "verdict": {
+                "type": "string",
+                "enum": ["pass", "deny"]
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "required": ["at", "verdict"],
+            "additionalProperties": false
+          },
           "items": {
             "type": "array",
             "items": {
@@ -40205,6 +40645,19 @@
         "required": ["scope"],
         "additionalProperties": false
       },
+      "Pacer.ReviewUndo": {
+        "type": "object",
+        "properties": {
+          "round": {
+            "type": "number"
+          },
+          "held": {
+            "type": "boolean",
+            "enum": [true]
+          }
+        },
+        "additionalProperties": false
+      },
       "Pacer.ReviewVerdict": {
         "type": "object",
         "properties": {
@@ -40230,6 +40683,21 @@
         "properties": {
           "inTwo": {
             "type": "boolean"
+          },
+          "held": {
+            "type": "object",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["on", "count"],
+            "additionalProperties": false
           },
           "items": {
             "type": "array",
@@ -40364,6 +40832,10 @@
           },
           "moved": {
             "type": "boolean"
+          },
+          "held": {
+            "type": "boolean",
+            "enum": [true]
           }
         },
         "additionalProperties": false

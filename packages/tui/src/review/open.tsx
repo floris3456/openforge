@@ -12,6 +12,8 @@ export function openReview(
     readonly item?: number
     /** Opened by a link in the chat: a review that isn't in this chat's list stands alone. */
     readonly linked?: boolean
+    /** One that is held, as he left it when he ended it; `list` the held ones then. */
+    readonly held?: boolean
     readonly list?: readonly string[]
   },
 ) {

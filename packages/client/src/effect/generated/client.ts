@@ -375,6 +375,10 @@ import type {
   ExperimentalPacerReviewRefsOutput,
   ExperimentalPacerReviewWaitingInput,
   ExperimentalPacerReviewWaitingOutput,
+  ExperimentalPacerReviewHeldOutput,
+  ExperimentalPacerReviewHoldInput,
+  ExperimentalPacerReviewHoldOutput,
+  ExperimentalPacerReviewSendHeldOutput,
   ExperimentalPacerReviewGetInput,
   ExperimentalPacerReviewGetOutput,
   ExperimentalPacerReviewMarkInput,
@@ -2523,10 +2527,38 @@ const EndpointExperimentalPacerReviewWaiting =
       ),
     )
 
+const EndpointExperimentalPacerReviewHeld = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalPacerReviewHeldOutput>()(
+    raw["pacer.review.held"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalPacerReviewHold =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewHoldInput) =>
+    preserveEffect<ExperimentalPacerReviewHoldOutput>()(
+      raw["pacer.review.hold"]({ payload: { on: input["on"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalPacerReviewSendHeld = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalPacerReviewSendHeldOutput>()(
+    raw["pacer.review.sendHeld"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointExperimentalPacerReviewGet =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewGetInput) =>
     preserveEffect<ExperimentalPacerReviewGetOutput>()(
-      raw["pacer.review.get"]({ params: { sessionID: input["sessionID"], task: input["task"] } }).pipe(
+      raw["pacer.review.get"]({
+        params: { sessionID: input["sessionID"], task: input["task"] },
+        query: { held: input["held"] },
+      }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
       ),
@@ -2626,7 +2658,7 @@ const EndpointExperimentalPacerReviewUndo =
     preserveEffect<ExperimentalPacerReviewUndoOutput>()(
       raw["pacer.review.undo"]({
         params: { sessionID: input["sessionID"], task: input["task"] },
-        payload: { round: input["round"] },
+        payload: { round: input["round"], held: input["held"] },
       }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
@@ -2978,6 +3010,9 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
       known: EndpointExperimentalPacerReviewKnown(raw),
       refs: EndpointExperimentalPacerReviewRefs(raw),
       waiting: EndpointExperimentalPacerReviewWaiting(raw),
+      held: EndpointExperimentalPacerReviewHeld(raw),
+      hold: EndpointExperimentalPacerReviewHold(raw),
+      sendHeld: EndpointExperimentalPacerReviewSendHeld(raw),
       get: EndpointExperimentalPacerReviewGet(raw),
       mark: EndpointExperimentalPacerReviewMark(raw),
       note: EndpointExperimentalPacerReviewNote(raw),

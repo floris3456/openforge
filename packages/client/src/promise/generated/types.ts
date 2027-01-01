@@ -671,6 +671,12 @@ export type PacerReviewRefs = {
   }>
 }
 
+export type PacerReviewHeldSent = {
+  sent: number
+  chats: number
+  left: Array<{ task: string; title: string; why: string }>
+}
+
 export type PacerReviewTask = { id: string; title: string; state: string; parent?: { id: string; title: string } }
 
 export type PacerReviewToJudge = {
@@ -707,7 +713,7 @@ export type PacerReviewNote = {
   quote?: string
 }
 
-export type PacerReviewWritten = { withdrawn?: number; round?: number; state?: string; moved?: boolean }
+export type PacerReviewWritten = { withdrawn?: number; round?: number; state?: string; moved?: boolean; held?: true }
 
 export type MachineTransport =
   | { type: "websocket" }
@@ -861,6 +867,7 @@ export type PacerEntry = {
 
 export type PacerReviewWaiting = {
   inTwo?: boolean
+  held?: { on: boolean; count: number }
   items: Array<{
     task: { id: string; title: string; parent?: { id: string; title: string } }
     round?: number
@@ -1735,6 +1742,28 @@ export type PacerIdentity = {
 }
 
 export type PacerNames = { texts: Array<Array<PacerNamedPlace>> }
+
+export type PacerReviewHeld = {
+  on: boolean
+  count: number
+  items: Array<{
+    task: { id: string; title: string; parent?: { id: string; title: string } }
+    round?: number
+    since: number
+    newest?: number
+    items: number
+    waiting: number
+    questions?: number
+    part?: "waiting" | "passed"
+    needs?: Array<{ why: string; items: number }>
+    steps?: number
+    step?: { id: string; title: string }
+    project: { id: string; name: string }
+    kinds?: { [x: string]: number }
+    held: { at: number; verdict: "pass" | "deny"; why?: string; passed: number; denied: number; dismissed: number }
+  }>
+  sent?: PacerReviewHeldSent
+}
 
 export type PacerReviewItem = {
   n: number
@@ -3538,6 +3567,7 @@ export type PacerReviewRound = {
   lead?: true
   closed?: { why?: string; task?: string; round?: number }
   decided?: number
+  held?: { at: number; verdict: "pass" | "deny"; why?: string }
   items: Array<PacerReviewItem>
   notes: Array<PacerReviewNote>
 }
@@ -4157,6 +4187,7 @@ export type PacerReview = {
     items: Array<number>
     needs?: Array<{ n: number; item?: string; why: string }>
     passed?: Array<number>
+    held?: { at: number; verdict: "pass" | "deny"; why?: string }
   }>
   summary?: string
   unattached?: { description?: string; notes: Array<{ text: string; by?: string; at: number }> }
@@ -6868,7 +6899,19 @@ export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string }
 
 export type ExperimentalPacerReviewWaitingOutput = { data: PacerReviewWaiting }["data"]
 
-export type ExperimentalPacerReviewGetInput = { readonly sessionID: string; readonly task: string }
+export type ExperimentalPacerReviewHeldOutput = { data: PacerReviewHeld }["data"]
+
+export type ExperimentalPacerReviewHoldInput = { readonly on: boolean }
+
+export type ExperimentalPacerReviewHoldOutput = { data: PacerReviewHeld }["data"]
+
+export type ExperimentalPacerReviewSendHeldOutput = { data: PacerReviewHeldSent }["data"]
+
+export type ExperimentalPacerReviewGetInput = {
+  readonly sessionID: string
+  readonly task: string
+  readonly held?: "1" | undefined
+}
 
 export type ExperimentalPacerReviewGetOutput = { data: PacerReview }["data"]
 
@@ -6941,7 +6984,8 @@ export type ExperimentalPacerReviewVerdictOutput = { data: PacerReviewWritten }[
 export type ExperimentalPacerReviewUndoInput = {
   readonly sessionID: string
   readonly task: string
-  readonly round: number
+  readonly round?: number | undefined
+  readonly held?: true | undefined
 }
 
 export type ExperimentalPacerReviewUndoOutput = { data: PacerReviewWritten }["data"]

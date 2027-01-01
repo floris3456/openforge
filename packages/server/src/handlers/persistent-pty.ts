@@ -182,7 +182,12 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("pacer.review.known", (ctx) => pacer.review.known(ctx.params.sessionID, ctx.payload.ids))
         .handle("pacer.review.refs", (ctx) => pacer.review.refs(ctx.params.sessionID, ctx.payload.ids))
         .handle("pacer.review.waiting", (ctx) => pacer.review.waiting(ctx.params.sessionID))
-        .handle("pacer.review.get", (ctx) => pacer.review.read(ctx.params.sessionID, ctx.params.task))
+        .handle("pacer.review.held", () => pacer.review.held.list)
+        .handle("pacer.review.hold", (ctx) => pacer.review.held.hold(ctx.payload.on))
+        .handle("pacer.review.sendHeld", () => pacer.review.held.send)
+        .handle("pacer.review.get", (ctx) =>
+          pacer.review.read(ctx.params.sessionID, ctx.params.task, ctx.query.held !== undefined),
+        )
         .handle("pacer.review.mark", (ctx) =>
           pacer.review.mark(ctx.params.sessionID, ctx.params.task, ctx.params.n, ctx.payload),
         )
@@ -201,9 +206,7 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
         .handle("pacer.review.verdict", (ctx) =>
           pacer.review.verdict(ctx.params.sessionID, ctx.params.task, ctx.payload),
         )
-        .handle("pacer.review.undo", (ctx) =>
-          pacer.review.undo(ctx.params.sessionID, ctx.params.task, ctx.payload.round),
-        )
+        .handle("pacer.review.undo", (ctx) => pacer.review.undo(ctx.params.sessionID, ctx.params.task, ctx.payload))
         .handleRaw("pacer.review.file", (ctx) => pacer.review.file(ctx.params.sha256, ctx.query.copy))
         .handleRaw("pacer.inspect.projects", (ctx) => pacer.inspect("projects", ctx.query))
         .handleRaw("pacer.inspect.tasks", (ctx) =>

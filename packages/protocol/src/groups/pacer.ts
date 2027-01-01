@@ -815,6 +815,8 @@ const reviewErrors = [
   LocationNotFoundError,
   LocationUnavailableError,
 ]
+/** Of a call that names no chat. */
+const heldErrors = [InvalidRequestError, ServiceUnavailableError]
 const review = (identifier: string, summary: string, description: string) =>
   annotations(
     `review.${identifier}`,
@@ -869,18 +871,50 @@ const ReviewEndpoints = [
     review(
       "waiting",
       "List the reviews waiting for the person in a chat's project",
-      "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. With `inTwo` the person sees those whose `part` is `passed` apart, and only the others count; `pacer.reviews.updated` says when that changed.",
+      "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. With `inTwo` the person sees those whose `part` is `passed` apart, and only the others count; `pacer.reviews.updated` says when that changed. `held` says whether his reviews are held and how many are, where he may hold them.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.review.held", "/api/experimental/pacer/review/held", {
+    success: Schema.Struct({ data: Pacer.ReviewHeld }),
+    error: heldErrors,
+  }).annotateMerge(
+    review(
+      "held",
+      "List the held reviews",
+      "The reviews the person ended while his reviews were held, of every project his key reaches, the one he ended last first: nobody hears of them until he sends them. Each with how he ended it, his answers in numbers, and why it stayed when the others were sent. `pacer.reviews.updated` says when that changed.",
+    ),
+  ),
+  HttpApiEndpoint.put("pacer.review.hold", "/api/experimental/pacer/review/held", {
+    payload: Schema.Struct({ on: Schema.Boolean }),
+    success: Schema.Struct({ data: Pacer.ReviewHeld }),
+    error: heldErrors,
+  }).annotateMerge(
+    review(
+      "hold",
+      "Hold the person's reviews",
+      "From now on what he does in his reviews is kept and told to nobody, in every project and on each of his devices, or told at once again, which sends what is held first (`sent`).",
+    ),
+  ),
+  HttpApiEndpoint.post("pacer.review.sendHeld", "/api/experimental/pacer/review/held/send", {
+    success: Schema.Struct({ data: Pacer.ReviewHeldSent }),
+    error: heldErrors,
+  }).annotateMerge(
+    review(
+      "sendHeld",
+      "Send the held reviews",
+      "Sends every review that is held at once; his reviews stay held or not as they were. One that can't go stays held, with why.",
     ),
   ),
   HttpApiEndpoint.get("pacer.review.get", "/api/experimental/pacer/chat/:sessionID/review/task/:task", {
     params: ReviewParams,
+    query: Schema.Struct({ held: Schema.optional(Schema.Literal("1")) }),
     success: Schema.Struct({ data: Pacer.Review }),
     error: reviewErrors,
   }).annotateMerge(
     review(
       "get",
       "Get a task's review",
-      "The task's review as CLIProxyPacer's dashboard shows it, every round with its items and notes, newest last, with its project and goal.",
+      "The task's review as CLIProxyPacer's dashboard shows it, every round with its items and notes, newest last, with its project and goal. With `held=1` one the person ended that is held, as he left it: of a task's steps those alone.",
     ),
   ),
   HttpApiEndpoint.put("pacer.review.mark", "/api/experimental/pacer/chat/:sessionID/review/task/:task/items/:n", {
@@ -948,10 +982,16 @@ const ReviewEndpoints = [
   ),
   HttpApiEndpoint.post("pacer.review.undo", "/api/experimental/pacer/chat/:sessionID/review/task/:task/undo", {
     params: ReviewParams,
-    payload: Schema.Struct({ round: Schema.Finite }),
+    payload: Pacer.ReviewUndo,
     success: written,
     error: reviewErrors,
-  }).annotateMerge(review("undo", "Undo an end of review", "Takes the round's verdict back, within CPP's 60 seconds.")),
+  }).annotateMerge(
+    review(
+      "undo",
+      "Undo an end of review",
+      "Takes the round's verdict back, within CPP's 60 seconds. With `held`, all that is held of the review, whatever its age: it is open again with his answers in it.",
+    ),
+  ),
   HttpApiEndpoint.get("pacer.review.file", "/api/experimental/pacer/review/file/:sha256", {
     params: { sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)) },
     query: Schema.Struct({ copy: Schema.optional(Schema.Literals(["2560", "320"])) }),

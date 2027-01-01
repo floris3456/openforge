@@ -3446,7 +3446,26 @@ export type ExperimentalPacerReviewWaitingOperation<E = never> = (
   input: ExperimentalPacerReviewWaitingInput,
 ) => Effect.Effect<ExperimentalPacerReviewWaitingOutput, E>
 
-export type ExperimentalPacerReviewGetInput = { readonly sessionID: Session.ID; readonly task: string }
+export type ExperimentalPacerReviewHeldOutput = Pacer.ReviewHeld
+export type ExperimentalPacerReviewHeldOperation<E = never> = () => Effect.Effect<ExperimentalPacerReviewHeldOutput, E>
+
+export type ExperimentalPacerReviewHoldInput = { readonly on: boolean }
+export type ExperimentalPacerReviewHoldOutput = Pacer.ReviewHeld
+export type ExperimentalPacerReviewHoldOperation<E = never> = (
+  input: ExperimentalPacerReviewHoldInput,
+) => Effect.Effect<ExperimentalPacerReviewHoldOutput, E>
+
+export type ExperimentalPacerReviewSendHeldOutput = Pacer.ReviewHeldSent
+export type ExperimentalPacerReviewSendHeldOperation<E = never> = () => Effect.Effect<
+  ExperimentalPacerReviewSendHeldOutput,
+  E
+>
+
+export type ExperimentalPacerReviewGetInput = {
+  readonly sessionID: Session.ID
+  readonly task: string
+  readonly held?: "1" | undefined
+}
 export type ExperimentalPacerReviewGetOutput = Pacer.Review
 export type ExperimentalPacerReviewGetOperation<E = never> = (
   input: ExperimentalPacerReviewGetInput,
@@ -3533,7 +3552,8 @@ export type ExperimentalPacerReviewVerdictOperation<E = never> = (
 export type ExperimentalPacerReviewUndoInput = {
   readonly sessionID: Session.ID
   readonly task: string
-  readonly round: number
+  readonly round?: number | undefined
+  readonly held?: true | undefined
 }
 export type ExperimentalPacerReviewUndoOutput = Pacer.ReviewWritten
 export type ExperimentalPacerReviewUndoOperation<E = never> = (
@@ -3930,6 +3950,9 @@ export interface ExperimentalApi<E = never> {
       readonly known: ExperimentalPacerReviewKnownOperation<E>
       readonly refs: ExperimentalPacerReviewRefsOperation<E>
       readonly waiting: ExperimentalPacerReviewWaitingOperation<E>
+      readonly held: ExperimentalPacerReviewHeldOperation<E>
+      readonly hold: ExperimentalPacerReviewHoldOperation<E>
+      readonly sendHeld: ExperimentalPacerReviewSendHeldOperation<E>
       readonly get: ExperimentalPacerReviewGetOperation<E>
       readonly mark: ExperimentalPacerReviewMarkOperation<E>
       readonly note: ExperimentalPacerReviewNoteOperation<E>

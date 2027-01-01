@@ -240,17 +240,23 @@ export type Ended = {
   readonly title: string
   readonly covered?: Covered
   readonly stays?: string
+  /** Nobody hears of it until he sends it. */
+  readonly held?: boolean
 }
 
 /** What is said of it, its title cut to what the way back leaves; without it where there is hardly room for either. */
 export function endedWords(ended: Ended, width: number) {
-  const word = ended.verdict === "pass" ? `Passed${coveredWords(ended.covered)}` : "Denied"
+  const word = `${ended.verdict === "pass" ? `Passed${coveredWords(ended.covered)}` : "Denied"}${heldBy(ended)}`
   const rest = `.${ended.stays ? ` Stays ${ended.stays}.` : ""} Ctrl+Z takes it back.`
   const room = width - word.length - namedBy(ended.covered).length - rest.length
   return room >= Math.min(8, ended.title.length)
     ? `${word}${namedBy(ended.covered)}${cut(ended.title, room)}${rest}`
     : cut(`${word}${UNDOES}`, width)
 }
+
+/** That it is held, after how a review ended: behind a part's words on its own, as they would read on. */
+export const heldBy = ({ held, covered }: Pick<Ended, "held" | "covered">) =>
+  held ? (namedBy(covered) === ": " ? ", held" : " · held") : ""
 
 const UNDOES = ". Ctrl+Z undoes it."
 /** What stands between how a review ended and its title: after a part's words a colon would read as theirs. */
@@ -264,7 +270,10 @@ export const droppedWords = (width: number) => {
 }
 /** The columns the shortest words of both need. */
 const saidLeast = (ended: Ended | undefined) =>
-  Math.max(26, ended?.verdict === "pass" ? 6 + coveredWords(ended.covered).length + UNDOES.length : 0)
+  Math.max(
+    26 + (ended ? heldBy(ended).length : 0),
+    ended?.verdict === "pass" ? 6 + coveredWords(ended.covered).length + heldBy(ended).length + UNDOES.length : 0,
+  )
 /** The columns below which a name, or the words beside it, say nothing. */
 const ABOUT_LEAST = 10
 /** Between why it needs him and what its reviewer answered. */

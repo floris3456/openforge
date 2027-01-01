@@ -5,6 +5,7 @@ import { Keymap } from "../context/keymap"
 import { useRoute } from "../context/route"
 import { reviewText, useOpenLinked } from "../names/open"
 import { useDialog } from "../ui/dialog"
+import { HeldCommands } from "./held-view"
 import { openReview } from "./open"
 import { handedIn, useReview, type Review } from "./store"
 import { waitingOf } from "./two"
@@ -85,5 +86,5 @@ export function ReviewKeys() {
       },
     ],
   }))
-  return null
+  return <Show when={review && chat()}>{(sessionID) => <HeldCommands review={review!} sessionID={sessionID()} />}</Show>
 }

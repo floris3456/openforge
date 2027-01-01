@@ -64,15 +64,16 @@ export interface Bar {
 /**
  * The layout of a round of `count` items in a window of `width` × `height` cells; the screen is the full dialog's, two
  * columns and a row less. Without `count` nothing is handed in: the comment box has the bar to itself. With `others`, the
- * row holds `count` items that need him and at times as many others after them.
+ * row holds `count` items that need him and at times as many others after them. `end`: the columns of the panel's upper
+ * frame line that the end of a held review has.
  */
 export function reviewLayout(
   width: number,
   height: number,
-  input: { readonly notice?: string; readonly count?: number; readonly others?: number } = {},
+  input: { readonly notice?: string; readonly count?: number; readonly others?: number; readonly end?: number } = {},
 ): Layout {
   const columns = width - 2
-  const said = input.notice === undefined ? undefined : noticeIn(input.notice, columns)
+  const said = input.notice === undefined ? undefined : noticeIn(input.notice, columns, input.end)
   const above = said && "rows" in said ? said.rows.length : 0
   // The header's row and the line of keys.
   const panel = Math.max(3, height - 1 - 1 - above - BAR - 1)
@@ -122,11 +123,11 @@ export function rowFrom(first: number, index: number, places: number, count: num
 }
 
 /** `notice` in a panel of `columns`: in its frame line with a space, a dash and a corner on each side, else wrapped. */
-function noticeIn(notice: string, columns: number): Layout["notice"] {
+function noticeIn(notice: string, columns: number, end = 0): Layout["notice"] {
   const words = notice.split(/\s+/).filter((word) => word !== "")
   if (words.length === 0) return
   const line = words.join(" ")
-  if (stringWidth(line) <= columns - 6) return { frame: ` ${line} ` }
+  if (stringWidth(line) <= columns - 6 - end) return { frame: ` ${line} ` }
   // A word wider than a row goes on in the next.
   const pieces = words.flatMap((word) =>
     [...word].reduce<string[]>((parts, char) => {

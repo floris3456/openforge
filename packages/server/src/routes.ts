@@ -60,6 +60,7 @@ import { PacerEntries } from "@opencode/core/pacer/entries"
 import { PacerReplies } from "@opencode/core/pacer/replies"
 import { PacerQuestions } from "@opencode/core/pacer/questions"
 import { PacerNames } from "@opencode/core/pacer/names"
+import { PacerHeld } from "@opencode/core/pacer/held"
 import { PacerReview } from "@opencode/core/pacer/review"
 import { PacerCalls } from "@opencode/core/pacer/calls"
 import { PacerIdle } from "@opencode/core/pacer/idle"
@@ -191,6 +192,7 @@ const applicationServiceNodes = [
   PacerBadges.node,
   PacerNames.node,
   PacerReview.node,
+  PacerHeld.node,
   PacerEntries.node,
   PacerReplies.node,
   PacerQuestions.node,

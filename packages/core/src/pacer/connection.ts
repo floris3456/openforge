@@ -23,6 +23,7 @@ import { PacerModels } from "./models.js"
 import { PacerNews } from "./news.js"
 import { PacerNotices } from "./notices.js"
 import { PacerAttention } from "./attention.js"
+import { PacerHeld } from "./held.js"
 import { PacerReviews } from "./reviews.js"
 import { PacerBadges } from "./badges.js"
 import { PacerSessionID } from "./session-id.js"
@@ -1334,6 +1335,14 @@ export const layer = Layer.effect(
       Stream.runForEach(() => Effect.sync(readReviews)),
       Effect.forkScoped({ startImmediately: true }),
     )
+    // What the person holds of his reviews: every TUI reads it again once it changed, on whichever device.
+    const held = PacerHeld.watch(get)
+    const readHeld = yield* trigger(
+      "the held reviews",
+      held.changed.pipe(
+        Effect.flatMap((changed) => (changed ? bus.publish(Pacer.Event.ReviewsUpdated, {}) : Effect.void)),
+      ),
+    )
     // Blocker news (PacerNews; CPP's capability `memory.news`): the chats a `news` notice named, and whether the
     // pending list is still to be read, as each connect asks; both wait for the capability, whose arrival reads it.
     const newsNamed = new Map<string, PacerNews.Named>()
@@ -1586,8 +1595,15 @@ export const layer = Layer.effect(
         reviewsOff = false
         readReviews()
       }
+      if (event === "capabilities" && held.off()) {
+        held.again()
+        readHeld()
+      }
       if (event === "attention") return readAttention()
-      if (event === "reviews") return readReviews()
+      if (event === "reviews") {
+        readHeld()
+        return readReviews()
+      }
       if (event === "questions") return yield* bus.publish(Pacer.Event.QuestionsUpdated, {})
       if (event === "news") {
         for (const named of PacerNews.notice(data)) newsNamed.set(named.session.toLowerCase(), named)
@@ -1606,6 +1622,7 @@ export const layer = Layer.effect(
       if (event === "resync") {
         readAttention()
         readReviews()
+        readHeld()
         yield* bus.publish(Pacer.Event.QuestionsUpdated, {})
         return everything()
       }
@@ -1691,6 +1708,8 @@ export const layer = Layer.effect(
         newestAsked = false
         readAttention()
         readReviews()
+        held.again()
+        readHeld()
         // The change stream replays nothing: the questions are read anew, and the chats with news listed, at each connect.
         yield* bus.publish(Pacer.Event.QuestionsUpdated, {})
         newsListed = true

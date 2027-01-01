@@ -4,6 +4,8 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, useContex
 import { Keymap } from "../../../context/keymap"
 import { useTheme, useThemes } from "../../../context/theme"
 import { reviewText, useOpenLinked } from "../../../names/open"
+import type { HeldReview } from "../../../review/held"
+import { heldHelp, HeldRow, HoldGroup, KEYS, openHeld, useHold, useHoldWidth } from "../../../review/held-view"
 import { openReview } from "../../../review/open"
 import { lineOf, namesOf, QUESTION, SEPARATOR } from "../../../review/lines"
 import { handedIn, useReview, type Review } from "../../../review/store"
@@ -21,7 +23,9 @@ import { ListTab, rowWeight, type RowInk } from "./list-tab"
 type Item = PacerReviewWaiting["items"][number]
 /** The two parts' names, whole and for a narrow line. */
 const PARTS = { waiting: ["Waiting for you", "For you"], passed: ["Passed by the reviewer", "Passed"] } as const
-type Part = keyof typeof PARTS
+type Part = keyof typeof PARTS | "held"
+/** A review of his list, or one that is held. */
+type Entry = { readonly id: string } & ({ readonly item: Item } | { readonly held: HeldReview })
 
 /** openforge: what waits for the person's review in this chat's project, while CLIProxyPacer serves reviews. */
 export function ReviewTab(props: { sessionID: string }) {
@@ -52,10 +56,29 @@ function Reviews(props: { review: Review; sessionID: string }) {
   createEffect(() => {
     if (!composer.active("review")) setChosen("waiting")
   })
-  const part = () => (parts().passed.length > 0 ? chosen() : "waiting")
-  const entries = createMemo(() => parts()[part()].map((item) => ({ id: item.task.id, item })))
+  const holds = props.review.held
+  const shown = () =>
+    (["waiting", "passed", "held"] as const).filter(
+      (one) => one === "waiting" || (one === "held" ? holds.count() : parts().passed.length) > 0,
+    )
+  const part = () => (shown().includes(chosen()) ? chosen() : "waiting")
+  const entries = createMemo((): readonly Entry[] => {
+    const one = part()
+    if (one === "held") return holds.items().map((held) => ({ id: held.task.id, held }))
+    return parts()[one].map((item) => ({ id: item.task.id, item }))
+  })
   const apart = () => parts().inTwo && parts().waiting.length + parts().passed.length > 0
-  const switches = () => parts().passed.length > 0
+  const switches = () => shown().length > 1
+  const next = () => shown()[(shown().indexOf(part()) + 1) % shown().length]!
+  const hold = useHold(
+    props.review,
+    () => props.sessionID,
+    () => {
+      if (!composer.active("review")) return false
+      setChosen("held")
+      return true
+    },
+  )
   Keymap.createLayer(() => ({
     mode: "composer",
     enabled: () => composer.active("review") && switches(),
@@ -63,23 +86,41 @@ function Reviews(props: { review: Review; sessionID: string }) {
     commands: [
       {
         id: "composer.review.part",
-        title: "The other part of the reviews",
+        title: "The next part of the reviews",
         group: "Composer",
-        run: () => void setChosen(part() === "waiting" ? "passed" : "waiting"),
+        run: () => void setChosen(next()),
       },
     ],
   }))
-  const other = () => (part() === "waiting" ? "passed" : "for you")
+  const list = () => {
+    if (holds.count() > 0) setChosen(part() === "held" ? "waiting" : "held")
+  }
+  Keymap.createLayer(() => ({
+    mode: "composer",
+    enabled: () => composer.active("review") && holds.offered(),
+    priority: 1,
+    commands: [
+      { id: KEYS.hold, title: "Hold reviews", group: "Composer", run: hold.turn },
+      { id: KEYS.list, title: "Show the held reviews", group: "Composer", run: list },
+      { id: KEYS.send, title: "Send the held reviews now", group: "Composer", run: hold.send },
+    ],
+  }))
+  const other = () => ({ waiting: "for you", passed: "passed", held: "held" })[next()]
 
   function Head() {
     const session = useContext(sessionContext)
     const dimensions = useTerminalDimensions()
+    const holdWidth = useHoldWidth(holds)
     const width = () => (session?.width ?? dimensions().width - 4) - COMPOSER_FRAME
-    const shown = () => (["waiting", "passed"] as const).filter((one) => one === "waiting" || switches())
-    const words = (size: 0 | 1) => shown().map((one) => ({ one, words: `${PARTS[one][size]} ${parts()[one].length}` }))
+    const words = (size: 0 | 1) =>
+      shown().flatMap((one) =>
+        one !== "held" && (apart() || switches()) ? [{ one, words: `${PARTS[one][size]} ${parts()[one].length}` }] : [],
+      )
+    const columns = (words: readonly { readonly words: string }[]) =>
+      words.reduce((sum, { words }) => sum + words.length + 2, 0)
     const names = () => {
       const whole = words(0)
-      return whole.reduce((sum, { words }) => sum + words.length + 2, 0) <= width() ? whole : words(1)
+      return columns(whole) + holdWidth() <= width() ? whole : words(1)
     }
     return (
       <box flexDirection="row" gap={2} paddingLeft={1} height={1} flexShrink={0}>
@@ -96,6 +137,17 @@ function Reviews(props: { review: Review; sessionID: string }) {
             </text>
           )}
         </For>
+        <Show when={holds.offered()}>
+          <box flexGrow={1} />
+          <HoldGroup
+            held={holds}
+            width={width() - columns(names()) - 1}
+            listed={part() === "held"}
+            onTurn={hold.turn}
+            onList={list}
+            onSend={hold.send}
+          />
+        </Show>
       </box>
     )
   }
@@ -138,7 +190,7 @@ function Reviews(props: { review: Review; sessionID: string }) {
       command="review"
       entries={entries()}
       head={
-        <Show when={apart()}>
+        <Show when={apart() || holds.offered()}>
           <Head />
         </Show>
       }
@@ -146,16 +198,20 @@ function Reviews(props: { review: Review; sessionID: string }) {
       empty={
         props.review.unread(props.sessionID)
           ? "Reviews couldn't be read"
-          : apart()
+          : apart() || switches()
             ? "Nothing waits for you"
             : "No reviews waiting"
       }
       open={(entry) =>
-        open(props.sessionID, reviewText(entry.id, { round: entry.item.round }), () =>
-          openReview(dialog, { sessionID: props.sessionID, task: entry.id, list: entries().map((one) => one.id) }),
+        open(props.sessionID, reviewText(entry.id, { round: ("held" in entry ? entry.held : entry.item).round }), () =>
+          "held" in entry
+            ? openHeld(dialog, holds, props.sessionID, entry.id)
+            : openReview(dialog, { sessionID: props.sessionID, task: entry.id, list: entries().map((one) => one.id) }),
         )
       }
       help={(entry) => {
+        if ("held" in entry)
+          return { title: namesOf(entry.held).name, help: heldHelp(entry.held, age(entry.held.held.at)) }
         const names = namesOf(entry.item)
         return {
           title: names.name,
@@ -172,7 +228,13 @@ function Reviews(props: { review: Review; sessionID: string }) {
         }
       }}
     >
-      {(entry, ink) => <Line item={entry.item} ink={ink} />}
+      {(entry, ink) =>
+        "held" in entry ? (
+          <HeldRow review={entry.held} age={age(entry.held.held.at)} width={ink.width()} lit={ink.active()} />
+        ) : (
+          <Line item={entry.item} ink={ink} />
+        )
+      }
     </ListTab>
   )
 }

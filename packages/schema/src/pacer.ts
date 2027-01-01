@@ -491,6 +491,16 @@ export const ReviewNote = Schema.Struct({
   ...NotePlace,
 }).annotate({ identifier: "Pacer.ReviewNote" })
 
+/**
+ * The person's end of a review that is held: nobody hears of it until he sends it. `verdict` by his answers as they
+ * stand; `why` it stayed when the others were sent, in words.
+ */
+const HeldEnd = {
+  at: Instant,
+  verdict: Schema.Literals(["pass", "deny"]),
+  why: Schema.String.pipe(optional),
+}
+
 export interface ReviewRound extends Schema.Schema.Type<typeof ReviewRound> {}
 export const ReviewRound = Schema.Struct({
   round: Schema.Finite,
@@ -513,6 +523,8 @@ export const ReviewRound = Schema.Struct({
     round: Schema.Finite.pipe(optional),
   }).pipe(optional),
   decided: Instant.pipe(optional),
+  /** His end of it that is held: the round itself is open to him, his answers in it. */
+  held: Schema.Struct(HeldEnd).pipe(optional),
   items: Schema.Array(ReviewItem),
   notes: Schema.Array(ReviewNote),
 }).annotate({ identifier: "Pacer.ReviewRound" })
@@ -542,6 +554,7 @@ export const Review = Schema.Struct({
         Schema.Struct({ n: Schema.Finite, item: Schema.String.pipe(optional), why: Schema.String }),
       ).pipe(optional),
       passed: Schema.Array(Schema.Finite).pipe(optional),
+      held: Schema.Struct(HeldEnd).pipe(optional),
     }),
   ).pipe(optional),
   /** The summary for the person of a round without items. */
@@ -594,6 +607,33 @@ export const ReviewRefs = Schema.Struct({
   ),
 }).annotate({ identifier: "Pacer.ReviewRefs" })
 
+/** A review in one of the person's lists. */
+const WaitingEntry = {
+  task: Schema.Struct({
+    id: ReviewTask.fields.id,
+    title: ReviewTask.fields.title,
+    parent: ReviewTask.fields.parent,
+  }),
+  /** The round that waits; none for a task whose steps' items wait. */
+  round: Schema.Finite.pipe(optional),
+  /** When it started waiting. */
+  since: Instant,
+  /** When the newest of its items that wait was handed in; absent from a CPP that doesn't say. */
+  newest: Instant.pipe(optional),
+  /** Its round's items, and how many of them wait for the person: none where a note alone waits. */
+  items: NonNegativeInt,
+  waiting: NonNegativeInt,
+  /** How many of its items ask the person something he hasn't answered; absent from a CPP that doesn't say. */
+  questions: NonNegativeInt.pipe(optional),
+  /** Whether it waits for him or its reviewer passed all of it; absent from a CPP that doesn't say: it waits then. */
+  part: Schema.Literals(["waiting", "passed"]).pipe(optional),
+  /** Why it needs him, the first reason first, each with its number of items; `why` may be one yet to come. */
+  needs: Schema.Array(Schema.Struct({ why: Schema.String, items: NonNegativeInt })).pipe(optional),
+  /** A task's: how many of its steps have items waiting; and the step, when its items are all that waits. */
+  steps: NonNegativeInt.pipe(optional),
+  step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+}
+
 /**
  * The reviews waiting for the person in a chat's project, longest waiting first; from a CPP that keeps no questions, those
  * the chat or the chats under it made or handed in.
@@ -602,36 +642,57 @@ export interface ReviewWaiting extends Schema.Schema.Type<typeof ReviewWaiting> 
 export const ReviewWaiting = Schema.Struct({
   /** He sees the list in two parts, by each entry's `part`: CPP's setting; absent while he sees one list. */
   inTwo: Schema.Boolean.pipe(optional),
+  /**
+   * Whether his reviews are held now, one state for all his projects and devices, and how many are; absent from a CPP
+   * that can't hold them, or for a key whose person may not.
+   */
+  held: Schema.Struct({ on: Schema.Boolean, count: NonNegativeInt }).pipe(optional),
   items: Schema.Array(
     Schema.Struct({
-      task: Schema.Struct({
-        id: ReviewTask.fields.id,
-        title: ReviewTask.fields.title,
-        parent: ReviewTask.fields.parent,
-      }),
-      /** The round that waits; none for a task whose steps' items wait. */
-      round: Schema.Finite.pipe(optional),
-      /** When it started waiting. */
-      since: Instant,
-      /** When the newest of its items that wait was handed in; absent from a CPP that doesn't say. */
-      newest: Instant.pipe(optional),
-      /** Its round's items, and how many of them wait for the person: none where a note alone waits. */
-      items: NonNegativeInt,
-      waiting: NonNegativeInt,
-      /** How many of its items ask the person something he hasn't answered; absent from a CPP that doesn't say. */
-      questions: NonNegativeInt.pipe(optional),
-      /** Whether it waits for him or its reviewer passed all of it; absent from a CPP that doesn't say: it waits then. */
-      part: Schema.Literals(["waiting", "passed"]).pipe(optional),
-      /** Why it needs him, the first reason first, each with its number of items; `why` may be one yet to come. */
-      needs: Schema.Array(Schema.Struct({ why: Schema.String, items: NonNegativeInt })).pipe(optional),
-      /** A task's: how many of its steps have items waiting; and the step, when its items are all that waits. */
-      steps: NonNegativeInt.pipe(optional),
-      step: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
+      ...WaitingEntry,
       /** The main chat it comes from, where that is another than the asking chat's own; absent while not known here. */
       chat: Schema.Struct({ sessionID: SessionID, title: Schema.String }).pipe(optional),
     }),
   ),
 }).annotate({ identifier: "Pacer.ReviewWaiting" })
+
+/** What a sending of the held reviews did: how many went, to how many chats, and those that stayed, each with why. */
+export interface ReviewHeldSent extends Schema.Schema.Type<typeof ReviewHeldSent> {}
+export const ReviewHeldSent = Schema.Struct({
+  sent: NonNegativeInt,
+  chats: NonNegativeInt,
+  left: Schema.Array(Schema.Struct({ task: Schema.String, title: Schema.String, why: Schema.String })),
+}).annotate({ identifier: "Pacer.ReviewHeldSent" })
+
+/** The reviews the person ended and hasn't sent, of every project his key reaches, the one he ended last first. */
+export interface ReviewHeld extends Schema.Schema.Type<typeof ReviewHeld> {}
+export const ReviewHeld = Schema.Struct({
+  on: Schema.Boolean,
+  count: NonNegativeInt,
+  items: Schema.Array(
+    Schema.Struct({
+      ...WaitingEntry,
+      project: Schema.Struct({ id: Schema.String, name: Schema.String }),
+      /** How many of its items are of each kind (`picture`, `text`, `decision`, or one yet to come). */
+      kinds: Schema.Record(Schema.String, NonNegativeInt).pipe(optional),
+      held: Schema.Struct({
+        ...HeldEnd,
+        passed: NonNegativeInt,
+        denied: NonNegativeInt,
+        dismissed: NonNegativeInt,
+      }),
+    }),
+  ),
+  /** What turning it off sent. */
+  sent: ReviewHeldSent.pipe(optional),
+}).annotate({ identifier: "Pacer.ReviewHeld" })
+
+/** Which end of review to take back: a round's, or with `held` all that is held of the review, its steps' too. */
+export interface ReviewUndo extends Schema.Schema.Type<typeof ReviewUndo> {}
+export const ReviewUndo = Schema.Struct({
+  round: Schema.Finite.pipe(optional),
+  held: Schema.Literal(true).pipe(optional),
+}).annotate({ identifier: "Pacer.ReviewUndo" })
 
 /** The item's version he saw: CPP refuses the write where another stands by now, or none. */
 const SeenVersion = { version: Schema.Finite.pipe(optional) }
@@ -676,6 +737,8 @@ export const ReviewWritten = Schema.Struct({
   round: Schema.Finite.pipe(optional),
   state: Schema.String.pipe(optional),
   moved: Schema.Boolean.pipe(optional),
+  /** The end is held: nobody hears of it until he sends it. */
+  held: Schema.Literal(true).pipe(optional),
 }).annotate({ identifier: "Pacer.ReviewWritten" })
 
 /**
@@ -1243,7 +1306,7 @@ const RequestsUpdated = ephemeral({
 /** Which questions wait for the person changed, in any project, or may have while CPP wasn't reached. */
 const QuestionsUpdated = ephemeral({ type: "pacer.questions.updated", schema: {} })
 
-/** The person's review list is shown otherwise from now on, in one part or in two: it is read again. */
+/** The person's review list is shown otherwise from now on, in one part or in two, or what he holds changed: both are read again. */
 const ReviewsUpdated = ephemeral({ type: "pacer.reviews.updated", schema: {} })
 
 /**

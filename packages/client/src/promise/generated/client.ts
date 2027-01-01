@@ -379,6 +379,10 @@ import type {
   ExperimentalPacerReviewRefsOutput,
   ExperimentalPacerReviewWaitingInput,
   ExperimentalPacerReviewWaitingOutput,
+  ExperimentalPacerReviewHeldOutput,
+  ExperimentalPacerReviewHoldInput,
+  ExperimentalPacerReviewHoldOutput,
+  ExperimentalPacerReviewSendHeldOutput,
   ExperimentalPacerReviewGetInput,
   ExperimentalPacerReviewGetOutput,
   ExperimentalPacerReviewMarkInput,
@@ -2710,11 +2714,46 @@ export function make(options: ClientOptions) {
               },
               requestOptions,
             ).then((value) => value.data),
+          held: (requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewHeldOutput }>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/review/held`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          hold: (input: ExperimentalPacerReviewHoldInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewHoldOutput }>(
+              {
+                method: "PUT",
+                path: `/api/experimental/pacer/review/held`,
+                body: { on: input["on"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          sendHeld: (requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewSendHeldOutput }>(
+              {
+                method: "POST",
+                path: `/api/experimental/pacer/review/held/send`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
           get: (input: ExperimentalPacerReviewGetInput, requestOptions?: RequestOptions) =>
             request<{ readonly data: ExperimentalPacerReviewGetOutput }>(
               {
                 method: "GET",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}`,
+                query: { held: input["held"] },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 404, 503],
                 empty: false,
@@ -2815,7 +2854,7 @@ export function make(options: ClientOptions) {
               {
                 method: "POST",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}/undo`,
-                body: { round: input["round"] },
+                body: { round: input["round"], held: input["held"] },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 404, 503],
                 empty: false,

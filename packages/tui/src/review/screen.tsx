@@ -17,6 +17,7 @@ import { useImageTerminal } from "../image/terminal"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
 import { createField } from "./field"
+import { endWidth, HeldOnReview, takeBackHeld } from "./held-view"
 import { refusalOf, useKept, type Whose } from "./keep"
 import { createKeeping } from "./keeping"
 import { commentNote, outOf, textOf, wordsOn, type Kept, type Word } from "./kept"
@@ -52,7 +53,7 @@ import { openReview } from "./open"
 import { passedOf, reasonOf as whyOf, waitingOf as waitsFor } from "./two"
 import { keyOf, numberOf, placeOf, roundNow, sameVersion } from "./stays"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
-import { ago, Comment, Count, countWords, cut, Header, KeysLine, namedBy, Others, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
+import { ago, Comment, Count, countWords, cut, Header, KeysLine, heldBy, namedBy, Others, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
 import { edges, reached, slid, speed } from "./slide"
 import { useReview } from "./store"
 import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
@@ -129,6 +130,7 @@ export function DialogReview(props: {
   readonly round?: number
   readonly item?: number
   readonly linked?: boolean
+  readonly held?: boolean
   readonly list?: readonly string[]
 }) {
   const store = useReview()!
@@ -200,6 +202,10 @@ export function DialogReview(props: {
   const [agents, setAgents] = createSignal(true)
   const [files, setFiles] = createStore<Record<string, Uint8Array | "failed">>({})
   const undo: Undo[] = []
+  /** Whether the held reviews are listed over the panel. */
+  const [listing, setListing] = createSignal(false)
+  /** The reviews he ended here that are held: his end goes on past them. */
+  const put = new Set<string>()
   const views = new Map<string, View>()
   const scrolls = new Map<string, ScrollBoxRenderable>()
   let press: { pane: "result" | "compare"; at: Point; from: Box; dragged: boolean } | undefined
@@ -239,7 +245,7 @@ export function DialogReview(props: {
   /** The review as CPP has it now, under the item he is on. */
   const reload = () => {
     const shown = untrack(target)
-    return store.reread(props.sessionID, shown.parts ? [shown.task, shown.entry] : [shown.task]).then(
+    return store.reread(props.sessionID, shown.parts ? [shown.task, shown.entry] : [shown.task], props.held).then(
       ([read, entry]) => {
         if (left || shown !== untrack(target) || sent === untrack(visit)) return
         const whole = entry ?? (shown.task === shown.entry ? read : undefined)
@@ -273,9 +279,9 @@ export function DialogReview(props: {
   }
   const open = (shown: Target) => {
     landed = undefined
-    const ahead = store.ahead(props.sessionID, shown.task)
+    const ahead = store.ahead(props.sessionID, shown.task, props.held)
     if (ahead) void show(shown, ahead, true)
-    return show(shown, store.read(props.sessionID, shown.task, true))
+    return show(shown, store.read(props.sessionID, shown.task, true, props.held))
   }
   const show = (shown: Target, reading: Promise<PacerReview>, early = false) =>
     reading.then(
@@ -320,6 +326,7 @@ export function DialogReview(props: {
       if (!shown.parts) needed = leftAt = undefined
       batch(() => {
         setVisit((value) => value + 1)
+        setListing(false)
         setHeld(undefined)
         setRefusal(undefined)
         setTold(undefined)
@@ -368,6 +375,15 @@ export function DialogReview(props: {
   const noted = () => (round()?.items.length ? undefined : ended() ? undefined : review()?.unattached)
   /** Set while nothing is handed in yet: there is no round that could keep an answer or a comment. */
   const empty = () => review() !== undefined && round() === undefined && !noted()
+  /** His end of the review on show that is held, of the round before a newer one too. */
+  const heldEnd = () => {
+    const own = round()?.held
+    if (own || (target().round !== undefined && !target().from)) return own
+    return (
+      review()?.rounds.findLast((one) => one.held)?.held ??
+      (props.held ? store.held.items().find((one) => one.task.id === target().entry)?.held : undefined)
+    )
+  }
   /** How the round on show ended, while it did. */
   const ended = () => {
     if (closed()) return "closed"
@@ -589,6 +605,7 @@ export function DialogReview(props: {
       notice: basis()?.notice,
       count: empty() || noted() !== undefined ? undefined : (basis()?.count ?? 0),
       others: basis()?.others,
+      end: endWidth(heldEnd()),
     }),
   )
   /** The items the row of small pictures holds: the others stand after his while he is on one of them. */
@@ -623,7 +640,9 @@ export function DialogReview(props: {
     const list = store.waiting(props.sessionID)?.list
     const one = list?.items.find((item) => item.task.id === entry)
     const needs = one?.needs?.reduce((sum, need) => sum + need.items, 0)
-    return { entry, says: one && [one.round, one.items, one.newest, one.steps, needs, list?.inTwo].join() }
+    const end = store.held.items().find((item) => item.task.id === entry)?.held
+    const says = one && [one.round, one.items, one.newest, one.steps, needs, list?.inTwo].join()
+    return { entry, says: end ? `${says ?? ""} ${JSON.stringify(end)}` : says }
   })
   createEffect(
     on(listed, (now, was) => {
@@ -698,6 +717,7 @@ export function DialogReview(props: {
       .then(
         (written) => {
           kept.saved(of, word.note.id)
+          if (heldEnd()) void store.refresh(sessionID)
           if (written.withdrawn !== undefined && at === visit()) void reload()
         },
         (error: unknown) => {
@@ -788,6 +808,7 @@ export function DialogReview(props: {
       )
       .then(
         (written) => {
+          if (heldEnd()) void store.refresh(props.sessionID)
           if (written.withdrawn !== undefined && at === visit()) void reload()
         },
         (error: unknown) => {
@@ -1075,29 +1096,34 @@ export function DialogReview(props: {
         async (written) => {
           kept.saved(of, WHOLE)
           const title = review()?.task.title ?? id
-          const stays = written.moved === false ? written.state : undefined
+          const stays = written.moved === false && !written.held ? written.state : undefined
+          if (written.held) put.add(ended.entry)
           // Nothing attached: his verdict opened the round it ended.
           const judged = written.round ?? shown?.round ?? 1
           remember({ kind: "verdict", target: ended, round: judged })
-          store.refresh(props.sessionID)
+          void store.refresh(props.sessionID)
           // The task's other parts first, by what waits now: one ended elsewhere is gone, one handed in since is there.
           // What needs him is as CPP says now: what he answered among the others and hasn't sent does too.
           const now = ended.parts
-            ? await store.read(props.sessionID, ended.entry, true).then(
+            ? await store.read(props.sessionID, ended.entry, true, props.held).then(
                 (read) => partsIn(read),
                 () => ({ parts: ended.parts, keys: undefined }),
               )
             : undefined
           const none = ended.parts?.some((one) => one.his) && now?.keys?.size === 0
+          // Of a held one those after it; of any other those he hasn't ended, as all of them show once he has.
           const left = none
             ? undefined
-            : now?.parts?.filter((one) => one.his?.length !== 0 && (one.task !== id || one.round !== judged))
+            : props.held
+              ? ended.parts?.slice((ended.at ?? 0) + 1)
+              : now?.parts?.filter((one) => !one.held && one.his?.length !== 0 && (one.task !== id || one.round !== judged))
           if (at !== visit()) return
           needed = now?.keys && { entry: ended.entry, keys: now.keys }
+          const further = (one: string, at: number) => at > place_() && one !== ended.entry && (props.held || !put.has(one))
           const other = alone()
             ? undefined
-            : (list().find((one, at) => at > place_() && one !== ended.entry) ??
-              list().find((one) => one !== ended.entry))
+            : (list().find(further) ??
+              (props.held ? undefined : list().find((one) => one !== ended.entry && !put.has(one))))
           const next: Target | undefined = left?.length
             ? partOf(ended.entry, left, 0)
             : other
@@ -1106,7 +1132,7 @@ export function DialogReview(props: {
           if (next) {
             setTarget(next)
             // Over the strip: a toast would cover the answer buttons, just when he wants to answer this one.
-            setJustEnded({ verdict, title, covered: passed, ...(stays ? { stays } : {}) })
+            setJustEnded({ verdict, title, covered: passed, ...(stays ? { stays } : {}), held: written.held })
             return
           }
           // Back in the chat, where Ctrl+Z is the terminal's own: the toast's button takes it back, and shows it again.
@@ -1115,7 +1141,7 @@ export function DialogReview(props: {
           toast.show({
             variant: verdict === "pass" ? "success" : "info",
             message: [
-              `${verdict === "pass" ? "Passed" : "Denied"}${coveredWords(passed, Number.POSITIVE_INFINITY)}${namedBy(passed)}${title}.`,
+              `${verdict === "pass" ? "Passed" : "Denied"}${coveredWords(passed, Number.POSITIVE_INFINITY)}${heldBy({ held: written.held, covered: passed })}${namedBy(passed)}${title}.`,
               ...(typeof passed === "object" && "part" in passed ? [`${passed.rest}.`] : []),
               ...(stays ? [`Stays ${stays}.`] : []),
             ].join(" "),
@@ -1123,20 +1149,23 @@ export function DialogReview(props: {
             action: {
               label: "Take back",
               run: () =>
-                void store
-                  .write(() => store.api().undo({ sessionID, task: id, round: judged }))
-                  // Read again, so the screen shows the round as the take-back left it, the whole comment included.
-                  .then(() => store.read(sessionID, id, true))
-                  .then(
-                    () => {
-                      store.refresh(sessionID)
-                      openReview(dialog, { sessionID, task: id })
-                    },
-                    (error: unknown) =>
-                      toast.show({
-                        variant: "error",
-                        message: `Not taken back: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`,
-                      }),
+                void (
+                  props.held
+                    ? takeBackHeld(store, dialog, sessionID, ended.entry)
+                    : store
+                        .write(() => store.api().undo({ sessionID, task: id, round: judged }))
+                        // Read again, so the screen shows the round as the take-back left it, the whole comment included.
+                        .then(() => store.read(sessionID, id, true))
+                        .then(() => {
+                          void store.refresh(sessionID)
+                          openReview(dialog, { sessionID, task: id })
+                        })
+                )
+                  .catch((error: unknown) =>
+                    toast.show({
+                      variant: "error",
+                      message: `Not taken back: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`,
+                    }),
                   ),
             },
           })
@@ -1182,11 +1211,13 @@ export function DialogReview(props: {
       const now = last.after ? noteOf(last.after.id) : undefined
       return now || before ? writeNote(now, before, false) : undefined
     }
+    if (props.held) return void takeBackHeld(store, dialog, props.sessionID, last.target.entry).catch(fail)
     void store
       .write(() => store.api().undo({ sessionID: props.sessionID, task: last.target.task, round: last.round }))
       .then(
         () => {
-          store.refresh(props.sessionID)
+          put.delete(last.target.entry)
+          void store.refresh(props.sessionID)
           setTarget({ ...last.target })
         },
         (error: unknown) => fail(error),
@@ -1721,7 +1752,7 @@ export function DialogReview(props: {
   }
 
   const drawing = () => draft() !== undefined && !(draft()?.kind === "lines" && !(draft() as { keys: boolean }).keys)
-  const keysOn = () => field() === undefined && !layout().small
+  const keysOn = () => field() === undefined && !layout().small && !listing()
   const command = (bind: string, title: string, run: () => void) => ({
     bind,
     title,
@@ -1917,7 +1948,7 @@ export function DialogReview(props: {
     return {
       counter: ended()
         ? `Round ${round()!.round}, ${ended()}${ended() === "passed" ? coveredWords(covered()) : ""}${itself}`
-        : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `${stood()?.passed ? "Passed" : "Review"} ${where + 1} of ${list().length}`}${
+        : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `${props.held ? "Held" : stood()?.passed ? "Passed" : "Review"} ${where + 1} of ${list().length}`}${
             his > 1 && at < his ? ` · part ${at + 1} of ${his}` : ""
           }${itself}`,
       title: read.task.title,
@@ -2484,6 +2515,22 @@ export function DialogReview(props: {
                   </Show>
                 </box>
               </box>
+              <HeldOnReview
+                review={store}
+                sessionID={props.sessionID}
+                entry={target().entry}
+                end={heldEnd()}
+                top={1 + notice().rows.length}
+                rows={layout().panel}
+                width={layout().width}
+                line={layout().width - layout().bar.row.left}
+                keys={field() === undefined && !layout().small}
+                listed={listing()}
+                onList={setListing}
+                leave={() => remember(letGo())}
+                tell={tell}
+                refuse={setRefusal}
+              />
               <box height={BAR} flexShrink={0}>
                 <StripLine
                   place={layout().bar.row}

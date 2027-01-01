@@ -49,6 +49,7 @@ import { createApi, createEventStream, createFetch, directory, json } from "../f
 import { TestTuiContexts } from "../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 import { until } from "../fixture/wait"
+import type { HeldFake } from "./held"
 
 // A fake service for CLIProxyPacer's screens: the `pacer.*` routes answered from plain data, as slowly as asked (a
 // far CPP takes 300 ms), with every call logged, and the screens mounted under the providers they use.
@@ -298,6 +299,8 @@ export function pacerFake(input: { delay?: number } = {}) {
       /** When a review's read and a write of one may answer: until then they are under way. */
       readAnswered: Promise.resolve() as Promise<unknown>,
       writeAnswered: Promise.resolve() as Promise<unknown>,
+      /** His held reviews (`heldFake`); none from a CLIProxyPacer that holds none. */
+      held: undefined as HeldFake | undefined,
       /** Set, the round a verdict says it ended. */
       ended: undefined as number | undefined,
     },
@@ -400,7 +403,11 @@ export function pacerFake(input: { delay?: number } = {}) {
       if (parts[3] === "waiting" && fake.review.waitingDown) return refuse()
       if (parts[3] === "waiting")
         return json({
-          data: { items: fake.review.waiting[parts[1]!] ?? [], ...(fake.review.inTwo ? { inTwo: true } : {}) },
+          data: {
+            items: fake.review.waiting[parts[1]!] ?? [],
+            ...(fake.review.inTwo ? { inTwo: true } : {}),
+            ...(fake.review.held ? { held: fake.review.held.says() } : {}),
+          },
         })
       if (parts[3] === "task") {
         const task = decodeURIComponent(parts[4]!)
@@ -418,7 +425,12 @@ export function pacerFake(input: { delay?: number } = {}) {
         if (refusal) return json({ _tag: "InvalidRequestError", kind: "review", ...refusal }, { status: 400 })
         if (fake.review.refuse)
           return json({ _tag: "InvalidRequestError", message: fake.review.refuse, kind: "review" }, { status: 400 })
-        const { withdrawn } = fake.review
+        const { withdrawn, held } = fake.review
+        const body = call.body as { verdict: "pass" | "deny" }
+        if (held && parts[5] === "verdict" && held.end(task, body.verdict))
+          return json({ data: { state: "review", moved: true, round: 1, held: true } })
+        if (held && parts[5] === "items") held.answer(task, Number(parts[6]), body.verdict)
+        if (held && parts[5] === "undo") held.back(task)
         return json({
           data:
             parts[5] === "verdict"
@@ -428,6 +440,13 @@ export function pacerFake(input: { delay?: number } = {}) {
                 : { withdrawn },
         })
       }
+    }
+    if (parts[0] === "review" && parts[1] === "held") {
+      const { held } = fake.review
+      const why = held ? held.refuse : "no such call"
+      if (!held || why) return json({ _tag: "InvalidRequestError", message: why, kind: "review" }, { status: 400 })
+      if (parts[2] === "send") return json({ data: held.send() })
+      return json({ data: call.method === "PUT" ? held.hold((call.body as { on: boolean }).on) : held.list() })
     }
     if (parts[0] === "review" && parts[1] === "file") {
       const bytes = fake.review.files[parts[2]!]

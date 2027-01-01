@@ -1,4 +1,4 @@
-import type { PacerReview, PacerReviewKnown, PacerReviewWaiting, PacerReviewWritten } from "@opencode/client"
+import type { PacerReview, PacerReviewKnown, PacerReviewWaiting } from "@opencode/client"
 import type { Clock, TimerHandle } from "@opentui/core"
 import { createContext, createSignal, onCleanup, useContext, type ParentProps } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
@@ -8,6 +8,7 @@ import { useEvent } from "../context/event"
 import type { Pacer } from "../context/pacer"
 import { NamesContext } from "../names/context"
 import { createNames } from "../names/store"
+import { createHeld } from "./held"
 import type { NamedTask } from "./names"
 import { waitingOf } from "./two"
 
@@ -115,9 +116,9 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
   }
 
   const readWaiting = (sessionID: string) => {
-    if (!on()) return
-    void client.api.experimental.pacer.review.waiting({ sessionID }).then(
-      (read) => {
+    if (!on()) return Promise.resolve()
+    return client.api.experimental.pacer.review.waiting({ sessionID }).then(
+      ({ held: holds, ...read }) => {
         // CPP gives the one waiting longest first, as its other clients show them: here the newest stands on top.
         const list = { ...read, items: read.items.toReversed().toSorted((a, b) => handedIn(b) - handedIn(a)) }
         setWaiting(sessionID, reconcile({ list, asOf: input.clock.now(), failed: false }))
@@ -125,9 +126,10 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
         waitingOf(list)
           .slice(0, AHEAD)
           .forEach((item) => readAhead(sessionID, item.task.id))
+        return held.follow(holds)
       },
       () => {
-        if (waiting[sessionID]) return setWaiting(sessionID, "failed", true)
+        if (waiting[sessionID]) return void setWaiting(sessionID, "failed", true)
         setUnread(sessionID, true)
       },
     )
@@ -143,17 +145,34 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     )
   }
 
-  const read = (sessionID: string, task: string, fresh = false) => {
-    const key = `${sessionID}\n${task}`
-    const held = reads.get(key)
-    if (held && !fresh) return held
-    const reading = client.api.experimental.pacer.review.get({ sessionID, task })
+  /** A review's key among the reads: one read as it is held stands apart. */
+  const keyOf = (sessionID: string, task: string, held = false) => `${sessionID}\n${task}${held ? "\nheld" : ""}`
+  const read = (sessionID: string, task: string, fresh = false, held = false) => {
+    const key = keyOf(sessionID, task, held)
+    const was = reads.get(key)
+    if (was && !fresh) return was
+    const reading = client.api.experimental.pacer.review.get({
+      sessionID,
+      task,
+      ...(held ? { held: "1" as const } : {}),
+    })
     reads.set(key, reading)
     reading.catch(() => {
       if (reads.get(key) === reading) reads.delete(key)
     })
     return reading
   }
+
+  const write = <T,>(send: () => Promise<T>): Promise<T> => {
+    const next = writes.then(send, send)
+    writes = next.catch(() => undefined)
+    return next
+  }
+  const held = createHeld({
+    api: () => client.api.experimental.pacer.review,
+    write,
+    refresh: () => Promise.all([...watched.keys()].map(readWaiting)),
+  })
 
   // A step that ended in a watched chat's tree may have handed work in, or had it answered: read again soon.
   const after = new Map<string, TimerHandle>()
@@ -167,14 +186,14 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
           sessionID,
           input.clock.setTimeout(() => {
             after.delete(sessionID)
-            if (watched.has(sessionID)) readWaiting(sessionID)
+            if (watched.has(sessionID)) void readWaiting(sessionID)
           }, AFTER_STEP_MS),
         )
       })
     }),
   )
 
-  onCleanup(event.on("pacer.reviews.updated", () => watched.forEach((_, sessionID) => readWaiting(sessionID))))
+  onCleanup(event.on("pacer.reviews.updated", () => watched.forEach((_, sessionID) => void readWaiting(sessionID))))
 
   return {
     on,
@@ -218,7 +237,7 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
       watched.set(sessionID, (watched.get(sessionID) ?? 0) + 1)
       if (!timers.has(sessionID)) {
         const tick = () => {
-          readWaiting(sessionID)
+          void readWaiting(sessionID)
           timers.set(sessionID, input.clock.setTimeout(tick, WAITING_MS))
         }
         tick()
@@ -234,30 +253,28 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     },
     /** Reads what waits for the chat again now, as after a task call. */
     refresh: (sessionID: string) => readWaiting(sessionID),
-    /** A task's review: the one read ahead when there is one, unless `fresh`. */
+    /** A task's review: the one read ahead when there is one, unless `fresh`; `held` as he left one that is held. */
     read,
     /** Tasks' reviews once every write made so far has its answer: read again when one was made meanwhile. */
-    async reread(sessionID: string, tasks: readonly string[]): Promise<readonly PacerReview[]> {
+    async reread(sessionID: string, tasks: readonly string[], held = false): Promise<readonly PacerReview[]> {
       while (true) {
         const made = writes
         await made
-        const found = await Promise.all(tasks.map((task) => read(sessionID, task, true)))
+        const found = await Promise.all(tasks.map((task) => read(sessionID, task, true, held)))
         if (made === writes) return found
       }
     },
     /** The task's review as last read, if it was: shown while it is read again. */
-    ahead: (sessionID: string, task: string) => reads.get(`${sessionID}\n${task}`),
+    ahead: (sessionID: string, task: string, held = false) => reads.get(keyOf(sessionID, task, held)),
     /** A file's bytes: a picture's copy at most 2560 or 320 px long, or a text whole. */
     file: (sha256: string, copy?: "2560" | "320") => client.api.experimental.pacer.review.file({ sha256, copy }),
     /**
      * Sends one of the person's writes once every write before it has its answer, so CPP takes them in the order made
      * (the workspace's spec `docs/specs/task-review.md`, "The server keeps what was given, in the order given").
      */
-    write<T extends PacerReviewWritten>(send: () => Promise<T>): Promise<T> {
-      const next = writes.then(send, send)
-      writes = next.catch(() => undefined)
-      return next
-    },
+    write,
+    /** What he ended and hasn't sent while his reviews are held. */
+    held,
     api: () => client.api.experimental.pacer.review,
     dispose() {
       timers.forEach((timer) => input.clock.clearTimeout(timer))

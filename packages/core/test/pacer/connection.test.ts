@@ -91,6 +91,8 @@ interface Cpp {
   attention: Json[] | undefined
   /** The reviews that wait (`GET /pacer/v1/reviews`); undefined: a CPP before that route. */
   reviews: Json[] | undefined
+  /** What the person holds of his reviews (`GET /pacer/v1/reviews/held`); undefined: a CPP before that route. */
+  held: Json | undefined
   /**
    * The session events CPP knows, when it is a CPP before the activity events (2026-11-21), which refuses any other
    * type with 400 `invalid_request`; undefined: every type, as CPP 0502c7b3.
@@ -243,6 +245,7 @@ const fakeCpp = (now: () => number) =>
             ? answer({ items: cpp.attention })
             : answer({ error: { type: "not_allowed", message: "not allowed" } }, 403)
         if (path === "/pacer/v1/reviews" && cpp.reviews) return answer({ items: cpp.reviews })
+        if (path === "/pacer/v1/reviews/held" && cpp.held) return answer(cpp.held)
         if (path === "/pacer/v1/sessions") return answer({ items: cpp.listed })
         const untold = (items: Json[]) => items.filter((item) => !cpp.told.has(String(item.id)))
         const wakes = (items: Json[]) => untold(items).some((item) => item.kind !== "rule" && item.quiet !== true)
@@ -406,6 +409,7 @@ const fakeCpp = (now: () => number) =>
         registry: ["pings.enabled", "warming.compact_before_cold", "warming.compact_cold_first"],
         attention: undefined,
         reviews: undefined,
+        held: undefined,
         events: undefined,
         stated: [],
         news: new Map(),
@@ -952,8 +956,8 @@ const taken = Effect.fnUntraced(function* (h: Harness) {
 /** Connects and waits until the pacer is on and the stream is open. */
 const online = Effect.fnUntraced(function* (h: Harness) {
   yield* h.connect()
-  // What needs attention is read once at connect, beside the stream, from a fiber of its own: a test counting the
-  // requests CPP saw takes its count only once that read went out too. The stream open as CPP sees it is not yet open
+  // What needs attention and the held reviews are read once at connect, beside the stream, each from a fiber of its own:
+  // a test counting the requests CPP saw takes its count only once those reads went out too. The stream open as CPP sees it is not yet open
   // as the connection does: the .env sets are handed over once it takes the stream in, and a request before that sees
   // its set handed over again (20 Dec 2026, the busy 5090: three hand-overs where the test counts two).
   yield* until(
@@ -962,7 +966,8 @@ const online = Effect.fnUntraced(function* (h: Harness) {
       status(h).state === "on" &&
       h.cpp.streams() === 1 &&
       h.opens.count === 1 &&
-      seen(h, "/pacer/v1/attention").length === 1,
+      seen(h, "/pacer/v1/attention").length === 1 &&
+      seen(h, "/pacer/v1/reviews/held").length === 1,
   )
 })
 
@@ -1411,9 +1416,14 @@ describe("PacerConnection states", () => {
     Effect.gen(function* () {
       const h = yield* harness()
       yield* online(h)
-      // What needs attention is read once at connect, beside the stream (`online` waited for it).
+      // What needs attention and the held reviews are read once at connect, beside the stream (`online` waited for them).
       const asked = h.cpp.seen.map((item) => item.path)
-      expect(asked.toSorted()).toEqual(["/pacer/v1/attention", "/pacer/v1/state", "/pacer/v1/stream"])
+      expect(asked.toSorted()).toEqual([
+        "/pacer/v1/attention",
+        "/pacer/v1/reviews/held",
+        "/pacer/v1/state",
+        "/pacer/v1/stream",
+      ])
       for (let second = 1; second <= 600; second++) {
         yield* TestClock.adjust("1 second")
         if (second % 25 === 0) yield* heartbeat(h)
@@ -2136,6 +2146,55 @@ describe("PacerConnection notices", () => {
           items: [{ id: "store", tone: "bad", what: "The store fails to write" }],
         })
       }),
+  )
+
+  it.effect("tells that the person's held reviews changed, and nothing at a notice that changed none of them", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const asked = () => seen(h, "/pacer/v1/reviews/held").length
+      const told = () => h.published.filter((event) => event.type === "pacer.reviews.updated").length
+      const held = (on: boolean, why?: string) => ({
+        on,
+        count: 1,
+        items: [
+          {
+            project: { id: "proj_1", name: "Project" },
+            task: { id: "one", title: "one" },
+            since: 1,
+            items: 1,
+            waiting: 0,
+            held: { at: 1, verdict: "pass", passed: 1, denied: 0, dismissed: 0, why: why ?? null },
+          },
+        ],
+      })
+      h.cpp.held = held(true)
+      yield* online(h)
+      yield* until("as it connected", () => told() === 1)
+      h.cpp.notice("reviews", { at: 1 })
+      yield* until("asked again", () => asked() === 2)
+      yield* taken(h)
+      expect(told()).toBe(1)
+      h.cpp.held = held(true, "A newer round came after you answered.")
+      h.cpp.notice("reviews", { at: 2 })
+      yield* until("one stayed", () => told() === 2)
+      h.cpp.held = held(false, "A newer round came after you answered.")
+      h.cpp.notice("reviews", { at: 3 })
+      yield* until("turned off", () => told() === 3)
+    }),
+  )
+
+  it.effect("a CPP that holds no reviews is asked once for them and told of never", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* online(h)
+      yield* until("asked at connect", () => seen(h, "/pacer/v1/reviews/held").length === 1)
+      yield* taken(h)
+      h.cpp.notice("reviews", { at: 1 })
+      yield* taken(h)
+      expect(seen(h, "/pacer/v1/reviews/held")).toHaveLength(1)
+      expect(h.published.filter((event) => event.type === "pacer.reviews.updated")).toEqual([])
+      expect(status(h).state).toBe("on")
+    }),
   )
 
   it.effect("reads the reviews that wait only while a phone is registered, and tells each new round once", () =>
@@ -3722,8 +3781,9 @@ describe("PacerConnection chats", () => {
   it.effect("marks the held views stale on a settings notice, and reads nothing for it", () =>
     Effect.gen(function* () {
       const h = yield* harness()
-      // A key allowed to read what needs attention: a capabilities notice doesn't ask for it again.
+      // A key allowed to read what needs attention and to hold: a capabilities notice doesn't ask for either again.
       h.cpp.attention = []
+      h.cpp.held = { on: false, count: 0, items: [] }
       yield* online(h)
       const id = yield* chat(h)
       const uuid = PacerSessionID.make(id)

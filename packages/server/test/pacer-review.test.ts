@@ -400,6 +400,79 @@ it.live("a review says which items need him and why, and his end asks for those 
   }),
 )
 
+it.live("his held reviews are listed, held and sent by the key alone; a refusal comes in CPP's words", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const why = "A newer round came after you answered."
+    const list = {
+      on: true,
+      count: 1,
+      items: [
+        {
+          project: { id: "p", name: "QuettaForge", identity: "git:one" },
+          task: { id: TASK, title: "Draw the counter" },
+          round: 1,
+          since: 1_000,
+          items: 2,
+          waiting: 0,
+          kinds: { picture: 2, decision: 0, text: 0 },
+          held: { at: 9_000, verdict: "deny", passed: 1, denied: 1, dismissed: 0, why },
+        },
+      ],
+    }
+    const sent = { sent: 2, chats: 1, left: [{ project: "git:one", task: TASK, title: "Draw the counter", round: 1, why }] }
+    let refuse = false
+    const stand = yield* cpp((seen) => {
+      if (refuse) return Response.json({ error: { message: "this key may not hold" } }, { status: 403 })
+      if (seen.path.endsWith("/send")) return Response.json(sent)
+      if (seen.method === "PUT") return Response.json({ ...list, on: false, sent })
+      return Response.json(seen.path.includes("/tasks/") ? REVIEW : list)
+    })
+    const svc = yield* service(stand.origin, true)
+    const at = "/api/experimental/pacer/review/held"
+    const left = [{ task: TASK, title: "Draw the counter", why }]
+    expect((yield* svc.call("GET", at)).body).toMatchObject({
+      data: {
+        on: true,
+        count: 1,
+        items: [
+          {
+            task: { id: TASK, title: "Draw the counter" },
+            project: { id: "git:one", name: "QuettaForge" },
+            kinds: { picture: 2 },
+            held: { verdict: "deny", passed: 1, denied: 1, dismissed: 0, why },
+          },
+        ],
+      },
+    })
+    expect((yield* svc.call("PUT", at, { on: false })).body.data).toMatchObject({
+      on: false,
+      sent: { sent: 2, chats: 1, left },
+    })
+    expect((yield* svc.call("POST", `${at}/send`)).body).toEqual({ data: { sent: 2, chats: 1, left } })
+    const task = `/api/experimental/pacer/chat/${yield* svc.session(repo)}/review/task/${TASK}`
+    yield* svc.call("GET", `${task}?held=1`)
+    yield* svc.call("POST", `${task}/undo`, { held: true })
+    const calls = stand.seen.filter((seen) => seen.path.includes("/review")).map((seen) => [seen.method, seen.path, seen.body])
+    expect(calls.filter(([, path]) => path === "/pacer/v1/reviews/held/send")).toEqual([
+      ["POST", "/pacer/v1/reviews/held/send", {}],
+    ])
+    expect(calls.find(([method]) => method === "PUT")).toEqual(["PUT", "/pacer/v1/reviews/held", { on: false }])
+    expect(calls.at(-2)![1]).toEndWith(`/tasks/${TASK}/review?held=1`)
+    expect(calls.at(-1)![2]).toEqual({ held: true })
+    refuse = true
+    for (const [method, path, body] of [
+      ["PUT", at, { on: true }],
+      ["POST", `${at}/send`, undefined],
+    ] as const)
+      expect(yield* svc.call(method, path, body)).toMatchObject({
+        status: 400,
+        body: { message: "This key may not hold." },
+      })
+  }),
+)
+
 it.live("without person_review in CPP's capabilities the review routes ask CPP nothing", () =>
   Effect.gen(function* () {
     const repo = (yield* tmpdirScoped("opencode-review-repo-")).path

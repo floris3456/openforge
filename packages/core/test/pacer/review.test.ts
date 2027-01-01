@@ -748,6 +748,53 @@ describe("PacerReview", () => {
     }),
   )
 
+  it.live("while his reviews are held: how many, one of them as he left it, and its end taken back", () =>
+    Effect.gen(function* () {
+      const held = { at: 9_000, verdict: "deny", why: "A newer round came after you answered." }
+      const cpp = yield* serve((seen) => {
+        if (seen.path.includes("/review/waiting")) return Response.json({ items: [], held: { on: true, count: 2 } })
+        if (seen.method === "POST") return Response.json({ round: 1, state: "review", moved: true, held: true })
+        const items = wireReview.rounds[0]!.items
+        return Response.json({
+          ...wireReview,
+          rounds: wireReview.rounds.map((round) => ({ ...round, held })),
+          stream: { parts: [{ task: "s1", title: "Its step", round: 1, items, held: { at: 9_000, verdict: "pass" } }] },
+        })
+      })
+      const review = yield* setup(cpp.origin, true)
+      expect((yield* review.waiting(chat, mainOf)).held).toEqual({ on: true, count: 2 })
+      const read = yield* review.read(chat, TASK, true)
+      expect(read.rounds[0]!.held).toMatchObject({ verdict: "deny", why: held.why })
+      expect(read.waiting![0]!.held).toMatchObject({ verdict: "pass" })
+      expect(read.waiting![0]!.held).not.toHaveProperty("why")
+      expect(yield* review.verdict(chat, TASK, { verdict: "deny" })).toEqual({
+        round: 1,
+        state: "review",
+        moved: true,
+        held: true,
+      })
+      yield* review.undo(chat, TASK, { held: true })
+      const base = `/pacer/v1/memory/proj_1/tasks/${TASK}/review`
+      expect(cpp.seen.slice(1).map((seen) => [seen.method, seen.path, seen.body])).toEqual([
+        ["GET", `${base}?held=1`, undefined],
+        ["POST", `${base}/verdict`, { verdict: "deny" }],
+        ["POST", `${base}/undo`, { held: true }],
+      ])
+    }),
+  )
+
+  it.live("from a CPP that holds none nothing says so", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve((seen) =>
+        Response.json(seen.path.includes("/review/waiting") ? { items: [] } : wireReview),
+      )
+      const review = yield* setup(cpp.origin, true)
+      expect(yield* review.waiting(chat, mainOf)).toEqual({ items: [] })
+      expect((yield* review.read(chat, TASK)).rounds[0]).not.toHaveProperty("held")
+      expect(cpp.seen.at(-1)!.path).toBe(`/pacer/v1/memory/proj_1/tasks/${TASK}/review`)
+    }),
+  )
+
   it.live("lists what waits by the whole project, with the questions he hasn't answered, where CPP keeps those", () =>
     Effect.gen(function* () {
       const entry = { task: { id: TASK, title: "Draw" }, round: 1, since: 5_000, items: 3, waiting: 1 }

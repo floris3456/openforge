@@ -20,7 +20,7 @@ export function shownOf(place: Pick<Place, "word" | "name"> & Partial<Place>, so
   const name = shorten(place.name.replace(/\s+/g, " ").trim(), NAME)
   const of = (told?: string) =>
     `${place.word}:${NBSP}${[name, where, place.project?.name, told].filter(Boolean).join(" · ")}`
-  return remember(of, source, place.id ?? place.chat ?? place.name)
+  return remember(of, source, place.chat ?? place.id ?? place.name)
 }
 
 /** Part of a drawn span that is a place: `keep` leaves its words, which are the writer's own for a link's address. */

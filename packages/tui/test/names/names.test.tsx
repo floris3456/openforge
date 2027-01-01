@@ -4,6 +4,7 @@ import type { PacerNamedPlace } from "@opencode/client"
 import { RGBA, SyntaxStyle, TextAttributes, type MarkdownRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { createSignal, onCleanup } from "solid-js"
+import { shownOf } from "../../src/names/shown"
 import { asWritten } from "../../src/review/names"
 import { FindText, useFindHighlight } from "../../src/routes/session/find-view"
 import { context } from "../../src/routes/session/render-context"
@@ -371,6 +372,12 @@ test("while CLIProxyPacer reads no names, no text is sent and the links are thos
   await drawnUntil(() => linked().length === 1)
   expect(linked()).toEqual([TASK])
   expect(reads()).toEqual([])
+})
+
+test("a chat openforge knows itself shows as before once CLIProxyPacer has named it, without its number there", () => {
+  const known = shownOf({ word: "Chat", name: "Night shift", id: OTHER }, OTHER)
+  expect(shownOf({ word: "Chat", name: "Night shift", id: "4821", chat: OTHER }, OTHER)).toBe(known)
+  expect(shownOf({ word: "Chat", name: "Night shift", id: "4822", chat: AWAY }, AWAY)).not.toBe(known)
 })
 
 for (const offered of [true, false])

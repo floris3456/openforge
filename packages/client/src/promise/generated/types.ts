@@ -629,6 +629,7 @@ export type PacerFeatures = {
   replies: boolean
   names: boolean
   taskNote?: boolean
+  reviewEarlier?: boolean
 }
 
 export type PacerIdentityChat = { chat: string; how: "made" | "linked" | "own"; since: number; current: boolean }
@@ -4205,6 +4206,11 @@ export type PacerReview = {
   unattached?: { description?: string; notes: Array<{ text: string; by?: string; at: number }> }
 }
 
+export type PacerReviewEarlier = {
+  versions: Array<{ task: string; title: string; own: boolean; answered?: number; round: PacerReviewRound }>
+  likely: boolean
+}
+
 export type PushInfo = { settings: PushSettings; devices: Array<PushDevice>; sessions: { [x: string]: PushBell } }
 
 export type SessionMessageCompaction =
@@ -6930,6 +6936,15 @@ export type ExperimentalPacerReviewGetInput = {
 }
 
 export type ExperimentalPacerReviewGetOutput = { data: PacerReview }["data"]
+
+export type ExperimentalPacerReviewEarlierInput = {
+  readonly sessionID: string
+  readonly task: string
+  readonly round: string
+  readonly n: string
+}
+
+export type ExperimentalPacerReviewEarlierOutput = { data: PacerReviewEarlier }["data"]
 
 export type ExperimentalPacerReviewMarkInput = {
   readonly sessionID: string

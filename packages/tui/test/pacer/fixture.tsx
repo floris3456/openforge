@@ -17,6 +17,7 @@ import type {
   PacerRequest,
   PacerSettings,
   PacerReview,
+  PacerReviewEarlier,
   PacerReviewKnown,
   PacerReviewRefs,
   PacerQuestions,
@@ -293,6 +294,8 @@ export function pacerFake(input: { delay?: number } = {}) {
       /** Set, what waits can't be read, as while CLIProxyPacer doesn't answer. */
       waitingDown: false,
       reviews: {} as Record<string, PacerReview>,
+      /** An item's earlier versions, by its task, round and number; one not here can't be read. */
+      earlier: {} as Record<string, PacerReviewEarlier>,
       files: {} as Record<string, Uint8Array<ArrayBuffer>>,
       refuse: undefined as string | undefined,
       /** What a write alone is refused with, by the call: its message and kind, or no answer from CLIProxyPacer. */
@@ -429,6 +432,10 @@ export function pacerFake(input: { delay?: number } = {}) {
                 { _tag: "InvalidRequestError", message: "CLIProxyPacer knows no such task.", kind: "review" },
                 { status: 400 },
               )
+        }
+        if (parts[9] === "earlier") {
+          const found = fake.review.earlier[[task, parts[6], parts[8]].join("/")]
+          return found ? json({ data: found }) : refuse()
         }
         const refusal = fake.review.refusal(call)
         if (refusal === "no answer") return refuse()

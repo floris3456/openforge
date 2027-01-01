@@ -16,6 +16,7 @@ import { useTheme } from "../context/theme"
 import { useImageTerminal } from "../image/terminal"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
+import { createEarlier, EarlierMark, EarlierNone, wordsThen } from "./earlier"
 import { createField } from "./field"
 import { endWidth, HeldOnReview, takeBackHeld } from "./held-view"
 import { refusalOf, useKept, type Whose } from "./keep"
@@ -393,10 +394,12 @@ export function DialogReview(props: {
   /** What the passes of the round on show cover, each as he answered it. */
   const covered = () => coveredIn(judging().map((one) => ({ item: one, verdict: answers[one.n]?.verdict })))
   /**
-   * Set while there is only something to look at: the round on show is decided or closed, or there is none. An answer
-   * names no round, and CPP takes it for the task's open one, so one given here would land on an item of that.
+   * Set while there is only something to look at: the round on show is decided or closed, or there is none (`done`), or an
+   * earlier version is on show. An answer names no round, and CPP takes it for the task's open one, so one given here
+   * would land on an item of that.
    */
-  const over = () => empty() || ended() !== undefined
+  const done = () => empty() || ended() !== undefined
+  const over = () => earlier.on() || done()
   /** Set while the item on show takes no answer from him: it has left the review, or the round is over. */
   const locked = () => over() || held()?.gone === true
   /** Where to go on to from a closed round: the newer version of the item on show, else the round CPP names. */
@@ -622,6 +625,26 @@ export function DialogReview(props: {
     { index: 0, places: 0, first: 0 },
   )
   const item = (): PacerReviewItem | undefined => held()?.item ?? items()[index()]
+  const earlier = createEarlier(store, () => props.sessionID, {
+    task,
+    round,
+    item,
+    held: () => held() !== undefined,
+    drawn: () => shownNow() !== false,
+    keys: () => keysOn(),
+    leave: () => {
+      remember(letGo())
+      openWords(false)
+    },
+    tell: (words) => {
+      if (words.length > 0) setRefusal(undefined)
+      const { left, width } = layout().bar.row
+      setTold(words.find((one) => one.length <= Math.max(width, layout().width - left)) ?? words.at(-1))
+    },
+    reason: reasonOf,
+  })
+  /** What is looked at: the item on show, or an earlier version of it, which takes nothing from him. */
+  const looked = () => earlier.item() ?? item()
   const answered = () => items().slice(0, rowSize()).filter((one) => answers[one.n]?.verdict).length
   /** The item on show, whatever its place and number are. */
   const shownKey = createMemo(() => {
@@ -650,11 +673,12 @@ export function DialogReview(props: {
     }),
   )
 
+  const notesOn = () => earlier.notes() ?? notes()
   // The item's marks by pane, numbered; another author's hidden by A; all hidden while one is drawn.
   const marks = createMemo(() => {
-    const shown = item()
+    const shown = looked()
     if (!shown) return []
-    return numbered(notes(), shown.n).filter((one) => agents() || one.note.by === undefined)
+    return numbered(notesOn(), shown.n).filter((one) => agents() || one.note.by === undefined)
   })
   const visible = (pane: Pane) => (draft() ? [] : marks().filter((one) => one.note.pane === pane))
 
@@ -670,7 +694,7 @@ export function DialogReview(props: {
     )
   }
   createEffect(() => {
-    const shown = [item(), items()[index() + 1]].flatMap((one) => [one?.file, one?.compare])
+    const shown = [...[item(), items()[index() + 1]].flatMap((one) => [one?.file, one?.compare]), ...earlier.files()]
     shown.forEach((file) => {
       if (!file) return
       const picture = file.mime.startsWith("image/") && file.mime !== "image/svg+xml"
@@ -825,6 +849,7 @@ export function DialogReview(props: {
   }
 
   function answer(verdict: PacerReviewAnswer, choice?: number) {
+    if (earlier.on()) return earlier.refuse()
     // Its end is sent: a key pressed on is not for it any more.
     if (over() || sent === visit()) return
     if (held() && (choice === undefined || item()?.kind === "decision")) return goOn()
@@ -885,6 +910,7 @@ export function DialogReview(props: {
 
   /** Opens the comment of the item on show, or of the whole review at its end. */
   function openComment() {
+    if (earlier.on()) return earlier.refuse()
     if (closed()) return follow()
     if (over()) return
     if (field() === "item" || field() === "whole") return
@@ -939,20 +965,23 @@ export function DialogReview(props: {
     unsend(note, on, () => swap(undefined, before))
   }
 
+  /** Whether the item on show can be seen, by what the terminal was sent; `failed` when it never will. */
+  function shownNow() {
+    const file = item()?.file
+    if (!current() || !file) return current()
+    const bytes = files[file.sha256]
+    if (bytes === "failed") return "failed"
+    return bytes !== undefined && (!isPicture(file) || seen() === file.sha256)
+  }
+
   const keeping = createKeeping(kept, store, () => props.sessionID, {
     task,
     item,
     items,
     held: () => held() !== undefined,
-    over,
+    over: done,
     open: () => review()?.rounds.some((one) => one.items.length > 0 && !one.verdict && !one.closed) === true,
-    seen: () => {
-      const file = item()?.file
-      if (!current() || !file) return current()
-      const bytes = files[file.sha256]
-      if (bytes === "failed") return "failed"
-      return bytes !== undefined && (!isPicture(file) || seen() === file.sha256)
-    },
+    seen: shownNow,
     comment: (n) => comments[n]?.text ?? "",
     reload,
     show: showItem,
@@ -975,7 +1004,7 @@ export function DialogReview(props: {
     reason: reasonOf,
   })
 
-  const noteOf = (id: string | undefined) => notes().find((one) => one.id === id)
+  const noteOf = (id: string | undefined) => notesOn().find((one) => one.id === id)
 
   /** A new mark on a picture, kept at once without words and selected, so Shift+arrows size it and Enter types. */
   function newMark(pane: "result" | "compare", shape: Shape) {
@@ -1271,6 +1300,7 @@ export function DialogReview(props: {
         : other
           ? { entry: other, task: other }
           : undefined
+    if (earlier.on()) earlier.off()
     const left = letGo()
     if (next) setTarget(next)
     remember(left)
@@ -1326,18 +1356,30 @@ export function DialogReview(props: {
     const shown = item()
     if (!shown) return
     const most = askedMost(from !== undefined)
-    return askedOf(shown, answers[shown.n]?.verdict, { width: layout().inner.width, most, from })
+    const then = earlier.item()
+    const width = layout().inner.width
+    if (!then) return askedOf(shown, answers[shown.n]?.verdict, { width, most, from })
+    // In the rows of the item it stands for, so that the picture stays where it is.
+    const rows = from === undefined ? askedRows() : most
+    const asked = rows > 0 ? askedOf({ toJudge: { scope: "not_written" }, ...then }, then.verdict, { width, most: rows, from }) : undefined
+    return asked && { ...asked, lines: asked.lines.slice(0, rows), longer: asked.longer || asked.lines.length > rows }
   }
-  const askedRows = createMemo(() => asking()?.lines.length ?? 0)
+  const askedRows = createMemo(() => {
+    const shown = item()
+    const room = { width: layout().inner.width, most: askedMost(false) }
+    return (shown && askedOf(shown, answers[shown.n]?.verdict, room)?.lines.length) ?? 0
+  })
   const paneRows = () => layout().inner.height - askedRows()
 
+  /** An earlier version without a comparison leaves its pane empty where the item has one: the picture stays in place. */
+  const compares = () => !!looked()?.compare || (earlier.item() !== undefined && !!item()?.compare)
   // The panes on show and their sizes in the panel.
   const panes = createMemo(() => {
-    const shown = item()
+    const shown = looked()
     const inner = layout().inner
     const none = { result: 0, compare: 0 }
     if (!shown) return none
-    const hasCompare = (shown.kind === "picture" || shown.kind === "text") && !!shown.compare
+    const hasCompare = (shown.kind === "picture" || shown.kind === "text") && compares()
     if (!hasCompare || single() === "result") return { result: inner.width, compare: 0 }
     if (single() === "compare") return { result: 0, compare: inner.width }
     if (layout().beside) {
@@ -1347,7 +1389,7 @@ export function DialogReview(props: {
     return { result: inner.width, compare: 0 }
   })
 
-  const fileOf = (pane: "result" | "compare") => (pane === "compare" ? item()?.compare : item()?.file)
+  const fileOf = (pane: "result" | "compare") => (pane === "compare" ? looked()?.compare : looked()?.file)
   const pictureOf = (pane: "result" | "compare") => {
     const file = fileOf(pane)
     return { width: file?.width ?? 1, height: file?.height ?? 1 }
@@ -1371,6 +1413,7 @@ export function DialogReview(props: {
         setZoom(next)
       })
     }
+    if (kind === "down" && earlier.on()) earlier.refuse()
     if (over()) return
     if (kind === "out") {
       // It says where the pointer went: from one part of the pane to another too.
@@ -1490,6 +1533,7 @@ export function DialogReview(props: {
   }
 
   function onLine(pane: Pane, kind: "down" | "over" | "up" | "right", line: number, moved: boolean) {
+    if (kind === "down" && earlier.on()) earlier.refuse()
     if (over()) return
     if (field() === "item" || field() === "whole") leaveField(true)
     const current = draft()
@@ -1619,7 +1663,7 @@ export function DialogReview(props: {
   }
 
   function zoomBy(factor: number | "fit") {
-    if (item()?.kind !== "picture") return
+    if (looked()?.kind !== "picture") return
     if (factor === "fit")
       return batch(() => {
         setZoom(1)
@@ -1635,12 +1679,12 @@ export function DialogReview(props: {
   function movePicture(dx: number, dy: number) {
     const pane = picturePane()
     const view = views.get(pane)
-    if (zoom() > 1 && item()?.kind === "picture" && view)
+    if (zoom() > 1 && looked()?.kind === "picture" && view)
       setPlace((value) => pan(value, view, roomOf(pane), [dx, dy]))
   }
 
   function arrow(dx: number, dy: number) {
-    if (moves() && item()?.kind === "picture") return movePicture(dx, dy)
+    if (moves() && looked()?.kind === "picture") return movePicture(dx, dy)
     if (dx !== 0) return move(dx)
     step(dy)
   }
@@ -1698,11 +1742,11 @@ export function DialogReview(props: {
   }
 
   function togglePane() {
-    const shown = item()
-    if (!shown?.compare && shown?.kind !== "picture") return
+    const shown = looked()
+    if (!compares() && shown?.kind !== "picture") return
     const now = single()
     // One pane at a time already: F switches between the result and its comparison.
-    const next = !shown.compare
+    const next = !compares()
       ? now === undefined
         ? "result"
         : undefined
@@ -1746,7 +1790,7 @@ export function DialogReview(props: {
       const page = decision()?.page ?? Math.min(paneRows() - 3, asking()?.longer ? askedMost(true) - 1 : Infinity)
       return scrollWords(by * Math.max(1, page))
     }
-    const scroll = scrolls.get(item()?.kind === "text" || noted() ? "text" : "compare")
+    const scroll = scrolls.get(looked()?.kind === "text" || noted() ? "text" : "compare")
     scroll?.scrollBy({ x: 0, y: by * Math.max(1, paneRows() - 2) })
   }
 
@@ -1758,6 +1802,7 @@ export function DialogReview(props: {
 
   function escape() {
     if (opened()) return openWords(false)
+    if (earlier.on()) return earlier.off()
     if (menu()) return setMenu(undefined)
     if (draft()) return setDraft(undefined)
     if (selected()) return setSelected(undefined)
@@ -1807,6 +1852,12 @@ export function DialogReview(props: {
       command("d", "Deny", () => answer("deny")),
       command("x", "Dismiss", () => answer("dismiss")),
       ...[1, 2, 3, 4].map((option) => command(String(option), `Option ${option}`, () => answer("pass", option))),
+      ...(earlier.offered()
+        ? [
+            command("r", "Earlier version", earlier.toggle),
+            command("shift+r", "Next earlier version", earlier.next),
+          ]
+        : []),
       command("o", "The others", () => toOther()),
       command("shift+o", "The others back", () => toOther(-1)),
       command("c", "Comment", () => {
@@ -1925,7 +1976,7 @@ export function DialogReview(props: {
   })
 
   // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item.
-  function wordsFor(shown: PacerReviewItem, pane: "result" | "compare"): Words {
+  function wordsFor(shown: PacerReviewItem, pane: "result" | "compare", notes = notesOn(), then = saidThen()): Words {
     const file = pane === "compare" ? shown.compare : shown.file
     const size = sizeWords(file)
     // A video's or a sound file's sign and length stay behind a name that is cut.
@@ -1936,11 +1987,12 @@ export function DialogReview(props: {
         ...(shown.compare && single() !== "compare" ? { key: "F" } : {}),
         lines: shown.compareComment ? [shown.compareComment] : [],
       }
-    const onWhole = notes().filter((note) => note.item === shown.n && !placed(note) && (agents() || !note.by))
+    const onWhole = notes.filter((note) => note.item === shown.n && !placed(note) && (agents() || !note.by))
     return {
       ...named(`${shown.kind === "text" ? "Text" : "Result"} · ${shown.name}`),
       ...(shown.compare ? { key: "F" } : {}),
       lines: [
+        ...(then?.rest ?? []),
         ...(shown.comment ? [shown.comment] : []),
         // One made at a moment of a video or a sound file says which.
         ...onWhole.map((note) => [note.by, note.where, note.text].filter(Boolean).join(": ")),
@@ -1954,8 +2006,14 @@ export function DialogReview(props: {
       ],
     }
   }
+  /** What he wrote on the earlier version on show. */
+  const saidThen = () => {
+    const said = earlier.words()
+    return said && wordsThen(said, layout().bar.comment.width)
+  }
   const wordsOf = (pane: "result" | "compare") => {
-    const shown = item()
+    const shown = looked()
+    if (pane === "compare" && !shown?.compare) return
     return shown && texts() ? wordsFor(shown, pane) : undefined
   }
 
@@ -2044,6 +2102,7 @@ export function DialogReview(props: {
   }
   // The box is narrow: what Enter does stands in the line of keys too.
   const commentTitles = () => {
+    if (earlier.on()) return [saidThen()?.title ?? "Comment"]
     if (closed()) return ["Closed round"]
     if (empty()) return ["Comment"]
     if (over() && !comments[item()?.n ?? 0]?.text) return ["Comment on the whole review"]
@@ -2058,6 +2117,7 @@ export function DialogReview(props: {
     return [shown ? `Comment on ${WORD[shown.kind]} ${shown.n}` : "Comment"]
   }
   const commentText = () => {
+    if (earlier.on()) return saidThen()?.text ?? ""
     if (closed()) return closedWords()
     if (empty()) return "There is nothing to comment on yet."
     if (noted()) return whole()
@@ -2078,13 +2138,15 @@ export function DialogReview(props: {
       ? [{ keys: ["← →"], words: moves() ? "move" : aside() ? "back" : "items", run: () => move(1) }]
       : []
 
+  const earlierKeys = (): Key[] => (earlier.offered() ? earlier.keys() : [])
+
   /** Shift with the arrows on a zoomed picture, where they go on by themselves. */
   const pictureKeys = (): Key[] => (zoom() > 1 && goesOn() ? [{ keys: ["Shift ←→↑↓"], words: "move" }] : [])
 
   // The line of keys: what each key does now, those of the drawing while one is drawn.
   const keys = (): Key[] => {
     const current = draft()
-    const shown = item()
+    const shown = looked()
     const esc: Key = { keys: ["Esc"], words: "back", run: escape }
     const leave = () => leaveField(true)
     if (field() === "note")
@@ -2129,7 +2191,7 @@ export function DialogReview(props: {
         { keys: ["Enter"], words: "type", run: placeDraft },
         { keys: ["Esc"], words: "drop it", run: () => setDraft(undefined) },
       ]
-    if (selected())
+    if (selected() && !earlier.on())
       return [
         { keys: ["Enter"], words: "edit", run: () => openNote(selected()!) },
         { keys: ["Del"], words: "remove", run: () => removeNote(selected()) },
@@ -2147,16 +2209,18 @@ export function DialogReview(props: {
       : []
     if (locked())
       return [
-        ...keeping.keys(),
+        ...(earlier.on() ? [] : keeping.keys()),
         ...itemKeys(),
+        ...earlierKeys(),
         ...reviewKeys(),
         ...pictureKeys(),
         ...whole,
-        ...(moved() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
+        ...(moved() && !earlier.on() ? [{ keys: ["Enter"], words: "open the newer one", run: follow }] : []),
         ...(picture
           ? [{ keys: ["+ - 0"], words: zoom() > 1 ? `zoom ${Math.round(zoom() * 10) / 10}×` : "zoom" }]
           : []),
         ...(picture || shown?.compare ? [{ keys: ["F"], words: "full screen", run: togglePane }] : []),
+        ...(earlier.on() && marks().length > 0 ? [{ keys: ["Tab"], words: "notes", run: () => cycle(1) }] : []),
         ...(scrolling ? [{ keys: ["Space"], words: "scroll", run: () => scrollText(1) }] : []),
         ...(empty() ? [] : [{ keys: ["T"], words: texts() ? "hide texts" : "show texts", run: showTexts }]),
         esc,
@@ -2166,6 +2230,7 @@ export function DialogReview(props: {
       ...keeping.keys(),
       ...(!held() && endable() ? [{ keys: ["Enter"], words: "end the review", run: askEnd }] : []),
       ...itemKeys(),
+      ...earlierKeys(),
       ...reviewKeys(),
       ...pictureKeys(),
       ...whole,
@@ -2223,9 +2288,9 @@ export function DialogReview(props: {
     }))
 
   const about = () => {
-    const shown = round()
-    const one = item()
-    if (held()) return heldWords(80)
+    const shown = earlier.version()?.round ?? round()
+    const one = looked()
+    if (held() && !earlier.on()) return heldWords(80)
     if (one?.judged) {
       const part = one.judged.answer === "pass" && one.toJudge?.scope === "part"
       return `${judgedWords(one, 40)}${part ? " ·" : ""} by ${one.judged.by}`
@@ -2235,7 +2300,7 @@ export function DialogReview(props: {
   /** Why the item on show needs him, while he sees his list in two parts; once he answered it, that it waits to be sent. */
   const needs = () => {
     const one = item()
-    if (held() || !one?.needs || !review()?.inTwo) return
+    if (held() || earlier.on() || !one?.needs || !review()?.inTwo) return
     return whyOf(answers[one.n]?.verdict ? "unsent" : one.needs)
   }
   /** Why the item on show isn't in the row, in so many columns. */
@@ -2286,19 +2351,26 @@ export function DialogReview(props: {
   }
 
   /** The rows of the words over the pictures on show, the longer ones of two side by side. */
-  const clear = createMemo(() =>
-    Math.max(
+  const clear = createMemo(() => {
+    // An earlier version's picture stands where the item's own does.
+    const own = isPicture(item()?.file)
+    const one = own ? item() : looked()
+    return Math.max(
       0,
       ...(["result", "compare"] as const).map((pane) => {
-        const words = panes()[pane] > 0 && isPicture(fileOf(pane)) ? wordsOf(pane) : undefined
-        return words ? wordsSize(words, panes()[pane], layout().words).height : 0
+        const file = pane === "compare" ? one?.compare : one?.file
+        if (panes()[pane] === 0 || !isPicture(file) || !texts()) return 0
+        const words = own ? wordsFor(one!, pane, notes(), undefined) : wordsFor(one!, pane)
+        return wordsSize(words, panes()[pane], layout().words).height
       }),
-    ),
-  )
+    )
+  })
+  /** The lines of words over a pane at most: an earlier version's no more than its item's, which left the picture room. */
+  const wordsMost = () => (earlier.item() && clear() > 0 ? Math.max(1, clear() - 1) : layout().words)
 
   const PANES = ["result", "compare"] as const
   const decision = () => {
-    const shown = item()
+    const shown = looked()
     const { inner } = layout()
     if (shown?.kind === "decision") return decisionView(shown, { width: inner.width, rows: inner.height, from: down() })
   }
@@ -2309,12 +2381,12 @@ export function DialogReview(props: {
     if (asking()?.longer) return true
     return PANES.some((pane) => {
       const words = panes()[pane] > 0 ? wordsOf(pane) : undefined
-      return words !== undefined && wordsLonger(words, panes()[pane], layout().words)
+      return words !== undefined && wordsLonger(words, panes()[pane], wordsMost())
     })
   })
   /** How far down the opened words go: the longer ones of two panes. */
   const furthest = createMemo(() => {
-    if (item()?.kind === "decision") return decision()!.last
+    if (looked()?.kind === "decision") return decision()!.last
     if (!opened()) return 0
     return Math.max(
       asking(0)?.last ?? 0,
@@ -2335,10 +2407,16 @@ export function DialogReview(props: {
     scroll: scrollWords,
   }
 
+  /** The option he took, of an earlier version the one he took then. */
+  const tookOf = (one: PacerReviewItem) => {
+    const given = earlier.item() ?? answers[one.n]
+    return given?.verdict === "pass" ? (given.choice ?? 1) : undefined
+  }
+
   const PaneOf = (paneProps: { side: "result" | "compare"; width: number }) => {
     // The item and its picture as they were last, while the pane is still on the screen but goes: the item on show may
     // have become a decision or a text by then, or none, and a drawing that asks it for its picture ends the program.
-    const shown = createMemo((was: PacerReviewItem | undefined) => item() ?? was) as () => PacerReviewItem
+    const shown = createMemo((was: PacerReviewItem | undefined) => looked() ?? was) as () => PacerReviewItem
     const file = () => fileOf(paneProps.side)
     const picture = createMemo((was: PacerReviewFile | undefined) => (isPicture(file()) ? file() : was))
     const bytes = () => {
@@ -2355,7 +2433,7 @@ export function DialogReview(props: {
             columns={paneProps.width}
             rows={layout().inner.height}
             opened={wordsOpened}
-            chosen={answers[shown().n]?.verdict === "pass" ? (answers[shown().n]?.choice ?? 1) : undefined}
+            chosen={tookOf(shown())}
             onChoose={(option) => answer("pass", option)}
           />
         }
@@ -2378,7 +2456,7 @@ export function DialogReview(props: {
               })()}
               labels={!draft()}
               words={wordsOf(paneProps.side)}
-              most={layout().words}
+              most={wordsMost()}
               opened={wordsOpened}
               editing={editing()}
               field={written}
@@ -2400,7 +2478,7 @@ export function DialogReview(props: {
             draft={pictureDraft(paneProps.side)}
             labels={!draft()}
             words={wordsOf(paneProps.side)}
-            most={layout().words}
+            most={wordsMost()}
             opened={wordsOpened}
             clear={clear()}
             editing={editing()}
@@ -2497,8 +2575,8 @@ export function DialogReview(props: {
                 height={layout().panel}
                 flexShrink={0}
                 border
-                borderColor={theme.border.base}
-                title={notice().frame}
+                borderColor={earlier.on() ? theme.text.base : theme.border.base}
+                title={earlier.on() ? undefined : notice().frame}
                 titleColor={theme.text.feedback.info.base}
               >
                 <Show when={asking(opened() ? down() : undefined)}>
@@ -2508,10 +2586,10 @@ export function DialogReview(props: {
                 </Show>
                 <box flexGrow={1} flexDirection="row">
                   <Show
-                    when={item()}
+                    when={earlier.none() === undefined && item()}
                     fallback={
                       <Show
-                        when={noted()}
+                        when={noted() || earlier.none() !== undefined}
                         fallback={
                           <box flexGrow={1} padding={1}>
                             <text fg={theme.text.base} wrapMode="word">
@@ -2520,7 +2598,18 @@ export function DialogReview(props: {
                           </box>
                         }
                       >
-                        <NotePane review={review()!} now={now()} onScroll={(scroll) => scrolls.set("text", scroll)} />
+                        <Show
+                          when={earlier.none()}
+                          fallback={
+                            <NotePane
+                              review={review()!}
+                              now={now()}
+                              onScroll={(scroll) => scrolls.set("text", scroll)}
+                            />
+                          }
+                        >
+                          {(words) => <EarlierNone words={words()} />}
+                        </Show>
                       </Show>
                     }
                   >
@@ -2536,11 +2625,12 @@ export function DialogReview(props: {
                   </Show>
                 </box>
               </box>
+              <EarlierMark earlier={earlier} now={now()} top={1 + notice().rows.length} width={layout().width} />
               <HeldOnReview
                 review={store}
                 sessionID={props.sessionID}
                 entry={target().entry}
-                end={heldEnd()}
+                end={earlier.on() ? undefined : heldEnd()}
                 top={1 + notice().rows.length}
                 rows={layout().panel}
                 width={layout().width}
@@ -2556,21 +2646,21 @@ export function DialogReview(props: {
                 <StripLine
                   place={layout().bar.row}
                   whole={layout().width - layout().bar.row.left}
-                  name={item()?.name ?? ""}
+                  name={looked()?.name ?? ""}
                   about={about()}
                   needs={needs()}
                   brief={(width) => {
-                    if (held()) return heldWords(width)
-                    return item() ? judgedWords(item()!, Math.max(1, width - "Passed for: ".length)) : ""
+                    if (held() && !earlier.on()) return heldWords(width)
+                    return looked() ? judgedWords(looked()!, Math.max(1, width - "Passed for: ".length)) : ""
                   }}
-                  judged={held() ? undefined : item()?.judged?.answer}
-                  held={held() !== undefined}
+                  judged={held() && !earlier.on() ? undefined : looked()?.judged?.answer}
+                  held={held() !== undefined && !earlier.on()}
                   refusal={refusal()}
                   told={told()}
                   // Without small pictures its place is over the comment's title, which an open one needs.
                   kept={layout().bar.row.width === 0 && field() ? undefined : keeping.line()}
-                  dropped={dropped() && !draft()}
-                  ended={justEnded()}
+                  dropped={dropped() && !draft() && !earlier.on()}
+                  ended={earlier.on() ? undefined : justEnded()}
                   before={hidden().before > 0}
                   after={hidden().after > 0}
                   colourOf={colourOf}
@@ -2613,8 +2703,8 @@ export function DialogReview(props: {
                 <Comment
                   place={layout().bar.comment}
                   titles={commentTitles()}
-                  warn={askedWhy() || closed() !== undefined}
-                  cap={over() ? (moved() ? "Enter" : undefined) : "C"}
+                  warn={!earlier.on() && (askedWhy() || closed() !== undefined)}
+                  cap={earlier.on() ? undefined : over() ? (moved() ? "Enter" : undefined) : "C"}
                   text={commentText()}
                   placeholder={
                     ending()

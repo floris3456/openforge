@@ -387,6 +387,8 @@ import type {
   ExperimentalPacerReviewSendHeldOutput,
   ExperimentalPacerReviewGetInput,
   ExperimentalPacerReviewGetOutput,
+  ExperimentalPacerReviewEarlierInput,
+  ExperimentalPacerReviewEarlierOutput,
   ExperimentalPacerReviewMarkInput,
   ExperimentalPacerReviewMarkOutput,
   ExperimentalPacerReviewNoteInput,
@@ -2769,6 +2771,17 @@ export function make(options: ClientOptions) {
                 method: "GET",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}`,
                 query: { held: input["held"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          earlier: (input: ExperimentalPacerReviewEarlierInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewEarlierOutput }>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/task/${encodeURIComponent(input.task)}/rounds/${encodeURIComponent(input.round)}/items/${encodeURIComponent(input.n)}/earlier`,
                 successStatus: 200,
                 declaredStatuses: [400, 401, 404, 503],
                 empty: false,

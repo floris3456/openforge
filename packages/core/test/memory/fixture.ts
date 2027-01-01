@@ -145,6 +145,7 @@ export const catalogOf = (
                   datasets: options.datasets ?? false,
                   handIn: options.handIn ?? false,
                   ...(options.keepGoing ? { keepGoing: true as const } : {}),
+                  ...(options.reviewEarlier ? { reviewEarlier: true as const } : {}),
                 },
               }
             : {}),

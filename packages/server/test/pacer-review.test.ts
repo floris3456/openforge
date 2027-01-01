@@ -61,9 +61,10 @@ const service = Effect.fnUntraced(function* (
   origin: string,
   personReview: boolean,
   config?: { readonly directory?: string; readonly content?: string },
+  reviewEarlier = false,
 ) {
   const endpoint = PacerEndpoint.resolve({ baseURL: `${origin}/v1`, apiKey: KEY }, undefined)
-  const catalog = catalogOf(true, { personReview })
+  const catalog = catalogOf(true, { personReview, reviewEarlier })
   const { handler, context } = yield* ServerFetch.makeWithContext(
     {
       app: { version: "test" },
@@ -470,6 +471,40 @@ it.live("his held reviews are listed, held and sent by the key alone; a refusal 
         status: 400,
         body: { message: "This key may not hold." },
       })
+  }),
+)
+
+it.live("an item's earlier versions are read by its task, round and number, with the chat's headers", () =>
+  Effect.gen(function* () {
+    const repo = (yield* tmpdirScoped("opencode-review-repo-")).path
+    yield* Effect.promise(() => initRepo(repo))
+    const was = { ...REVIEW.rounds[0]!, verdict: "deny", decided: 2, items: [{ n: 1, kind: "picture", name: "a.png", verdict: "deny" }] }
+    const stand = yield* cpp(() =>
+      Response.json({
+        task: TASK,
+        round: 2,
+        items: [{ n: 4, versions: [{ task: TASK, title: "Draw the counter", own: true, round: was }], likely: false }],
+      }),
+    )
+    const svc = yield* service(stand.origin, true, undefined, true)
+    const chat = yield* svc.session(repo)
+    const at = `/api/experimental/pacer/chat/${chat}/review/task/${TASK}/rounds/2/items`
+    expect(yield* svc.call("GET", `${at}/4/earlier`)).toMatchObject({
+      status: 200,
+      body: {
+        data: {
+          likely: false,
+          versions: [{ task: TASK, own: true, round: { round: 1, verdict: "deny", items: [{ verdict: "deny" }] } }],
+        },
+      },
+    })
+    const seen = stand.seen.at(-1)!
+    expect(seen.path).toEndWith(`/tasks/${TASK}/review/earlier?round=2&item=4`)
+    expect(seen.headers["x-pacer-session"]).toBe(PacerSessionID.make(chat as never))
+    // No such number, and nothing asked for it.
+    const before = stand.seen.length
+    expect((yield* svc.call("GET", `${at}/0/earlier`)).status).toBe(400)
+    expect(stand.seen).toHaveLength(before)
   }),
 )
 

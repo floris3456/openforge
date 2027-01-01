@@ -604,6 +604,11 @@ describe("PacerModels", () => {
           plans: false,
           recalls: false,
         })
+        // An item's earlier versions are of the person's review: nothing without that.
+        expect((yield* told({ ...block, embedding: null, review_earlier: true }))?.pacer?.memory).not.toHaveProperty("reviewEarlier")
+        expect(
+          (yield* told({ ...block, embedding: null, person_review: true, review_earlier: true }))?.pacer?.memory,
+        ).toMatchObject({ reviewEarlier: true })
         // Plans are a kind of tasks: a server that says plans without tasks has neither.
         expect((yield* told({ ...block, embedding: null, tasks: true, plans: true }))?.pacer?.memory).toMatchObject({
           tasks: true,

@@ -214,6 +214,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     references,
     /** Whether his note on a task itself can be sent: what he wrote on an item that left its review. */
     notesTasks: () => on() && input.pacer.taskNote(),
+    /** Whether an item's earlier versions can be read. */
+    earlier: () => on() && input.pacer.reviewEarlier(),
     /** The time on the TUI's clock. */
     now: () => input.clock.now(),
     /** The TUI's clock, for what waits on time. */

@@ -383,6 +383,8 @@ import type {
   ExperimentalPacerReviewSendHeldOutput,
   ExperimentalPacerReviewGetInput,
   ExperimentalPacerReviewGetOutput,
+  ExperimentalPacerReviewEarlierInput,
+  ExperimentalPacerReviewEarlierOutput,
   ExperimentalPacerReviewMarkInput,
   ExperimentalPacerReviewMarkOutput,
   ExperimentalPacerReviewNoteInput,
@@ -2575,6 +2577,17 @@ const EndpointExperimentalPacerReviewGet =
       ),
     )
 
+const EndpointExperimentalPacerReviewEarlier =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewEarlierInput) =>
+    preserveEffect<ExperimentalPacerReviewEarlierOutput>()(
+      raw["pacer.review.earlier"]({
+        params: { sessionID: input["sessionID"], task: input["task"], round: input["round"], n: input["n"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalPacerReviewMark =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewMarkInput) =>
     preserveEffect<ExperimentalPacerReviewMarkOutput>()(
@@ -3026,6 +3039,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
       hold: EndpointExperimentalPacerReviewHold(raw),
       sendHeld: EndpointExperimentalPacerReviewSendHeld(raw),
       get: EndpointExperimentalPacerReviewGet(raw),
+      earlier: EndpointExperimentalPacerReviewEarlier(raw),
       mark: EndpointExperimentalPacerReviewMark(raw),
       note: EndpointExperimentalPacerReviewNote(raw),
       unnote: EndpointExperimentalPacerReviewUnnote(raw),

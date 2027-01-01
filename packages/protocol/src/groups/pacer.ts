@@ -808,6 +808,7 @@ const InspectEndpoints = [
  * `groups/experimental.ts`).
  */
 const ReviewParams = { sessionID: Session.ID, task: Schema.String }
+const itemNumber = Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))
 const reviewErrors = [
   InvalidRequestError,
   ServiceUnavailableError,
@@ -928,8 +929,23 @@ const ReviewEndpoints = [
       "The task's review as CLIProxyPacer's dashboard shows it, every round with its items and notes, newest last, with its project and goal. With `held=1` one the person ended that is held, as he left it: of a task's steps those alone.",
     ),
   ),
+  HttpApiEndpoint.get(
+    "pacer.review.earlier",
+    "/api/experimental/pacer/chat/:sessionID/review/task/:task/rounds/:round/items/:n/earlier",
+    {
+      params: { ...ReviewParams, round: itemNumber, n: itemNumber },
+      success: Schema.Struct({ data: Pacer.ReviewEarlier }),
+      error: reviewErrors,
+    },
+  ).annotateMerge(
+    review(
+      "earlier",
+      "Get a review item's earlier versions",
+      "The earlier versions of item `n` of the task's round `round`, of any task of its project, the best first and three at most, each with its round holding it alone: the person's answer and its time, his notes and marks. None when nothing earlier is like it. Only while CLIProxyPacer's capabilities say `memory.review_earlier`.",
+    ),
+  ),
   HttpApiEndpoint.put("pacer.review.mark", "/api/experimental/pacer/chat/:sessionID/review/task/:task/items/:n", {
-    params: { ...ReviewParams, n: Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)) },
+    params: { ...ReviewParams, n: itemNumber },
     payload: Pacer.ReviewMark,
     success: written,
     error: reviewErrors,

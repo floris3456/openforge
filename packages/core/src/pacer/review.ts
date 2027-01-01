@@ -72,6 +72,8 @@ export interface Interface {
   ) => Effect.Effect<Pacer.ReviewWaiting, Error>
   /** `held`: as he left it when he ended it, of one that is held (`PacerHeld`). */
   readonly read: (chat: Chat, task: string, held?: boolean) => Effect.Effect<Pacer.Review, Error>
+  /** Item `n` of the task's round `round` as it was before, with what the person answered then. */
+  readonly earlier: (chat: Chat, task: string, round: number, n: number) => Effect.Effect<Pacer.ReviewEarlier, Error>
   readonly mark: (
     chat: Chat,
     task: string,
@@ -195,6 +197,31 @@ export const WireEnd = Schema.Struct({
 })
 const WireHeld = Schema.optional(Schema.NullOr(WireEnd))
 
+const WireRound = Schema.Struct({
+  round: Schema.Finite,
+  opened: Schema.Finite,
+  by: Schema.optional(Actor),
+  // From a CPP that says it apart (2026-12-23); an older one puts the words in front of `comment`.
+  notice: Schema.optional(Schema.NullOr(Schema.String)),
+  comment: Schema.optional(Schema.NullOr(Schema.String)),
+  // "pass", "deny" or "closed", and any word a newer CPP says: one refused would make the whole review unreadable.
+  verdict: Schema.optional(Schema.NullOr(Schema.String)),
+  closed: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        why: Schema.optional(Schema.NullOr(Schema.String)),
+        task: Schema.optional(Schema.NullOr(Schema.String)),
+        round: Schema.optional(Schema.NullOr(Schema.Finite)),
+      }),
+    ),
+  ),
+  decided: Schema.optional(Schema.NullOr(Schema.Finite)),
+  held: WireHeld,
+  items: Schema.Array(WireItem),
+  notes: Schema.Array(WireNote),
+})
+type WireRound = typeof WireRound.Type
+
 const WireReview = Schema.Struct({
   in_two: Schema.optional(Schema.NullOr(Schema.Boolean)),
   task: Schema.Struct({
@@ -217,31 +244,7 @@ const WireReview = Schema.Struct({
   }),
   project: Schema.Struct({ id: Schema.String, name: Schema.String }),
   goal: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
-  rounds: Schema.Array(
-    Schema.Struct({
-      round: Schema.Finite,
-      opened: Schema.Finite,
-      by: Schema.optional(Actor),
-      // From a CPP that says it apart (2026-12-23); an older one puts the words in front of `comment`.
-      notice: Schema.optional(Schema.NullOr(Schema.String)),
-      comment: Schema.optional(Schema.NullOr(Schema.String)),
-      // "pass", "deny" or "closed", and any word a newer CPP says: one refused would make the whole review unreadable.
-      verdict: Schema.optional(Schema.NullOr(Schema.String)),
-      closed: Schema.optional(
-        Schema.NullOr(
-          Schema.Struct({
-            why: Schema.optional(Schema.NullOr(Schema.String)),
-            task: Schema.optional(Schema.NullOr(Schema.String)),
-            round: Schema.optional(Schema.NullOr(Schema.Finite)),
-          }),
-        ),
-      ),
-      decided: Schema.optional(Schema.NullOr(Schema.Finite)),
-      held: WireHeld,
-      items: Schema.Array(WireItem),
-      notes: Schema.Array(WireNote),
-    }),
-  ),
+  rounds: Schema.Array(WireRound),
   summary: Schema.optional(Schema.NullOr(Schema.String)),
   stream: Schema.optional(
     Schema.NullOr(
@@ -260,7 +263,17 @@ const WireReview = Schema.Struct({
   ),
 })
 
-type WireRound = (typeof WireReview.Type)["rounds"][number]
+const WireEarlier = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      n: Schema.Finite,
+      versions: Schema.Array(
+        Schema.Struct({ task: Schema.String, title: Schema.String, own: Schema.Boolean, round: WireRound }),
+      ),
+      likely: Schema.optional(Schema.NullOr(Schema.Boolean)),
+    }),
+  ),
+})
 
 const WireKnown = Schema.Struct({
   tasks: Schema.Array(
@@ -349,6 +362,7 @@ export const layer = Layer.effect(
     const asks = () => Effect.map(models.get(), (catalog) => catalog?.pacer?.memory?.questions === true)
     /** Whether CPP says of a reference's task where it is. */
     const named = () => Effect.map(models.get(), (catalog) => catalog?.pacer?.memory?.reviewRefs === true)
+    const keepsEarlier = () => Effect.map(models.get(), (catalog) => catalog?.pacer?.memory?.reviewEarlier === true)
     const refuseUnoffered = Effect.flatMap(offered(), (yes) =>
       yes ? Effect.void : Effect.fail(new Unavailable({ reason: "CLIProxyPacer doesn't serve reviews to openforge." })),
     )
@@ -585,6 +599,37 @@ export const layer = Layer.effect(
         const read = reviewOf(answer.body, skewOf(answer.offset))
         // The review opens without them too, by its rounds alone.
         return yield* withStates(read, answer.body).pipe(Effect.orElseSucceed(() => read))
+      }),
+
+      earlier: Effect.fn("PacerReview.earlier")(function* (chat, task, round, n) {
+        if (!(yield* keepsEarlier()))
+          return yield* new Unavailable({ reason: "CLIProxyPacer doesn't give earlier versions to openforge." })
+        const at = yield* place(chat, task)
+        const answer = yield* http
+          .get(`${at.path}/review/earlier?round=${round}&item=${n}`, WireEarlier, {
+            headers: at.headers,
+            failover: true,
+          })
+          .pipe(Effect.mapError(failure))
+        const skew = skewOf(answer.offset)
+        const found = answer.body.items.find((item) => item.n === n)
+        return {
+          versions: (found?.versions ?? []).flatMap((version) => {
+            const item = version.round.items[0]
+            if (!item) return []
+            const answered = item.settled ?? version.round.decided
+            return [
+              {
+                task: version.task,
+                title: version.title,
+                own: version.own,
+                ...(answered == null ? {} : { answered: answered - skew }),
+                round: roundOf(version.round, skew),
+              },
+            ]
+          }),
+          likely: found?.likely === true,
+        }
       }),
 
       mark: (chat, task, n, mark) =>
@@ -828,6 +873,71 @@ function needsOf(items: readonly (typeof WireItem.Type)[]) {
   }
 }
 
+/** A round in openforge's own shape; without its review's read `wire`, one that stands by itself, long over. */
+function roundOf(round: WireRound, skew: number, wire?: typeof WireReview.Type): Pacer.ReviewRound {
+  const by = sender(round.by)
+  return {
+    round: round.round,
+    opened: round.opened - skew,
+    ...(by === undefined ? {} : { by }),
+    ...(round.notice?.trim() ? { notice: round.notice.trim() } : {}),
+    ...(round.comment ? { comment: round.comment } : {}),
+    ...(wire && isHis(round, wire)
+      ? {}
+      : { ...endOf(round), ...(round.decided == null ? {} : { decided: round.decided - skew }) }),
+    ...(round.held ? { held: heldEndOf(round.held, skew) } : {}),
+    items: round.items.map((item) => {
+      const file = fileOf(item.file)
+      const compare = fileOf(item.compare)
+      const judged = item.judged
+      const newer = wire && newerOf(item, round, wire)
+      const toJudge = toJudgeOf(item)
+      return {
+        n: item.n,
+        ...(item.place == null || item.place === item.n ? {} : { place: item.place }),
+        ...(item.item ? { item: item.item } : {}),
+        ...(item.version == null ? {} : { version: item.version }),
+        kind: item.kind,
+        name: item.name,
+        ...(toJudge ? { toJudge } : {}),
+        ...(item.comment ? { comment: item.comment } : {}),
+        ...(item.verdict ? { verdict: item.verdict } : {}),
+        ...(item.choice == null ? {} : { choice: item.choice }),
+        ...(judged
+          ? {
+              judged: {
+                answer: judged.answer,
+                ...(judged.choice == null ? {} : { choice: judged.choice }),
+                by: sender(judged.by) ?? "its reviewer",
+              },
+            }
+          : {}),
+        ...(file ? { file } : {}),
+        ...(compare ? { compare } : {}),
+        ...(item.compare_name ? { compareName: item.compare_name } : {}),
+        ...(item.compare_comment ? { compareComment: item.compare_comment } : {}),
+        ...(item.question ? { question: item.question } : {}),
+        ...(item.options ? { options: item.options } : {}),
+        ...(item.needs === undefined ? {} : { needs: item.needs }),
+        ...(newer ? { newer } : {}),
+      } satisfies Pacer.ReviewItem
+    }),
+    notes: round.notes.map((note) => {
+      const author = who(note.by)
+      const where = whereOf(note)
+      return {
+        id: note.id,
+        item: note.item,
+        pane: note.pane,
+        text: note.text,
+        ...(author === undefined ? {} : { by: author }),
+        ...(where === undefined ? {} : { where }),
+        ...placeOf(note),
+      } satisfies Pacer.ReviewNote
+    }),
+  }
+}
+
 export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
   const unattached = unattachedOf(wire, skew)
   return {
@@ -840,69 +950,7 @@ export function reviewOf(wire: typeof WireReview.Type, skew = 0): Pacer.Review {
     project: wire.project,
     ...(wire.goal ? { goal: wire.goal } : {}),
     ...(wire.in_two ? { inTwo: true } : {}),
-    rounds: wire.rounds.map((round) => {
-      const by = sender(round.by)
-      return {
-        round: round.round,
-        opened: round.opened - skew,
-        ...(by === undefined ? {} : { by }),
-        ...(round.notice?.trim() ? { notice: round.notice.trim() } : {}),
-        ...(round.comment ? { comment: round.comment } : {}),
-        ...(isHis(round, wire)
-          ? {}
-          : { ...endOf(round), ...(round.decided == null ? {} : { decided: round.decided - skew }) }),
-        ...(round.held ? { held: heldEndOf(round.held, skew) } : {}),
-        items: round.items.map((item) => {
-          const file = fileOf(item.file)
-          const compare = fileOf(item.compare)
-          const judged = item.judged
-          const newer = newerOf(item, round, wire)
-          const toJudge = toJudgeOf(item)
-          return {
-            n: item.n,
-            ...(item.place == null || item.place === item.n ? {} : { place: item.place }),
-            ...(item.item ? { item: item.item } : {}),
-            ...(item.version == null ? {} : { version: item.version }),
-            kind: item.kind,
-            name: item.name,
-            ...(toJudge ? { toJudge } : {}),
-            ...(item.comment ? { comment: item.comment } : {}),
-            ...(item.verdict ? { verdict: item.verdict } : {}),
-            ...(item.choice == null ? {} : { choice: item.choice }),
-            ...(judged
-              ? {
-                  judged: {
-                    answer: judged.answer,
-                    ...(judged.choice == null ? {} : { choice: judged.choice }),
-                    by: sender(judged.by) ?? "its reviewer",
-                  },
-                }
-              : {}),
-            ...(file ? { file } : {}),
-            ...(compare ? { compare } : {}),
-            ...(item.compare_name ? { compareName: item.compare_name } : {}),
-            ...(item.compare_comment ? { compareComment: item.compare_comment } : {}),
-            ...(item.question ? { question: item.question } : {}),
-            ...(item.options ? { options: item.options } : {}),
-            ...(item.needs === undefined ? {} : { needs: item.needs }),
-            ...(newer ? { newer } : {}),
-          } satisfies Pacer.ReviewItem
-        }),
-        notes: round.notes.map((note) => {
-          const author = who(note.by)
-          const where = whereOf(note)
-          return {
-            id: note.id,
-            item: note.item,
-            pane: note.pane,
-            text: note.text,
-            ...(author === undefined ? {} : { by: author }),
-            ...(where === undefined ? {} : { where }),
-            ...placeOf(note),
-          } satisfies Pacer.ReviewNote
-        }),
-      }
-    }),
+    rounds: wire.rounds.map((round) => roundOf(round, skew, wire)),
     ...(wire.stream?.parts.length
       ? {
           waiting: wire.stream.parts.map((part) => ({

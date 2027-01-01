@@ -3477,6 +3477,17 @@ export type ExperimentalPacerReviewGetOperation<E = never> = (
   input: ExperimentalPacerReviewGetInput,
 ) => Effect.Effect<ExperimentalPacerReviewGetOutput, E>
 
+export type ExperimentalPacerReviewEarlierInput = {
+  readonly sessionID: Session.ID
+  readonly task: string
+  readonly round: number
+  readonly n: number
+}
+export type ExperimentalPacerReviewEarlierOutput = Pacer.ReviewEarlier
+export type ExperimentalPacerReviewEarlierOperation<E = never> = (
+  input: ExperimentalPacerReviewEarlierInput,
+) => Effect.Effect<ExperimentalPacerReviewEarlierOutput, E>
+
 export type ExperimentalPacerReviewMarkInput = {
   readonly sessionID: Session.ID
   readonly task: string
@@ -3961,6 +3972,7 @@ export interface ExperimentalApi<E = never> {
       readonly hold: ExperimentalPacerReviewHoldOperation<E>
       readonly sendHeld: ExperimentalPacerReviewSendHeldOperation<E>
       readonly get: ExperimentalPacerReviewGetOperation<E>
+      readonly earlier: ExperimentalPacerReviewEarlierOperation<E>
       readonly mark: ExperimentalPacerReviewMarkOperation<E>
       readonly note: ExperimentalPacerReviewNoteOperation<E>
       readonly unnote: ExperimentalPacerReviewUnnoteOperation<E>

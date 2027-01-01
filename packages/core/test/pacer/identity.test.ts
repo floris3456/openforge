@@ -160,6 +160,12 @@ describe("PacerIdentity", () => {
           identity.features(),
         ),
       ).toEqual({ identities: true, badges: true, review: false, questions: false, replies: false, names: false })
+      // And one that gives a review item's earlier versions.
+      expect(
+        yield* using(service(cpp.origin, catalogOf(true, { personReview: true, reviewEarlier: true })), (identity) =>
+          identity.features(),
+        ),
+      ).toMatchObject({ review: true, reviewEarlier: true })
     }),
   )
 

@@ -19958,6 +19958,122 @@
         "summary": "Get a task's review"
       }
     },
+    "/api/experimental/pacer/chat/{sessionID}/review/task/{task}/rounds/{round}/items/{n}/earlier": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.review.earlier",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "round",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.ReviewEarlier"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError | LocationUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationUnavailableErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "The earlier versions of item `n` of the task's round `round`, of any task of its project, the best first and three at most, each with its round holding it alone: the person's answer and its time, his notes and marks. None when nothing earlier is like it. Only while CLIProxyPacer's capabilities say `memory.review_earlier`. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "summary": "Get a review item's earlier versions"
+      }
+    },
     "/api/experimental/pacer/chat/{sessionID}/review/task/{task}/items/{n}": {
       "put": {
         "tags": ["experimental"],
@@ -39154,6 +39270,9 @@
           },
           "taskNote": {
             "type": "boolean"
+          },
+          "reviewEarlier": {
+            "type": "boolean"
           }
         },
         "required": ["identities", "badges", "review", "reviewLinks", "questions", "replies", "names"],
@@ -40078,6 +40197,42 @@
       "Pacer.ReviewAnswer": {
         "type": "string",
         "enum": ["pass", "deny", "dismiss"]
+      },
+      "Pacer.ReviewEarlier": {
+        "type": "object",
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "own": {
+                  "type": "boolean"
+                },
+                "answered": {
+                  "type": "number",
+                  "description": "Milliseconds since the Unix epoch, on the service's clock"
+                },
+                "round": {
+                  "$ref": "#/components/schemas/Pacer.ReviewRound"
+                }
+              },
+              "required": ["task", "title", "own", "round"],
+              "additionalProperties": false
+            }
+          },
+          "likely": {
+            "type": "boolean"
+          }
+        },
+        "required": ["versions", "likely"],
+        "additionalProperties": false
       },
       "Pacer.ReviewFile": {
         "type": "object",

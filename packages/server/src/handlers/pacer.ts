@@ -310,6 +310,8 @@ export const makePacer = Effect.gen(function* () {
       },
       read: (sessionID: Session.ID, task: string, held: boolean) =>
         reviewed(sessionID, (chat) => reviews.read(chat, task, held)),
+      earlier: (sessionID: Session.ID, task: string, round: number, n: number) =>
+        reviewed(sessionID, (chat) => reviews.earlier(chat, task, round, n)),
       mark: (sessionID: Session.ID, task: string, n: number, mark: Pacer.ReviewMark) =>
         reviewed(sessionID, (chat) => reviews.mark(chat, task, n, mark)),
       note: (sessionID: Session.ID, task: string, note: string, write: Pacer.ReviewNoteWrite) =>

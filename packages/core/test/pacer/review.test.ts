@@ -52,13 +52,19 @@ const serve = (answer: (seen: Seen) => Response) =>
 
 const it = testEffect(Layer.empty)
 
-const setup = Effect.fnUntraced(function* (origin: string, offered: boolean, refs = false, questions = false) {
+const setup = Effect.fnUntraced(function* (
+  origin: string,
+  offered: boolean,
+  refs = false,
+  questions = false,
+  reviewEarlier = false,
+) {
   const current = PacerEndpoint.resolve({ baseURL: `${origin}/v1`, apiKey: "review-test-key" }, undefined)
   const endpoints = Layer.succeed(
     PacerEndpoint.Service,
     PacerEndpoint.Service.of({ get: () => Effect.succeed(current), changes: () => Stream.make(current) }),
   )
-  const catalog = catalogOf(true, { personReview: offered, reviewRefs: refs, questions })
+  const catalog = catalogOf(true, { personReview: offered, reviewRefs: refs, questions, reviewEarlier })
   const models = Layer.succeed(
     PacerModels.Service,
     PacerModels.Service.of({
@@ -202,6 +208,63 @@ describe("PacerReview", () => {
       expect(cpp.seen).toHaveLength(1)
       yield* review.known(chat, [TASK, "yyyyyyyyyyyy"])
       expect(cpp.seen.at(-1)?.body).toEqual({ ids: ["yyyyyyyyyyyy"] })
+    }),
+  )
+
+  it.live("an item's earlier versions come with his answers, the time of each, his notes and marks, the best first", () =>
+    Effect.gen(function* () {
+      const [round] = wireReview.rounds
+      const was = { ...round!, round: 2, verdict: "deny", decided: 9_000, comment: "Not yet" }
+      const version = (title: string, own: boolean, more: object) => ({
+        ...{ task: own ? TASK : "elsewhere", title, parent: null, own, score: 0.9 },
+        round: { ...was, items: [{ ...round!.items[0], version: 2, verdict: "deny" }], ...more },
+      })
+      const cpp = yield* serve(() =>
+        Response.json({
+          ...{ task: TASK, round: 3, searched: 12 },
+          items: [
+            {
+              ...{ n: 1, likely: true, rounds: [[2, 1]] },
+              versions: [
+                version("Draw the counter", true, {}),
+                version("A first look", false, {
+                  ...{ round: 1, notes: [] },
+                  items: [{ ...round!.items[0], verdict: "pass", settled: 4_000 }],
+                }),
+                version("Open still", false, { verdict: null, decided: null, items: [{ ...round!.items[0], verdict: null }] }),
+              ],
+            },
+          ],
+        }),
+      )
+      const review = yield* setup(cpp.origin, true, false, false, true)
+      const found = yield* review.earlier(chat, TASK, 3, 1)
+      expect(cpp.seen.map((one) => [one.method, one.path, one.chat])).toEqual([
+        ["GET", `/pacer/v1/memory/proj_1/tasks/${TASK}/review/earlier?round=3&item=1`, CHAT_ID],
+      ])
+      expect(found.likely).toBe(true)
+      expect(found.versions.map((one) => [one.title, one.own, one.round.round, one.round.items[0]!.verdict])).toEqual([
+        ["Draw the counter", true, 2, "deny"],
+        ["A first look", false, 1, "pass"],
+        ["Open still", false, 2, undefined],
+      ])
+      // By CPP's clock of its answer: his answer's own time, else its round's.
+      const [first, second, third] = found.versions
+      expect(first!.answered! - second!.answered!).toBe(5_000)
+      expect(third).not.toHaveProperty("answered")
+      expect(first!.round).toMatchObject({ verdict: "deny", comment: "Not yet", items: [{ version: 2, name: "after.png" }] })
+      expect(first!.round.notes.map((note) => [note.id, note.by, note.text])).toContainEqual(["n1", undefined, "fine"])
+      expect(first!.round.notes.find((note) => note.id === "n4")).toMatchObject({ x: 1, y: 1, w: 2, h: 2 })
+    }),
+  )
+
+  it.live("a CPP that doesn't say it gives earlier versions is asked for none", () =>
+    Effect.gen(function* () {
+      const cpp = yield* serve(() => Response.json({}))
+      const review = yield* setup(cpp.origin, true)
+      const refused = yield* Effect.flip(review.earlier(chat, TASK, 3, 1))
+      expect(refused._tag).toBe("PacerReview.Unavailable")
+      expect(cpp.seen).toEqual([])
     }),
   )
 

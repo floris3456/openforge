@@ -337,6 +337,8 @@ export const Features = Schema.Struct({
   names: Schema.Boolean,
   /** CPP takes the person's note on a task itself: what he wrote on an item that left its review is sent so. */
   taskNote: Schema.Boolean.pipe(optional),
+  /** CPP gives a review item's earlier versions with the person's answers ({@link ReviewEarlier}). */
+  reviewEarlier: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "Pacer.Features" })
 
 /** Parts of a chat's texts, as written: a reply's blocks, a message. */
@@ -568,6 +570,25 @@ export const Review = Schema.Struct({
     notes: Schema.Array(Schema.Struct({ text: Schema.String, by: Schema.String.pipe(optional), at: Instant })),
   }).pipe(optional),
 }).annotate({ identifier: "Pacer.Review" })
+
+/** A review item's earlier versions as CPP ranks them, the best first, three at most; none when nothing earlier is like it. */
+export interface ReviewEarlier extends Schema.Schema.Type<typeof ReviewEarlier> {}
+export const ReviewEarlier = Schema.Struct({
+  versions: Schema.Array(
+    Schema.Struct({
+      task: Schema.String,
+      title: Schema.String,
+      /** Of the item's own task or step. */
+      own: Schema.Boolean,
+      /** When the person's answer on it was settled, else when its round was decided. */
+      answered: Instant.pipe(optional),
+      /** The round it was in, holding it alone with its answers and notes. */
+      round: ReviewRound,
+    }),
+  ),
+  /** Another subject's scored close to the best: that may not be the right one. */
+  likely: Schema.Boolean,
+}).annotate({ identifier: "Pacer.ReviewEarlier" })
 
 /** The words of a chat a TUI asks about: which of them are tasks. */
 export interface ReviewKnownQuery extends Schema.Schema.Type<typeof ReviewKnownQuery> {}

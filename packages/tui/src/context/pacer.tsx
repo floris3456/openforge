@@ -427,6 +427,8 @@ function createPacer(input: { clock: Clock }) {
     names: () => state() !== "unset" && store.features?.names === true,
     /** CPP takes the person's note on a task itself, as an item's that left its review (`PacerReview.taskNote`). */
     taskNote: () => state() !== "unset" && store.features?.taskNote === true,
+    /** CPP gives a review item's earlier versions (`PacerReview.earlier`). */
+    reviewEarlier: () => state() !== "unset" && store.features?.reviewEarlier === true,
     /** Counts up each time the service has a CPP again. */
     epoch: () => store.epoch,
     /**

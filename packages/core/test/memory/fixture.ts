@@ -78,6 +78,7 @@ export const catalogOf = (
     readonly personReview?: boolean
     readonly questions?: boolean
     readonly reviewRefs?: boolean
+    readonly reviewEarlier?: boolean
     readonly names?: boolean
     readonly projectReplies?: boolean
     readonly rules?: boolean

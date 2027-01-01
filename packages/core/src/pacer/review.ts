@@ -20,8 +20,11 @@ import { PacerModels } from "./models.js"
 // what the person's key may see, whatever the chat's project may: CPP says which project it is in. Such a call leaves
 // out the chat's headers, as CPP answers a chat that was moved into a project by that project alone.
 
-/** A chat as these reads name it to CPP: its project and the headers that name it ({@link PacerIdentity.Chat}). */
-export type Chat = PacerIdentity.Chat
+/**
+ * A chat as these reads name it to CPP: its project and the headers that name it ({@link PacerIdentity.Chat}); and the
+ * chat whose command makes the call, which a write names too (`PacerHeaders.command`).
+ */
+export type Chat = PacerIdentity.Chat & { readonly command?: SessionID }
 
 /** How long a word CPP said is no task stays so, before it is asked again. */
 export const UNKNOWN_MS = 60_000
@@ -411,7 +414,11 @@ export const layer = Layer.effect(
         yield* refuseUnoffered
         const at = yield* place(chat, task)
         const answer = yield* http
-          .relay(`${at.path}${path}`, { headers: at.headers }, { method, body })
+          .relay(
+            `${at.path}${path}`,
+            { headers: { ...at.headers, ...PacerHeaders.command(chat.command) } },
+            { method, body },
+          )
           .pipe(Effect.mapError((error) => new Unavailable({ reason: error.message })))
         if (answer.status >= 200 && answer.status < 300) {
           const written = decodeWritten(answer.body)

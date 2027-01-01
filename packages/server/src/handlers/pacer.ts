@@ -31,7 +31,7 @@ import { SessionBlob } from "@opencode/core/session/blob"
 import type { Clip } from "@opencode/util/clip"
 import type { FileStore } from "@opencode/util/file-store"
 import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
-import type { RequestsQuery } from "@opencode/protocol/groups/pacer"
+import { COMMAND_TOKEN_HEADER, type RequestsQuery } from "@opencode/protocol/groups/pacer"
 import type { Pacer } from "@opencode/schema/pacer"
 import { Cause, Effect, FiberHandle } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -127,6 +127,10 @@ export const makePacer = Effect.gen(function* () {
       return token === undefined ? undefined : inspect.caller(token)
     }),
   )
+  /** The chat whose command calls with the server's password (`openforge api`); none for a screen's call. */
+  const commanding = HttpServerRequest.HttpServerRequest.pipe(
+    Effect.map((request) => inspect.caller(request.headers[COMMAND_TOKEN_HEADER] ?? "")?.sessionID),
+  )
   const placed = (from: From): Effect.Effect<Place> => {
     if (from.session)
       return identityChat(from.session).pipe(
@@ -204,16 +208,16 @@ export const makePacer = Effect.gen(function* () {
       ),
       Effect.orElseSucceed(() => undefined),
     )
-  /** A review call with the chat as CPP names it ({@link identityChat}); its errors as the routes give them. */
-  const reviewed = <A>(
-    sessionID: Session.ID,
-    call: (chat: PacerIdentity.Chat) => Effect.Effect<A, PacerReview.Error>,
-  ) =>
-    identityChat(sessionID).pipe(
-      Effect.flatMap((chat) => call(chat).pipe(Effect.mapError(reviewError))),
+  /**
+   * A review call with the chat as CPP names it ({@link identityChat}) and the one whose command makes it
+   * ({@link commanding}); its errors as the routes give them.
+   */
+  const reviewed = <A>(sessionID: Session.ID, call: (chat: PacerReview.Chat) => Effect.Effect<A, PacerReview.Error>) =>
+    Effect.all([identityChat(sessionID), commanding]).pipe(
+      Effect.flatMap(([chat, command]) => call({ ...chat, command }).pipe(Effect.mapError(reviewError))),
       Effect.map((data) => ({ data })),
     )
-  const heldBy = <A>(call: Effect.Effect<A, PacerReview.Error>) =>
+  const heldBy = <A, R>(call: Effect.Effect<A, PacerReview.Error, R>) =>
     call.pipe(
       Effect.mapError(reviewError),
       Effect.map((data) => ({ data })),
@@ -305,8 +309,8 @@ export const makePacer = Effect.gen(function* () {
       /** What he ended and hasn't sent, of every project: no chat's. */
       held: {
         list: heldBy(held.list()),
-        hold: (on: boolean) => heldBy(held.hold(on)),
-        send: heldBy(held.send()),
+        hold: (on: boolean) => heldBy(Effect.flatMap(commanding, (command) => held.hold(on, command))),
+        send: heldBy(Effect.flatMap(commanding, held.send)),
       },
       read: (sessionID: Session.ID, task: string, held: boolean) =>
         reviewed(sessionID, (chat) => reviews.read(chat, task, held)),

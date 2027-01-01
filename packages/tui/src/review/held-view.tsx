@@ -7,14 +7,27 @@ import { useDialog, type DialogContext } from "../ui/dialog"
 import { useToast } from "../ui/toast"
 import { useAge } from "../util/age"
 import { useTerminalDimensions } from "../util/terminal-dimensions"
-import { countWords, endWords, heldLine, reasonOf, type Held, type HeldReview, type Said } from "./held"
+import { askAgain } from "../ui/again"
+import {
+  countWords,
+  endWords,
+  goesOut,
+  heldLine,
+  reasonOf,
+  type Act,
+  type Held,
+  type HeldReview,
+  type Said,
+} from "./held"
 import { openReview } from "./open"
 import type { Review } from "./store"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`, "Held reviews"): what shows of his held reviews,
 // at his list and on an open review alike. The switch with how many are held and Send now, tinted while nobody hears of
 // his reviews and in a warning's colour once one stayed after a sending; the held ones as a list; a held review's end
-// with the way back to his reviews. Each names its key, which is the same everywhere.
+// with the way back to his reviews. Each names its key. On an open review the switch and Send now have none, and at his
+// list a key that sends is asked for once more (the planner, 1 Jan 2027: "one slip of a finger would send everything"; S
+// lies beside D, which he presses for every denial).
 
 export const KEYS = {
   hold: "pacer.review.hold",
@@ -41,20 +54,23 @@ const useSurface = (props: Surface) => {
   return props.surface ? theme.surface(props.surface) : theme
 }
 
-/** The columns of the switch, the count and Send now, in the website's words or its shorter ones. */
-function segments(held: Held, key: (id: string) => string | undefined, short: boolean) {
-  const word = (text: string, key: string | undefined) => ({
-    text,
-    key,
-    width: text.length + (key ? key.length + 3 : 0),
-  })
+/**
+ * The columns of the switch, the count and Send now, in the website's words or its shorter ones. The one whose key is
+ * asked for again says what that sends, in its own place.
+ */
+function segments(held: Held, key: (id: string) => string | undefined, short: boolean, again?: Act) {
+  const word = (id: keyof typeof KEYS, text: string) => {
+    const name = id === again ? undefined : key(KEYS[id])
+    return { id, text, key: name, width: text.length + (name ? name.length + 3 : 0) }
+  }
+  const asks = (act: Act) => act === again && `${key(KEYS[act])} again: ${goesOut(held, act)}`
   const count = held.count()
   return [
-    word(`${held.on() ? "━●" : "●━"} Hold${short ? "" : " reviews"}`, key(KEYS.hold)),
+    word("hold", `${held.on() ? "━●" : "●━"} ${asks("hold") || (short ? "Hold" : "Hold reviews")}`),
     ...(count
       ? [
-          word(short ? `${count} held` : countWords(count), key(KEYS.list)),
-          word(held.busy() ? "Sending…" : short ? "Send" : "Send now", key(KEYS.send)),
+          word("list", short ? `${count} held` : countWords(count)),
+          word("send", asks("send") || (held.busy() ? "Sending…" : short ? "Send" : "Send now")),
         ]
       : []),
   ]
@@ -73,20 +89,30 @@ export function HoldGroup(
     readonly width: number
     /** The held ones show now. */
     readonly listed?: boolean
+    /** What is done once its key is pressed again. */
+    readonly again?: Act
+    /** Only a click turns it and sends: neither names a key. */
+    readonly clicked?: boolean
     readonly onTurn: () => void
     readonly onList: () => void
     readonly onSend: () => void
   },
 ) {
   const theme = useSurface(props)
-  const key = useKeys()
+  const keys = useKeys()
+  const key = (id: string) => (props.clicked && id !== KEYS.list ? undefined : keys(id))
   const parts = createMemo(() => {
-    const whole = segments(props.held, key, false)
-    return widthOf(whole) <= props.width ? whole : segments(props.held, key, true)
+    const again = props.again
+    const whole = segments(props.held, key, false, again)
+    if (widthOf(whole) <= props.width) return whole
+    const short = segments(props.held, key, true, again)
+    return again && widthOf(short) > props.width ? short.filter((part) => part.id === again) : short
   })
+  const part = (id: keyof typeof KEYS) => parts().find((one) => one.id === id)
   const colour = () =>
     props.held.stayed() ? theme.text.feedback.warning.base : props.held.on() ? theme.text.feedback.info.base : undefined
   const under = () => (props.surface ? theme.background.base : theme.background.raised.base)
+  const asking = () => ({ fg: theme.background.base, bg: theme.text.feedback.warning.base })
   const ground = () => (colour() ? tint(under(), colour()!, TINT) : under())
   const Cap = (cap: { readonly key: string | undefined }) => (
     <Show when={cap.key}>
@@ -96,13 +122,32 @@ export function HoldGroup(
   )
   return (
     <box flexDirection="row" height={1} flexShrink={0} backgroundColor={ground()}>
-      <text wrapMode="none" flexShrink={0} selectable={false} bg={ground()} onMouseUp={() => props.onTurn()}>
-        {" "}
-        <span style={{ fg: colour() ?? theme.text.muted }}>{parts()[0]!.text.slice(0, 2)}</span>
-        <span style={{ fg: props.held.on() ? theme.text.base : theme.text.muted }}>{parts()[0]!.text.slice(2)}</span>
-        <Cap key={parts()[0]!.key} />{" "}
-      </text>
-      <Show when={parts()[1]}>
+      <Show when={part("hold")}>
+        {(turn) => (
+          <text
+            wrapMode="none"
+            flexShrink={0}
+            selectable={false}
+            bg={props.again === "hold" ? asking().bg : ground()}
+            attributes={props.again === "hold" ? TextAttributes.BOLD : undefined}
+            onMouseUp={() => props.onTurn()}
+          >
+            {" "}
+            <span style={{ fg: props.again === "hold" ? asking().fg : (colour() ?? theme.text.muted) }}>
+              {turn().text.slice(0, 2)}
+            </span>
+            <span
+              style={{
+                fg: props.again === "hold" ? asking().fg : props.held.on() ? theme.text.base : theme.text.muted,
+              }}
+            >
+              {turn().text.slice(2)}
+            </span>
+            <Cap key={turn().key} />{" "}
+          </text>
+        )}
+      </Show>
+      <Show when={part("list")}>
         {(count) => (
           <text wrapMode="none" flexShrink={0} selectable={false} bg={ground()} onMouseUp={() => props.onList()}>
             {" "}
@@ -113,14 +158,14 @@ export function HoldGroup(
           </text>
         )}
       </Show>
-      <Show when={parts()[2]}>
+      <Show when={part("send")}>
         {(send) => (
           <text
             wrapMode="none"
             flexShrink={0}
             selectable={false}
-            fg={theme.background.base}
-            bg={theme.text.base}
+            fg={props.again === "send" ? asking().fg : theme.background.base}
+            bg={props.again === "send" ? asking().bg : theme.text.base}
             attributes={TextAttributes.BOLD}
             onMouseUp={() => props.onSend()}
           >
@@ -308,10 +353,12 @@ export function useHold(review: Review, sessionID: () => string, show?: () => bo
   }
 }
 
-/** What he can do with his held reviews from any chat, in the list of commands with their keys; the keys work at his list and on a review. */
+/** What he can do with his held reviews from any chat, in the list of commands with their keys, which work at his list. */
 export function HeldCommands(props: { readonly review: Review; readonly sessionID: string }) {
   const held = props.review.held
   const hold = useHold(props.review, () => props.sessionID)
+  askAgain(KEYS.hold, () => goesOut(held, "hold"))
+  askAgain(KEYS.send, () => goesOut(held, "send"))
   Keymap.createLayer(() => ({
     mode: "global",
     commands: [
@@ -417,11 +464,7 @@ export function HeldOnReview(props: {
     mode: "modal",
     enabled: props.keys && held.offered(),
     priority: 1,
-    commands: [
-      { id: KEYS.hold, title: "Hold reviews", group: "Review", run: turn },
-      { id: KEYS.list, title: "Show the held reviews", group: "Review", run: list },
-      { id: KEYS.send, title: "Send the held reviews now", group: "Review", run: send },
-    ],
+    commands: [{ id: KEYS.list, title: "Show the held reviews", group: "Review", run: list }],
   }))
   Keymap.createLayer(() => ({
     mode: "modal",
@@ -473,6 +516,7 @@ export function HeldOnReview(props: {
             held={held}
             width={props.width - 4}
             listed={props.listed}
+            clicked
             onTurn={turn}
             onList={list}
             onSend={send}

@@ -113,6 +113,15 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "
 /** "2 reviews held". */
 export const countWords = (count: number) => `${plural(count, "review")} held`
 
+/** The switch, and Send now. */
+export type Act = "hold" | "send"
+
+/** What a press of it would send now, in words; nothing where nothing would go out. */
+export function goesOut(held: Pick<Held, "on" | "count">, act: Act) {
+  if (!held.count() || (act === "hold" && !held.on())) return
+  return `${act === "hold" ? "switch off and " : ""}send ${plural(held.count(), "review")}`
+}
+
 /** What went out and to how many, then what stayed, a single one with its reason; nothing when nothing was held. */
 export function sentWords({ sent, chats, left }: PacerReviewHeldSent): Said | undefined {
   if (!sent && !left.length) return

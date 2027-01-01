@@ -1,4 +1,4 @@
-import { InputRenderable, RGBA, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
+import { InputRenderable, RGBA, ScrollBoxRenderable, TextAttributes, type KeyEvent } from "@opentui/core"
 import { Keymap, type KeymapCommand } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { entries, filter, flatMap, groupBy, pipe } from "remeda"
@@ -47,6 +47,8 @@ export interface DialogSelectProps<T> {
   onMove?: (option: DialogSelectOption<T>) => void
   onFilter?: (query: string) => void
   onSelect?: (option: DialogSelectOption<T>) => void
+  /** openforge (`again.ts`): asked before a key, not a click, picks the selected option; `false` leaves the list as it is. */
+  beforeKey?: (option: DialogSelectOption<T>, event: KeyEvent | undefined) => boolean
   onCancel?: () => void
   skipFilter?: boolean
   search?: (query: string) => readonly DialogSelectOption<T>[]
@@ -669,7 +671,11 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           id: "dialog.select.submit",
           title: "Select item",
           group: "Dialog",
-          run: submit,
+          run(_input, event) {
+            const option = selected()
+            if (option && !props.locked && props.beforeKey?.(option, event) === false) return
+            submit()
+          },
         },
         {
           id: "row.help",

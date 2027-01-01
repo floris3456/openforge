@@ -2792,7 +2792,8 @@ describe("what to judge", () => {
       }
       setup.app.mockInput.pressEnter()
       await until(() => toast() !== null, 5_000)
-      expect(toast()?.message).toBe(words)
+      // Another one waits, which isn't of the list it was opened from.
+      expect(toast()?.message).toBe(`${words} That was the last one here.`)
     })
 
   test("a pass of its reviewer and of a round decided before says for what", async () => {

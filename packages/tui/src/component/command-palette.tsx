@@ -2,7 +2,8 @@ import path from "path"
 import { createMemo, createResource, createSignal, useContext } from "solid-js"
 import { parseSessionID } from "@opencode/util/session-mention"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
-import { DialogSelect, type DialogSelectRef } from "../ui/dialog-select"
+import { againWords, createAgain, REPEATS, useRepeats } from "../ui/again"
+import { DialogSelect, type DialogSelectOption, type DialogSelectRef } from "../ui/dialog-select"
 import { DIALOG_LIST_INSET, type DialogContext } from "../ui/dialog"
 import { ClientContext } from "../context/client"
 import { DataContext } from "../context/data"
@@ -129,7 +130,27 @@ export function CommandPaletteDialog() {
   )
 
   let ref: DialogSelectRef<string>
+  // A command that says what can't be taken back is asked for once more, in its row.
+  const again = createAgain<string>((id) => againWords(id) !== undefined && ref?.selected?.value === id)
+  useRepeats(() => again.what() !== undefined, REPEATS.all)
+  const enter = () => Locale.titlecase(shortcuts.get("dialog.select.submit") ?? "")
   const list = () => {
+    const asked = again.what()
+    return rowsNow().map((option) =>
+      option.value === asked
+        ? {
+            ...option,
+            titleView: `${enter()} again: ${againWords(asked)}`,
+            description: undefined,
+            footer: "",
+            searchFooter: "",
+            bg: theme.text.feedback.warning.base,
+            fg: theme.background.base,
+          }
+        : option,
+    )
+  }
+  const rowsNow = (): DialogSelectOption<string>[] => {
     if (filter() || ref?.filter) return [...sessionOptions(), ...options(), ...settingOptions()]
     return [
       ...options()
@@ -150,7 +171,11 @@ export function CommandPaletteDialog() {
       searchInTitle
       titlePlaceholder="Search commands"
       options={list()}
-      onFilter={setFilter}
+      onFilter={(query) => {
+        again.drop()
+        setFilter(query)
+      }}
+      beforeKey={(option, event) => againWords(option.value) === undefined || again.press(option.value, event)}
       noMatchView={
         sessionID() && matched.loading ? (
           <box paddingLeft={DIALOG_LIST_INSET} paddingRight={DIALOG_LIST_INSET}>

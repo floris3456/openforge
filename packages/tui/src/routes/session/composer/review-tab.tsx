@@ -1,15 +1,16 @@
-import { TextAttributes } from "@opentui/core"
+import { TextAttributes, type KeyEvent } from "@opentui/core"
 import type { PacerReviewWaiting } from "@opencode/client"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, useContext } from "solid-js"
 import { Keymap } from "../../../context/keymap"
 import { useTheme, useThemes } from "../../../context/theme"
 import { reviewText, useOpenLinked } from "../../../names/open"
-import type { HeldReview } from "../../../review/held"
+import { goesOut, type Act, type HeldReview } from "../../../review/held"
 import { heldHelp, HeldRow, HoldGroup, KEYS, openHeld, useHold, useHoldWidth } from "../../../review/held-view"
 import { openReview } from "../../../review/open"
 import { lineOf, namesOf, QUESTION, SEPARATOR } from "../../../review/lines"
 import { handedIn, useReview, type Review } from "../../../review/store"
 import { passedOf, reasonsOf, waitingOf } from "../../../review/two"
+import { createAgain, REPEATS, useRepeats } from "../../../ui/again"
 import { useDialog } from "../../../ui/dialog"
 import { useAge } from "../../../util/age"
 import { useTerminalDimensions } from "../../../util/terminal-dimensions"
@@ -96,14 +97,21 @@ function Reviews(props: { review: Review; sessionID: string }) {
   const list = () => {
     if (holds.count() > 0) setChosen(part() === "held" ? "waiting" : "held")
   }
+  const holding = () => composer.active("review") && holds.offered()
+  const again = createAgain<Act>((act) => holding() && goesOut(holds, act) !== undefined)
+  useRepeats(holding, REPEATS.letters)
+  // A key that would send asks to be pressed again.
+  const byKey = (act: Act, run: () => void) => (_: string | undefined, event: KeyEvent | undefined) => {
+    if (goesOut(holds, act) === undefined || again.press(act, event)) run()
+  }
   Keymap.createLayer(() => ({
     mode: "composer",
-    enabled: () => composer.active("review") && holds.offered(),
+    enabled: holding,
     priority: 1,
     commands: [
-      { id: KEYS.hold, title: "Hold reviews", group: "Composer", run: hold.turn },
+      { id: KEYS.hold, title: "Hold reviews", group: "Composer", run: byKey("hold", hold.turn) },
       { id: KEYS.list, title: "Show the held reviews", group: "Composer", run: list },
-      { id: KEYS.send, title: "Send the held reviews now", group: "Composer", run: hold.send },
+      { id: KEYS.send, title: "Send the held reviews now", group: "Composer", run: byKey("send", hold.send) },
     ],
   }))
   const other = () => ({ waiting: "for you", passed: "passed", held: "held" })[next()]
@@ -144,6 +152,7 @@ function Reviews(props: { review: Review; sessionID: string }) {
             held={holds}
             width={width() - columns(names()) - 1}
             listed={part() === "held"}
+            again={again.what()}
             onTurn={hold.turn}
             onList={list}
             onSend={hold.send}

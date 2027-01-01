@@ -204,7 +204,7 @@ export function DialogReview(props: {
   const undo: Undo[] = []
   /** Whether the held reviews are listed over the panel. */
   const [listing, setListing] = createSignal(false)
-  /** The reviews he ended here that are held: his end goes on past them. */
+  /** The reviews he ended here, held or not: his end never comes back to one. */
   const put = new Set<string>()
   const views = new Map<string, View>()
   const scrolls = new Map<string, ScrollBoxRenderable>()
@@ -825,7 +825,8 @@ export function DialogReview(props: {
   }
 
   function answer(verdict: PacerReviewAnswer, choice?: number) {
-    if (over()) return
+    // Its end is sent: a key pressed on is not for it any more.
+    if (over() || sent === visit()) return
     if (held() && (choice === undefined || item()?.kind === "decision")) return goOn()
     // A round without items is passed or denied whole, then asks for its comment.
     if ((round() || noted()) && items().length === 0 && verdict !== "dismiss" && choice === undefined) {
@@ -1065,6 +1066,7 @@ export function DialogReview(props: {
     )
 
   function end() {
+    if (sent === visit()) return
     const shown = round()
     if (shown ? closed() : !noted()) return
     const text = whole()
@@ -1080,6 +1082,9 @@ export function DialogReview(props: {
     const verdict = denied ? "deny" : "pass"
     const passed = denied ? undefined : covered()
     const of = whose()
+    const order = list()
+    const from = place_()
+    const loose = alone()
     keeping.beforeEnd()
     void store
       .write(() =>
@@ -1097,19 +1102,19 @@ export function DialogReview(props: {
           kept.saved(of, WHOLE)
           const title = review()?.task.title ?? id
           const stays = written.moved === false && !written.held ? written.state : undefined
-          if (written.held) put.add(ended.entry)
           // Nothing attached: his verdict opened the round it ended.
           const judged = written.round ?? shown?.round ?? 1
           remember({ kind: "verdict", target: ended, round: judged })
-          void store.refresh(props.sessionID)
           // The task's other parts first, by what waits now: one ended elsewhere is gone, one handed in since is there.
           // What needs him is as CPP says now: what he answered among the others and hasn't sent does too.
-          const now = ended.parts
-            ? await store.read(props.sessionID, ended.entry, true, props.held).then(
+          const [now] = await Promise.all([
+            ended.parts &&
+              store.read(props.sessionID, ended.entry, true, props.held).then(
                 (read) => partsIn(read),
                 () => ({ parts: ended.parts, keys: undefined }),
-              )
-            : undefined
+              ),
+            store.refresh(props.sessionID),
+          ])
           const none = ended.parts?.some((one) => one.his) && now?.keys?.size === 0
           // Of a held one those after it; of any other those he hasn't ended, as all of them show once he has.
           const left = none
@@ -1117,13 +1122,17 @@ export function DialogReview(props: {
             : props.held
               ? ended.parts?.slice((ended.at ?? 0) + 1)
               : now?.parts?.filter((one) => !one.held && one.his?.length !== 0 && (one.task !== id || one.round !== judged))
+          if (!left?.length) put.add(ended.entry)
           if (at !== visit()) return
           needed = now?.keys && { entry: ended.entry, keys: now.keys }
-          const further = (one: string, at: number) => at > place_() && one !== ended.entry && (props.held || !put.has(one))
-          const other = alone()
+          // Then the reviews after it, then those before it that he skipped, as far as they wait by CPP's answer now.
+          const waits = store.waiting(props.sessionID)
+          const open = (props.held ? store.held.items() : waits?.list.items)?.map((one) => one.task.id)
+          const other = loose
             ? undefined
-            : (list().find(further) ??
-              (props.held ? undefined : list().find((one) => one !== ended.entry && !put.has(one))))
+            : [...order.slice(from + 1), ...order.slice(0, Math.max(0, from)), ...list()].find(
+                (one) => !put.has(one) && (open ?? order).includes(one),
+              )
           const next: Target | undefined = left?.length
             ? partOf(ended.entry, left, 0)
             : other
@@ -1144,6 +1153,13 @@ export function DialogReview(props: {
               `${verdict === "pass" ? "Passed" : "Denied"}${coveredWords(passed, Number.POSITIVE_INFINITY)}${heldBy({ held: written.held, covered: passed })}${namedBy(passed)}${title}.`,
               ...(typeof passed === "object" && "part" in passed ? [`${passed.rest}.`] : []),
               ...(stays ? [`Stays ${stays}.`] : []),
+              ...(!waits || waits.failed
+                ? []
+                : waits.list.items.every((one) => put.has(one.task.id))
+                  ? ["Nothing is left to review."]
+                  : loose
+                    ? []
+                    : [`That was the last ${props.held ? "held one" : "one here"}.`]),
             ].join(" "),
             duration: 20_000,
             action: {

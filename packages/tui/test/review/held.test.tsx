@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import { TextRenderable, type Renderable } from "@opentui/core"
 import type { PacerReview, PacerReviewHeld } from "@opencode/client"
 import { answersWords, endWords, heldLine, sentWords } from "../../src/review/held"
+import { CommandPaletteDialog } from "../../src/component/command-palette"
 import { openReview } from "../../src/review/open"
 import { ReviewKeys } from "../../src/review/sidebar"
 import { Composer } from "../../src/routes/session/composer"
@@ -112,9 +113,20 @@ const WAYS = ["key", "mouse"] as const
 const by = ({ press, click }: Made, way: (typeof WAYS)[number], key: string, words: string) =>
   way === "key" ? press.pressKey(key) : click(words)
 
+/** What the terminal sends for `key` held down, and for Enter once every key comes as a code. */
+const held = { s: "\x1b[115;1:2u", l: "\x1b[108;1:2u", enter: "\x1b[13;1:2u" }
+const repeat = ({ setup }: Made, key: keyof typeof held) =>
+  Array.from({ length: 5 }, () => setup.app.renderer.stdin.emit("data", Buffer.from(held[key])))
+/** A key that sends, which is pressed twice at his list. */
+async function twice({ setup, press }: Made, key: "s" | "l") {
+  press.pressKey(key)
+  await setup.frame((frame) => frame.includes(`${key.toUpperCase()} again: `))
+  press.pressKey(key)
+}
+
 /** Answers the decision on show with `key` and ends the review. */
-async function judge({ setup, press }: Made, title: string, key: string) {
-  await setup.frame((frame) => frame.includes(`About ${title}?`) && frame.includes("1 decision"))
+async function judge({ setup, press }: Made, title: string, key: string, count = "1 decision") {
+  await setup.frame((frame) => frame.includes(`About ${title}?`) && frame.includes(count))
   press.pressKey(key)
   await setup.frame((frame) => /Comment on the whole review|Whole review:|Enter denies it/.test(frame))
   if (key === "d") await press.typeText("Too dark")
@@ -227,7 +239,7 @@ describe("his reviews held, at his list", () => {
     const { setup, held, toast } = made
     await using _ = setup
     await setup.frame((frame) => frame.includes("2 reviews held"))
-    await by(made, way, "s", "Send now")
+    await (way === "key" ? twice(made, "s") : made.click("Send now"))
     await until(() => toast() !== null, 5_000, "the message")
     expect(toast()).toMatchObject({ title: "2 reviews sent", message: "1 chat hears of them now.", variant: "success" })
     expect(held.sent).toEqual(["t2", "t0"])
@@ -242,7 +254,7 @@ describe("his reviews held, at his list", () => {
     await using _ = setup
     held.stays["t2"] = "A newer round came after you answered."
     await setup.frame((frame) => frame.includes("2 reviews held"))
-    press.pressKey("s")
+    await twice(made, "s")
     await until(() => toast() !== null, 5_000, "the message")
     expect(toast()).toMatchObject({
       title: "1 review sent",
@@ -266,10 +278,11 @@ describe("his reviews held, at his list", () => {
   })
 
   test("turned off it sends what is held, and says so", async () => {
-    const { setup, held, toast, press, dismiss } = await list({ held: ["t1"] })
+    const made = await list({ held: ["t1"] })
+    const { setup, held, toast, dismiss } = made
     await using _ = setup
     await setup.frame((frame) => frame.includes("1 review held"))
-    press.pressKey("l")
+    await twice(made, "l")
     await until(() => toast() !== null, 5_000, "the message")
     expect(toast()).toMatchObject({ title: "1 review sent", message: "1 chat hears of it now." })
     expect(held.sent).toEqual(["t1"])
@@ -278,15 +291,16 @@ describe("his reviews held, at his list", () => {
   })
 
   test("a refusal says what wasn't done and why, and the switch shows what the server has", async () => {
-    const { setup, fake, held, toast, press } = await list({ held: ["t1"] })
+    const made = await list({ held: ["t1"] })
+    const { setup, fake, held, toast } = made
     await using _ = setup
     await setup.frame((frame) => frame.includes("1 review held"))
     held.refuse = "This key may not change that."
-    press.pressKey("s")
+    await twice(made, "s")
     await until(() => toast()?.title === "Not sent", 5_000, "the refusal")
     expect(toast()).toMatchObject({ message: "This key may not change that.", variant: "error" })
     await setup.settle()
-    press.pressKey("l")
+    await twice(made, "l")
     await until(() => toast()?.title === "Not turned off", 5_000, "the refusal")
     await setup.frame((frame) => frame.includes("━● Hold reviews"))
     expect(fake.review.held!.on).toBe(true)
@@ -321,6 +335,315 @@ describe("his reviews held, at his list", () => {
   })
 })
 
+describe("nothing is sent by one press of a key", () => {
+  const OFF = "L again: switch off and send 2 reviews"
+  const SEND = "S again: send 2 reviews"
+  const ready = async (input: Parameters<typeof list>[0] = {}) => {
+    const made = await list({ held: ["t0", "t2"], ...input })
+    await made.setup.frame((frame) => /2 (reviews )?held/.test(frame))
+    return made
+  }
+
+  test("S at his list asks for S again and says what goes out; the second S sends", async () => {
+    const made = await ready()
+    const { setup, held, press, calls } = made
+    await using _ = setup
+    press.pressKey("s")
+    const asks = await setup.frame((frame) => frame.includes(SEND))
+    expect(rows(asks)[0]).toMatch(/^Waiting for you 1 +━● Hold reviews +L +2 reviews held +V +S again: send 2 reviews$/)
+    expect(calls()).toEqual([])
+    press.pressKey("s")
+    await until(() => held.sent.length === 2, 5_000, "sent")
+    await setup.frame((frame) => !frame.includes("again:"))
+    expect(held.on).toBe(true)
+  })
+
+  test("L where it would send asks for L again and says both that happens; turning on stays one press", async () => {
+    const made = await ready()
+    const { setup, held, press, calls, toast, dismiss } = made
+    await using _ = setup
+    press.pressKey("l")
+    const asks = await setup.frame((frame) => frame.includes(OFF))
+    expect(asks).toContain(`━● ${OFF}`)
+    expect(held.on).toBe(true)
+    held.stays["t0"] = "A newer round came after you answered."
+    press.pressKey("l")
+    await until(() => toast() !== null, 5_000, "the message")
+    dismiss()
+    await setup.frame((frame) => frame.includes("●━ Hold reviews") && frame.includes("1 review held"))
+    // Off with one that stayed: on again sends nothing, so it asks nothing.
+    press.pressKey("l")
+    await until(() => held.on, 5_000, "turned on")
+    expect(calls().map(([, body]) => body)).toEqual([{ on: false }, { on: true }])
+  })
+
+  test.each(["s", "l"] as const)("%s held down asks and goes no further", async (key) => {
+    const made = await ready()
+    const { setup, press, calls } = made
+    await using _ = setup
+    press.pressKey(key)
+    repeat(made, key)
+    await setup.frame((frame) => frame.includes(key === "s" ? SEND : OFF))
+    repeat(made, key)
+    await setup.settle()
+    expect(setup.app.captureCharFrame()).toContain(key === "s" ? SEND : OFF)
+    expect(calls()).toEqual([])
+  })
+
+  test("any other key drops it and does what it always does", async () => {
+    const made = await ready()
+    const { setup, press, calls } = made
+    await using _ = setup
+    const ask = async () => {
+      press.pressKey("s")
+      await setup.frame((frame) => frame.includes(SEND))
+    }
+    const dropped = (also: (frame: string) => boolean) =>
+      setup.frame((frame) => !frame.includes("again:") && frame.includes("Send now") && also(frame))
+    await ask()
+    press.pressKey("v")
+    await dropped((frame) => frame.includes("✓ Signs"))
+    await ask()
+    press.pressTab()
+    await dropped((frame) => !frame.includes("✓ Signs"))
+    await ask()
+    press.pressKey("d")
+    await dropped(() => true)
+    // Each of the two asks for itself.
+    await ask()
+    press.pressKey("l")
+    await setup.frame((frame) => frame.includes(OFF) && !frame.includes(SEND))
+    press.pressKey("s")
+    await setup.frame((frame) => frame.includes(SEND) && !frame.includes(OFF))
+    press.pressEnter()
+    await setup.frame((frame) => frame.includes("About Lamps?"))
+    press.pressEscape()
+    await dropped((frame) => frame.includes("Lamps") && !frame.includes("About Lamps?"))
+    await ask()
+    press.pressEscape()
+    await dropped(() => true)
+    expect(calls()).toEqual([])
+  })
+
+  test("it says the number that would go out now, and is dropped once nothing would or a click lands elsewhere", async () => {
+    const made = await ready()
+    const { setup, held, press, calls } = made
+    await using _ = setup
+    press.pressKey("s")
+    await setup.frame((frame) => frame.includes(SEND))
+    held.back("t0")
+    setup.emit({ type: "pacer.reviews.updated", data: {} })
+    await setup.frame((frame) => frame.includes("S again: send 1 review") && !frame.includes("reviews held"))
+    held.back("t2")
+    setup.emit({ type: "pacer.reviews.updated", data: {} })
+    await setup.frame((frame) => !frame.includes("again:") && !frame.includes("held"))
+    held.answer("t2", 1, "pass")
+    held.end("t2", "pass")
+    setup.emit({ type: "pacer.reviews.updated", data: {} })
+    const back = await setup.frame((frame) => frame.includes("1 review held"))
+    expect(back).not.toContain("again:")
+    press.pressKey("s")
+    await setup.frame((frame) => frame.includes("S again:"))
+    await made.click("Waiting for you")
+    await setup.frame((frame) => !frame.includes("again:"))
+    expect(calls()).toEqual([])
+  })
+
+  test.each([
+    [80, "s", /━● Hold +L +2 held +V +S again: send 2 reviews/],
+    [60, "s", /For you 1 +S again: send 2 reviews/],
+    [60, "l", /━● L again: switch off and send 2 reviews/],
+  ] as const)("at %i columns %s keeps its words whole", async (width, key, words) => {
+    const { setup, press } = await ready({ width })
+    await using _ = setup
+    press.pressKey(key)
+    await setup.frame((frame) => words.test(frame))
+  })
+
+  test("on an open review S and L do nothing and aren't named, nor over the held ones or on one of them", async () => {
+    const made = await ready()
+    const { setup, press, calls } = made
+    await using _ = setup
+    const nothing = async () => {
+      const before = setup.app.captureCharFrame()
+      expect(before).toMatch(/━● Hold reviews {2,}2 reviews held +V +Send now ─/)
+      for (const key of ["s", "s", "l", "l"]) press.pressKey(key)
+      repeat(made, "s")
+      await setup.settle()
+      expect(setup.app.captureCharFrame()).toBe(before)
+    }
+    press.pressEnter()
+    await setup.frame((frame) => frame.includes("About Lamps?") && frame.includes("1 decision"))
+    await setup.settle()
+    await nothing()
+    press.pressKey("v")
+    await setup.frame((frame) => frame.includes("✓ Signs"))
+    await nothing()
+    press.pressEnter()
+    await setup.frame((frame) => frame.includes("About Signs?") && frame.includes("Take back B"))
+    await setup.settle()
+    await nothing()
+    expect(calls()).toEqual([])
+  })
+
+  describe("in the list of commands", () => {
+    const open = async (query: string) => {
+      const made = await ready()
+      made.setup.dialog.replace(() => <CommandPaletteDialog />)
+      await made.setup.frame((frame) => frame.includes("Commands") || frame.includes("Search"))
+      await made.press.typeText(query)
+      return made
+    }
+
+    test("Enter asks for Enter again in the row, held down too; the second one sends", async () => {
+      const made = await open("send the held")
+      const { setup, held, press, calls } = made
+      await using _ = setup
+      await setup.frame((frame) => frame.includes("Send the held reviews now"))
+      press.pressEnter()
+      const asks = await setup.frame((frame) => frame.includes("Enter again: send 2 reviews"))
+      expect(asks).not.toContain("Send the held reviews now")
+      repeat(made, "enter")
+      await setup.settle()
+      expect(calls()).toEqual([])
+      press.pressEnter()
+      await until(() => held.sent.length === 2, 5_000, "sent")
+      await setup.frame((frame) => !frame.includes("again:"))
+    })
+
+    test("Hold reviews asks where it would switch off and send", async () => {
+      const { setup, held, press } = await open("hold reviews")
+      await using _ = setup
+      await setup.frame((frame) => frame.includes("Now on"))
+      press.pressEnter()
+      await setup.frame((frame) => frame.includes("Enter again: switch off and send 2 reviews"))
+      expect(held.on).toBe(true)
+      press.pressEnter()
+      await until(() => !held.on && held.sent.length === 2, 5_000, "turned off")
+    })
+
+    test("typing on or moving drops it", async () => {
+      const { setup, press, calls } = await open("held")
+      await using _ = setup
+      const ask = async () => {
+        press.pressEnter()
+        await setup.frame((frame) => frame.includes("Enter again: "))
+      }
+      await setup.frame((frame) => frame.includes("Send the held reviews now"))
+      const first = setup.app.captureCharFrame()
+      if (first.indexOf("Show the held") < first.indexOf("Send the held")) press.pressArrow("down")
+      await ask()
+      await press.typeText(" ")
+      await setup.frame((frame) => !frame.includes("again:") && frame.includes("Send the held reviews now"))
+      press.pressBackspace()
+      await setup.settle()
+      if (first.indexOf("Show the held") < first.indexOf("Send the held")) press.pressArrow("down")
+      await ask()
+      press.pressArrow("down")
+      await setup.frame((frame) => !frame.includes("again:") && frame.includes("Send the held reviews now"))
+      expect(calls()).toEqual([])
+    })
+  })
+})
+
+describe("after the last review", () => {
+  const begin = async (input: Parameters<typeof list>[0] = {}) => {
+    const made = await list(input)
+    await made.setup.frame((frame) => frame.includes("Caps") && frame.includes("Hold reviews"))
+    made.press.pressEnter()
+    return made
+  }
+
+  test.each([true, false])(
+    "held: %p, it stops and says that nothing is left; a key pressed on answers nothing",
+    async (on) => {
+      const made = await begin()
+      const { setup, held, press, toast, calls } = made
+      await using _ = setup
+      held.on = on
+      await judge(made, "Caps", "p")
+      await judge(made, "Lamps", "p")
+      await judge(made, "Signs", "p")
+      await until(() => toast() !== null, 5_000, "the message")
+      expect(toast()!.message).toBe(`Passed${on ? ", held" : ""}: Signs. Nothing is left to review.`)
+      const answers = calls().length
+      press.pressKey("p")
+      await setup.settle()
+      expect(setup.app.captureCharFrame()).not.toContain("About ")
+      expect(calls()).toHaveLength(answers)
+    },
+  )
+
+  test("those he skipped come after those after it, and none that he ended or that no longer waits", async () => {
+    const made = await begin()
+    const { setup, press, toast } = made
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("About Caps?"))
+    press.pressArrow("down")
+    await judge(made, "Lamps", "p")
+    await setup.frame((frame) => frame.includes("About Signs?"))
+    await judge(made, "Signs", "p")
+    // Round to the one he skipped.
+    await setup.frame((frame) => frame.includes("About Caps?"))
+    press.pressArrow("down")
+    await setup.frame((frame) => frame.includes("About Lamps?"))
+    press.pressArrow("up")
+    await judge(made, "Caps", "p")
+    await until(() => toast() !== null, 5_000, "the message")
+    expect(toast()!.message).toBe("Passed: Caps. Nothing is left to review.")
+  })
+
+  test("one answered elsewhere meanwhile is passed over", async () => {
+    const made = await begin()
+    const { setup, fake } = made
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("About Caps?"))
+    fake.review.waiting[CHAT] = fake.review.waiting[CHAT]!.filter((one) => one.task.id !== "t1")
+    await judge(made, "Caps", "p")
+    await setup.frame((frame) => frame.includes("About Signs?"))
+  })
+
+  test("among the held ones it stops too, each ended once; what still waits for him isn't called done", async () => {
+    const made = await list({ held: ["t0", "t2"] })
+    const { setup, held, press, toast, calls } = made
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("2 reviews held"))
+    press.pressKey("v")
+    await setup.frame((frame) => frame.includes("✓ Signs"))
+    press.pressArrow("down")
+    press.pressEnter()
+    await judge(made, "Caps", "d", "1 answered")
+    await judge(made, "Signs", "d", "1 answered")
+    await until(() => toast() !== null, 5_000, "the message")
+    expect(toast()!.message).toBe("Denied, held: Signs. That was the last held one.")
+    const answers = calls().length
+    press.pressKey("p")
+    await setup.settle()
+    expect(calls()).toHaveLength(answers)
+    expect(held.items).toHaveLength(2)
+  })
+
+  test("its end sent, a key pressed on answers nothing on it, and Enter ends it once", async () => {
+    const made = await begin()
+    const { setup, fake, press, calls } = made
+    await using _ = setup
+    await setup.frame((frame) => frame.includes("About Caps?") && frame.includes("1 decision"))
+    press.pressKey("p")
+    await setup.frame((frame) => /Enter decides it/.test(frame))
+    await until(() => calls().length === 1, 5_000, "the answer")
+    const answered = Promise.withResolvers<void>()
+    fake.review.writeAnswered = answered.promise
+    press.pressEnter()
+    press.pressEnter()
+    press.pressEscape()
+    press.pressKey("d")
+    await setup.settle()
+    answered.resolve()
+    await setup.frame((frame) => frame.includes("About Lamps?"))
+    expect(calls().filter(([path]) => path.includes("t0")).length).toBe(2)
+  })
+})
+
 describe("his reviews held, on an open review", () => {
   test("ended while it is on, each says it is held and the next one comes; the last one says so in the chat", async () => {
     const made = await list()
@@ -329,7 +652,7 @@ describe("his reviews held, on an open review", () => {
     await setup.frame((frame) => frame.includes("●━ Hold reviews"))
     press.pressEnter()
     await setup.frame((frame) => frame.includes("Review 1 of 3") && frame.includes("Hold reviews"))
-    press.pressKey("l")
+    await made.click("Hold reviews")
     await until(() => held.on)
     await judge(made, "Caps", "p")
     await setup.frame(
@@ -340,7 +663,7 @@ describe("his reviews held, on an open review", () => {
     await judge(made, "Signs", "p")
     // Not round to the first again, which is held.
     await until(() => toast() !== null, 5_000, "the message")
-    expect(toast()!.message).toBe("Passed, held: Signs.")
+    expect(toast()!.message).toBe("Passed, held: Signs. Nothing is left to review.")
     expect(held.items.map((one) => one.task.id)).toEqual(["t2", "t1", "t0"])
     toast()!.action!.run()
     await until(() => held.items.length === 2, 5_000, "taken back")
@@ -453,7 +776,7 @@ describe("his reviews held, on an open review", () => {
     await setup.frame((frame) => frame.includes("Held 2 of 2") && frame.includes("About Caps?"))
   })
 
-  test.each(WAYS)("Send now by %s says what it did over the small pictures; one that stayed says why", async (way) => {
+  test("a click on Send now says what it did over the small pictures; one that stayed says why", async () => {
     const made = await list({ held: ["t0", "t2"], width: 140 })
     const { setup, held, press, toast } = made
     await using _ = setup
@@ -461,7 +784,7 @@ describe("his reviews held, on an open review", () => {
     await setup.frame((frame) => frame.includes("2 reviews held"))
     press.pressEnter()
     await setup.frame((frame) => frame.includes("About Lamps?") && frame.includes("Send now"))
-    await by(made, way, "s", "Send now")
+    await made.click("Send now")
     await setup.frame((frame) =>
       frame.includes(
         "1 review sent. 1 chat hears of it now. Still held: Signs. A newer round came after you answered.",
@@ -495,7 +818,7 @@ describe("his reviews held, on an open review", () => {
     // The header says how many reviews there are, which one less is.
     const same = (frame: string[]) => frame.filter((_, at) => at !== panel && !frame[at]!.includes(" of "))
     expect(same(held)).toEqual(same(without))
-    expect(held[panel]).toMatch(/─ ━● Hold reviews +L +1 review held +V +Send now S ─+┘/)
+    expect(held[panel]).toMatch(/─ ━● Hold reviews +1 review held +V +Send now ─+┘/)
   })
 
   test("beside what a round says to him a held end has its place, and neither is cut", async () => {

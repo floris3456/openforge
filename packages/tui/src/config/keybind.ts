@@ -280,9 +280,12 @@ export const Definitions = {
   "pacer.notice.mute": keybind("m", "Mute or unmute cache notices of the opened one's provider and model"),
   "replies.open": keybind("<leader>shift+q", "Open questions, replies, decisions and memories"),
   "pacer.review.open": keybind("<leader>shift+r", "Open this chat's newest review"),
-  "pacer.review.hold": keybind("l", "Hold your reviews, or no longer, at the review list and on a review"),
+  "pacer.review.hold": keybind(
+    "l",
+    "Hold your reviews, or no longer, at the review list; again where that sends the held ones",
+  ),
   "pacer.review.held": keybind("v", "Show the held reviews, at the review list and on a review"),
-  "pacer.review.send": keybind("s", "Send the held reviews now, at the review list and on a review"),
+  "pacer.review.send": keybind("s", "Send the held reviews now, at the review list: twice"),
   "pacer.review.take_back": keybind("b", "Take the held review on show back"),
   "pacer.notices.dismiss": keybind("none", "Dismiss cache notices"),
 

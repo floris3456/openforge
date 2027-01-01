@@ -136,7 +136,9 @@ async function screen(input: { offered?: boolean; width?: number; height?: numbe
         .captureCharFrame()
         .split("\n")
         .map((row) =>
-          [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(row)].map((one) => one.segment[0]).join(""),
+          [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(row)]
+            .map((one) => one.segment[0])
+            .join(""),
         )
       const y = rows.findIndex((row) => row.includes(words))
       if (y === -1) throw new Error(`"${words}" isn't on the screen:\n${rows.join("\n")}`)
@@ -180,6 +182,29 @@ describe("R, the version before", () => {
     expect(spot(then, " 1 · this gap ")).toEqual(spot(before, " 1 Main · look here "))
     press.pressKey("r")
     expect(await setup.frame(shows("Result · kerb.png", "look here", "Comment on picture 1"))).not.toContain(MARK)
+  })
+
+  test("on a narrow line its words give way before the answer and the way back are covered", async () => {
+    const { setup, fake, press } = await screen({ width: 80, height: 24 })
+    await using _ = setup
+    const one = (own: boolean) =>
+      version(
+        12,
+        [{ n: 1, kind: "picture", name: "kerb-old.png", version: 11, verdict: "dismiss", file: picture("b") }],
+        {},
+        own,
+      )
+    fake.review.earlier[`${TASK}/3/2`] = { likely: true, versions: [one(true), one(false), one(true)] }
+    press.pressArrow("right")
+    await setup.frame(shows("Result · lamp.png"))
+    press.pressKey("r")
+    expect(await setup.frame(shows("You dismissed it"))).toMatch(
+      /─ Earlier version  Round 12 · 1 of 3  – You dismissed it 5 h ago ─* ?Back R ─/,
+    )
+    press.pressKey("R", { shift: true })
+    expect(await setup.frame(shows("2 of 3"))).toMatch(
+      /─ Earlier version  Round 12 · 2 of 3  – You dismissed it 5 h ago ─* ?Back R ─/,
+    )
   })
 
   test("Shift+R goes on through the best three and round to the first; another task's is named", async () => {
@@ -367,7 +392,12 @@ describe("R, the version before", () => {
     const [round] = read.rounds
     fake.review.reviews[TASK] = {
       ...read,
-      rounds: [{ ...round!, items: round!.items.map((one) => (one.n === 1 ? { ...one, version: 4, file: picture("c") } : one)) }],
+      rounds: [
+        {
+          ...round!,
+          items: round!.items.map((one) => (one.n === 1 ? { ...one, version: 4, file: picture("c") } : one)),
+        },
+      ],
     }
     fake.review.waiting[CHAT] = fake.review.waiting[CHAT]!.map((one) => ({ ...one, newest: NOW }))
     const reads = () => fake.calls.filter((call) => call.path.endsWith(`/task/${TASK}`)).length

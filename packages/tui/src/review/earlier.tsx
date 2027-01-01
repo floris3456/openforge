@@ -221,25 +221,20 @@ export function EarlierMark(props: {
   }
   const TITLE = " Earlier version "
   const BACK = " Back R "
-  /** Its version, its round, and the task where it is another's: that gives way where the line is short. */
+  /** Its version, its round, the task where it is another's and its place among them: as much as the line has room for. */
   const which = () => {
     const { version, task, place } = mark()
     if (!version) return props.earlier.none() ? "" : " Looking for it… "
     const own = version.own ? version.round.items[0]?.version : undefined
-    const at = `${own === undefined ? "" : `v${own} · `}Round ${version.round.round}`
+    const round = `Round ${version.round.round}`
+    const at = own === undefined ? round : `v${own} · ${round}`
+    const room = props.width - 5 - TITLE.length - BACK.length - ((answer()?.words.length ?? 0) + 2) - 2
     const end = place ? ` · ${place}` : ""
-    const room =
-      props.width -
-      4 -
-      1 -
-      TITLE.length -
-      BACK.length -
-      at.length -
-      end.length -
-      2 -
-      ((answer()?.words.length ?? 0) + 2)
-    const other = version.own && version.task === task ? "" : " of "
-    return ` ${at}${other && room > other.length + 3 ? other + cut(version.title, room - other.length) : ""}${end} `
+    const left = room - at.length - end.length - " of ".length
+    const other = version.own && version.task === task ? "" : left > 3 ? ` of ${cut(version.title, left)}` : ""
+    const short = place ? ` · ${place.replace("likely ", "")}` : ""
+    const forms = [`${at}${other}${end}`, `${at}${end}`, `${at}${short}`, `${round}${short}`]
+    return ` ${forms.find((form) => form.length <= room) ?? round} `
   }
   return (
     <Show when={props.earlier.on()}>

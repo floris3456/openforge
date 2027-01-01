@@ -286,6 +286,7 @@ export const startCpp = Effect.acquireRelease(
       if (path === "/pacer/v1/redaction/env") return new Response(null, { status: 204 })
       if (path === "/pacer/v1/monitor/requests") return { items: [], next: null }
       if (path === "/pacer/v1/attention" || path === "/pacer/v1/reviews") return { items: [] }
+      if (path === "/pacer/v1/reviews/held") return { on: false, count: 0, items: [] }
       if (path === "/pacer/v1/chats/calls" || path === "/pacer/v1/chats/idle") return {}
       if (path === "/pacer/v1/memory/texts") return { unavailable: "Memory is away.", refused: "No task." }
       if (path === "/pacer/v1/settings") return { items: [] }

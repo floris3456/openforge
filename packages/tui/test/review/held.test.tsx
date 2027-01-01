@@ -421,6 +421,9 @@ describe("his reviews held, on an open review", () => {
     press.pressKey("p")
     press.pressEscape()
     await setup.frame((frame) => !frame.includes("Nobody hears"))
+    await setup.settle()
+    // Esc left the list alone: the review is still there.
+    expect(setup.app.captureCharFrame()).toContain("About Lamps?")
     expect(made.calls()).toEqual([])
     await by(made, way, "v", "2 reviews held")
     await setup.frame((frame) => frame.includes("✓ Caps"))

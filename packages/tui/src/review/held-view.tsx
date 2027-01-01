@@ -216,7 +216,8 @@ function HeldList(props: {
           if (one) props.onOpen(one)
         },
       },
-      { bind: "escape", title: "Leave the held reviews", group: "Review", run: () => props.onClose() },
+      // `false` from a command hands its key on, to the review's own Esc.
+      { bind: "escape", title: "Leave the held reviews", group: "Review", run: () => void props.onClose() },
     ],
   }))
   return (

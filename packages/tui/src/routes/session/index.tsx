@@ -1858,7 +1858,11 @@ export function Session(props: {
       group: "Session",
       run: (tab?: string) => {
         if (tab === "shell" || tab === "subagents" || tab === "jobs") setComposer({ open: true, tab })
-        else if (session()?.parentID && composer.prompt) setComposer({ prompt: false, tab: "subagents" })
+        else if (tab === "review") {
+          // Also where the toolbar is open on a tab he went to since.
+          setComposer("tab", undefined)
+          setComposer({ open: true, tab })
+        } else if (session()?.parentID && composer.prompt) setComposer({ prompt: false, tab: "subagents" })
         else if (composer.open || session()?.parentID) setComposer("open", false)
         else setComposer({ open: true, tab: "subagents" })
         dialog.clear()

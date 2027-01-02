@@ -8,7 +8,11 @@ type Entry = PacerReviewWaiting["items"][number]
 type One = PacerReviewHeld["items"][number]
 
 export function heldFake(
-  review: { waiting: Record<string, PacerReviewWaiting["items"]>; reviews: Record<string, PacerReview> },
+  review: {
+    waiting: Record<string, PacerReviewWaiting["items"]>
+    everywhere: readonly { readonly task: { readonly id: string } }[]
+    reviews: Record<string, PacerReview>
+  },
   chat: string,
   now: () => number,
 ) {
@@ -55,6 +59,7 @@ export function heldFake(
       if (!fake.on && !held) return false
       const entry = held ?? review.waiting[chat]?.find((one) => one.task.id === task)
       review.waiting[chat] = (review.waiting[chat] ?? []).filter((one) => one.task.id !== task)
+      review.everywhere = review.everywhere.filter((one) => one.task.id !== task)
       fake.items = [
         {
           ...(entry as Entry),

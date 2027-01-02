@@ -1,4 +1,3 @@
-import { isInvalidRequestError } from "@opencode/client"
 import type {
   PacerReview,
   PacerReviewAnswer,
@@ -17,8 +16,9 @@ import { useImageTerminal } from "../image/terminal"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
 import { createEarlier, EarlierMark, EarlierNone, wordsThen } from "./earlier"
+import { answerBody, createEnding, partOf, reasonOf, type EndUndo, type Target, type Walk } from "./ending"
 import { createField } from "./field"
-import { endWidth, HeldOnReview, takeBackHeld } from "./held-view"
+import { endWidth, HeldOnReview } from "./held-view"
 import { refusalOf, useKept, type Whose } from "./keep"
 import { createKeeping } from "./keeping"
 import { commentNote, outOf, textOf, wordsOn, type Kept, type Word } from "./kept"
@@ -46,15 +46,16 @@ import {
   type View,
 } from "./marks"
 import { NotePane } from "./note"
-import { isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
+import { bodyOf, isComment, linesOf, noteID, numbered, placed, shapeOf, type Note, type Pane } from "./notes"
 import { askedOf, coveredBy, coveredIn, coveredLines, coveredWords, passesPart, restWords } from "./asked"
 import { AskedBlock } from "./asked-block"
 import { hisFirst, othersIn, othersWords, partsIn, type Part } from "./needs"
+import { partKey, type Answer, type Given } from "./onward"
 import { openReview } from "./open"
-import { passedOf, reasonOf as whyOf, waitingOf as waitsFor } from "./two"
+import { reasonOf as whyOf } from "./two"
 import { keyOf, numberOf, placeOf, roundNow, sameVersion } from "./stays"
 import { DecisionPane, PicturePane, TextPane, type MouseKind } from "./panes"
-import { ago, Comment, Count, countWords, cut, Header, KeysLine, heldBy, namedBy, Others, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
+import { ago, Comment, Count, countWords, cut, Header, KeysLine, Others, Strip, StripLine, type Button, type Ended, type Key } from "./parts"
 import { edges, reached, slid, speed } from "./slide"
 import { useReview } from "./store"
 import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words } from "./words"
@@ -70,11 +71,10 @@ import { decisionView, sizeWords, wordsLonger, wordsSize, wordsWhole, type Words
 // back, his words and marks are kept (keep.ts). An answer or a move works whatever is in hand: an open field's words are
 // kept, a drawing is dropped, and Ctrl+Z brings an outline back.
 
-type Answer = { readonly verdict: PacerReviewAnswer | null; readonly choice?: number }
-type Undo = { readonly target: Target } & (
+type Undo = { readonly target: Target; readonly walk?: Walk } & (
   | { readonly kind: "answer"; readonly on: PacerReviewItem; readonly previous: Answer; readonly outline?: Begun }
   | { readonly kind: "outline"; readonly on: PacerReviewItem; readonly outline: Begun }
-  | { readonly kind: "verdict"; readonly round: number }
+  | EndUndo
   | { readonly kind: "note"; readonly on?: PacerReviewItem; readonly before?: Note; readonly after?: Note }
   | { readonly kind: "comment"; readonly on: PacerReviewItem; readonly text: string }
   | { readonly kind: "kept"; readonly kept: Kept }
@@ -82,25 +82,6 @@ type Undo = { readonly target: Target } & (
 
 /** The number of the item he is on while it is out of the row: what is kept by an item's number is kept by this. */
 const HELD = 0
-
-/**
- * What the screen shows: `task`'s review, reached from `entry`, the review of the list it belongs to. A task whose steps
- * have items waiting shows those, part by part (`parts`, `at` the one on show). `round` is the round asked for; with
- * `from`, one CPP named as having a closed round's items, and the rounds it was reached through. `n` is the item it
- * starts at, else the first unanswered; `item` the one a link names, by the number people know it by. `part` is the step
- * to begin with among those that wait.
- */
-type Target = {
-  readonly entry: string
-  readonly task: string
-  readonly round?: number
-  readonly parts?: readonly Part[]
-  readonly at?: number
-  readonly from?: readonly string[]
-  readonly n?: number
-  readonly item?: number
-  readonly part?: string
-}
 
 type Outline = { readonly kind: "outline"; readonly pane: "result" | "compare"; readonly points: readonly Point[] }
 
@@ -168,8 +149,6 @@ export function DialogReview(props: {
   const [visit, setVisit] = createSignal(0)
   /** Whether he has pressed or clicked anything since the review opened. */
   let begun = false
-  /** The review whose end he has sent: what comes of it is the end's to show. */
-  let sent: number | undefined
   /** Whether the screen has closed: a review read by then changes nothing. */
   let left = false
   onCleanup(() => (left = true))
@@ -205,8 +184,10 @@ export function DialogReview(props: {
   const undo: Undo[] = []
   /** Whether the held reviews are listed over the panel. */
   const [listing, setListing] = createSignal(false)
-  /** The reviews he ended here, held or not: his end never comes back to one. */
-  const put = new Set<string>()
+  /** His answers in the review on show, by their item, and whether he ended it: one that gets lost is the end's then. */
+  let judged = { given: new Map<string, Given>(), ended: false }
+  /** Where he answered one of the others in the task on show, by its part (`partKey`). */
+  const answeredIn = new Map<string, Set<number>>()
   const views = new Map<string, View>()
   const scrolls = new Map<string, ScrollBoxRenderable>()
   let press: { pane: "result" | "compare"; at: Point; from: Box; dragged: boolean } | undefined
@@ -215,24 +196,33 @@ export function DialogReview(props: {
   let sliding: TimerHandle | undefined
   const now = () => store.now()
 
-  /** The part of his list this review stood in when it opened, while he sees two: he stays in it though the review leaves it. */
-  const stood = createMemo<{ readonly passed: boolean; readonly tasks: readonly string[] } | undefined>((was) => {
-    if (was) return was
-    const list = store.waiting(props.sessionID)?.list
-    if (!list?.inTwo) return
-    const passed = passedOf(list)
-    return [passed, waitsFor(list)].flatMap((part) => {
-      const tasks = part.map((item) => item.task.id)
-      return tasks.includes(props.task) ? [{ passed: part === passed, tasks }] : []
-    })[0]
+  const walks = createEnding(store, kept, {
+    sessionID: () => props.sessionID,
+    opened: { task: props.task, list: props.list, held: props.held, linked: props.linked },
+    target,
+    show: setTarget,
+    review,
+    visit,
+    begun: () => begun,
+    leave: () => remember(letGo()),
+    remember: (end) => remember(end),
+    forget: (end) => {
+      const at = undo.indexOf(end)
+      if (at !== -1) undo.splice(at, 1)
+    },
+    said: () => justEnded(),
+    say: (ended) => setJustEnded(ended),
+    told: () => told(),
+    tell: (words) => tell(words),
+    fail: (error) => fail(error),
+    quiet: () =>
+      batch(() => {
+        setRefusal(undefined)
+        setTold(undefined)
+        setJustEnded(undefined)
+      }),
   })
-  const list = () => {
-    const held = store.waiting(props.sessionID)
-    return props.list ?? stood()?.tasks ?? (held ? waitsFor(held.list).map((item) => item.task.id) : [])
-  }
-  const place_ = () => list().indexOf(target().entry)
-  /** Opened by a link, and none of this chat's list: no review comes before or after it. */
-  const alone = () => props.linked === true && place_() === -1
+  const isHeld = () => walks.walk().held === true
 
   // Each opening reads the review again: the one read ahead shows meanwhile, as it was then, and gives way to what CPP
   // keeps now (a round handed in since, a note made elsewhere or before the screen last closed).
@@ -246,9 +236,9 @@ export function DialogReview(props: {
   /** The review as CPP has it now, under the item he is on. */
   const reload = () => {
     const shown = untrack(target)
-    return store.reread(props.sessionID, shown.parts ? [shown.task, shown.entry] : [shown.task], props.held).then(
+    return store.reread(props.sessionID, shown.parts ? [shown.task, shown.entry] : [shown.task], isHeld()).then(
       ([read, entry]) => {
-        if (left || shown !== untrack(target) || sent === untrack(visit)) return
+        if (left || shown !== untrack(target) || walks.sent()) return
         const whole = entry ?? (shown.task === shown.entry ? read : undefined)
         stay(shown, read!, whole && partsNow(shown.entry, whole))
       },
@@ -280,9 +270,9 @@ export function DialogReview(props: {
   }
   const open = (shown: Target) => {
     landed = undefined
-    const ahead = store.ahead(props.sessionID, shown.task, props.held)
+    const ahead = store.ahead(props.sessionID, shown.task, isHeld())
     if (ahead) void show(shown, ahead, true)
-    return show(shown, store.read(props.sessionID, shown.task, true, props.held))
+    return show(shown, store.read(props.sessionID, shown.task, true, isHeld()))
   }
   const show = (shown: Target, reading: Promise<PacerReview>, early = false) =>
     reading.then(
@@ -324,7 +314,11 @@ export function DialogReview(props: {
       if (shown === stayed) return
       begun = false
       fresh = false
-      if (!shown.parts) needed = leftAt = undefined
+      judged = { given: new Map(), ended: false }
+      if (!shown.parts) {
+        needed = leftAt = undefined
+        answeredIn.clear()
+      }
       batch(() => {
         setVisit((value) => value + 1)
         setListing(false)
@@ -382,7 +376,7 @@ export function DialogReview(props: {
     if (own || (target().round !== undefined && !target().from)) return own
     return (
       review()?.rounds.findLast((one) => one.held)?.held ??
-      (props.held ? store.held.items().find((one) => one.task.id === target().entry)?.held : undefined)
+      (isHeld() ? store.held.items().find((one) => one.task.id === target().entry)?.held : undefined)
     )
   }
   /** How the round on show ended, while it did. */
@@ -447,18 +441,21 @@ export function DialogReview(props: {
     const unsaved = untrack(ended) ? [] : untrack(() => unsavedOn(waiting))
     const marks = unsaved.filter((note) => !isComment(note) && !own.some((one) => one.id === note.id))
     const known = new Set([...own, ...marks].map((note) => note.id))
-    const wrote = kept.of({ entry: "", task: untrack(task), title: "" })
+    const all = { entry: "", task: untrack(task), title: "" }
+    // The server has his end after all: only its answer was lost.
+    if (shown.verdict !== undefined && kept.of(all)?.end) kept.ended(all)
+    const wrote = kept.of(all)
+    /** His answer on an item, one the server didn't take with his end too. */
+    const answerOn = (one: PacerReviewItem): Answer => {
+      if (one.verdict) return { verdict: one.verdict, ...(one.choice === undefined ? {} : { choice: one.choice }) }
+      const mine = wrote?.end?.answers.find(({ on }) => keyOf(on) === keyOf(one) && sameVersion(on, one))
+      if (!mine) return { verdict: null }
+      judged.given.set(keyOf(one), { on: one, answer: mine.answer, lost: true })
+      return { ...mine.answer }
+    }
+    const given = Object.fromEntries(waiting.map((item) => [item.n, answerOn(item)]))
     batch(() => {
-      setAnswers(
-        reconcile(
-          Object.fromEntries(
-            waiting.map((item) => [
-              item.n,
-              { verdict: item.verdict ?? null, ...(item.choice === undefined ? {} : { choice: item.choice }) },
-            ]),
-          ),
-        ),
-      )
+      setAnswers(reconcile(given))
       setComments(
         reconcile(
           Object.fromEntries([
@@ -486,7 +483,7 @@ export function DialogReview(props: {
       const at = waiting.findIndex((one) =>
         asked.n !== undefined ? one.n === asked.n : asked.item !== undefined && numberOf(one) === asked.item,
       )
-      const first = waiting.slice(0, untrack(part)?.his?.length || undefined).findIndex((one) => !one.verdict)
+      const first = waiting.slice(0, untrack(part)?.his?.length || undefined).findIndex((one) => !given[one.n]?.verdict)
       setIndex(at !== -1 ? at : first === -1 ? 0 : first)
     })
   }
@@ -711,7 +708,8 @@ export function DialogReview(props: {
   createEffect(on(shownKey, () => setRefusal(undefined), { defer: true }))
   // What a key of his did where nothing else shows it, said there too and as long.
   const [told, setTold] = createSignal<string>()
-  createEffect(on(shownKey, () => setTold(undefined), { defer: true }))
+  // What is told as a review opens stays as its first item comes.
+  createEffect(on(shownKey, (_, was) => was !== undefined && setTold(undefined), { defer: true }))
   const tell = (words: string) => {
     setRefusal(undefined)
     setTold(words)
@@ -818,17 +816,32 @@ export function DialogReview(props: {
     const was = answers[n]
     const previous: Answer = was ? { verdict: was.verdict, choice: was.choice } : { verdict: null }
     setAnswers(n, { choice: undefined, ...next })
+    const mine = judged
+    const given: Given | undefined = on && { on, answer: next }
+    if (given) mine.given.set(keyOf(given.on), given)
+    const shown = part()
+    if (shown?.his && !shown.his.includes(n)) {
+      const answered = answeredIn.get(partKey(shown)) ?? new Set()
+      if (next.verdict) answered.add(n)
+      else answered.delete(n)
+      answeredIn.set(partKey(shown), answered)
+    }
     if (undoable && on) remember({ kind: "answer", target: target(), on, previous, outline: undoable.outline })
     void store
       .write(() =>
-        store.api().mark({
-          sessionID: props.sessionID,
-          task: id,
-          n: String(n),
-          verdict: next.verdict,
-          ...(next.choice === undefined ? {} : { choice: next.choice }),
-          ...(on?.version === undefined ? {} : { version: on.version }),
-        }),
+        store
+          .api()
+          .mark({
+            sessionID: props.sessionID,
+            task: id,
+            n: String(n),
+            ...answerBody(next),
+            ...(on?.version === undefined ? {} : { version: on.version }),
+          })
+          .catch((error: unknown) => {
+            if (given) given.lost = true
+            throw error
+          }),
       )
       .then(
         (written) => {
@@ -836,9 +849,14 @@ export function DialogReview(props: {
           if (written.withdrawn !== undefined && at === visit()) void reload()
         },
         (error: unknown) => {
+          // His end gives it again, and says so when that isn't taken either.
+          if (mine.ended) return
+          const { why, said } = refusalOf(error)
+          // Without an answer of the server his stays, and goes again with the end.
+          if (given && why === "refused" && said === undefined) return fail(error)
+          if (given && mine.given.get(keyOf(given.on)) === given) mine.given.delete(keyOf(given.on))
           const now = at === visit() && on ? nOf(on) : undefined
           if (now !== undefined) setAnswers(now, previous)
-          const { why } = refusalOf(error)
           if (why === "refused" || !on) return fail(error)
           setRefusal(
             `Nothing was answered: “${on.name}” ${why === "left" ? "is no longer in the review" : "has a new version"}`,
@@ -851,7 +869,7 @@ export function DialogReview(props: {
   function answer(verdict: PacerReviewAnswer, choice?: number) {
     if (earlier.on()) return earlier.refuse()
     // Its end is sent: a key pressed on is not for it any more.
-    if (over() || sent === visit()) return
+    if (over() || walks.sent()) return
     if (held() && (choice === undefined || item()?.kind === "decision")) return goOn()
     // A round without items is passed or denied whole, then asks for its comment.
     if ((round() || noted()) && items().length === 0 && verdict !== "dismiss" && choice === undefined) {
@@ -985,11 +1003,12 @@ export function DialogReview(props: {
     comment: (n) => comments[n]?.text ?? "",
     reload,
     show: showItem,
-    goTo: ({ entry, task }) => {
+    goTo: (one) => {
       const left = letGo()
       const { parts = [] } = target()
-      const at = parts.findIndex((part) => part.task === task)
-      setTarget(at === -1 ? { entry, task: entry, part: task } : partOf(target().entry, parts, at))
+      const at = parts.findIndex((part) => part.task === one.task)
+      if (at === -1) walks.toKept(one)
+      else setTarget(partOf(target().entry, parts, at))
       remember(left)
     },
     send,
@@ -1095,7 +1114,7 @@ export function DialogReview(props: {
     )
 
   function end() {
-    if (sent === visit()) return
+    if (walks.sent()) return
     const shown = round()
     if (shown ? closed() : !noted()) return
     const text = whole()
@@ -1104,128 +1123,19 @@ export function DialogReview(props: {
       items().length === 0 ? wholeVerdict() === "deny" : items().some((one) => answers[one.n]?.verdict === "deny")
     const why = denied && !text.trim() && (items().length === 0 || unexplained().length > 0)
     if (why && !askedWhy()) return setAskedWhy(true)
-    const ended = target()
-    const at = visit()
-    sent = at
-    const id = ended.task
-    const verdict = denied ? "deny" : "pass"
-    const passed = denied ? undefined : covered()
-    const of = whose()
-    const order = list()
-    const from = place_()
-    const loose = alone()
-    keeping.beforeEnd()
-    void store
-      .write(() =>
-        store.api().verdict({
-          sessionID: props.sessionID,
-          task: id,
-          verdict,
-          comment: text,
-          ...(why ? { unexplained: true } : {}),
-          ...(ended.parts?.[ended.at ?? 0]?.his ? { needed: true } : {}),
-        }),
-      )
-      .then(
-        async (written) => {
-          kept.saved(of, WHOLE)
-          const title = review()?.task.title ?? id
-          const stays = written.moved === false && !written.held ? written.state : undefined
-          // Nothing attached: his verdict opened the round it ended.
-          const judged = written.round ?? shown?.round ?? 1
-          remember({ kind: "verdict", target: ended, round: judged })
-          const reading = store.refresh(props.sessionID)
-          // The task's other parts first, by what waits now: one ended elsewhere is gone, one handed in since is there.
-          // What needs him is as CPP says now: what he answered among the others and hasn't sent does too.
-          const now = ended.parts
-            ? await store.read(props.sessionID, ended.entry, true, props.held).then(
-                (read) => partsIn(read),
-                () => ({ parts: ended.parts, keys: undefined }),
-              )
-            : undefined
-          const none = ended.parts?.some((one) => one.his) && now?.keys?.size === 0
-          // Of a held one those after it; of any other those he hasn't ended, as all of them show once he has.
-          const left = none
-            ? undefined
-            : props.held
-              ? ended.parts?.slice((ended.at ?? 0) + 1)
-              : now?.parts?.filter((one) => !one.held && one.his?.length !== 0 && (one.task !== id || one.round !== judged))
-          if (!left?.length) put.add(ended.entry)
-          if (at !== visit()) return
-          needed = now?.keys && { entry: ended.entry, keys: now.keys }
-          // Then the reviews after it, then those before it that he skipped, as far as they wait by what is known now:
-          // the list is long to read. That none is left is said by CPP's answer alone.
-          const another = () => {
-            if (loose) return
-            const open = props.held ? store.held.items() : store.waiting(props.sessionID)?.list.items
-            const waits = open?.map((one) => one.task.id) ?? order
-            return [...order.slice(from + 1), ...order.slice(0, Math.max(0, from)), ...list()].find(
-              (one) => !put.has(one) && waits.includes(one),
-            )
-          }
-          if (!left?.length && !another()) await reading
-          if (at !== visit()) return
-          const other = another()
-          const waits = store.waiting(props.sessionID)
-          const next: Target | undefined = left?.length
-            ? partOf(ended.entry, left, 0)
-            : other
-              ? { entry: other, task: other }
-              : undefined
-          if (next) {
-            setTarget(next)
-            // Over the strip: a toast would cover the answer buttons, just when he wants to answer this one.
-            setJustEnded({ verdict, title, covered: passed, ...(stays ? { stays } : {}), held: written.held })
-            return
-          }
-          // Back in the chat, where Ctrl+Z is the terminal's own: the toast's button takes it back, and shows it again.
-          dialog.clear()
-          const sessionID = props.sessionID
-          toast.show({
-            variant: verdict === "pass" ? "success" : "info",
-            message: [
-              `${verdict === "pass" ? "Passed" : "Denied"}${coveredWords(passed, Number.POSITIVE_INFINITY)}${heldBy({ held: written.held, covered: passed })}${namedBy(passed)}${title}.`,
-              ...(typeof passed === "object" && "part" in passed ? [`${passed.rest}.`] : []),
-              ...(stays ? [`Stays ${stays}.`] : []),
-              ...(!waits || waits.failed
-                ? []
-                : waits.list.items.every((one) => put.has(one.task.id))
-                  ? ["Nothing is left to review."]
-                  : loose
-                    ? []
-                    : [`That was the last ${props.held ? "held one" : "one here"}.`]),
-            ].join(" "),
-            duration: 20_000,
-            action: {
-              label: "Take back",
-              run: () =>
-                void (
-                  props.held
-                    ? takeBackHeld(store, dialog, sessionID, ended.entry)
-                    : store
-                        .write(() => store.api().undo({ sessionID, task: id, round: judged }))
-                        // Read again, so the screen shows the round as the take-back left it, the whole comment included.
-                        .then(() => store.read(sessionID, id, true))
-                        .then(() => {
-                          void store.refresh(sessionID)
-                          openReview(dialog, { sessionID, task: id })
-                        })
-                )
-                  .catch((error: unknown) =>
-                    toast.show({
-                      variant: "error",
-                      message: `Not taken back: ${error instanceof Error ? error.message : "CLIProxyPacer didn't answer"}`,
-                    }),
-                  ),
-            },
-          })
-        },
-        (error: unknown) => {
-          sent = undefined
-          if (text.trim()) kept.refused(of, wholeWord(text), refusalOf(error))
-          fail(error)
-        },
-      )
+    judged.ended = true
+    walks.end({
+      of: whose(),
+      verdict: denied ? "deny" : "pass",
+      text,
+      words: text.trim() ? [wholeWord(text)] : [],
+      unexplained: why,
+      covered: denied ? undefined : covered(),
+      round: shown?.round,
+      items: items(),
+      given: judged.given.values(),
+      answered: answeredIn,
+    })
   }
 
   function back() {
@@ -1238,7 +1148,7 @@ export function DialogReview(props: {
     }
     // Something done on another review: that one shows first, and the next Ctrl+Z takes it back there.
     if (last.kind !== "verdict" && last.target.task !== task()) {
-      setTarget(last.target)
+      walks.go(last.target, last.walk ?? walks.walk())
       return remember(last)
     }
     const n = last.kind !== "verdict" && last.on ? seenAs(last.on) : undefined
@@ -1261,17 +1171,7 @@ export function DialogReview(props: {
       const now = last.after ? noteOf(last.after.id) : undefined
       return now || before ? writeNote(now, before, false) : undefined
     }
-    if (props.held) return void takeBackHeld(store, dialog, props.sessionID, last.target.entry).catch(fail)
-    void store
-      .write(() => store.api().undo({ sessionID: props.sessionID, task: last.target.task, round: last.round }))
-      .then(
-        () => {
-          put.delete(last.target.entry)
-          void store.refresh(props.sessionID)
-          setTarget({ ...last.target })
-        },
-        (error: unknown) => fail(error),
-      )
+    void walks.takeBack(last)
   }
 
   /** A dropped outline as it was, on its item, as large and where that was on show, to go on with. */
@@ -1290,20 +1190,19 @@ export function DialogReview(props: {
 
   function step(direction: number) {
     const { entry, parts } = target()
-    const at = place_()
-    const other = alone() ? undefined : at === -1 ? list()[0] : list()[at + direction]
+    const walk = walks.walk()
     // Over the steps with what needs him: from one its reviewer passed, as from where he left those.
     const to = leftIn() + direction
     const next =
       parts?.[to] && parts[to]!.his?.length !== 0
         ? partOf(entry, parts, to)
-        : other
-          ? { entry: other, task: other }
-          : undefined
+        : undefined
+    const other = next ? undefined : walks.beside(direction)
     if (earlier.on()) earlier.off()
     const left = letGo()
     if (next) setTarget(next)
-    remember(left)
+    if (other) walks.go(other.to, other.on)
+    remember(left && { ...left, walk })
   }
 
   /** What is kept of what the open field edits. */
@@ -1972,7 +1871,7 @@ export function DialogReview(props: {
   }))
 
   onCleanup(() => {
-    if (field() && sent !== visit()) leaveField(true)
+    if (field() && !walks.sent()) leaveField(true)
   })
 
   // The words over a pane: its name, the agent's words on it, and the agents' notes on the whole item.
@@ -2020,14 +1919,14 @@ export function DialogReview(props: {
   const header = () => {
     const read = review()
     if (!read) return
-    const where = place_()
+    const where = walks.place()
     const { parts, at = 0 } = target()
     const his = parts?.filter((one) => one.his?.length !== 0).length ?? 0
-    const itself = alone() ? " · by itself" : ""
+    const itself = walks.alone() ? " · by itself" : ""
     return {
       counter: ended()
         ? `Round ${round()!.round}, ${ended()}${ended() === "passed" ? coveredWords(covered()) : ""}${itself}`
-        : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `${props.held ? "Held" : stood()?.passed ? "Passed" : "Review"} ${where + 1} of ${list().length}`}${
+        : `${round()?.lead ? `Round ${round()!.round}, its lead's to judge · ` : ""}${where === -1 ? `In ${read.task.state}` : `${isHeld() ? "Held" : walks.passed() ? "Passed" : "Review"} ${where + 1} of ${walks.list().length}`}${
             his > 1 && at < his ? ` · part ${at + 1} of ${his}` : ""
           }${itself}`,
       title: read.task.title,
@@ -2128,7 +2027,7 @@ export function DialogReview(props: {
 
   /** ↑ and ↓, where there is somewhere to go. */
   const reviewKeys = (): Key[] =>
-    moves() || !alone() || (target().parts?.filter((one) => one.his?.length !== 0).length ?? 0) > 1
+    moves() || !walks.alone() || (target().parts?.filter((one) => one.his?.length !== 0).length ?? 0) > 1
       ? [{ keys: ["↑ ↓"], words: moves() ? "move" : "reviews", run: () => step(1) }]
       : []
 
@@ -2725,8 +2624,6 @@ export function DialogReview(props: {
   )
 }
 
-const partOf = (entry: string, parts: readonly Part[], at: number): Target => ({ entry, task: parts[at]!.task, parts, at })
-
 /** What a review shows of what was asked for: a round, or in words why there is none, and the round there is instead. */
 type Wanted = { readonly round?: PacerReviewRound; readonly missing?: string; readonly newest?: number }
 
@@ -2830,37 +2727,9 @@ function stillAt(
 /** Replaced rounds followed at most, one after another. */
 const HOPS = 5
 
-const reasonOf = (error: unknown) =>
-  error instanceof Error || isInvalidRequestError(error) ? error.message : "CLIProxyPacer didn't answer"
-
 /** His comment on the whole review among his words, of which there is one a review. */
 const WHOLE = "whole"
 const wholeWord = (text: string): Word => ({ note: { id: WHOLE, item: 0, pane: "item", text }, as: "whole" })
-
-/** A note's body as CLIProxyPacer takes it: its item, pane and words, and where it is. */
-function bodyOf(note: Note) {
-  if (isComment(note)) return { item: note.item, pane: note.pane as "item" | "decision", text: note.text }
-  const pane = note.pane as "result" | "compare" | "text"
-  if (note.line !== undefined)
-    return {
-      item: note.item,
-      pane,
-      text: note.text,
-      line: note.line,
-      to: note.to ?? note.line,
-      ...(note.quote ? { quote: note.quote } : {}),
-    }
-  return {
-    item: note.item,
-    pane,
-    text: note.text,
-    x: note.x,
-    y: note.y,
-    w: note.w,
-    h: note.h,
-    ...(note.points ? { points: note.points } : {}),
-  }
-}
 
 /** The first line of a text whose row shows at the top of its scroll. */
 function topLine(scroll: ScrollBoxRenderable) {

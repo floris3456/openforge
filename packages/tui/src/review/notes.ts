@@ -48,3 +48,28 @@ export function firstWords(text: string, width: number) {
   if (width <= 0) return ""
   return line.length <= width ? line : `${line.slice(0, Math.max(0, width - 1))}…`
 }
+
+/** A note's body as CLIProxyPacer takes it: its item, pane and words, and where it is. */
+export function bodyOf(note: Note) {
+  if (isComment(note)) return { item: note.item, pane: note.pane as "item" | "decision", text: note.text }
+  const pane = note.pane as "result" | "compare" | "text"
+  if (note.line !== undefined)
+    return {
+      item: note.item,
+      pane,
+      text: note.text,
+      line: note.line,
+      to: note.to ?? note.line,
+      ...(note.quote ? { quote: note.quote } : {}),
+    }
+  return {
+    item: note.item,
+    pane,
+    text: note.text,
+    x: note.x,
+    y: note.y,
+    w: note.w,
+    h: note.h,
+    ...(note.points ? { points: note.points } : {}),
+  }
+}

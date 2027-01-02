@@ -570,6 +570,7 @@ describe("after the last review", () => {
       await judge(made, "Signs", "p")
       await until(() => toast() !== null, 5_000, "the message")
       expect(toast()!.message).toBe(`Passed${on ? ", held" : ""}: Signs. Nothing is left to review.`)
+      await until(() => calls().some(([path]) => path === "task/t2/verdict"), 5_000, "its end")
       const answers = calls().length
       press.pressKey("p")
       await setup.settle()
@@ -597,24 +598,18 @@ describe("after the last review", () => {
     expect(toast()!.message).toBe("Passed: Caps. Nothing is left to review.")
   })
 
-  test("the next one comes at once, by the list as it is known; only that none is left waits for it read anew", async () => {
+  test("the next one comes at once, by the list as it is known, and so does his list after the last", async () => {
     const made = await begin()
     const { setup, fake, toast, calls } = made
     await using _ = setup
     await setup.frame((frame) => frame.includes("About Caps?"))
     await setup.settle()
-    const answered = Promise.withResolvers<void>()
-    fake.review.listAnswered = answered.promise
+    fake.review.listAnswered = new Promise(() => {})
     await judge(made, "Caps", "p")
     await judge(made, "Lamps", "p")
     await judge(made, "Signs", "p")
-    await until(() => calls().some(([path]) => path === "task/t2/verdict"), 5_000, "its end")
-    await Bun.sleep(100)
-    await setup.app.renderOnce()
-    expect(toast()).toBeNull()
-    expect(setup.app.captureCharFrame()).toContain("About Signs?")
-    answered.resolve()
     await until(() => toast() !== null, 5_000, "the message")
+    await until(() => calls().some(([path]) => path === "task/t2/verdict"), 5_000, "its end")
     expect(toast()!.message).toBe("Passed: Signs. Nothing is left to review.")
   })
 
@@ -633,27 +628,28 @@ describe("after the last review", () => {
     await setup.frame((frame) => frame.includes("About Signs?"))
   })
 
-  test("among the held ones it stops too, each ended once; what still waits for him isn't called done", async () => {
+  test("among the held ones the next held one comes, then what waits for him, and then it stops", async () => {
     const made = await list({ held: ["t0", "t2"] })
     const { setup, held, press, toast, calls } = made
     await using _ = setup
     await setup.frame((frame) => frame.includes("2 reviews held"))
     press.pressKey("v")
     await setup.frame((frame) => frame.includes("✓ Signs"))
-    press.pressArrow("down")
     press.pressEnter()
-    await judge(made, "Caps", "d", "1 answered")
     await judge(made, "Signs", "d", "1 answered")
+    await judge(made, "Caps", "d", "1 answered")
+    await setup.frame((frame) => frame.includes("Review 1 of 1") && frame.includes("Denied, held: Caps"))
+    await judge(made, "Lamps", "p")
     await until(() => toast() !== null, 5_000, "the message")
-    expect(toast()!.message).toBe("Denied, held: Signs. That was the last held one.")
+    expect(toast()!.message).toBe("Passed, held: Lamps. Nothing is left to review.")
+    await until(() => held.items.length === 3, 5_000, "all three held")
     const answers = calls().length
     press.pressKey("p")
     await setup.settle()
     expect(calls()).toHaveLength(answers)
-    expect(held.items).toHaveLength(2)
   })
 
-  test("its end sent, a key pressed on answers nothing on it, and Enter ends it once", async () => {
+  test("its end on its way, the next one stands there, and a key pressed on does nothing to the one he ended", async () => {
     const made = await begin()
     const { setup, fake, press, calls } = made
     await using _ = setup
@@ -665,12 +661,12 @@ describe("after the last review", () => {
     fake.review.writeAnswered = answered.promise
     press.pressEnter()
     press.pressEnter()
-    press.pressEscape()
-    press.pressKey("d")
-    await setup.settle()
-    answered.resolve()
     await setup.frame((frame) => frame.includes("About Lamps?"))
-    expect(calls().filter(([path]) => path.includes("t0")).length).toBe(2)
+    press.pressKey("d")
+    await setup.frame((frame) => frame.includes("Enter denies it"))
+    answered.resolve()
+    await until(() => calls().length === 3, 5_000, "the answer on the next one")
+    expect(calls().map(([path]) => path)).toEqual(["task/t0/items/1", "task/t0/verdict", "task/t1/items/1"])
   })
 })
 
@@ -694,6 +690,7 @@ describe("his reviews held, on an open review", () => {
     // Not round to the first again, which is held.
     await until(() => toast() !== null, 5_000, "the message")
     expect(toast()!.message).toBe("Passed, held: Signs. Nothing is left to review.")
+    await until(() => held.items.length === 3, 5_000, "the last end")
     expect(held.items.map((one) => one.task.id)).toEqual(["t2", "t1", "t0"])
     toast()!.action!.run()
     await until(() => held.items.length === 2, 5_000, "taken back")

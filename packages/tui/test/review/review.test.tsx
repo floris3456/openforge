@@ -2782,8 +2782,14 @@ describe("what to judge", () => {
     [[{}], "Passed: Draw the counter on the badge card."],
   ] as const)
     test(`a review ended is told so: ${words}`, async () => {
-      const { setup, toast } = await judged(items)
+      const { setup, fake, toast } = await judged(items)
       await using _ = setup
+      fake.review.waiting[CHAT] = fake.review.waiting[CHAT]!.slice(1)
+      const reads = () => fake.calls.filter((call) => call.path.endsWith("review/waiting")).length
+      const before = reads()
+      setup.emit({ type: "pacer.reviews.updated", data: {} })
+      await until(() => reads() > before, 5_000, "the list read anew")
+      await setup.settle()
       for (const at of items.keys()) {
         setup.app.mockInput.pressKey("p")
         await setup.frame((frame) =>
@@ -2792,8 +2798,7 @@ describe("what to judge", () => {
       }
       setup.app.mockInput.pressEnter()
       await until(() => toast() !== null, 5_000)
-      // Another one waits, which isn't of the list it was opened from.
-      expect(toast()?.message).toBe(`${words} That was the last one here.`)
+      expect(toast()?.message).toBe(`${words} Nothing is left to review.`)
     })
 
   test("a pass of its reviewer and of a round decided before says for what", async () => {

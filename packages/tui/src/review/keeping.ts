@@ -52,8 +52,9 @@ export function createKeeping(kept: ReturnType<typeof useKept>, store: Review, s
     const shown = screen.item()
     return shown !== undefined && one.id === keptID(screen.task(), shown)
   }
-  /** What the line tells: the item's on show, else this review's, else the first. */
-  const first = () => kept.list().find(own) ?? kept.list().find(here) ?? kept.list()[0]
+  /** What the line tells: the item's on show, else this review's, else an end that wasn't saved, else the first. */
+  const first = () =>
+    kept.list().find(own) ?? kept.list().find(here) ?? kept.list().find((one) => one.end) ?? kept.list()[0]
   const nowOf = ({ on }: Kept) => screen.items().findIndex((now) => on && keyOf(now) === keyOf(on))
 
   async function takeAlong(one: Kept, again = false): Promise<void> {
@@ -111,6 +112,8 @@ export function createKeeping(kept: ReturnType<typeof useKept>, store: Review, s
 
   /** Along to the new version, sent again or as a note on its task, or first to its review. */
   const wayOn = (one: Kept): { readonly words: string; readonly run: () => void } | undefined => {
+    // Where it is open, Enter ends it again.
+    if (one.end) return here(one) ? undefined : { words: "open that review", run: () => screen.goTo(one) }
     if (how(one) === "left")
       return store.notesTasks() ? { words: "send it as a note on its task", run: () => sendAsNote(one) } : undefined
     if (!here(one)) return { words: "open what you wrote on", run: () => screen.goTo(one) }
@@ -135,12 +138,6 @@ export function createKeeping(kept: ReturnType<typeof useKept>, store: Review, s
   return {
     /** He goes on, or the item changed again: nothing is taken along any more. */
     leave: () => setTaking(undefined),
-    /** What got no answer is sent again before the end: the server refuses a deny whose reason it never got. */
-    beforeEnd: () =>
-      kept
-        .list()
-        .filter((one) => one.on && here(one) && how(one) === "refused" && one.said === undefined)
-        .forEach(sendAgain),
     wayOn: on((one) => wayOn(one)?.run()),
     copy: on(copy),
     throwAway: on(throwAway),
@@ -151,7 +148,7 @@ export function createKeeping(kept: ReturnType<typeof useKept>, store: Review, s
       const way = wayOn(one)
       return [
         ...(way ? [{ keys: ["K"], words: way.words, run: way.run }] : []),
-        { keys: ["Y"], words: "copy it", run: () => copy(one) },
+        ...(one.words.length > 0 ? [{ keys: ["Y"], words: "copy it", run: () => copy(one) }] : []),
         { keys: ["Del"], words: "throw it away", run: () => throwAway(one) },
       ]
     },

@@ -229,11 +229,21 @@ describe("the server doesn't take it", () => {
     await until(() => writes(made, /items\/1$/).length > 0, 5_000)
     down.by = "no answer"
     enter(made)
-    await setup.frame((frame) => frame.includes("can't answer"))
-    setup.app.mockInput.pressEscape()
-    setup.app.mockInput.pressArrow("right")
-    await setup.frame((frame) => /the whole review.*do it over|do it over/.test(frame))
+    // He is at the next one by then.
+    await setup.frame(
+      (frame) =>
+        on("sign")(frame) && frame.includes("Not saved: “Draw the counter”") && frame.includes("open that review"),
+    )
     expect(state.notes).toHaveLength(0)
+    down.by = undefined
+    press(made, "k")
+    await setup.frame((frame) => on("roof")(frame) && frame.includes("too steep"))
+    enter(made)
+    await setup.frame((frame) => frame.includes("Enter denies it") && frame.includes("do it over"))
+    enter(made)
+    await until(() => writes(made, /verdict$/).length === 2, 5_000)
+    expect(state.notes).toMatchObject([{ item: 1, text: "too steep" }])
+    expect(writes(made, /verdict$/)).toMatchObject([{ comment: "do it over" }, { comment: "do it over" }])
   })
 
   test("closed before the answer came: a word on the screen says it is kept, and opens it", async () => {

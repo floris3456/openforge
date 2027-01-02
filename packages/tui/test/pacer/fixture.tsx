@@ -18,6 +18,7 @@ import type {
   PacerSettings,
   PacerReview,
   PacerReviewEarlier,
+  PacerReviewEverywhere,
   PacerReviewKnown,
   PacerReviewRefs,
   PacerQuestions,
@@ -289,6 +290,9 @@ export function pacerFake(input: { delay?: number } = {}) {
       refs: {} as Record<string, PacerReviewRefs["items"][number]>,
       refsAnswered: Promise.resolve() as Promise<unknown>,
       waiting: {} as Record<string, PacerReviewWaiting["items"]>,
+      /** What waits in all his projects, and the list of another task's project, by that task. */
+      everywhere: [] as PacerReviewEverywhere["items"],
+      near: {} as Record<string, PacerReviewWaiting["items"]>,
       /** He sees them in two parts, by CLIProxyPacer's setting. */
       inTwo: false,
       /** Set, what waits can't be read, as while CLIProxyPacer doesn't answer. */
@@ -417,7 +421,7 @@ export function pacerFake(input: { delay?: number } = {}) {
       if (parts[3] === "waiting")
         return json({
           data: {
-            items: fake.review.waiting[parts[1]!] ?? [],
+            items: (call.query.task ? fake.review.near[call.query.task] : fake.review.waiting[parts[1]!]) ?? [],
             ...(fake.review.inTwo ? { inTwo: true } : {}),
             ...(fake.review.held ? { held: fake.review.held.says() } : {}),
           },
@@ -448,6 +452,12 @@ export function pacerFake(input: { delay?: number } = {}) {
           return json({ data: { state: "review", moved: true, round: 1, held: true } })
         if (held && parts[5] === "items") held.answer(task, Number(parts[6]), body.verdict)
         if (held && parts[5] === "undo") held.back(task)
+        // Ended, it leaves his lists; a step's end leaves its task's entry to the test.
+        if (parts[5] === "verdict") {
+          const chat = parts[1]!
+          fake.review.waiting[chat] = (fake.review.waiting[chat] ?? []).filter((one) => one.task.id !== task)
+          fake.review.everywhere = fake.review.everywhere.filter((one) => one.task.id !== task)
+        }
         return json({
           data:
             parts[5] === "verdict"
@@ -458,6 +468,7 @@ export function pacerFake(input: { delay?: number } = {}) {
         })
       }
     }
+    if (call.path === "review/everywhere") return json({ data: { items: fake.review.everywhere } })
     if (parts[0] === "review" && parts[1] === "held") {
       const { held } = fake.review
       const why = held ? held.refuse : "no such call"

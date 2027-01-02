@@ -1,6 +1,8 @@
 import type { PacerReviewItem } from "@opencode/client"
 import { keyOf, numberOf, sameVersion } from "./stays"
 import { linesOf, noteID, placed, shapeOf, type Note } from "./notes"
+import type { Answer } from "./onward"
+import { cut } from "./parts"
 
 // openforge (workspace task y7spq6trwn4h; the owner's planner, 30 Dec 2026: "what he wrote or drew may never be lost"):
 // what he wrote and drew on an item that then left the review or got a new version, or that the server didn't take: which
@@ -29,13 +31,18 @@ export type Kept = {
   readonly why: Why
   readonly said?: string
   readonly words: readonly Word[]
+  /** His end of the review, which the server didn't take, with those of his answers it doesn't have either. */
+  readonly end?: {
+    readonly verdict: "pass" | "deny"
+    readonly answers: readonly { readonly on: On; readonly answer: Answer }[]
+  }
 }
 
 /** The id of what is kept of one item's version, or of the whole review. */
 export const keptID = (task: string, on?: On) =>
   on ? [task, keyOf(on), on.version ?? on.file?.sha256 ?? ""].join("\n") : task
 
-export const onOf = ({ n, place, item, kind, name, version, file, compare }: PacerReviewItem): On => ({
+export const onOf = ({ n, place, item, kind, name, version, file, compare }: On): On => ({
   n,
   place,
   item,
@@ -126,8 +133,10 @@ export function standing(kept: Kept, task: string, items: readonly PacerReviewIt
 
 /** What the line over the small pictures says of it, the longest that fits `width` columns; its words cut to fit. */
 export function keptLine(kept: Kept, how: Why, width: number, count: number) {
+  const more = count > 1 ? ` (1 of ${count})` : ""
+  if (kept.end) return endLine(kept, width, more)
   const name = kept.on ? `“${kept.on.name}”` : "the whole review"
-  const said = kept.said?.replace(/^nothing was saved[:.]\s*/i, "").replace(/\.$/, "")
+  const said = saidOf(kept)
   const why = {
     newer: [`${name} has a new version, yours is kept`, "New version, yours is kept"],
     left: [`${name} left the review, yours is kept`, "Left the review, yours is kept"],
@@ -138,13 +147,26 @@ export function keptLine(kept: Kept, how: Why, width: number, count: number) {
       "Not saved",
     ],
   }[how]
-  const more = count > 1 ? ` (1 of ${count})` : ""
   const words = briefOf(kept.words)
   const least = Math.min(12, words.length)
   const head = why.find((one) => one.length + more.length + 2 + least <= width) ?? why.at(-1)!
   const room = width - head.length - more.length - 2
   return `${head}${more}: ${words.length <= room ? words : `${words.slice(0, Math.max(0, room - 1))}…`}`
 }
+
+/** An end that wasn't saved: of which review comes first, then why, then his comment on the whole of it. */
+function endLine(kept: Kept, width: number, more: string) {
+  const title = `Not saved: “${kept.title}”`
+  const why = kept.said ? `“${saidOf(kept)}”` : "no answer came"
+  const words = briefOf(kept.words)
+  return (
+    [`${title}, ${why}${more}${words && ` · ${words}`}`, `${title}, ${why}${more}`, `${title}${more}`].find(
+      (one) => one.length <= width,
+    ) ?? `Not saved: “${cut(kept.title, Math.max(1, width - more.length - 13))}”${more}`
+  )
+}
+
+const saidOf = (kept: Kept) => kept.said?.replace(/^nothing was saved[:.]\s*/i, "").replace(/\.$/, "")
 
 /** The items of `was` that are out of the review now, unless it ended with his answers: those left as they should. */
 export function outOf(

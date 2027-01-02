@@ -10,6 +10,7 @@ import { NamesContext } from "../names/context"
 import { createNames } from "../names/store"
 import { createHeld } from "./held"
 import type { NamedTask } from "./names"
+import { createOnward, newestRead } from "./onward"
 import { waitingOf } from "./two"
 
 // openforge (the workspace's spec `docs/specs/review-in-openforge.md`): the TUI's one store of the person's review on
@@ -127,26 +128,33 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     )
   }
 
-  const readWaiting = (sessionID: string) => {
-    if (!on()) return Promise.resolve()
+  const taking = new Map<string, ReturnType<typeof newestRead>>()
+  /** Whether an answer came. */
+  const readOwn = async (sessionID: string) => {
+    if (!on()) return false
     readTasks(sessionID)
-    return client.api.experimental.pacer.review.waiting({ sessionID }).then(
-      ({ held: holds, ...read }) => {
-        // CPP gives the one waiting longest first, as its other clients show them: here the newest stands on top.
-        const list = { ...read, items: read.items.toReversed().toSorted((a, b) => handedIn(b) - handedIn(a)) }
-        setWaiting(sessionID, reconcile({ list, asOf: input.clock.now(), failed: false }))
-        setUnread(sessionID, false)
-        waitingOf(list)
-          .slice(0, AHEAD)
-          .forEach((item) => readAhead(sessionID, item.task.id))
-        return held.follow(holds)
-      },
-      () => {
-        if (waiting[sessionID]) return void setWaiting(sessionID, "failed", true)
-        setUnread(sessionID, true)
-      },
-    )
+    const take = taking.get(sessionID) ?? newestRead()
+    taking.set(sessionID, take)
+    const came = await take(client.api.experimental.pacer.review.waiting({ sessionID }), ({ held: holds, ...read }) => {
+      // CPP gives the one waiting longest first, as its other clients show them: here the newest stands on top.
+      const list = { ...read, items: read.items.toReversed().toSorted((a, b) => handedIn(b) - handedIn(a)) }
+      setWaiting(sessionID, reconcile({ list, asOf: input.clock.now(), failed: false }))
+      setUnread(sessionID, false)
+      waitingOf(list)
+        .slice(0, AHEAD)
+        .forEach((item) => readAhead(sessionID, item.task.id))
+      return held.follow(holds)
+    })
+    if (!came && waiting[sessionID]) setWaiting(sessionID, "failed", true)
+    if (!came && !waiting[sessionID]) setUnread(sessionID, true)
+    return came
   }
+  const onward = createOnward({
+    api: () => client.api.experimental.pacer.review,
+    own: (sessionID) => waiting[sessionID]?.list,
+    readOwn,
+  })
+  const readWaiting = onward.refresh
 
   const readAhead = (sessionID: string, task: string) => {
     const key = `${sessionID}\n${task}`
@@ -244,7 +252,11 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
       return undefined
     },
     /** What waits for the person in the chat's project, the newest first; read while some screen watches it ({@link watch}). */
-    waiting: (sessionID: string) => (on() ? waiting[sessionID] : undefined),
+    waiting(sessionID: string) {
+      const read = on() ? waiting[sessionID] : undefined
+      const list = read && onward.without(read.list)
+      return read && list && list !== read.list ? { ...read, list } : read
+    },
     /** Whether that couldn't be read yet: nothing is known of it then, not even that nothing waits. */
     unread: (sessionID: string) => on() && unread[sessionID] === true,
     /** Reads what waits for the chat now and every 30 s until the returned function stops it. */
@@ -302,6 +314,8 @@ export function createReview(input: { readonly pacer: Pacer; readonly clock: Clo
     write,
     /** What he ended and hasn't sent while his reviews are held. */
     held,
+    /** Where a review leads once he is done with it. */
+    onward,
     api: () => client.api.experimental.pacer.review,
     dispose() {
       timers.forEach((timer) => input.clock.clearTimeout(timer))

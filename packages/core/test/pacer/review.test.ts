@@ -575,6 +575,7 @@ describe("PacerReview", () => {
     if (seen.path === `/pacer/v1/memory/p_away/tasks/${AWAY}/review`)
       return Response.json({ ...wireReview, task: { ...wireReview.task, id: AWAY }, project: other.project })
     if (seen.path === `/pacer/v1/memory/p_away/tasks/${AWAY}/review/items/1`) return Response.json({})
+    if (seen.path.startsWith("/pacer/v1/memory/p_away/review/waiting")) return Response.json({ items: [] })
     if (seen.path === `/pacer/v1/memory/proj_1/tasks/${TASK}/review`) return Response.json(wireReview)
     if (seen.path === `/pacer/v1/memory/proj_1/tasks/${TASK}/review/items/1`) return Response.json({})
     return Response.json({ error: { type: "not_found", message: `no ${seen.path}` } }, { status: 404 })
@@ -605,10 +606,13 @@ describe("PacerReview", () => {
       expect(read.opens).toBe(1)
       expect(read.rounds.map((round) => round.lead)).toEqual([true])
       yield* review.mark(chat, AWAY, 1, { verdict: "pass" })
+      // And lists what else waits there.
+      yield* review.waiting(chat, mainOf, AWAY)
       const there = cpp.seen.filter((one) => one.path.startsWith("/pacer/v1/memory/p_away/"))
       expect(there.map((one) => [one.method, one.session, one.chat])).toEqual([
         ["GET", null, null],
         ["PUT", null, null],
+        ["GET", null, null],
       ])
       // The chat's own go on as they did.
       yield* review.read(chat, TASK)
@@ -785,6 +789,7 @@ describe("PacerReview", () => {
             {
               project: { id: "proj_1", name: "QuettaForge" },
               task: { id: TASK, title: "Draw", short: "Draw", parent: { id: "t0", title: "Badges" } },
+              goal: { id: "g1", title: "Badges on every card" },
               round: 1,
               since: 5_000,
               newest: 9_000,
@@ -808,6 +813,37 @@ describe("PacerReview", () => {
       expect(waiting.items[0]?.waiting).toBe(2)
       expect(waiting.items[0]?.questions).toBe(3)
       expect(waiting.items[0]!.newest! - waiting.items[0]!.since).toBe(4_000)
+      expect(waiting.items[0]).toMatchObject({
+        project: { id: "proj_1", name: "QuettaForge" },
+        goal: { id: "g1", title: "Badges on every card" },
+      })
+    }),
+  )
+
+  it.live("lists what waits in all his projects by the key alone; none for a key that may not read it", () =>
+    Effect.gen(function* () {
+      const entry = { task: { id: TASK, title: "Draw" }, items: 2, waiting: 1, since: 5_000 }
+      let refused = false
+      const cpp = yield* serve(() =>
+        refused
+          ? Response.json({ error: { type: "not_allowed", message: "notify.attention is off" } }, { status: 403 })
+          : Response.json({
+              items: [
+                { ...entry, project: { id: "77c1", name: "Harbour" }, part: "passed" },
+                { ...entry, project: { id: "77c2", name: null } },
+              ],
+              in_two: true,
+            }),
+      )
+      const review = yield* setup(cpp.origin, true)
+      const { items } = yield* review.everywhere()
+      expect(items.map(({ since: _, ...one }) => one)).toEqual([
+        { project: { id: "77c1", name: "Harbour" }, task: entry.task, part: "passed" },
+        { project: { id: "77c2" }, task: entry.task },
+      ])
+      expect(cpp.seen[0]).toMatchObject({ path: "/pacer/v1/reviews", session: null })
+      refused = true
+      expect(yield* review.everywhere()).toEqual({ items: [] })
     }),
   )
 

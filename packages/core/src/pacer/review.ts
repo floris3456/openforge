@@ -9,6 +9,7 @@ import { PacerHeaders } from "./headers.js"
 import { PacerHttp } from "./http.js"
 import type { PacerIdentity } from "./identity.js"
 import { PacerModels } from "./models.js"
+import { PacerReviews } from "./reviews.js"
 
 // The person's review in the TUI (the workspace's spec `docs/specs/review-in-openforge.md`, sections 1 to 5): a task's
 // review as the dashboard shows it, which of a chat's words are tasks, what waits for the person by chat tree, and his
@@ -68,11 +69,17 @@ export interface Interface {
   readonly known: (chat: Chat, ids: ReadonlyArray<string>) => Effect.Effect<Pacer.ReviewKnown, Error>
   /** Which of `ids` are tasks of any project the person can see; of the chat's own alone from a CPP that can't say. */
   readonly refs: (chat: Chat, ids: ReadonlyArray<string>) => Effect.Effect<Pacer.ReviewRefs, Error>
-  /** What waits in the chat's project, by the chat's tree alone from a CPP that can't say; `mainOf` a chat's main chat. */
+  /**
+   * What waits in the chat's project, by the chat's tree alone from a CPP that can't say; `mainOf` a chat's main chat.
+   * With `task`, in the project that one is in.
+   */
   readonly waiting: (
     chat: Chat,
     mainOf: (sessionID: SessionID) => Effect.Effect<Main | undefined>,
+    task?: string,
   ) => Effect.Effect<Pacer.ReviewWaiting, Error>
+  /** What waits in all his projects, by top-level task; none for a key that may not read it. */
+  readonly everywhere: () => Effect.Effect<Pacer.ReviewEverywhere, Error>
   /** `held`: as he left it when he ended it, of one that is held (`PacerHeld`). */
   readonly read: (chat: Chat, task: string, held?: boolean) => Effect.Effect<Pacer.Review, Error>
   /** Item `n` of the task's round `round` as it was before, with what the person answered then. */
@@ -308,6 +315,7 @@ const WireRefs = Schema.Struct({
 /** A review in one of the person's lists. */
 export const WireEntry = Schema.Struct({
   task: Schema.Struct({ id: Schema.String, title: Schema.String, parent: Parent }),
+  goal: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))),
   // None on a task that waits for its steps' items alone.
   round: Schema.optional(Schema.NullOr(Schema.Finite)),
   since: Schema.Finite,
@@ -328,7 +336,12 @@ export const WireEntry = Schema.Struct({
 const WireWaiting = Schema.Struct({
   in_two: Schema.optional(Schema.NullOr(Schema.Boolean)),
   held: Schema.optional(Schema.NullOr(Schema.Struct({ on: Schema.Boolean, count: Schema.Finite }))),
-  items: Schema.Array(WireEntry),
+  items: Schema.Array(
+    Schema.Struct({
+      ...WireEntry.fields,
+      project: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String }))),
+    }),
+  ),
 })
 
 const WireWritten = Schema.Struct({
@@ -560,9 +573,12 @@ export const layer = Layer.effect(
       const line = (yield* named())
         ? (yield* refs(chat, [task]).pipe(Effect.orElseSucceed(() => ({ items: [] as RefLine[] })))).items[0]
         : undefined
-      if (line?.project)
-        return { path: `${base(line.project.id)}/tasks/${encodeURIComponent(task)}`, headers: undefined }
-      return { path: `${base(chat.project)}/tasks/${encodeURIComponent(task)}`, headers: headers(chat) }
+      const project = line?.project ? base(line.project.id) : base(chat.project)
+      return {
+        project,
+        path: `${project}/tasks/${encodeURIComponent(task)}`,
+        headers: line?.project ? undefined : headers(chat),
+      }
     })
 
     return Service.of({
@@ -570,13 +586,14 @@ export const layer = Layer.effect(
       known,
       refs,
 
-      waiting: Effect.fn("PacerReview.waiting")(function* (chat, mainOf) {
+      waiting: Effect.fn("PacerReview.waiting")(function* (chat, mainOf, task) {
         yield* refuseUnoffered
+        const at = task === undefined ? { project: base(chat.project), headers: headers(chat) } : yield* place(chat, task)
         // One with nothing attached comes only to who asks, as an older openforge has no answer to give on it.
         const chats = (yield* asks()) ? "&chats=all" : ""
         const answer = yield* http
-          .get(`${base(chat.project)}/review/waiting?include=unattached${chats}`, WireWaiting, {
-            headers: headers(chat),
+          .get(`${at.project}/review/waiting?include=unattached${chats}`, WireWaiting, {
+            headers: at.headers,
             failover: true,
           })
           .pipe(Effect.mapError(failure))
@@ -593,7 +610,32 @@ export const layer = Layer.effect(
         return {
           ...(answer.body.in_two ? { inTwo: true } : {}),
           ...(answer.body.held ? { held: { on: answer.body.held.on, count: count(answer.body.held.count) } } : {}),
-          items: answer.body.items.map((item) => ({ ...mainFor(item.by?.chat), ...entryOf(item, skew) })),
+          items: answer.body.items.map((item) => ({
+            ...mainFor(item.by?.chat),
+            ...(item.project ? { project: item.project } : {}),
+            ...entryOf(item, skew),
+          })),
+        }
+      }),
+
+      everywhere: Effect.fn("PacerReview.everywhere")(function* () {
+        yield* refuseUnoffered
+        const answer = yield* http.get("/pacer/v1/reviews", PacerReviews.List, { failover: true }).pipe(
+          Effect.catchIf(
+            (error) =>
+              (error._tag === "PacerHttp.Refused" && error.type === "not_allowed") || error._tag === "PacerHttp.NotFound",
+            () => Effect.succeed(undefined),
+          ),
+          Effect.mapError(failure),
+        )
+        const skew = skewOf(answer?.offset)
+        return {
+          items: (answer?.body.items ?? []).map(({ project, task, since, part }) => ({
+            project: { id: project.id, ...(project.name ? { name: project.name } : {}) },
+            task: { id: task.id, title: task.title },
+            since: (since ?? 0) - skew,
+            ...partOf(part),
+          })),
         }
       }),
 
@@ -693,18 +735,22 @@ export function entryOf(item: typeof WireEntry.Type, skew: number) {
       title: item.task.title,
       ...(item.task.parent ? { parent: item.task.parent } : {}),
     },
+    ...(item.goal ? { goal: item.goal } : {}),
     ...(item.round == null ? {} : { round: item.round }),
     since: item.since - skew,
     ...(item.newest == null ? {} : { newest: item.newest - skew }),
     items: count(item.items),
     waiting: count(item.waiting),
     ...(questions == null ? {} : { questions: count(questions) }),
-    ...(item.part === "waiting" || item.part === "passed" ? { part: item.part } : {}),
+    ...partOf(item.part),
     ...(item.needs ? { needs: item.needs.map(({ why, items }) => ({ why, items: count(items) })) } : {}),
     ...(item.steps ? { steps: count(item.steps) } : {}),
     ...(item.step ? { step: item.step } : {}),
   } satisfies Pacer.ReviewWaiting["items"][number]
 }
+
+const partOf = (part: string | null | undefined): { readonly part?: "waiting" | "passed" } =>
+  part === "waiting" || part === "passed" ? { part } : {}
 
 /** An end that is held, in openforge's own shape. */
 export function heldEndOf(end: typeof WireEnd.Type, skew: number) {

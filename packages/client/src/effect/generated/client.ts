@@ -377,6 +377,7 @@ import type {
   ExperimentalPacerReviewRefsOutput,
   ExperimentalPacerReviewWaitingInput,
   ExperimentalPacerReviewWaitingOutput,
+  ExperimentalPacerReviewEverywhereOutput,
   ExperimentalPacerReviewHeldOutput,
   ExperimentalPacerReviewHoldInput,
   ExperimentalPacerReviewHoldOutput,
@@ -2534,11 +2535,19 @@ const EndpointExperimentalPacerReviewRefs =
 const EndpointExperimentalPacerReviewWaiting =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPacerReviewWaitingInput) =>
     preserveEffect<ExperimentalPacerReviewWaitingOutput>()(
-      raw["pacer.review.waiting"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      raw["pacer.review.waiting"]({ params: { sessionID: input["sessionID"] }, query: { task: input["task"] } }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
       ),
     )
+
+const EndpointExperimentalPacerReviewEverywhere = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalPacerReviewEverywhereOutput>()(
+    raw["pacer.review.everywhere"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
 
 const EndpointExperimentalPacerReviewHeld = (raw: RawClient["server.experimental"]) => () =>
   preserveEffect<ExperimentalPacerReviewHeldOutput>()(
@@ -3035,6 +3044,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
       known: EndpointExperimentalPacerReviewKnown(raw),
       refs: EndpointExperimentalPacerReviewRefs(raw),
       waiting: EndpointExperimentalPacerReviewWaiting(raw),
+      everywhere: EndpointExperimentalPacerReviewEverywhere(raw),
       held: EndpointExperimentalPacerReviewHeld(raw),
       hold: EndpointExperimentalPacerReviewHold(raw),
       sendHeld: EndpointExperimentalPacerReviewSendHeld(raw),

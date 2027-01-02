@@ -883,13 +883,24 @@ const ReviewEndpoints = [
   ),
   HttpApiEndpoint.get("pacer.review.waiting", "/api/experimental/pacer/chat/:sessionID/review/waiting", {
     params: ChatParams,
+    query: Schema.Struct({ task: Schema.optional(Pacer.ReviewTask.fields.id) }),
     success: Schema.Struct({ data: Pacer.ReviewWaiting }),
     error: reviewErrors,
   }).annotateMerge(
     review(
       "waiting",
       "List the reviews waiting for the person in a chat's project",
-      "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. With `inTwo` the person sees those whose `part` is `passed` apart, and only the others count; `pacer.reviews.updated` says when that changed. `held` says whether his reviews are held and how many are, where he may hold them.",
+      "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. With `inTwo` the person sees those whose `part` is `passed` apart, and only the others count; `pacer.reviews.updated` says when that changed. `held` says whether his reviews are held and how many are, where he may hold them. With `task`, those of the project that task is in.",
+    ),
+  ),
+  HttpApiEndpoint.get("pacer.review.everywhere", "/api/experimental/pacer/review/everywhere", {
+    success: Schema.Struct({ data: Pacer.ReviewEverywhere }),
+    error: heldErrors,
+  }).annotateMerge(
+    review(
+      "everywhere",
+      "List the reviews waiting for the person in all projects",
+      "The top-level tasks with items waiting for the person's review in every project, the one waiting longest first, each once. None when the owner doesn't let this key read them (CLIProxyPacer's `notify.attention`).",
     ),
   ),
   HttpApiEndpoint.get("pacer.review.held", "/api/experimental/pacer/review/held", {

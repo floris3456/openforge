@@ -305,7 +305,9 @@ export const makePacer = Effect.gen(function* () {
         reviewed(sessionID, (chat) => reviews.known(chat, ids)),
       refs: (sessionID: Session.ID, ids: ReadonlyArray<string>) =>
         reviewed(sessionID, (chat) => reviews.refs(chat, ids)),
-      waiting: (sessionID: Session.ID) => reviewed(sessionID, (chat) => reviews.waiting(chat, mainOf)),
+      waiting: (sessionID: Session.ID, task: string | undefined) =>
+        reviewed(sessionID, (chat) => reviews.waiting(chat, mainOf, task)),
+      everywhere: heldBy(reviews.everywhere()),
       /** What he ended and hasn't sent, of every project: no chat's. */
       held: {
         list: heldBy(held.list()),

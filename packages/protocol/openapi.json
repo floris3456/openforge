@@ -19577,6 +19577,14 @@
               "$ref": "#/components/schemas/Session.ID"
             },
             "required": true
+          },
+          {
+            "name": "task",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
           }
         ],
         "security": [],
@@ -19653,8 +19661,67 @@
             }
           }
         },
-        "description": "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. With `inTwo` the person sees those whose `part` is `passed` apart, and only the others count; `pacer.reviews.updated` says when that changed. `held` says whether his reviews are held and how many are, where he may hold them. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "description": "The tasks and steps of the chat's project with items waiting for the person's review, the one waiting longest first, each with its main chat where that is another. While CLIProxyPacer can't list a whole project (`memory.questions`), those the chat or a chat under it made or handed in. With `inTwo` the person sees those whose `part` is `passed` apart, and only the others count; `pacer.reviews.updated` says when that changed. `held` says whether his reviews are held and how many are, where he may hold them. With `task`, those of the project that task is in. The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
         "summary": "List the reviews waiting for the person in a chat's project"
+      }
+    },
+    "/api/experimental/pacer/review/everywhere": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.pacer.review.everywhere",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Pacer.ReviewEverywhere"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The top-level tasks with items waiting for the person's review in every project, the one waiting longest first, each once. None when the owner doesn't let this key read them (CLIProxyPacer's `notify.attention`). The workspace's spec `docs/specs/review-in-openforge.md`. Only while CLIProxyPacer's capabilities say `memory.person_review`; invalid with CPP's reason in words, unavailable when CPP can't be asked. No agent tool reaches it. Experimental: may change without compatibility guarantees.",
+        "summary": "List the reviews waiting for the person in all projects"
       }
     },
     "/api/experimental/pacer/review/held": {
@@ -40234,6 +40301,57 @@
         "required": ["versions", "likely"],
         "additionalProperties": false
       },
+      "Pacer.ReviewEverywhere": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "project": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id"],
+                  "additionalProperties": false
+                },
+                "task": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "title"],
+                  "additionalProperties": false
+                },
+                "since": {
+                  "type": "number",
+                  "description": "Milliseconds since the Unix epoch, on the service's clock"
+                },
+                "part": {
+                  "type": "string",
+                  "enum": ["waiting", "passed"]
+                }
+              },
+              "required": ["project", "task", "since"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["items"],
+        "additionalProperties": false
+      },
       "Pacer.ReviewFile": {
         "type": "object",
         "properties": {
@@ -40307,6 +40425,19 @@
                       },
                       "required": ["id", "title"],
                       "additionalProperties": false
+                    }
+                  },
+                  "required": ["id", "title"],
+                  "additionalProperties": false
+                },
+                "goal": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
                     }
                   },
                   "required": ["id", "title"],
@@ -41065,6 +41196,19 @@
                   "required": ["id", "title"],
                   "additionalProperties": false
                 },
+                "goal": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "title"],
+                  "additionalProperties": false
+                },
                 "round": {
                   "type": "number"
                 },
@@ -41129,6 +41273,19 @@
                     }
                   },
                   "required": ["id", "title"],
+                  "additionalProperties": false
+                },
+                "project": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "name"],
                   "additionalProperties": false
                 },
                 "chat": {

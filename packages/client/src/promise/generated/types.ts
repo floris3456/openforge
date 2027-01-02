@@ -684,6 +684,15 @@ export type PacerReviewRefs = {
   }>
 }
 
+export type PacerReviewEverywhere = {
+  items: Array<{
+    project: { id: string; name?: string }
+    task: { id: string; title: string }
+    since: number
+    part?: "waiting" | "passed"
+  }>
+}
+
 export type PacerReviewHeldSent = {
   sent: number
   chats: number
@@ -883,6 +892,7 @@ export type PacerReviewWaiting = {
   held?: { on: boolean; count: number }
   items: Array<{
     task: { id: string; title: string; parent?: { id: string; title: string } }
+    goal?: { id: string; title: string }
     round?: number
     since: number
     newest?: number
@@ -893,6 +903,7 @@ export type PacerReviewWaiting = {
     needs?: Array<{ why: string; items: number }>
     steps?: number
     step?: { id: string; title: string }
+    project?: { id: string; name: string }
     chat?: { sessionID: SessionID; title: string }
   }>
 }
@@ -1761,6 +1772,7 @@ export type PacerReviewHeld = {
   count: number
   items: Array<{
     task: { id: string; title: string; parent?: { id: string; title: string } }
+    goal?: { id: string; title: string }
     round?: number
     since: number
     newest?: number
@@ -6917,9 +6929,11 @@ export type ExperimentalPacerReviewRefsInput = { readonly sessionID: string; rea
 
 export type ExperimentalPacerReviewRefsOutput = { data: PacerReviewRefs }["data"]
 
-export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string }
+export type ExperimentalPacerReviewWaitingInput = { readonly sessionID: string; readonly task?: string | undefined }
 
 export type ExperimentalPacerReviewWaitingOutput = { data: PacerReviewWaiting }["data"]
+
+export type ExperimentalPacerReviewEverywhereOutput = { data: PacerReviewEverywhere }["data"]
 
 export type ExperimentalPacerReviewHeldOutput = { data: PacerReviewHeld }["data"]
 

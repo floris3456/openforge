@@ -381,6 +381,7 @@ import type {
   ExperimentalPacerReviewRefsOutput,
   ExperimentalPacerReviewWaitingInput,
   ExperimentalPacerReviewWaitingOutput,
+  ExperimentalPacerReviewEverywhereOutput,
   ExperimentalPacerReviewHeldOutput,
   ExperimentalPacerReviewHoldInput,
   ExperimentalPacerReviewHoldOutput,
@@ -2725,8 +2726,20 @@ export function make(options: ClientOptions) {
               {
                 method: "GET",
                 path: `/api/experimental/pacer/chat/${encodeURIComponent(input.sessionID)}/review/waiting`,
+                query: { task: input["task"] },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 404, 503],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          everywhere: (requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalPacerReviewEverywhereOutput }>(
+              {
+                method: "GET",
+                path: `/api/experimental/pacer/review/everywhere`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 503],
                 empty: false,
               },
               requestOptions,

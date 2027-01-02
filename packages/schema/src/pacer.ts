@@ -635,6 +635,8 @@ const WaitingEntry = {
     title: ReviewTask.fields.title,
     parent: ReviewTask.fields.parent,
   }),
+  /** Its goal, a step's its task's; absent without one. */
+  goal: Schema.Struct({ id: Schema.String, title: Schema.String }).pipe(optional),
   /** The round that waits; none for a task whose steps' items wait. */
   round: Schema.Finite.pipe(optional),
   /** When it started waiting. */
@@ -671,11 +673,29 @@ export const ReviewWaiting = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({
       ...WaitingEntry,
+      /** Its project, by the ID a review's own read names it by. */
+      project: Schema.Struct({ id: Schema.String, name: Schema.String }).pipe(optional),
       /** The main chat it comes from, where that is another than the asking chat's own; absent while not known here. */
       chat: Schema.Struct({ sessionID: SessionID, title: Schema.String }).pipe(optional),
     }),
   ),
 }).annotate({ identifier: "Pacer.ReviewWaiting" })
+
+/**
+ * The top-level tasks with items waiting for the person in all his projects, each once however many of its steps have
+ * some, longest waiting first; none for a key the owner doesn't let read them.
+ */
+export interface ReviewEverywhere extends Schema.Schema.Type<typeof ReviewEverywhere> {}
+export const ReviewEverywhere = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      project: Schema.Struct({ id: Schema.String, name: Schema.String.pipe(optional) }),
+      task: Schema.Struct({ id: ReviewTask.fields.id, title: ReviewTask.fields.title }),
+      since: Instant,
+      part: WaitingEntry.part,
+    }),
+  ),
+}).annotate({ identifier: "Pacer.ReviewEverywhere" })
 
 /** The active tasks of a chat and the chats under it, the last changed first; none from a CPP that can't say. */
 export interface ActiveTasks extends Schema.Schema.Type<typeof ActiveTasks> {}

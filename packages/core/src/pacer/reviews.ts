@@ -27,6 +27,8 @@ export const Item = Schema.Struct({
   kinds: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Finite))),
   first_item: Schema.optional(Schema.NullOr(Schema.Finite)),
   since: Schema.optional(Schema.Finite),
+  /** The part of his list it is in; a server from before says none. */
+  part: Schema.optional(Schema.NullOr(Schema.String)),
 })
 export type Item = typeof Item.Type
 export const List = Schema.Struct({ items: Schema.Array(Item) })

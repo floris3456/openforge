@@ -133,6 +133,7 @@ test("exposes every standard HTTP API group", () => {
     "known",
     "refs",
     "waiting",
+    "everywhere",
     "held",
     "hold",
     "sendHeld",
